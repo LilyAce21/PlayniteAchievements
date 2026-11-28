@@ -133,25 +133,47 @@ namespace PlayniteAchievements.Services.Estimation
         public BudgetPreset Preset { get; set; } = BudgetPreset.Native;
 
         /// <summary>
-        /// Non-platinum trophy point budget. About 1,000 from community sources and two real
-        /// examples, not an official spec, so it is a setting to be fitted from the native library.
+        /// The top of the non-platinum trophy point band: the most a list's trophies add up to without the
+        /// platinum. 1,050 in the user's native library (22 of 45 platinum lists sit exactly there); fitted
+        /// from the user's own lists by the "Fit from my library" action.
         /// </summary>
-        public int TrophyBudget { get; set; } = 1000;
-
-        /// <summary>Per-trophy floor (all bronze). Past about 65 trophies the floor exceeds the budget.</summary>
-        public int TrophyFloorPerTrophy { get; set; } = 15;
-
-        /// <summary>List size where the headroom above the per-trophy floor starts to fade (about where the floor meets the budget).</summary>
-        public int TrophyHeadroomStart { get; set; } = 65;
-
-        /// <summary>List size where the headroom above the floor has faded to nothing (a bronze-dominant list).</summary>
-        public int TrophyHeadroomEnd { get; set; } = 200;
+        public int TrophyBudget { get; set; } = 1050;
 
         /// <summary>
-        /// How far above the all-bronze floor a mid-size list's budget sits before the fade starts
-        /// (0.35 = 35% above). A starting value to be fitted from the user's native library.
+        /// How far below <see cref="TrophyBudget"/> the band reaches. In the user's native library every
+        /// platinum list lands between 960 and 1,050, so the band is 90 wide.
         /// </summary>
-        public double TrophyHeadroomAtStart { get; set; } = 0.35;
+        public int TrophyBudgetBandWidth { get; set; } = 90;
+
+        /// <summary>List size where the target starts to climb from the bottom of the band (small lists sit low in it).</summary>
+        public int TrophyBandRampStart { get; set; } = 8;
+
+        /// <summary>List size where the target reaches the top of the band (lists of about 50 trophies and up mostly sit at it).</summary>
+        public int TrophyBandRampEnd { get; set; } = 55;
+
+        /// <summary>Per-trophy floor (all bronze). Past about 70 trophies the floor exceeds the band.</summary>
+        public int TrophyFloorPerTrophy { get; set; } = 15;
+
+        /// <summary>How many trophies past the point where the floor meets the band it takes the headroom above the floor to peak.</summary>
+        public int TrophyHeadroomRise { get; set; } = 60;
+
+        /// <summary>
+        /// How far above the all-bronze floor a long list's target sits once the headroom has peaked (0.30 = 30% above),
+        /// where a large list is really a base game plus packs. Dead by Daylight in the user's library is about 34%.
+        /// A starting value to be fitted from the user's native library.
+        /// </summary>
+        public double TrophyHeadroomAtPeak { get; set; } = 0.30;
+
+        /// <summary>The most a DLC or update pack's trophies add up to (the long-standing 200 limit, 195 in practice).</summary>
+        public int TrophyPackBudget { get; set; } = 195;
+
+        /// <summary>
+        /// A base list with fewer trophies than this is graded on its milestones, story beats and difficulty alone:
+        /// it can never come near the band, so the budget is only a light reference there. Twelve, because even
+        /// ten gold trophies add up to 900, short of the 960 that the bottom of the band needs, so a platinum
+        /// list this small cannot exist natively and the budget has nothing to say about it.
+        /// </summary>
+        public int TrophySmallListLogicBelow { get; set; } = 12;
 
         /// <summary>Gamerscore of one block (1,000 on Xbox).</summary>
         public int GamerscoreBlockTotal { get; set; } = 1000;

@@ -124,25 +124,120 @@ namespace PlayniteAchievements.Services.Estimation
 
             var scoreByName = targets.ToDictionary(s => s.ApiName, ScoreOf, StringComparer.OrdinalIgnoreCase);
 
-            var silverCut = DefaultSilverCut;
-            var goldCut = DefaultGoldCut;
-            Tighten(n, ref silverCut, ref goldCut);
-
             var grades = new Dictionary<string, TrophyGrade>(StringComparer.OrdinalIgnoreCase);
             var reasons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var s in targets)
-            {
-                var score = scoreByName[s.ApiName];
-                var grade = GradeFor(score, silverCut, goldCut, goldReasons.TryGetValue(s.ApiName, out var reason) ? reason : null, out var why);
-                grades[s.ApiName] = grade;
-                reasons[s.ApiName] = why;
-            }
 
-            ApplyBudget(targets, scoreByName, grades, reasons, settings, silverCut, goldCut);
+            // The base game and each DLC or update pack are budgeted on their own, the way developers hand out
+            // trophy points (a base list near 1,050 and each pack near 195), not as one long list.
+            var groups = SplitIntoBudgetGroups(targets, game);
+            foreach (var group in groups)
+            {
+                var members = group.Members;
+                var silverCut = DefaultSilverCut;
+                var goldCut = DefaultGoldCut;
+                Tighten(members.Count, ref silverCut, ref goldCut);
+
+                var goldReasonsForGroup = GoldReasons(members, members.Count >= LargeListThreshold);
+                foreach (var s in members)
+                {
+                    var score = scoreByName[s.ApiName];
+                    var grade = GradeFor(score, silverCut, goldCut, goldReasonsForGroup.TryGetValue(s.ApiName, out var reason) ? reason : null, out var why);
+                    grades[s.ApiName] = grade;
+                    reasons[s.ApiName] = why;
+                }
+
+                if (!group.IsPack && members.Count < settings.TrophySmallListLogicBelow)
+                {
+                    // Too small to ever come near the band: milestones, story beats and difficulty decide, and the
+                    // budget is only a reference (a list should not collapse into a single grade without cause).
+                    AvoidCollapse(members, scoreByName, goldReasonsForGroup, grades, reasons);
+                    continue;
+                }
+
+                if (group.IsPack)
+                {
+                    ApplyBudget(members, scoreByName, grades, reasons, settings, silverCut, goldCut, PackBudgetTarget(members.Count, settings));
+                }
+                else
+                {
+                    var top = Math.Max(settings.TrophyFloorPerTrophy, settings.TrophyBudget);
+                    ApplyBudget(members, scoreByName, grades, reasons, settings, silverCut, goldCut,
+                        BudgetTarget(members.Count, settings), Math.Max(settings.TrophyFloorPerTrophy, top - Math.Max(0, settings.TrophyBudgetBandWidth)), top);
+                }
+            }
 
             return targets
                 .Select(s => new TrophyEstimate { ApiName = s.ApiName, Grade = grades[s.ApiName], Reason = reasons[s.ApiName] })
                 .ToList();
+        }
+
+        private sealed class BudgetGroup
+        {
+            public List<AchievementScore> Members { get; } = new List<AchievementScore>();
+            public bool IsPack { get; set; }
+        }
+
+        /// <summary>
+        /// The base game's achievements first, then one group per DLC or update category. Achievements with no
+        /// category, or in a base or mixed one, belong to the base game. Order follows first appearance.
+        /// </summary>
+        private static List<BudgetGroup> SplitIntoBudgetGroups(List<AchievementScore> targets, GameScoring game)
+        {
+            var baseGroup = new BudgetGroup();
+            var packs = new Dictionary<string, BudgetGroup>(StringComparer.OrdinalIgnoreCase);
+            var order = new List<BudgetGroup>();
+
+            foreach (var s in targets)
+            {
+                var isPack = !string.IsNullOrWhiteSpace(s.Category) &&
+                             game?.CategoryKinds != null &&
+                             game.CategoryKinds.TryGetValue(s.Category, out var kind) &&
+                             (kind == CategoryKind.Dlc || kind == CategoryKind.Update);
+                if (!isPack)
+                {
+                    baseGroup.Members.Add(s);
+                    continue;
+                }
+
+                if (!packs.TryGetValue(s.Category, out var pack))
+                {
+                    pack = new BudgetGroup { IsPack = true };
+                    packs[s.Category] = pack;
+                    order.Add(pack);
+                }
+
+                pack.Members.Add(s);
+            }
+
+            var result = new List<BudgetGroup>();
+            if (baseGroup.Members.Count > 0) result.Add(baseGroup);
+            result.AddRange(order);
+            return result;
+        }
+
+        /// <summary>
+        /// For a list too small to follow the budget: if value alone left every trophy on one grade, lift the
+        /// best-justified trophy so the list reads like a real one (a capstone or ending to gold, else the
+        /// strongest to silver). A list that already has variety is left exactly as the value logic made it.
+        /// </summary>
+        private static void AvoidCollapse(
+            List<AchievementScore> members,
+            Dictionary<string, double> scoreByName,
+            Dictionary<string, string> goldReasons,
+            Dictionary<string, TrophyGrade> grades,
+            Dictionary<string, string> reasons)
+        {
+            if (members.Count < 3) return;
+            if (members.Select(m => grades[m.ApiName]).Distinct().Count() > 1) return;
+            if (grades[members[0].ApiName] != TrophyGrade.Bronze) return;
+
+            var best = members
+                .OrderByDescending(m => (goldReasons.ContainsKey(m.ApiName) ? 10.0 : 0.0) + scoreByName[m.ApiName])
+                .ThenBy(m => m.ApiName, StringComparer.OrdinalIgnoreCase)
+                .First();
+            var hasReason = goldReasons.TryGetValue(best.ApiName, out var why);
+            grades[best.ApiName] = hasReason ? TrophyGrade.Gold : TrophyGrade.Silver;
+            reasons[best.ApiName] = hasReason ? "small list: " + why : "small list: best justified";
         }
 
         /// <summary>
@@ -227,26 +322,56 @@ namespace PlayniteAchievements.Services.Estimation
         }
 
         /// <summary>
-        /// The budget target for a list of this size, one continuous curve: the native budget for
-        /// small lists, and for longer ones the all-bronze floor plus a headroom that fades smoothly
-        /// to nothing. The target therefore rises with the list, no trophies are dropped, and the
-        /// share of silver and gold tightens gradually toward a bronze-dominant mix, with no cliff
-        /// at the point where the floor overtakes the budget. Never more than an all-gold list.
+        /// The budget target for a base list of this size, one continuous curve. Inside the band (960 to 1,050 in
+        /// the user's native library) small lists sit low and lists of about 50 trophies and up sit at the top.
+        /// Where the all-bronze floor meets the top of the band (about 70 trophies) the target follows the floor,
+        /// with a headroom above it that rises and then fades to nothing, so a long list is bronze-dominant. The
+        /// target never falls as the list grows, never jumps, and is never more than an all-gold list.
         /// </summary>
         internal static int BudgetTarget(int count, EstimationSettings settings)
         {
             if (count <= 0) return 0;
 
-            var start = settings.TrophyHeadroomStart;
-            var end = Math.Max(start + 1, settings.TrophyHeadroomEnd);
-            var t = ValueScoring.Clamp01((count - start) / (double)(end - start));
-            var fade = t * t * (3 - 2 * t); // smoothstep: flat at both ends
+            var high = Math.Max(settings.TrophyFloorPerTrophy, settings.TrophyBudget);
+            var low = Math.Max(settings.TrophyFloorPerTrophy, high - Math.Max(0, settings.TrophyBudgetBandWidth));
+
+            var rampStart = settings.TrophyBandRampStart;
+            var rampEnd = Math.Max(rampStart + 1, settings.TrophyBandRampEnd);
+            var band = low + (high - low) * Smooth((count - rampStart) / (double)(rampEnd - rampStart));
+
+            var floorTotal = settings.TrophyFloorPerTrophy * (double)count;
+            var crossover = high / (double)settings.TrophyFloorPerTrophy;
+            var peakAt = crossover + Math.Max(1, settings.TrophyHeadroomRise);
+            // The headroom rises to its peak and then stays: a long list is a base game plus further packs, and in
+            // real libraries those keep their share of silver and gold (Dead by Daylight, 296 trophies, sits about
+            // a third above the all-bronze floor), so the target keeps growing with the list instead of fading to
+            // the floor.
+            var headroom = settings.TrophyHeadroomAtPeak * Smooth((count - crossover) / (peakAt - crossover));
+
+            var target = (int)Math.Round(Math.Max(band, floorTotal * (1 + headroom)));
+            return Math.Min(target, GoldPoints * count);
+        }
+
+        /// <summary>
+        /// The budget target for a DLC or update pack: the all-bronze floor for a handful of trophies, rising to
+        /// the pack limit (195 in the user's native library) by about nine, and never below the floor (a 27-trophy
+        /// pack simply has 405).
+        /// </summary>
+        internal static int PackBudgetTarget(int count, EstimationSettings settings)
+        {
+            if (count <= 0) return 0;
 
             var floorTotal = settings.TrophyFloorPerTrophy * count;
-            var curve = floorTotal * (1 + settings.TrophyHeadroomAtStart * (1 - fade));
+            var cap = Math.Max(floorTotal, settings.TrophyPackBudget);
+            var climb = Smooth((count - 3) / 6.0);
+            var target = (int)Math.Round(Math.Min(cap, floorTotal + (settings.TrophyPackBudget - settings.TrophyFloorPerTrophy * 3) * climb));
+            return Math.Min(Math.Max(target, floorTotal), GoldPoints * count);
+        }
 
-            var target = Math.Max(settings.TrophyBudget, (int)Math.Round(curve));
-            return Math.Min(target, GoldPoints * count);
+        private static double Smooth(double x)
+        {
+            var t = ValueScoring.Clamp01(x);
+            return t * t * (3 - 2 * t); // smoothstep: flat at both ends
         }
 
         /// <summary>How close to the budget the grades are brought: tight for Native, still aiming at it for Value-based.</summary>
@@ -257,6 +382,13 @@ namespace PlayniteAchievements.Services.Estimation
         /// Beyond that, the least clear exceptions are given back to the budget.
         /// </summary>
         private const double ExceptionLimit = 0.25;
+
+        /// <summary>
+        /// Native preset, large lists: the most that clearly deserved grades may carry the total past the budget (15%).
+        /// A long list cannot hold every deserved silver inside its budget, so it goes over in increments, but only
+        /// for grades that are clearly earned and only up to this limit.
+        /// </summary>
+        private const double NativeLargeListExceptionLimit = 0.15;
 
         /// <summary>
         /// Value-based preset: how far past a grade's cut a score must be for the grade to count as clearly
@@ -286,16 +418,27 @@ namespace PlayniteAchievements.Services.Estimation
             Dictionary<string, string> reasons,
             EstimationSettings settings,
             double silverCut,
-            double goldCut)
+            double goldCut,
+            int target,
+            int? bandLow = null,
+            int? bandHigh = null)
         {
             var n = targets.Count;
-            var target = BudgetTarget(n, settings);
             var largeList = n >= LargeListThreshold;
             var valueBased = settings.Preset == BudgetPreset.ValueBased;
 
             var tolerance = Tolerance(settings.Preset);
             var low = target * (1 - tolerance);
             var high = target * (1 + tolerance);
+
+            // Native preset: the band is a hard edge, not a tolerance. No platinum list adds up to less than its
+            // bottom or more than its top, so the tolerance never reaches past them (where the band is reachable).
+            if (!valueBased)
+            {
+                if (bandLow.HasValue && target >= bandLow.Value) low = Math.Max(low, bandLow.Value);
+                if (bandHigh.HasValue && target <= bandHigh.Value) high = Math.Min(high, bandHigh.Value);
+                if (high < low) high = low;
+            }
 
             var total = grades.Values.Sum(PointsOf);
             if (total >= low && total <= high) return;
@@ -304,7 +447,8 @@ namespace PlayniteAchievements.Services.Estimation
 
             // Which achievements keep their value-based grade whatever the budget says.
             var pinned = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase); // api name -> how clear
-            if (valueBased)
+            var exceptionLimit = valueBased ? ExceptionLimit : NativeLargeListExceptionLimit;
+            if (valueBased || largeList)
             {
                 foreach (var t in targets)
                 {
@@ -313,10 +457,10 @@ namespace PlayniteAchievements.Services.Estimation
                     if (grade == TrophyGrade.Gold && score >= goldCut + ClearMargin) pinned[t.ApiName] = score - goldCut;
                     else if (grade == TrophyGrade.Silver && score >= silverCut + ClearMargin) pinned[t.ApiName] = score - silverCut;
                     // An achievement with a stated gold reason (capstone, ending...) is never "clearly bronze".
-                    else if (grade == TrophyGrade.Bronze && score < silverCut - ClearMargin && !reasonsByName.ContainsKey(t.ApiName)) pinned[t.ApiName] = silverCut - score;
+                    else if (valueBased && grade == TrophyGrade.Bronze && score < silverCut - ClearMargin && !reasonsByName.ContainsKey(t.ApiName)) pinned[t.ApiName] = silverCut - score;
                 }
 
-                GiveBackExceptionsBeyondTheLimit(targets, grades, reasonsByName, pinned, target);
+                GiveBackExceptionsBeyondTheLimit(targets, grades, reasonsByName, pinned, target, exceptionLimit);
             }
 
             var free = targets.Where(t => !pinned.ContainsKey(t.ApiName)).ToList();
@@ -339,7 +483,7 @@ namespace PlayniteAchievements.Services.Estimation
                 if (valueBased)
                 {
                     var reachableWithReasonsOnly = pinnedPoints + GoldPoints * reasonedFree + SilverPoints * (nFree - reasonedFree);
-                    var lowLimit = target * (1 - ExceptionLimit);
+                    var lowLimit = target * (1 - exceptionLimit);
                     if (reachableWithReasonsOnly < lowLimit)
                     {
                         var steps = (int)Math.Ceiling((lowLimit - reachableWithReasonsOnly) / (GoldPoints - SilverPoints));
@@ -372,6 +516,7 @@ namespace PlayniteAchievements.Services.Estimation
             // the square root of the factor, so a tight list gives up silvers before it gives up
             // golds; when the budget is generous (small lists) they scale fully with it.
             var goldIdeal = gold0 * (factor < 1 ? Math.Sqrt(factor) : factor);
+            var silverIdeal = silver0 * factor;
 
             // Every gold count is tried, so a list that started with no golds can still reach its
             // budget. Points decide first; among near-equal fits the mix closest to the scaled shape wins.
@@ -381,7 +526,9 @@ namespace PlayniteAchievements.Services.Estimation
                 silvers = Math.Max(0, Math.Min(nFree - g, silvers));
 
                 var points = floor + (GoldPoints - BronzePoints) * g + (SilverPoints - BronzePoints) * silvers;
-                var error = Math.Abs(points - (floor + extra)) + 0.001 * Math.Abs(g - goldIdeal);
+                // Among exact fits the mix closest to the shape the scores suggested wins, silvers included, so a
+                // squeezed list keeps a real middle of silvers instead of spending the whole budget on golds.
+                var error = Math.Abs(points - (floor + extra)) + 0.001 * (Math.Abs(g - goldIdeal) + 0.5 * Math.Abs(silvers - silverIdeal));
                 if (error < bestError) { bestError = error; bestGold = g; bestSilver = silvers; }
             }
 
@@ -416,10 +563,11 @@ namespace PlayniteAchievements.Services.Estimation
             Dictionary<string, TrophyGrade> grades,
             Dictionary<string, string> reasonsByName,
             Dictionary<string, double> pinned,
-            int target)
+            int target,
+            double exceptionLimit)
         {
-            var highLimit = target * (1 + ExceptionLimit);
-            var lowLimit = target * (1 - ExceptionLimit);
+            var highLimit = target * (1 + exceptionLimit);
+            var lowLimit = target * (1 - exceptionLimit);
 
             for (var guard = 0; guard <= targets.Count; guard++)
             {

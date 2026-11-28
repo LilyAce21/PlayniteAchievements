@@ -29,6 +29,30 @@ namespace PlayniteAchievements.Services.Metadata
         /// <summary>The list it came from, for a link that names several (a collection's game); null otherwise.</summary>
         [JsonProperty("list", NullValueHandling = NullValueHandling.Ignore)]
         public string List { get; set; }
+
+        /// <summary>
+        /// The source's own PlayStation grade for the row (bronze, silver, gold or platinum), kept so the whole
+        /// native list, matched or not, can be summarised later. Null for sources that carry none and for
+        /// snapshots saved before this was recorded (the next refresh fills it in).
+        /// </summary>
+        [JsonProperty("trophyType", NullValueHandling = NullValueHandling.Ignore)]
+        public string TrophyType { get; set; }
+
+        /// <summary>The source's own Gamerscore for the row; null when it carries none.</summary>
+        [JsonProperty("points", NullValueHandling = NullValueHandling.Ignore)]
+        public int? Points { get; set; }
+
+        /// <summary>The source's category kind for the row (base, DLC, update...); null when it has none.</summary>
+        [JsonProperty("categoryKind", NullValueHandling = NullValueHandling.Ignore)]
+        public string CategoryKind { get; set; }
+    }
+
+    /// <summary>One saved source list of a game with its grades or Gamerscore, as read for statistics.</summary>
+    internal sealed class SnapshotStatisticsList
+    {
+        public Guid GameId { get; set; }
+        public string SourceKey { get; set; }
+        public List<MetadataSourceRow> Rows { get; set; } = new List<MetadataSourceRow>();
     }
 
     /// <summary>A source's rows for a game at its last overlay, and which of the game's achievements each matched.</summary>
@@ -174,7 +198,10 @@ namespace PlayniteAchievements.Services.Metadata
                     Icon = LocalIconPath(iconOf != null
                         ? iconOf(row)
                         : string.IsNullOrWhiteSpace(row.UnlockedIconPath) ? row.LockedIconPath : row.UnlockedIconPath),
-                    List = listOf.TryGetValue(row, out var list) ? list : null
+                    List = listOf.TryGetValue(row, out var list) ? list : null,
+                    TrophyType = string.IsNullOrWhiteSpace(row.TrophyType) ? null : row.TrophyType.Trim().ToLowerInvariant(),
+                    Points = row.Points.HasValue && row.Points.Value > 0 ? row.Points : null,
+                    CategoryKind = string.IsNullOrWhiteSpace(row.CategoryKind) ? null : row.CategoryKind.Trim()
                 })
                 .ToList();
             var pairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -215,6 +242,47 @@ namespace PlayniteAchievements.Services.Metadata
             catch (Exception ex)
             {
                 _logger?.Warn(ex, $"[Metadata] Failed to save the {sourceKey} snapshot of {gameId}.");
+            }
+        }
+
+        /// <summary>
+        /// Every saved source list that carries grades or Gamerscore, one entry per game, source and list, for
+        /// summarising the user's native lists (calibration and the statistics export). Reads only what is
+        /// already saved; null when the snapshots cannot be read.
+        /// </summary>
+        internal IReadOnlyList<SnapshotStatisticsList> LoadStatisticsLists()
+        {
+            var database = _database?.Invoke();
+            if (database == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                var result = new List<SnapshotStatisticsList>();
+                foreach (var row in database.LoadMetadataSourceSnapshots())
+                {
+                    if (string.IsNullOrWhiteSpace(row?.RowsJson) || !Guid.TryParse(row.PlayniteGameId, out var gameId))
+                    {
+                        continue;
+                    }
+
+                    var rows = JsonConvert.DeserializeObject<List<MetadataSourceRow>>(row.RowsJson);
+                    if (rows == null || !rows.Any(r => r != null && (!string.IsNullOrWhiteSpace(r.TrophyType) || r.Points.HasValue)))
+                    {
+                        continue;
+                    }
+
+                    result.Add(new SnapshotStatisticsList { GameId = gameId, SourceKey = row.SourceKey, Rows = rows.Where(r => r != null).ToList() });
+                }
+
+                return result;
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "[Metadata] Failed to read the source snapshots' lists.");
+                return null;
             }
         }
 

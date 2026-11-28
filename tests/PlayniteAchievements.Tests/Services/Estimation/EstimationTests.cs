@@ -11,12 +11,12 @@ namespace PlayniteAchievements.Services.Estimation.Tests
     public class EstimationTests
     {
         private static AchievementScore Score(string id, int difficulty = 3, AchievementKind kind = AchievementKind.StoryMilestone,
-            GamePhase phase = GamePhase.Mid, bool capstone = false, string series = null, int position = 0, double confidence = 1.0)
+            GamePhase phase = GamePhase.Mid, bool capstone = false, string series = null, int position = 0, double confidence = 1.0, string category = null)
         {
             return new AchievementScore
             {
                 ApiName = id, Difficulty = difficulty, Kind = kind, Phase = phase, IsCapstone = capstone,
-                SeriesId = series, SeriesPosition = position, Confidence = confidence
+                SeriesId = series, SeriesPosition = position, Confidence = confidence, Category = category
             };
         }
 
@@ -184,14 +184,22 @@ namespace PlayniteAchievements.Services.Estimation.Tests
                 return estimates.Count(e => e.Grade != TrophyGrade.Bronze) / (double)n;
             }
 
+            // Past the point where the all-bronze floor meets the band the list is a base game plus packs: the
+            // share of silver and gold may rise a little while the headroom builds, but never jumps ...
             var previous = Share(70);
-            for (var n = 90; n <= 200; n += 20)
+            for (var n = 80; n <= 300; n += 10)
             {
                 var share = Share(n);
-                Assert.IsTrue(share <= previous + 0.03, "share rose from " + previous + " to " + share + " at n=" + n);
-                Assert.IsTrue(previous - share <= 0.20, "share fell off a cliff from " + previous + " to " + share + " at n=" + n);
+                Assert.IsTrue(Math.Abs(share - previous) <= 0.20, "share jumped from " + previous + " to " + share + " at n=" + n);
                 previous = share;
             }
+
+            // ... and once the headroom has peaked a long list holds a steady mix (a base game plus packs keeps its
+            // share of silver and gold) that stays bronze-dominant, with golds only a few percent of the list.
+            Assert.IsTrue(Share(300) <= Share(130) + 0.05, "the mix does not keep loosening past the peak");
+            Assert.IsTrue(Share(300) < 0.35, "a 300-trophy list is bronze-dominant: " + Share(300));
+            var big = TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = Spread(300) });
+            Assert.IsTrue(big.Count(e => e.Grade == TrophyGrade.Gold) <= 300 * 0.04, "golds stay rare in a long list");
         }
 
         [TestMethod]
@@ -207,8 +215,105 @@ namespace PlayniteAchievements.Services.Estimation.Tests
                 previous = target;
             }
 
-            Assert.AreEqual(1000, TrophyGradeEstimator.BudgetTarget(30, settings));
-            Assert.AreEqual(15 * 400, TrophyGradeEstimator.BudgetTarget(400, settings));
+            // Long lists keep a headroom of about 30% above the all-bronze floor instead of fading to it.
+            Assert.AreEqual((int)Math.Round(15 * 400 * 1.3), TrophyGradeEstimator.BudgetTarget(400, settings));
+        }
+
+        [TestMethod]
+        public void Trophies_BudgetTargetStaysInsideTheNativeBandUntilTheFloorTakesOver()
+        {
+            var settings = new EstimationSettings();
+            // Every platinum list in the user's library adds up to between 960 and 1,050, whatever its size.
+            for (var n = 12; n <= 70; n++)
+            {
+                var target = TrophyGradeEstimator.BudgetTarget(n, settings);
+                Assert.IsTrue(target >= 960 && target <= 1050, "n=" + n + ": target " + target + " is outside the band");
+            }
+
+            Assert.IsTrue(TrophyGradeEstimator.BudgetTarget(15, settings) < TrophyGradeEstimator.BudgetTarget(45, settings), "small lists sit lower in the band");
+            Assert.AreEqual(1050, TrophyGradeEstimator.BudgetTarget(55, settings));
+            Assert.AreEqual(1050, TrophyGradeEstimator.BudgetTarget(70, settings), "the floor meets the top of the band at 70 trophies, with no jump");
+        }
+
+        [TestMethod]
+        public void Trophies_NativePresetListsOfRealSizesLandInsideTheBand()
+        {
+            foreach (var n in new[] { 12, 14, 16, 20, 25, 30, 33, 40, 50, 55, 60, 70 })
+            {
+                var total = Points(TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = Spread(n) }));
+                Assert.IsTrue(total >= 960 && total <= 1050, "n=" + n + ": total " + total + " is outside 960-1,050");
+            }
+        }
+
+        [TestMethod]
+        public void Trophies_MidSizeListKeepsAMiddleOfSilversNotJustGolds()
+        {
+            var estimates = TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = Spread(50) });
+            Assert.IsTrue(estimates.Count(e => e.Grade == TrophyGrade.Silver) >= 3, "a squeezed list keeps silvers");
+            Assert.IsTrue(estimates.Count(e => e.Grade == TrophyGrade.Gold) <= 5, "and only a few golds");
+        }
+
+        [TestMethod]
+        public void Trophies_ListBelowTheSmallListLimitIsGradedOnValueNotBudget()
+        {
+            // Nine trophies can never reach a platinum list's 960 (nine golds are 810), so milestones decide.
+            var estimates = TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = Spread(9) });
+            Assert.IsTrue(Points(estimates) < 600, "the budget did not drag a tiny list toward the band: " + Points(estimates));
+            Assert.IsTrue(estimates.Select(e => e.Grade).Distinct().Count() >= 2, "a tiny list still has variety");
+            Assert.AreEqual(TrophyGrade.Gold, estimates.Single(e => e.ApiName == "ach8").Grade, "the capstone still earns gold");
+        }
+
+        [TestMethod]
+        public void Trophies_TinyListThatValueAloneWouldMakeAllBronzeGetsItsBestJustifiedTrophyLifted()
+        {
+            var scores = Enumerable.Range(0, 6).Select(i => Score("t" + i, difficulty: 1, kind: AchievementKind.Tutorial, phase: GamePhase.Early)).ToList();
+            var estimates = TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = scores });
+            Assert.AreEqual(1, estimates.Count(e => e.Grade != TrophyGrade.Bronze), "exactly one trophy is lifted");
+            Assert.IsTrue(estimates.Single(e => e.Grade != TrophyGrade.Bronze).Reason.StartsWith("small list"));
+        }
+
+        [TestMethod]
+        public void Trophies_DlcAndUpdatePacksAreBudgetedOnTheirOwn()
+        {
+            var scores = Spread(50);
+            var kinds = new Dictionary<string, CategoryKind>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pack in new[] { Tuple.Create("DLC1", 10, CategoryKind.Dlc), Tuple.Create("DLC2", 10, CategoryKind.Dlc), Tuple.Create("Patch", 5, CategoryKind.Update) })
+            {
+                for (var i = 0; i < pack.Item2; i++)
+                {
+                    scores.Add(Score(pack.Item1 + "_" + i, difficulty: 1 + i % 5, kind: i == pack.Item2 - 1 ? AchievementKind.Boss : AchievementKind.StoryMilestone, phase: GamePhase.Mid, category: pack.Item1));
+                }
+
+                kinds[pack.Item1] = pack.Item3;
+            }
+
+            var estimates = TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = scores, Game = new GameScoring { CategoryKinds = kinds } });
+            int Total(Func<string, bool> inGroup) => Points(estimates.Where(e => inGroup(e.ApiName)).ToList());
+
+            Assert.AreEqual(1050, Total(n => n.StartsWith("ach")), "the base game fills its own band");
+            Assert.IsTrue(Total(n => n.StartsWith("DLC1_")) >= 180 && Total(n => n.StartsWith("DLC1_")) <= 210, "a ten-trophy pack lands near 195: " + Total(n => n.StartsWith("DLC1_")));
+            Assert.IsTrue(Total(n => n.StartsWith("DLC2_")) >= 180 && Total(n => n.StartsWith("DLC2_")) <= 210);
+            var patch = Total(n => n.StartsWith("Patch_"));
+            Assert.IsTrue(patch >= 75 && patch <= 135, "a five-trophy update lands well below a full pack: " + patch);
+        }
+
+        [TestMethod]
+        public void Trophies_PackBudgetRisesToTheLimitAndNeverFallsBelowTheFloor()
+        {
+            var settings = new EstimationSettings();
+            var previous = 0;
+            for (var m = 1; m <= 60; m++)
+            {
+                var target = TrophyGradeEstimator.PackBudgetTarget(m, settings);
+                Assert.IsTrue(target >= previous, "pack target fell at " + m);
+                Assert.IsTrue(target >= 15 * m, "never below the all-bronze floor at " + m);
+                previous = target;
+            }
+
+            Assert.AreEqual(45, TrophyGradeEstimator.PackBudgetTarget(3, settings));
+            Assert.AreEqual(195, TrophyGradeEstimator.PackBudgetTarget(10, settings));
+            Assert.AreEqual(195, TrophyGradeEstimator.PackBudgetTarget(13, settings));
+            Assert.AreEqual(405, TrophyGradeEstimator.PackBudgetTarget(27, settings));
         }
 
         // ---- value-based preset: the budget is a strong guide, with exceptions where value is clear ----
@@ -239,20 +344,21 @@ namespace PlayniteAchievements.Services.Estimation.Tests
         [TestMethod]
         public void ValueBased_LargeListKeepsClearSilversWhereStrictBudgetForcesBronze()
         {
-            var scores = Enumerable.Range(0, 150)
+            // 220 trophies: forty of them clearly deserve silver. The value-based preset keeps every one; the native
+            // preset keeps them too while they fit its allowance, and both stay inside their exception limits.
+            var scores = Enumerable.Range(0, 220)
                 .Select(i => Score("lvl" + i, difficulty: 1 + i % 2, kind: AchievementKind.Collectible, phase: GamePhase.Mid))
                 .ToList();
             for (var i = 0; i < 40; i++) scores[i] = Score("lvl" + i, difficulty: 4, kind: AchievementKind.Boss, phase: GamePhase.Late);
 
             var strict = Grade(scores, Strict);
             var guided = Grade(scores, Guided);
-            var target = TrophyGradeEstimator.BudgetTarget(150, new EstimationSettings());
+            var target = TrophyGradeEstimator.BudgetTarget(220, new EstimationSettings());
 
-            var strictSilvers = strict.Values.Count(e => e.Grade == TrophyGrade.Silver);
-            var guidedSilvers = guided.Values.Count(e => e.Grade == TrophyGrade.Silver);
-            Assert.IsTrue(guidedSilvers > strictSilvers, "guided kept " + guidedSilvers + " silvers, strict " + strictSilvers);
-            Assert.AreEqual(40, guidedSilvers, "all forty clear silvers are kept");
-            Assert.IsTrue(Points(guided.Values) <= target * 1.25, "exceptions stay within the limit of the budget");
+            Assert.IsTrue(Enumerable.Range(0, 40).All(i => guided["lvl" + i].Grade == TrophyGrade.Silver), "all forty clear silvers are kept");
+            Assert.IsTrue(Enumerable.Range(0, 40).All(i => strict["lvl" + i].Grade >= TrophyGrade.Silver), "and the native preset keeps them while they fit its allowance");
+            Assert.IsTrue(Points(guided.Values) <= target * 1.25 + 1, "value-based exceptions stay within their limit");
+            Assert.IsTrue(Points(strict.Values) <= target * 1.15 + 1, "native exceptions stay within the tighter limit");
         }
 
         [TestMethod]
@@ -266,7 +372,8 @@ namespace PlayniteAchievements.Services.Estimation.Tests
             var total = Points(guided.Values);
 
             Assert.IsTrue(total <= target * 1.25 + 1, "total " + total + " vs target " + target);
-            Assert.IsTrue(guided.Values.Count(e => e.Grade == TrophyGrade.Silver) >= 30, "still plenty of silvers; it is a guide, not a rule");
+            // A 60-trophy list's band leaves room for only about ten silvers; the exceptions stretch that, within the limit.
+            Assert.IsTrue(guided.Values.Count(e => e.Grade == TrophyGrade.Silver) >= 20, "still plenty of silvers; it is a guide, not a rule");
             Assert.IsTrue(guided.Values.Any(e => e.Grade == TrophyGrade.Bronze), "the least clear ones were given back to the budget");
         }
 
@@ -303,7 +410,9 @@ namespace PlayniteAchievements.Services.Estimation.Tests
                 var strict = Grade(Spread(n), Strict);
                 var target = TrophyGradeEstimator.BudgetTarget(n, new EstimationSettings());
                 var total = Points(strict.Values);
-                Assert.IsTrue(Math.Abs(total - target) <= target * 0.06, "n=" + n + ": strict total " + total + " vs target " + target);
+                // A long list may carry clearly earned grades past its budget, up to 15%.
+                var allowance = n >= TrophyGradeEstimator.LargeListThreshold ? 0.15 : 0.06;
+                Assert.IsTrue(Math.Abs(total - target) <= target * allowance, "n=" + n + ": strict total " + total + " vs target " + target);
             }
         }
 
