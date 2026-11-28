@@ -87,6 +87,13 @@ namespace PlayniteAchievements.Services.Estimation
             var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var titles = new Dictionary<Guid, string>();
 
+            // A source's whole saved list beats the game's own rows decorated from it: those rows are the other
+            // platform's list, so they miss every trophy that did not match and carry that list's categories.
+            var saved = (sourceLists ?? Enumerable.Empty<NativeSourceList>()).Where(l => l?.Rows != null).ToList();
+            bool HasSavedList(Guid game, NativePlatform platform) => saved.Any(l =>
+                l.GameId == game && SourcePlatform(l.SourceKey) == (NativePlatform?)platform &&
+                (platform == NativePlatform.PlayStation ? IsCompleteTrophyList(l.Rows) : IsCompleteGamerscoreList(l.Rows)));
+
             foreach (var game in games ?? Enumerable.Empty<EstimationSourceGame>())
             {
                 if (game?.Achievements == null) continue;
@@ -105,7 +112,7 @@ namespace PlayniteAchievements.Services.Estimation
                     .ToList();
 
                 var ownPsn = !string.IsNullOrWhiteSpace(game.ProviderKey) && PsnFamilyProviders.Contains(game.ProviderKey);
-                if ((ownPsn || game.TrophiesFromPlayStationMetadata) && IsCompleteTrophyList(rows))
+                if ((ownPsn || (game.TrophiesFromPlayStationMetadata && !HasSavedList(game.PlayniteGameId, NativePlatform.PlayStation))) && IsCompleteTrophyList(rows))
                 {
                     result.Add(new NativeListRecord
                     {
@@ -115,7 +122,7 @@ namespace PlayniteAchievements.Services.Estimation
                     covered.Add(Key(game.PlayniteGameId, NativePlatform.PlayStation, null));
                 }
 
-                if ((game.PointsAreGamerscore || game.PointsFromXboxMetadata) && IsCompleteGamerscoreList(rows.Where(r => !NativeListRecord.IsPlatinum(r.TrophyType)).ToList()))
+                if ((game.PointsAreGamerscore || (game.PointsFromXboxMetadata && !HasSavedList(game.PlayniteGameId, NativePlatform.Xbox))) && IsCompleteGamerscoreList(rows.Where(r => !NativeListRecord.IsPlatinum(r.TrophyType)).ToList()))
                 {
                     result.Add(new NativeListRecord
                     {
@@ -127,14 +134,11 @@ namespace PlayniteAchievements.Services.Estimation
                 }
             }
 
-            foreach (var list in sourceLists ?? Enumerable.Empty<NativeSourceList>())
+            foreach (var list in saved)
             {
-                if (list?.Rows == null) continue;
-
-                NativePlatform platform;
-                if (string.Equals(list.SourceKey, "PlayStation", StringComparison.OrdinalIgnoreCase)) platform = NativePlatform.PlayStation;
-                else if (string.Equals(list.SourceKey, "Xbox", StringComparison.OrdinalIgnoreCase)) platform = NativePlatform.Xbox;
-                else continue;
+                var found = SourcePlatform(list.SourceKey);
+                if (!found.HasValue) continue;
+                var platform = found.Value;
 
                 // A game's own provider list, or a complete list already taken from the game's rows, wins.
                 if (covered.Contains(Key(list.GameId, platform, null))) continue;
@@ -151,6 +155,13 @@ namespace PlayniteAchievements.Services.Estimation
             }
 
             return result;
+        }
+
+        private static NativePlatform? SourcePlatform(string sourceKey)
+        {
+            if (string.Equals(sourceKey, "PlayStation", StringComparison.OrdinalIgnoreCase)) return NativePlatform.PlayStation;
+            if (string.Equals(sourceKey, "Xbox", StringComparison.OrdinalIgnoreCase)) return NativePlatform.Xbox;
+            return null;
         }
 
         internal static bool IsCompleteTrophyList(IList<NativeSourceRow> rows)

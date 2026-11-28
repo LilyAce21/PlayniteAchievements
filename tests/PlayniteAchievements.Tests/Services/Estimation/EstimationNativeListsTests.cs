@@ -120,5 +120,35 @@ namespace PlayniteAchievements.Tests.Services.Estimation
             Assert.AreEqual(1, profile.GamerscoreRows.Count);
             Assert.AreEqual(1000.0, profile.GamerscoreRows[0].AverageTotal, 0.0001);
         }
+
+        [TestMethod]
+        public void TheWholeSavedPlayStationListBeatsSteamRowsGradedFromIt()
+        {
+            var id = Guid.NewGuid();
+            // The Steam game has 12 rows, all graded from PlayStation metadata; the PlayStation list has 20 trophies.
+            var steam = new EstimationSourceGame
+            {
+                PlayniteGameId = id, Title = "Steam game", ProviderKey = "Steam", TrophiesFromPlayStationMetadata = true,
+                Achievements = Enumerable.Range(0, 12).Select(i => new EstimationSourceAchievement { ApiName = "s" + i, NativeTrophyType = "bronze", Category = "Steam DLC", CategoryKind = "DLC" }).ToList()
+            };
+
+            var records = NativeListCollector.Collect(new[] { steam }, new[] { Psn(id, Grades(14, 4, 2)) });
+
+            Assert.AreEqual(1, records.Count);
+            Assert.AreEqual(20, records[0].Rows.Count(r => r.TrophyType != "platinum"), "the full PlayStation list, not the 12 matched rows");
+            Assert.IsTrue(records[0].Rows.All(r => r.CategoryKind == null), "and its own categories, not the Steam-side ones");
+        }
+
+        [TestMethod]
+        public void SteamRowsGradedFromPlayStationStillCountWhenNoWholeListIsSavedYet()
+        {
+            var steam = new EstimationSourceGame
+            {
+                PlayniteGameId = Guid.NewGuid(), Title = "Steam game", ProviderKey = "Steam", TrophiesFromPlayStationMetadata = true,
+                Achievements = Enumerable.Range(0, 12).Select(i => new EstimationSourceAchievement { ApiName = "s" + i, NativeTrophyType = "bronze" }).ToList()
+            };
+
+            Assert.AreEqual(1, NativeListCollector.Collect(new[] { steam }, new List<NativeSourceList>()).Count);
+        }
     }
 }
