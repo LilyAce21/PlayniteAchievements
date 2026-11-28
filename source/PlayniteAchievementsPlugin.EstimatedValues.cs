@@ -111,7 +111,7 @@ namespace PlayniteAchievements
             if (cache == null || EstimationPersisted == null) return ids;
 
             ConfigureResearchStorage();
-            var host = new CacheEstimationHost(cache);
+            var host = NewEstimationHost(cache);
             var all = host.GetGameIds();
             var options = EstimatedValuesConfig.ToRunOptions(EstimationPersisted);
             options.Regenerate = researchRetry;
@@ -269,7 +269,7 @@ namespace PlayniteAchievements
                 }
 
                 var coordinator = new EstimationCoordinator(
-                    new CacheEstimationHost(cache),
+                    NewEstimationHost(cache),
                     client,
                     () =>
                     {
@@ -279,7 +279,7 @@ namespace PlayniteAchievements
                         return runOptions;
                     });
 
-                var ids = gameIds ?? new CacheEstimationHost(cache).GetGameIds();
+                var ids = gameIds ?? NewEstimationHost(cache).GetGameIds();
                 if (retryMissedResearch)
                 {
                     var retried = ResearchNotesCache.ClearMisses(ids);
@@ -408,9 +408,14 @@ namespace PlayniteAchievements
             return text.ToString().Trim();
         }
 
+        /// <summary>The estimation host, with access to the whole native lists the Exophase sources have saved.</summary>
+        private CacheEstimationHost NewEstimationHost(CacheManager cache) =>
+            new CacheEstimationHost(cache, () => MetadataLinks?.Snapshots);
+
         /// <summary>
-        /// Looks at the user's own native PlayStation-style lists and suggests the trophy budget they imply
-        /// (the median total points of lists with 5 to 45 trophies). Nothing changes unless the user agrees.
+        /// Looks at the user's own complete native PlayStation lists (their games' own PSN lists and the whole lists the
+        /// Exophase PlayStation source has saved) and suggests the top of the trophy band they show. Nothing changes
+        /// unless the user agrees.
         /// </summary>
         internal void FitTrophyBudgetFromLibrary()
         {
@@ -429,7 +434,7 @@ namespace PlayniteAchievements
                 progress.Text = "Reading your native trophy lists…";
                 try
                 {
-                    profile = EstimationCoordinator.BuildCalibration(new CacheEstimationHost(cache));
+                    profile = EstimationCoordinator.BuildCalibration(NewEstimationHost(cache));
                 }
                 catch (Exception ex)
                 {
@@ -444,25 +449,88 @@ namespace PlayniteAchievements
                 return;
             }
 
+            var counted = profile?.Lists.Count(l => l.Size >= 12) ?? 0;
+            var left = new StringBuilder();
+            if (profile != null && profile.NoPlatinumLists > 0) left.Append(profile.NoPlatinumLists).Append(" list(s) without a platinum and ");
+            if (profile != null && profile.UnlabelledPackLists > 0) left.Append(profile.UnlabelledPackLists).Append(" list(s) with unlabelled DLC mixed in ");
+            var leftOut = left.Length > 0 ? " (" + left.ToString().Trim() + " were left out)" : string.Empty;
+
             var suggested = profile?.SuggestedTrophyBudget;
-            var counted = profile?.Lists.Count(l => l.Size >= 5 && l.Size <= 45) ?? 0;
             if (!suggested.HasValue)
             {
                 PlayniteApi.Dialogs.ShowMessage(
-                    "Not enough native trophy lists to fit a budget: found " + counted + " complete lists with 5 to 45 trophies, and at least 5 are needed. " +
-                    "Only complete lists from PlayStation sources (PSN, RPCS3, ShadPS4, Vita3K) count. The budget was left at " + persisted.EstimatedValuesTrophyBudget + ".",
+                    "Not enough native trophy lists to fit a budget: found " + counted + " complete base lists with 12 or more trophies and a platinum" + leftOut + ", and at least " +
+                    CalibrationProfile.MinListsForBand + " are needed. Complete lists come from your PSN, RPCS3, ShadPS4 and Vita3K games, and from the whole PlayStation lists the Exophase source " +
+                    "saves; a game whose Exophase list has not been fetched since this feature was added fills in on its next refresh. The budget was left at " + persisted.EstimatedValuesTrophyBudget + ".",
                     PluginTitle, MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
-            var answer = PlayniteApi.Dialogs.ShowMessage(
-                "Your " + counted + " complete native trophy lists with 5 to 45 trophies have a median of " + suggested.Value +
-                " points. Set the trophy budget to " + suggested.Value + " (currently " + persisted.EstimatedValuesTrophyBudget + ")?",
-                PluginTitle, MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (answer == MessageBoxResult.Yes)
+            var message = new StringBuilder();
+            message.Append("Your ").Append(counted).Append(" complete native base lists").Append(leftOut)
+                .Append(" add up to between ").Append(profile.BandLow).Append(" and ").Append(suggested.Value).Append(" points (not counting the platinum). ")
+                .Append("Set the top of the trophy budget to ").Append(suggested.Value).Append(" (currently ").Append(persisted.EstimatedValuesTrophyBudget).Append(")?");
+            if (profile.SuggestedPackBudget.HasValue)
+            {
+                message.Append("\n\nFor information: a DLC or update pack of 8 to 14 trophies usually adds up to about ").Append(profile.SuggestedPackBudget.Value)
+                    .Append(" points in your library (from ").Append(profile.PackLists.Count(p => p.Size >= 8 && p.Size <= 14)).Append(" packs). Pack budgets use a fixed 195 for now.");
+            }
+
+            if (PlayniteApi.Dialogs.ShowMessage(message.ToString(), PluginTitle, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
             {
                 persisted.EstimatedValuesTrophyBudget = suggested.Value;
             }
+        }
+
+        /// <summary>
+        /// Writes the user's complete native PlayStation and Xbox lists to a CSV they choose (grade mix and points per
+        /// list and per DLC or update pack), for studying how developers budget them. Reads only data already saved;
+        /// nothing is sent anywhere. The file contains game titles.
+        /// </summary>
+        internal void ExportNativeStatistics()
+        {
+            var cache = _cacheManager as CacheManager;
+            if (cache == null)
+            {
+                PlayniteApi?.Dialogs?.ShowMessage("The achievement cache is not ready yet.", PluginTitle);
+                return;
+            }
+
+            var path = PlayniteApi.Dialogs.SaveFile("CSV file|*.csv");
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return;
+            }
+
+            List<NativeListRecord> records = null;
+            Exception failure = null;
+            PlayniteApi.Dialogs.ActivateGlobalProgress(progress =>
+            {
+                progress.Text = "Collecting your native trophy and Gamerscore lists…";
+                try
+                {
+                    records = EstimationCoordinator.CollectNativeLists(NewEstimationHost(cache));
+                    // UTF-8 with a byte order mark, so a spreadsheet reads titles with accents correctly.
+                    System.IO.File.WriteAllText(path, NativeStatisticsExport.BuildCsv(records), new UTF8Encoding(true));
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+            }, new GlobalProgressOptions("Collecting your native trophy and Gamerscore lists…", false) { IsIndeterminate = true });
+
+            if (failure != null)
+            {
+                _logger?.Error(failure, "Exporting native statistics failed.");
+                PlayniteApi.Dialogs.ShowMessage(string.Format(ResourceProvider.GetString("LOCPlayAch_Status_Failed"), failure.Message), PluginTitle, MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            var psn = records.Count(r => r.Platform == NativePlatform.PlayStation);
+            var xbox = records.Count(r => r.Platform == NativePlatform.Xbox);
+            PlayniteApi.Dialogs.ShowMessage(
+                "Exported " + psn + " PlayStation and " + xbox + " Xbox lists to " + path + ". The file stays on your computer and contains your game titles.",
+                PluginTitle, MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         /// <summary>

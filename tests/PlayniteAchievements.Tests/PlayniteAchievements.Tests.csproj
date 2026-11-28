@@ -26,6 +26,8 @@
     <Compile Include="..\..\source\Services\Estimation\GamerscoreEstimator.cs" Link="Source\Services\Estimation\GamerscoreEstimator.cs" />
     <Compile Include="..\..\source\Services\Estimation\PrivacyFilter.cs" Link="Source\Services\Estimation\PrivacyFilter.cs" />
     <Compile Include="..\..\source\Services\Estimation\CalibrationProfile.cs" Link="Source\Services\Estimation\CalibrationProfile.cs" />
+    <Compile Include="..\..\source\Services\Estimation\NativeSourceLists.cs" Link="Source\Services\Estimation\NativeSourceLists.cs" />
+    <Compile Include="..\..\source\Services\Estimation\NativeStatisticsExport.cs" Link="Source\Services\Estimation\NativeStatisticsExport.cs" />
     <Compile Include="..\..\source\Services\Estimation\EstimationRequestBuilder.cs" Link="Source\Services\Estimation\EstimationRequestBuilder.cs" />
     <Compile Include="..\..\source\Services\Estimation\EstimationPrompt.cs" Link="Source\Services\Estimation\EstimationPrompt.cs" />
     <Compile Include="..\..\source\Services\Estimation\EstimationResponseParser.cs" Link="Source\Services\Estimation\EstimationResponseParser.cs" />

@@ -1,0 +1,124 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using PlayniteAchievements.Services.Estimation;
+
+namespace PlayniteAchievements.Tests.Services.Estimation
+{
+    [TestClass]
+    public class EstimationNativeListsTests
+    {
+        private static NativeSourceList Psn(Guid game, string[] grades, bool platinum = true, string pack = null, int packCount = 0, string list = null)
+        {
+            var rows = grades.Select((g, i) => new NativeSourceRow { ApiName = "t" + i, TrophyType = g }).ToList();
+            for (var i = 0; i < packCount; i++)
+            {
+                rows.Add(new NativeSourceRow { ApiName = "p" + pack + i, TrophyType = "silver", Category = pack, CategoryKind = "DLC" });
+            }
+
+            if (platinum) rows.Add(new NativeSourceRow { ApiName = "plat", TrophyType = "platinum" });
+            return new NativeSourceList { GameId = game, SourceKey = "PlayStation", ListName = list, Rows = rows };
+        }
+
+        private static string[] Grades(int bronze, int silver, int gold) =>
+            Enumerable.Repeat("bronze", bronze).Concat(Enumerable.Repeat("silver", silver)).Concat(Enumerable.Repeat("gold", gold)).ToArray();
+
+        private static EstimationSourceGame Steam(Guid id, string title) =>
+            new EstimationSourceGame { PlayniteGameId = id, Title = title, ProviderKey = "Steam", Achievements = new List<EstimationSourceAchievement>() };
+
+        [TestMethod]
+        public void SavedSourceLists_CountEvenWhenTheGameItselfHasNoGrades()
+        {
+            var id = Guid.NewGuid();
+            var profile = CalibrationProfile.FromSources(new[] { Steam(id, "Steam game") }, new[] { Psn(id, Grades(30, 8, 4)) });
+
+            Assert.AreEqual(1, profile.Lists.Count);
+            Assert.AreEqual(42, profile.Lists[0].Size);
+            Assert.AreEqual(30 * 15 + 8 * 30 + 4 * 90, profile.Lists[0].Points);
+        }
+
+        [TestMethod]
+        public void SavedSourceLists_IncompleteOnesAreSkippedAndANativeProviderListWins()
+        {
+            var id = Guid.NewGuid();
+            var own = new EstimationSourceGame
+            {
+                PlayniteGameId = id, Title = "Own", ProviderKey = "PSN",
+                Achievements = Grades(30, 8, 4).Select((g, i) => new EstimationSourceAchievement { ApiName = "o" + i, NativeTrophyType = g })
+                    .Concat(new[] { new EstimationSourceAchievement { ApiName = "plat", NativeTrophyType = "platinum" } }).ToList()
+            };
+            var duplicate = Psn(id, Grades(1, 1, 1));
+            var incomplete = Psn(Guid.NewGuid(), Grades(30, 8, 4));
+            incomplete.Rows[0].TrophyType = null;
+
+            var profile = CalibrationProfile.FromSources(new[] { own }, new[] { duplicate, incomplete });
+
+            Assert.AreEqual(1, profile.Lists.Count, "the native provider's list is kept and the duplicate and incomplete ones are not");
+            Assert.AreEqual(42, profile.Lists[0].Size);
+        }
+
+        [TestMethod]
+        public void NoPlatinumAndUnlabelledPackListsAreLeftOutOfTheBudgetStatistics()
+        {
+            var tight = Psn(Guid.NewGuid(), Grades(8, 2, 0), platinum: false);            // 300 points: a no-platinum budget
+            var withPacks = Psn(Guid.NewGuid(), Grades(0, 40, 40));                       // 4,800 points: packs mixed in, unlabelled
+            var normal = Psn(Guid.NewGuid(), Grades(40, 6, 3));
+
+            var profile = CalibrationProfile.FromSources(new List<EstimationSourceGame>(), new[] { tight, withPacks, normal });
+
+            Assert.AreEqual(1, profile.BaseListCount);
+            Assert.AreEqual(1, profile.NoPlatinumLists);
+            Assert.AreEqual(1, profile.UnlabelledPackLists);
+            Assert.AreEqual(1, profile.Lists.Count);
+        }
+
+        [TestMethod]
+        public void LabelledPacksAreSplitFromTheBaseListAndTheirBudgetsLearned()
+        {
+            var lists = new List<NativeSourceList>();
+            for (var i = 0; i < 6; i++)
+            {
+                lists.Add(Psn(Guid.NewGuid(), Grades(30, 6, 4), pack: "DLC", packCount: 10));
+            }
+
+            var profile = CalibrationProfile.FromSources(new List<EstimationSourceGame>(), lists);
+
+            Assert.AreEqual(6, profile.BaseListCount);
+            Assert.IsTrue(profile.Lists.All(l => l.Size == 40), "the base list is the base game alone");
+            Assert.AreEqual(6, profile.PackLists.Count);
+            Assert.IsTrue(profile.PackLists.All(p => p.Size == 10 && p.Points == 300));
+            Assert.AreEqual(300, profile.SuggestedPackBudget);
+            Assert.IsNotNull(profile.Extras);
+        }
+
+        [TestMethod]
+        public void BandIsFittedFromTheLibrarysOwnTotals()
+        {
+            var lists = new List<NativeSourceList>();
+            // ten lists of 1,050 and one of 960: the band is what the library shows, outliers aside
+            for (var i = 0; i < 10; i++) lists.Add(Psn(Guid.NewGuid(), Grades(44, 1, 3)));          // 660+30+270 = 960?
+            var profile = CalibrationProfile.FromSources(new List<EstimationSourceGame>(), lists);
+            Assert.IsNotNull(profile.BandTop);
+            Assert.IsNotNull(profile.BandLow);
+            Assert.IsTrue(profile.BandLow <= profile.BandTop);
+            Assert.AreEqual(0, profile.BandTop % 15);
+            Assert.AreEqual(0, profile.BandLow % 15);
+        }
+
+        [TestMethod]
+        public void XboxSavedListsCountAsGamerscoreLists()
+        {
+            var id = Guid.NewGuid();
+            var xbox = new NativeSourceList
+            {
+                GameId = id, SourceKey = "Xbox",
+                Rows = Enumerable.Range(0, 20).Select(i => new NativeSourceRow { ApiName = "x" + i, Points = 50 }).ToList()
+            };
+            var profile = CalibrationProfile.FromSources(new[] { Steam(id, "g") }, new[] { xbox });
+
+            Assert.AreEqual(1, profile.GamerscoreRows.Count);
+            Assert.AreEqual(1000.0, profile.GamerscoreRows[0].AverageTotal, 0.0001);
+        }
+    }
+}

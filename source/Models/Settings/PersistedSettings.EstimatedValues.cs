@@ -44,7 +44,7 @@ namespace PlayniteAchievements.Models.Settings
         /// <summary>How strictly the PSN point budget shapes grades: strict (Native) or a strong guide (Value-based).</summary>
         public BudgetPreset EstimatedValuesBudgetPreset { get; set; } = BudgetPreset.Native;
 
-        /// <summary>Non-platinum trophy point budget (about 1,000). To be fitted from the user's native library.</summary>
+        /// <summary>Top of the non-platinum trophy point band (1,050 in the user's native library; the band reaches 90 below it). Fitted from the user's native library.</summary>
         public int EstimatedValuesTrophyBudget
         {
             get => _estimatedValuesTrophyBudget;
@@ -56,7 +56,7 @@ namespace PlayniteAchievements.Models.Settings
             }
         }
 
-        private int _estimatedValuesTrophyBudget = 1000;
+        private int _estimatedValuesTrophyBudget = 1050;
 
         /// <summary>Gemini model id. Stays configurable because lineups and quotas change.</summary>
         public string EstimatedValuesGeminiModel { get; set; } = "gemini-3.5-flash-lite";

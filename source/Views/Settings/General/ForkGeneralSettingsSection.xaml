@@ -79,10 +79,13 @@
                         </ComboBox>
                     </controls:SettingRow>
                     <controls:SettingRow Label="Trophy budget (points)"
-                                         Hint="Total non-platinum trophy points a small list is aimed at. About 1,000 is the usual figure; it is a starting estimate, not an official number.">
+                                         Hint="The top of the non-platinum trophy point band (1,050 in a typical library; lists sit between 960 and this, small ones lower, and long lists go above it as the 15-point floor takes over). A starting estimate, not an official number. Fit from my library reads your own complete lists.">
                         <StackPanel Orientation="Horizontal">
                             <TextBox MinWidth="100" Text="{Binding Persisted.EstimatedValuesTrophyBudget, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
                             <Button Content="Fit from my library" Click="FitBudget_Click" Margin="8,0,0,0"
+                                    Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                            <Button Content="Export native lists (CSV)" Click="ExportNativeStats_Click" Margin="8,0,0,0"
+                                    ToolTip="Saves the grade mix and points of every complete native PlayStation and Xbox list, per DLC or update pack, to a file on your computer."
                                     Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
                         </StackPanel>
                     </controls:SettingRow>

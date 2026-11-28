@@ -18,7 +18,8 @@ namespace PlayniteAchievements.Services.Estimation.Tests
             return new EstimationSourceGame
             {
                 PlayniteGameId = Guid.NewGuid(), Title = title, ProviderKey = provider,
-                Achievements = grades.Select((g, i) => new EstimationSourceAchievement
+                // A real native PSN list carries its platinum row; the statistics only describe games that have one.
+                Achievements = grades.Concat(grades.Contains("platinum") ? new string[0] : new[] { "platinum" }).Select((g, i) => new EstimationSourceAchievement
                 {
                     ApiName = title + i, DisplayName = "A" + i, Description = "d", NativeTrophyType = g
                 }).ToList()
@@ -128,10 +129,13 @@ namespace PlayniteAchievements.Services.Estimation.Tests
             var profile = CalibrationProfile.FromSources(games);
 
             CollectionAssert.AreEqual(new[] { 12, 8, 20 }, profile.ClosestLists(11, 3).Select(l => l.Size).ToList());
-            Assert.IsNull(profile.SuggestedTrophyBudget, "five lists fall in 5-45 only if all do; here too few are in range");
+            Assert.IsNull(profile.SuggestedTrophyBudget, "too few lists to fit a band");
 
-            var many = Enumerable.Range(0, 6).Select(i => PsnGame("m" + i, "PSN", Mix(0, 0, 11))).ToList();   // 990 points each
-            Assert.AreEqual(990, CalibrationProfile.FromSources(many).SuggestedTrophyBudget);
+            // The band is fitted from base lists of a usable size, and needs enough of them to mean anything.
+            var few = Enumerable.Range(0, 7).Select(i => PsnGame("f" + i, "PSN", Mix(1, 0, 11))).ToList();
+            Assert.IsNull(CalibrationProfile.FromSources(few).SuggestedTrophyBudget, "seven lists are too few");
+            var many = Enumerable.Range(0, 8).Select(i => PsnGame("m" + i, "PSN", Mix(1, 0, 11))).ToList();   // 1,005 points each
+            Assert.AreEqual(1005, CalibrationProfile.FromSources(many).SuggestedTrophyBudget);
         }
 
         // ------------------------------------------------------------------ the request

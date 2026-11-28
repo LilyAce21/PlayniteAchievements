@@ -193,7 +193,8 @@ namespace PlayniteAchievements.Services.Estimation.Tests
             {
                 PlayniteGameId = Guid.NewGuid(), Title = "Steam game", ProviderKey = "Steam", TrophiesFromPlayStationMetadata = true,
                 Achievements = Enumerable.Range(0, 8).Select(i => new EstimationSourceAchievement
-                    { ApiName = "s" + i, NativeTrophyType = i < 6 ? "bronze" : "gold" }).ToList()
+                    { ApiName = "s" + i, NativeTrophyType = i < 6 ? "bronze" : "gold" })
+                    .Concat(new[] { new EstimationSourceAchievement { ApiName = "plat", NativeTrophyType = "platinum" } }).ToList()
             };
             var steamWithXbox = new EstimationSourceGame
             {
@@ -217,13 +218,14 @@ namespace PlayniteAchievements.Services.Estimation.Tests
         [TestMethod]
         public void Calibration_FitFromLibraryNowWorksWithMetadataLists()
         {
-            var games = Enumerable.Range(0, 6).Select(i => new EstimationSourceGame
+            var games = Enumerable.Range(0, 8).Select(i => new EstimationSourceGame
             {
                 PlayniteGameId = Guid.NewGuid(), Title = "m" + i, ProviderKey = "Steam", TrophiesFromPlayStationMetadata = true,
-                Achievements = Enumerable.Range(0, 11).Select(k => new EstimationSourceAchievement { ApiName = "t" + i + "_" + k, NativeTrophyType = "gold" }).ToList()
+                Achievements = Enumerable.Range(0, 12).Select(k => new EstimationSourceAchievement { ApiName = "t" + i + "_" + k, NativeTrophyType = k < 11 ? "gold" : "bronze" })
+                    .Concat(new[] { new EstimationSourceAchievement { ApiName = "p" + i, NativeTrophyType = "platinum" } }).ToList()
             }).ToList();
 
-            Assert.AreEqual(990, CalibrationProfile.FromSources(games).SuggestedTrophyBudget);
+            Assert.AreEqual(1005, CalibrationProfile.FromSources(games).SuggestedTrophyBudget);
         }
 
         // ------------------------------------------------------------------ research follow-ups

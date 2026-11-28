@@ -37,6 +37,8 @@ namespace PlayniteAchievements.Views.Settings.General
 
         private void FitBudget_Click(object sender, RoutedEventArgs e) => _plugin.FitTrophyBudgetFromLibrary();
 
+        private void ExportNativeStats_Click(object sender, RoutedEventArgs e) => _plugin.ExportNativeStatistics();
+
         private void GenerateEstimated_Click(object sender, RoutedEventArgs e) => _plugin.GenerateEstimatedValues(null, false);
 
         private void GenerateMissing_Click(object sender, RoutedEventArgs e) => _plugin.GenerateForGamesWithMissingData();

@@ -14,6 +14,25 @@ namespace PlayniteAchievements.Services.Estimation
 
         /// <summary>The grades of the trophies that sit in DLC or update categories (a subset of <see cref="Grades"/>).</summary>
         public IList<TrophyGrade> ExtraGrades { get; set; } = new List<TrophyGrade>();
+
+        /// <summary>The same extra trophies split by pack (one entry per DLC or update category). Optional; used to learn pack budgets.</summary>
+        public IList<IList<TrophyGrade>> Packs { get; set; } = new List<IList<TrophyGrade>>();
+
+        /// <summary>True when the source list also has a platinum trophy.</summary>
+        public bool HasPlatinum { get; set; }
+
+        /// <summary>The base game's grades: every grade except the DLC and update ones.</summary>
+        internal List<TrophyGrade> BaseGrades()
+        {
+            var remaining = Grades.ToList();
+            foreach (var extra in ExtraGrades ?? new List<TrophyGrade>())
+            {
+                var index = remaining.IndexOf(extra);
+                if (index >= 0) remaining.RemoveAt(index);
+            }
+
+            return remaining;
+        }
     }
 
     public sealed class CalibrationBucket
@@ -48,6 +67,13 @@ namespace PlayniteAchievements.Services.Estimation
 
         /// <summary>Average share of a list's trophies that sit in DLC or update categories.</summary>
         public double AverageTrophyShare { get; set; }
+    }
+
+    /// <summary>One DLC or update pack from a native list: how many trophies and how many points.</summary>
+    public sealed class PackStat
+    {
+        public int Size { get; set; }
+        public int Points { get; set; }
     }
 
     public sealed class GamerscoreBucket
@@ -91,21 +117,40 @@ namespace PlayniteAchievements.Services.Estimation
         public List<GamerscoreBucket> GamerscoreRows { get; } = new List<GamerscoreBucket>();
         public ExtrasSplit Extras { get; set; }
 
-        public bool IsEmpty => Rows.Count == 0 && GamerscoreRows.Count == 0 && Extras == null;
+        /// <summary>The smallest base-game point total a list with a platinum can have (no platinum list in the library is under it).</summary>
+        internal const int PlatinumClassMinPoints = 700;
+
+        /// <summary>Lists needed before the band is fitted from the library.</summary>
+        internal const int MinListsForBand = 8;
+
+        /// <summary>Lists whose base game has no platinum trophy (tight budgets of about 300, not counted in the statistics).</summary>
+        public int NoPlatinumLists { get; set; }
+
+        /// <summary>Lists left out because their base total is too high to be one base game (unlabelled DLC mixed in).</summary>
+        public int UnlabelledPackLists { get; set; }
+
+        /// <summary>The base lists the statistics and the band are built from: complete, with a platinum, no DLC mixed in.</summary>
+        public int BaseListCount { get; set; }
+
+        /// <summary>The bottom of the band the library's base lists fall in (10th percentile of their totals, to 15); null with too few lists.</summary>
+        public int? BandLow { get; set; }
+
+        /// <summary>The top of the band (90th percentile of the totals, to 15); null with too few lists.</summary>
+        public int? BandTop { get; set; }
+
+        /// <summary>Every DLC or update pack found: trophies and points.</summary>
+        public List<PackStat> PackLists { get; } = new List<PackStat>();
+
+        /// <summary>The usual points of a pack of 8 to 14 trophies (median, to 5); null with fewer than 5 such packs. Informational.</summary>
+        public int? SuggestedPackBudget { get; set; }
+
+        public bool IsEmpty => Rows.Count == 0 && GamerscoreRows.Count == 0 && Extras == null && NoPlatinumLists == 0;
 
         /// <summary>
-        /// The median total trophy points of real lists with 5 to 45 trophies, where lists land near the
-        /// native budget. A suggestion for fitting the budget setting; null when there are too few lists.
+        /// The top of the native budget band fitted from the user's own base lists (see <see cref="BandTop"/>);
+        /// null when there are too few lists. It becomes the trophy budget setting.
         /// </summary>
-        public int? SuggestedTrophyBudget
-        {
-            get
-            {
-                var points = Lists.Where(l => l.Size >= 5 && l.Size <= 45).Select(l => l.Points).OrderBy(p => p).ToList();
-                if (points.Count < 5) return null;
-                return points[points.Count / 2];
-            }
-        }
+        public int? SuggestedTrophyBudget => BandTop;
 
         /// <summary>The real lists closest in size to a list of <paramref name="size"/> trophies.</summary>
         public List<NativeTrophyListStat> ClosestLists(int size, int take = 3)
@@ -125,9 +170,26 @@ namespace PlayniteAchievements.Services.Estimation
                 .Where(l => l?.Grades != null && l.Grades.Count > 0)
                 .ToList();
 
+            // Budget statistics describe a base game that has a platinum: a list without one has its own tight budget
+            // (about 300), and a base total far above any real one has DLC mixed in with no pack label.
+            var qualified = new List<List<TrophyGrade>>();
+            foreach (var list in usable)
+            {
+                var baseGrades = list.BaseGrades();
+                if (baseGrades.Count == 0) baseGrades = list.Grades.ToList();
+                var points = baseGrades.Sum(g => PointsOf(g));
+
+                if (!list.HasPlatinum && points < PlatinumClassMinPoints) { profile.NoPlatinumLists++; continue; }
+                if (list.ExtraGrades.Count == 0 && points > Math.Max(1250, baseGrades.Count * TrophyGradeEstimator.BronzePoints * 1.35)) { profile.UnlabelledPackLists++; continue; }
+
+                qualified.Add(baseGrades);
+            }
+
+            profile.BaseListCount = qualified.Count;
+
             foreach (var range in Buckets)
             {
-                var inBucket = usable.Where(l => l.Grades.Count >= range[0] && l.Grades.Count <= range[1]).ToList();
+                var inBucket = qualified.Where(q => q.Count >= range[0] && q.Count <= range[1]).ToList();
                 if (inBucket.Count == 0) continue;
 
                 profile.Rows.Add(new CalibrationBucket
@@ -136,23 +198,31 @@ namespace PlayniteAchievements.Services.Estimation
                     MinSize = range[0],
                     MaxSize = range[1],
                     Lists = inBucket.Count,
-                    BronzeShare = Math.Round(inBucket.Average(l => Share(l.Grades, TrophyGrade.Bronze)), 3),
-                    SilverShare = Math.Round(inBucket.Average(l => Share(l.Grades, TrophyGrade.Silver)), 3),
-                    GoldShare = Math.Round(inBucket.Average(l => Share(l.Grades, TrophyGrade.Gold)), 3),
-                    AveragePoints = Math.Round(inBucket.Average(l => l.Grades.Sum(g => PointsOf(g))), 0)
+                    BronzeShare = Math.Round(inBucket.Average(q => Share(q, TrophyGrade.Bronze)), 3),
+                    SilverShare = Math.Round(inBucket.Average(q => Share(q, TrophyGrade.Silver)), 3),
+                    GoldShare = Math.Round(inBucket.Average(q => Share(q, TrophyGrade.Gold)), 3),
+                    AveragePoints = Math.Round(inBucket.Average(q => q.Sum(g => PointsOf(g))), 0)
                 });
             }
 
-            foreach (var list in usable)
+            foreach (var q in qualified)
             {
                 profile.Lists.Add(new NativeTrophyListStat
                 {
-                    Size = list.Grades.Count,
-                    Bronze = list.Grades.Count(g => g == TrophyGrade.Bronze),
-                    Silver = list.Grades.Count(g => g == TrophyGrade.Silver),
-                    Gold = list.Grades.Count(g => g == TrophyGrade.Gold),
-                    Points = list.Grades.Sum(g => PointsOf(g))
+                    Size = q.Count,
+                    Bronze = q.Count(g => g == TrophyGrade.Bronze),
+                    Silver = q.Count(g => g == TrophyGrade.Silver),
+                    Gold = q.Count(g => g == TrophyGrade.Gold),
+                    Points = q.Sum(g => PointsOf(g))
                 });
+            }
+
+            // The band: where the totals of real base lists of a usable size fall.
+            var totals = profile.Lists.Where(l => l.Size >= 12).Select(l => l.Points).OrderBy(p => p).ToList();
+            if (totals.Count >= MinListsForBand)
+            {
+                profile.BandLow = (int)(Math.Floor(Percentile(totals, 0.10) / 15.0) * 15);
+                profile.BandTop = (int)(Math.Ceiling(Percentile(totals, 0.90) / 15.0) * 15);
             }
 
             var withExtras = usable.Where(l => l.ExtraGrades != null && l.ExtraGrades.Count > 0 && l.ExtraGrades.Count < l.Grades.Count).ToList();
@@ -166,47 +236,69 @@ namespace PlayniteAchievements.Services.Estimation
                 };
             }
 
+            foreach (var list in usable)
+            {
+                foreach (var pack in list.Packs ?? new List<IList<TrophyGrade>>())
+                {
+                    if (pack == null || pack.Count == 0) continue;
+                    profile.PackLists.Add(new PackStat { Size = pack.Count, Points = pack.Sum(g => PointsOf(g)) });
+                }
+            }
+
+            var typical = profile.PackLists.Where(p => p.Size >= 8 && p.Size <= 14).Select(p => p.Points).OrderBy(p => p).ToList();
+            if (typical.Count >= 5) profile.SuggestedPackBudget = (int)(Math.Round(Percentile(typical, 0.5) / 5.0) * 5);
+
             return profile;
         }
 
-        /// <summary>
-        /// Builds the profile from the user's games. A list counts only when it is a genuine PlayStation-style
-        /// list (a PSN-family provider, or grades taken from the PlayStation metadata source) and every non-platinum achievement has a native bronze, silver or gold,
-        /// so partial lists never skew the mix. Gamerscore comes from complete Xbox-family lists, including values taken from the Xbox metadata source.
-        /// </summary>
-        public static CalibrationProfile FromSources(IEnumerable<EstimationSourceGame> games)
+        /// <summary>Nearest-rank percentile of a sorted list.</summary>
+        private static double Percentile(List<int> sorted, double p)
         {
+            var rank = (int)Math.Ceiling(p * sorted.Count);
+            return sorted[Math.Max(0, Math.Min(sorted.Count - 1, rank - 1))];
+        }
+
+        /// <summary>
+        /// Builds the profile from the user's games and from the whole native lists saved by metadata sources. A list
+        /// counts only when it is complete (every non-platinum trophy has a grade, or every achievement has
+        /// Gamerscore), so partial lists never skew the mix. Statistics see the full PlayStation or Xbox list of a game
+        /// even where only some of its achievements matched, because the saved source lists are read as well.
+        /// </summary>
+        public static CalibrationProfile FromSources(IEnumerable<EstimationSourceGame> games, IEnumerable<NativeSourceList> sourceLists = null)
+        {
+            var records = NativeListCollector.Collect(games, sourceLists);
             var trophyLists = new List<NativeTrophyList>();
             var gamerscoreLists = new List<List<int>>();
 
-            foreach (var game in games ?? Enumerable.Empty<EstimationSourceGame>())
+            foreach (var record in records)
             {
-                if (game?.Achievements == null) continue;
-
-                var rows = game.Achievements
-                    .Where(a => a != null && !string.Equals((a.NativeTrophyType ?? string.Empty).Trim(), "platinum", StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                if (rows.Count < MinListSize) continue;
-
-                var psnList = (!string.IsNullOrWhiteSpace(game.ProviderKey) && PsnFamilyProviders.Contains(game.ProviderKey)) || game.TrophiesFromPlayStationMetadata;
-                if (psnList)
+                if (record.Platform == NativePlatform.PlayStation)
                 {
                     var grades = new List<TrophyGrade>();
                     var extras = new List<TrophyGrade>();
-                    var complete = true;
-                    foreach (var row in rows)
+                    var packs = new Dictionary<string, List<TrophyGrade>>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var row in record.Rows.Where(r => !NativeListRecord.IsPlatinum(r.TrophyType)))
                     {
-                        if (!EstimationPlanner.TryParseGrade(row.NativeTrophyType, out var grade)) { complete = false; break; }
+                        EstimationPlanner.TryParseGrade(row.TrophyType, out var grade);
                         grades.Add(grade);
-                        if (IsExtraCategory(row.CategoryKind)) extras.Add(grade);
+                        if (!IsExtraCategory(row.CategoryKind)) continue;
+
+                        extras.Add(grade);
+                        var name = string.IsNullOrWhiteSpace(row.Category) ? "(pack)" : row.Category;
+                        if (!packs.TryGetValue(name, out var pack)) packs[name] = pack = new List<TrophyGrade>();
+                        pack.Add(grade);
                     }
 
-                    if (complete) trophyLists.Add(new NativeTrophyList { GameTitle = game.Title, Grades = grades, ExtraGrades = extras });
+                    trophyLists.Add(new NativeTrophyList
+                    {
+                        GameTitle = record.Title, Grades = grades, ExtraGrades = extras,
+                        Packs = packs.Values.Select(p => (IList<TrophyGrade>)p).ToList(),
+                        HasPlatinum = record.HasPlatinumRow
+                    });
                 }
-
-                if ((game.PointsAreGamerscore || game.PointsFromXboxMetadata) && rows.All(a => a.NativePoints.HasValue && a.NativePoints.Value > 0))
+                else
                 {
-                    gamerscoreLists.Add(rows.Select(a => a.NativePoints.Value).ToList());
+                    gamerscoreLists.Add(record.Rows.Select(r => r.Points.Value).ToList());
                 }
             }
 
@@ -244,7 +336,7 @@ namespace PlayniteAchievements.Services.Estimation
             return sorted.Count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2.0;
         }
 
-        private static bool IsExtraCategory(string kind)
+        internal static bool IsExtraCategory(string kind)
         {
             var value = (kind ?? string.Empty).ToLowerInvariant();
             return value.Contains("dlc") || value.Contains("update");

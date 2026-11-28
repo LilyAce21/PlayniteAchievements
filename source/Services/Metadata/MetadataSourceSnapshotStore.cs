@@ -45,6 +45,10 @@ namespace PlayniteAchievements.Services.Metadata
         /// <summary>The source's category kind for the row (base, DLC, update...); null when it has none.</summary>
         [JsonProperty("categoryKind", NullValueHandling = NullValueHandling.Ignore)]
         public string CategoryKind { get; set; }
+
+        /// <summary>The source's category name for the row (a DLC pack's name, for instance); null when it has none.</summary>
+        [JsonProperty("category", NullValueHandling = NullValueHandling.Ignore)]
+        public string Category { get; set; }
     }
 
     /// <summary>One saved source list of a game with its grades or Gamerscore, as read for statistics.</summary>
@@ -201,7 +205,8 @@ namespace PlayniteAchievements.Services.Metadata
                     List = listOf.TryGetValue(row, out var list) ? list : null,
                     TrophyType = string.IsNullOrWhiteSpace(row.TrophyType) ? null : row.TrophyType.Trim().ToLowerInvariant(),
                     Points = row.Points.HasValue && row.Points.Value > 0 ? row.Points : null,
-                    CategoryKind = string.IsNullOrWhiteSpace(row.CategoryKind) ? null : row.CategoryKind.Trim()
+                    CategoryKind = string.IsNullOrWhiteSpace(row.CategoryKind) ? null : row.CategoryKind.Trim(),
+                    Category = string.IsNullOrWhiteSpace(row.Category) ? null : row.Category.Trim()
                 })
                 .ToList();
             var pairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
