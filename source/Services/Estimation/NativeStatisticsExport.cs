@@ -36,6 +36,25 @@ namespace PlayniteAchievements.Services.Estimation
             return sb.ToString();
         }
 
+        /// <summary>The lists that could not be used, one per row, with the reason.</summary>
+        public static string BuildSkippedCsv(IEnumerable<NativeListSkip> skipped)
+        {
+            var sb = new StringBuilder();
+            sb.Append("Game,Platform,Origin,Rows,Reason\r\n");
+            foreach (var skip in (skipped ?? Enumerable.Empty<NativeListSkip>())
+                .OrderBy(s => s.Reason ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.Title ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            {
+                sb.Append(string.Join(",", new[]
+                {
+                    Escape(skip.Title), skip.Platform.ToString(), Escape(skip.Origin),
+                    skip.Rows.ToString(CultureInfo.InvariantCulture), Escape(skip.Reason)
+                })).Append("\r\n");
+            }
+
+            return sb.ToString();
+        }
+
         private static IEnumerable<string> Lines(NativeListRecord record)
         {
             var rows = record.Platform == NativePlatform.PlayStation

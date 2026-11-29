@@ -251,7 +251,7 @@ namespace PlayniteAchievements.Services.Metadata
         }
 
         /// <summary>
-        /// Every saved source list that carries grades or Gamerscore, one entry per game, source and list, for
+        /// Every saved source list, one entry per game and source, for
         /// summarising the user's native lists (calibration and the statistics export). Reads only what is
         /// already saved; null when the snapshots cannot be read.
         /// </summary>
@@ -274,7 +274,8 @@ namespace PlayniteAchievements.Services.Metadata
                     }
 
                     var rows = JsonConvert.DeserializeObject<List<MetadataSourceRow>>(row.RowsJson);
-                    if (rows == null || !rows.Any(r => r != null && (!string.IsNullOrWhiteSpace(r.TrophyType) || r.Points.HasValue)))
+                    // Every saved list comes back, graded or not: statistics report the ones they cannot use and why.
+                    if (rows == null || rows.Count == 0)
                     {
                         continue;
                     }

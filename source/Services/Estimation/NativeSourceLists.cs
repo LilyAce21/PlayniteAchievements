@@ -68,6 +68,17 @@ namespace PlayniteAchievements.Services.Estimation
             string.Equals((type ?? string.Empty).Trim(), "platinum", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>A list statistics could not use, and the plain reason, so the user can fix the cause.</summary>
+    public sealed class NativeListSkip
+    {
+        public Guid GameId { get; set; }
+        public string Title { get; set; }
+        public NativePlatform Platform { get; set; }
+        public string Origin { get; set; }
+        public int Rows { get; set; }
+        public string Reason { get; set; }
+    }
+
     /// <summary>
     /// Gathers the user's complete native PlayStation and Xbox lists from every place PA holds them: a game's own
     /// PSN or Xbox provider, and the whole lists saved by the Exophase sources. A list counts only when it is
@@ -81,7 +92,7 @@ namespace PlayniteAchievements.Services.Estimation
         private static readonly HashSet<string> PsnFamilyProviders =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PSN", "RPCS3", "ShadPS4", "Vita3K" };
 
-        public static List<NativeListRecord> Collect(IEnumerable<EstimationSourceGame> games, IEnumerable<NativeSourceList> sourceLists = null)
+        public static List<NativeListRecord> Collect(IEnumerable<EstimationSourceGame> games, IEnumerable<NativeSourceList> sourceLists = null, ICollection<NativeListSkip> skipped = null)
         {
             var result = new List<NativeListRecord>();
             var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -122,6 +133,15 @@ namespace PlayniteAchievements.Services.Estimation
                     covered.Add(Key(game.PlayniteGameId, NativePlatform.PlayStation, null));
                 }
 
+                if (game.TrophiesFromPlayStationMetadata && !ownPsn && !HasSavedList(game.PlayniteGameId, NativePlatform.PlayStation) && !IsCompleteTrophyList(rows))
+                {
+                    skipped?.Add(new NativeListSkip
+                    {
+                        GameId = game.PlayniteGameId, Title = game.Title, Platform = NativePlatform.PlayStation, Origin = "Exophase", Rows = rows.Count,
+                        Reason = "Only some of the game's own achievements matched a PlayStation trophy, and no whole PlayStation list is saved for it yet. Refresh the game."
+                    });
+                }
+
                 if ((game.PointsAreGamerscore || (game.PointsFromXboxMetadata && !HasSavedList(game.PlayniteGameId, NativePlatform.Xbox))) && IsCompleteGamerscoreList(rows.Where(r => !NativeListRecord.IsPlatinum(r.TrophyType)).ToList()))
                 {
                     result.Add(new NativeListRecord
@@ -143,10 +163,18 @@ namespace PlayniteAchievements.Services.Estimation
                 // A game's own provider list, or a complete list already taken from the game's rows, wins.
                 if (covered.Contains(Key(list.GameId, platform, null))) continue;
 
-                var ok = platform == NativePlatform.PlayStation ? IsCompleteTrophyList(list.Rows) : IsCompleteGamerscoreList(list.Rows);
-                if (!ok) continue;
-
                 titles.TryGetValue(list.GameId, out var title);
+                var problem = platform == NativePlatform.PlayStation ? TrophyProblem(list.Rows) : GamerscoreProblem(list.Rows);
+                if (problem != null)
+                {
+                    skipped?.Add(new NativeListSkip
+                    {
+                        GameId = list.GameId, Title = title, Platform = platform, Origin = "Exophase",
+                        Rows = list.Rows.Count, Reason = problem
+                    });
+                    continue;
+                }
+
                 result.Add(new NativeListRecord
                 {
                     GameId = list.GameId, Title = title, Platform = platform, Origin = "Exophase",
@@ -161,6 +189,28 @@ namespace PlayniteAchievements.Services.Estimation
         {
             if (string.Equals(sourceKey, "PlayStation", StringComparison.OrdinalIgnoreCase)) return NativePlatform.PlayStation;
             if (string.Equals(sourceKey, "Xbox", StringComparison.OrdinalIgnoreCase)) return NativePlatform.Xbox;
+            return null;
+        }
+
+        /// <summary>Why a saved PlayStation list cannot be used, or null when it can.</summary>
+        internal static string TrophyProblem(IList<NativeSourceRow> rows)
+        {
+            var nonPlatinum = (rows ?? new List<NativeSourceRow>()).Where(r => r != null && !NativeListRecord.IsPlatinum(r.TrophyType)).ToList();
+            var ungraded = nonPlatinum.Count(r => !EstimationPlanner.TryParseGrade(r.TrophyType, out _));
+            if (nonPlatinum.Count < MinListSize) return "Fewer than " + MinListSize + " trophies in the saved list.";
+            if (ungraded == nonPlatinum.Count) return "The saved list has no trophy grades yet (it was saved before grades were recorded, or the source gave none). Refresh the game.";
+            if (ungraded > 0) return ungraded + " of " + nonPlatinum.Count + " trophies in the saved list have no grade.";
+            return null;
+        }
+
+        /// <summary>Why a saved Xbox list cannot be used, or null when it can.</summary>
+        internal static string GamerscoreProblem(IList<NativeSourceRow> rows)
+        {
+            var all = (rows ?? new List<NativeSourceRow>()).Where(r => r != null).ToList();
+            var missing = all.Count(r => !r.Points.HasValue || r.Points.Value <= 0);
+            if (all.Count < MinListSize) return "Fewer than " + MinListSize + " achievements in the saved list.";
+            if (missing == all.Count) return "The saved list has no Gamerscore yet (it was saved before points were recorded, or the source gave none). Refresh the game.";
+            if (missing > 0) return missing + " of " + all.Count + " achievements in the saved list have no Gamerscore.";
             return null;
         }
 

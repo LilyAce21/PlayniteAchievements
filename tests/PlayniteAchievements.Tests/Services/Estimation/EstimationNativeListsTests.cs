@@ -150,5 +150,43 @@ namespace PlayniteAchievements.Tests.Services.Estimation
 
             Assert.AreEqual(1, NativeListCollector.Collect(new[] { steam }, new List<NativeSourceList>()).Count);
         }
+
+        [TestMethod]
+        public void UnusableSavedListsAreReportedWithAPlainReason()
+        {
+            var noGrades = Psn(Guid.NewGuid(), Grades(30, 8, 4));
+            foreach (var row in noGrades.Rows) row.TrophyType = null;                 // saved before grades were recorded
+            var partial = Psn(Guid.NewGuid(), Grades(30, 8, 4));
+            partial.Rows[0].TrophyType = null;
+            partial.Rows[1].TrophyType = null;
+            var tiny = Psn(Guid.NewGuid(), Grades(1, 1, 0));
+            var xboxNoPoints = new NativeSourceList
+            {
+                GameId = Guid.NewGuid(), SourceKey = "Xbox",
+                Rows = Enumerable.Range(0, 10).Select(i => new NativeSourceRow { ApiName = "x" + i }).ToList()
+            };
+            var skipped = new List<NativeListSkip>();
+
+            var records = NativeListCollector.Collect(new List<EstimationSourceGame>(), new[] { noGrades, partial, tiny, xboxNoPoints }, skipped);
+
+            Assert.AreEqual(0, records.Count);
+            Assert.AreEqual(4, skipped.Count);
+            StringAssert.Contains(skipped.Single(k => k.GameId == noGrades.GameId).Reason, "no trophy grades yet");
+            StringAssert.Contains(skipped.Single(k => k.GameId == partial.GameId).Reason, "2 of 42 trophies");
+            StringAssert.Contains(skipped.Single(k => k.GameId == tiny.GameId).Reason, "Fewer than 3");
+            StringAssert.Contains(skipped.Single(k => k.GameId == xboxNoPoints.GameId).Reason, "no Gamerscore yet");
+        }
+
+        [TestMethod]
+        public void SkippedListsExportWithTheirReason()
+        {
+            var csv = NativeStatisticsExport.BuildSkippedCsv(new[]
+            {
+                new NativeListSkip { Title = "Game, The", Platform = NativePlatform.PlayStation, Origin = "Exophase", Rows = 42, Reason = "2 of 40 trophies in the saved list have no grade." }
+            });
+
+            StringAssert.Contains(csv, "Game,Platform,Origin,Rows,Reason");
+            StringAssert.Contains(csv, "\"Game, The\",PlayStation,Exophase,42,2 of 40 trophies in the saved list have no grade.");
+        }
     }
 }

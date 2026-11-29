@@ -503,15 +503,21 @@ namespace PlayniteAchievements
             }
 
             List<NativeListRecord> records = null;
+            var skipped = new List<NativeListSkip>();
+            var skippedPath = Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, Path.GetFileNameWithoutExtension(path) + "-skipped.csv");
             Exception failure = null;
             PlayniteApi.Dialogs.ActivateGlobalProgress(progress =>
             {
                 progress.Text = "Collecting your native trophy and Gamerscore lists…";
                 try
                 {
-                    records = EstimationCoordinator.CollectNativeLists(NewEstimationHost(cache));
+                    records = EstimationCoordinator.CollectNativeLists(NewEstimationHost(cache), skipped);
                     // UTF-8 with a byte order mark, so a spreadsheet reads titles with accents correctly.
-                    System.IO.File.WriteAllText(path, NativeStatisticsExport.BuildCsv(records), new UTF8Encoding(true));
+                    File.WriteAllText(path, NativeStatisticsExport.BuildCsv(records), new UTF8Encoding(true));
+                    if (skipped.Count > 0)
+                    {
+                        File.WriteAllText(skippedPath, NativeStatisticsExport.BuildSkippedCsv(skipped), new UTF8Encoding(true));
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -529,7 +535,10 @@ namespace PlayniteAchievements
             var psn = records.Count(r => r.Platform == NativePlatform.PlayStation);
             var xbox = records.Count(r => r.Platform == NativePlatform.Xbox);
             PlayniteApi.Dialogs.ShowMessage(
-                "Exported " + psn + " PlayStation and " + xbox + " Xbox lists to " + path + ". The file stays on your computer and contains your game titles.",
+                "Exported " + psn + " PlayStation and " + xbox + " Xbox lists to " + path + ". The file stays on your computer and contains your game titles." +
+                (skipped.Count > 0
+                    ? "\n\n" + skipped.Count + " saved list(s) could not be used and are listed with the reason in " + skippedPath + "."
+                    : string.Empty),
                 PluginTitle, MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
