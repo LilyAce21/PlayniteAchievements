@@ -22,6 +22,13 @@ namespace PlayniteAchievements.Services.ThemeMigration
             _discovery = new ThemeDiscoveryService(logger, playniteApi);
         }
 
+        // The fork's persisted version-cache switch is no longer used: upstream v4.3.1+ stopped
+        // comparing discovered themes against it. Kept so existing fork call sites still compile.
+        public ThemeDiscoveryCache(ILogger logger, IPlayniteAPI playniteApi, Func<bool> useMigrationVersionCache)
+            : this(logger, playniteApi)
+        {
+        }
+
         /// <summary>
         /// Returns the discovered themes, starting the scan if none has run. A failed scan is
         /// retried on the next call.

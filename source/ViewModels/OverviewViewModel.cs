@@ -190,7 +190,12 @@ namespace PlayniteAchievements.ViewModels
         private LiveQuery<HashSet<Guid>> _matchingGames;
 
         private List<AchievementDisplayItem> _filteredSelectedGameAchievements = new List<AchievementDisplayItem>();
-        private List<AchievementDisplayItem> _filteredSidebarAllAchievements = new List<AchievementDisplayItem>();
+        private PagedRows<AchievementDisplayItem> _sidebarAll;
+        private string _sidebarAllKey;
+        private int? _sidebarAllCap;
+        private bool _sidebarAllDecorationPending;
+        private readonly List<AchievementDisplayItem> _sidebarAllPlaceholders =
+            PlaceholderRows.Create(() => new AchievementDisplayItem { IsPlaceholder = true });
         private List<AchievementDisplayItem> _selectedGameDefaultOrderedAchievements = new List<AchievementDisplayItem>();
         private readonly SearchTextIndex<GameSummaryItem> _gameSummarySearchIndex =
             new SearchTextIndex<GameSummaryItem>(item => SearchTextBuilder.ForGameSummary(item?.GameName));
@@ -290,7 +295,6 @@ namespace PlayniteAchievements.ViewModels
             var gameSummaries = new BulkObservableCollection<GameSummaryItem>();
             gameSummaries.ReplaceAll(PlaceholderRows.Create(() => new GameSummaryItem { IsPlaceholder = true }));
             GameSummaries = gameSummaries;
-            SidebarAllAchievements = new BulkObservableCollection<AchievementDisplayItem>();
             SelectedGameAchievements = new BulkObservableCollection<AchievementDisplayItem>();
             SelectedGameAllAchievements = new BulkObservableCollection<AchievementDisplayItem>();
             CompletenessFilterOptions = new ObservableCollection<string>();
@@ -732,7 +736,8 @@ namespace PlayniteAchievements.ViewModels
 
         private readonly List<AchievementDisplayItem> _recentPlaceholders =
             PlaceholderRows.Create(() => new AchievementDisplayItem { IsPlaceholder = true });
-        public ObservableCollection<AchievementDisplayItem> SidebarAllAchievements { get; }
+        /// <summary>The All Achievements tab's rows (every achievement, locked or not), loaded as the grid shows them.</summary>
+        public System.Collections.IList SidebarAllAchievements => (System.Collections.IList)_sidebarAll ?? _sidebarAllPlaceholders;
         public GridControlBarViewModel GameSummariesControlBar { get; private set; }
         public GridControlBarViewModel RecentAchievementsControlBar { get; private set; }
         public GridControlBarViewModel AllAchievementsControlBar => _allAchievementsControlBar.ControlBar;
@@ -3322,6 +3327,117 @@ namespace PlayniteAchievements.ViewModels
             }
         }
 
+        /// <summary>
+        /// The All Achievements tab as a read: every achievement of every game (locked ones too),
+        /// narrowed by the tab's own bar (search, Unlocked/Locked, Rarity/Trophy) and the Overview's
+        /// Platform filter, ordered by the tab's column sort or the configured default.
+        /// </summary>
+        private void UpdateSidebarAllQuery()
+        {
+            if (_cacheReads == null || _disposed)
+            {
+                return;
+            }
+
+            var bar = _allAchievementsControlBar;
+            var query = bar.TierFilters.ApplyTo(_achievementDataService.SummaryQuery());
+
+            if (bar.ShowUnlocked != bar.ShowLocked)
+            {
+                query = query.WhereUnlocked(bar.ShowUnlocked);
+            }
+            else if (!bar.ShowUnlocked)
+            {
+                query = query.ForGames(Array.Empty<Guid>());
+            }
+
+            if (SearchQuery.From(bar.SearchText).HasValue)
+            {
+                query = query.WhereSearch(bar.SearchText);
+            }
+
+            IEnumerable<GameSummaryItem> platformProbe = _allGameSummaries ?? new List<GameSummaryItem>();
+            var platformGames = OverviewGameSummaryFilters.ApplyProviderPlatformFilter(platformProbe, ProviderFilterGroups);
+            if (!ReferenceEquals(platformGames, platformProbe))
+            {
+                query = query.ForGames(platformGames
+                    .Where(game => game?.PlayniteGameId != null)
+                    .Select(game => game.PlayniteGameId.Value));
+            }
+
+            query = ApplySidebarAllSort(query);
+            var key = AchievementQuerySql.KeyOf(query);
+            var cap = PersistedSettings.NormalizeGridMaxRows(_settings?.Persisted?.OverviewRecentAchievementsGridMaxRows);
+            if (_sidebarAll == null || cap != _sidebarAllCap)
+            {
+                _sidebarAll?.Dispose();
+                _sidebarAllCap = cap;
+                _sidebarAllKey = key;
+                _sidebarAll = new PagedRows<AchievementDisplayItem>(
+                    null,
+                    query,
+                    read => _cacheReads.Reads.SortedKeys(read),
+                    LoadRecentRows,
+                    () => new AchievementDisplayItem { IsPlaceholder = true },
+                    _scheduler,
+                    cap ?? 0,
+                    onError: ex => _logger?.Error(ex, "Failed to load the All Achievements rows."),
+                    update: (kept, fresh) => kept.RefreshFrom(fresh),
+                    pendingRows: PlaceholderRows.Count);
+                _sidebarAll.CollectionChanged += OnSidebarAllRowsChanged;
+                _sidebarAll.PropertyChanged += OnSidebarAllRowsChanged;
+                OnPropertyChanged(nameof(SidebarAllAchievements));
+                return;
+            }
+
+            if (!string.Equals(key, _sidebarAllKey, StringComparison.Ordinal))
+            {
+                _sidebarAllKey = key;
+                _sidebarAll.SetQuery(query);
+            }
+            else
+            {
+                _sidebarAll.Refresh();
+            }
+        }
+
+        // The column sort, else the configured default, else newest first.
+        private AchievementQuery ApplySidebarAllSort(AchievementQuery query)
+        {
+            if (!string.IsNullOrEmpty(_sidebarAllSortPath) && AchievementQuery.SortOfColumn(_sidebarAllSortPath) is AchievementSort column)
+            {
+                return query.OrderBy(column, _sidebarAllSortDirection == ListSortDirection.Descending);
+            }
+
+            var configured = AchievementSortHelper.GetConfiguredDefaultSort(
+                _settings?.Persisted,
+                AchievementSortSurface.AchievementDataGrid);
+            return !configured.PreservesSourceOrder && AchievementQuery.SortOfColumn(configured.SortMemberPath) is AchievementSort configuredSort
+                ? query.OrderBy(configuredSort, configured.Direction == ListSortDirection.Descending)
+                : query.OrderBy(AchievementSort.UnlockTime, descending: true);
+        }
+
+        private void OnSidebarAllRowsChanged(object sender, EventArgs e)
+        {
+            if (_sidebarAllDecorationPending)
+            {
+                return;
+            }
+
+            _sidebarAllDecorationPending = true;
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() =>
+            {
+                _sidebarAllDecorationPending = false;
+                if (_disposed || !ReferenceEquals(sender, _sidebarAll))
+                {
+                    return;
+                }
+
+                var loaded = _sidebarAll.LoadedItems.Cast<AchievementDisplayItem>().ToList();
+                Services.Captures.CapturePresenceMarker.MarkAchievements(loaded, _captureLibrary);
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
         // The column sort, else the configured default, else newest first.
         private AchievementQuery ApplyRecentSort(AchievementQuery query)
         {
@@ -3384,6 +3500,16 @@ namespace PlayniteAchievements.ViewModels
                 _recent = null;
                 _recentKey = null;
                 OnPropertyChanged(nameof(RecentAchievements));
+            }
+
+            if (_sidebarAll != null)
+            {
+                _sidebarAll.CollectionChanged -= OnSidebarAllRowsChanged;
+                _sidebarAll.PropertyChanged -= OnSidebarAllRowsChanged;
+                _sidebarAll.Dispose();
+                _sidebarAll = null;
+                _sidebarAllKey = null;
+                OnPropertyChanged(nameof(SidebarAllAchievements));
             }
 
             _matchingGames?.Dispose();
@@ -3683,31 +3809,7 @@ namespace PlayniteAchievements.ViewModels
             }
             else if (IsAllAchievementsTabSelected)
             {
-                _allAchievementsControlBar.UpdateOptions(_allAchievements);
-                _filteredSidebarAllAchievements = _allAchievementsControlBar
-                    .Apply(_allAchievements)
-                    .ToList();
-
-                if (!string.IsNullOrEmpty(_sidebarAllSortPath))
-                {
-                    SortSidebarAllAchievements(_sidebarAllSortPath, _sidebarAllSortDirection);
-                }
-                else if (DefaultAchievementSortMode == CompactListSortMode.DisplayOrder ||
-                    (DefaultAchievementSortMode == CompactListSortMode.Custom &&
-                     _settings?.Persisted?.SidebarAllAchievementsCustomSortUsesSourceOrder == true))
-                {
-                    CollectionHelper.Replace(SidebarAllAchievements, _filteredSidebarAllAchievements);
-                }
-                else
-                {
-                    AchievementSortHelper.ApplyConfiguredDefaultSort(
-                        _filteredSidebarAllAchievements,
-                        _settings?.Persisted,
-                        AchievementSortSurface.AchievementDataGrid,
-                        AchievementSortScope.GameAchievements,
-                        stableOrder: AchievementSortHelper.CreateStableOrderMap(_filteredSidebarAllAchievements));
-                    CollectionHelper.Replace(SidebarAllAchievements, _filteredSidebarAllAchievements);
-                }
+                UpdateSidebarAllQuery();
             }
             else
             {
@@ -4296,8 +4398,12 @@ namespace PlayniteAchievements.ViewModels
             }
         }
 
-        // A column with no query order is ignored.
-        private void SortRecentAchievements(string sortMemberPath, ListSortDirection direction)
+        // A column with no query order is ignored. Single-column sort only.
+        private void SortRecentAchievements(
+            string sortMemberPath,
+            ListSortDirection direction,
+            bool persistState = false,
+            bool isAdditive = false)
         {
             if (AchievementQuery.SortOfColumn(sortMemberPath) == null)
             {
@@ -4306,56 +4412,35 @@ namespace PlayniteAchievements.ViewModels
 
             _recentSortPath = sortMemberPath;
             _recentSortDirection = direction;
+
+            if (persistState &&
+                DefaultAchievementSortMode == CompactListSortMode.Custom &&
+                _settings?.Persisted != null)
+            {
+                _settings.Persisted.RecentAchievementsCustomSortPath = _recentSortPath;
+                _settings.Persisted.RecentAchievementsCustomSortDescending =
+                    _recentSortDirection == ListSortDirection.Descending;
+                _settings.Persisted.RecentAchievementsCustomSortUsesSourceOrder = false;
+                SaveSortSettingsWithoutRefreshingViews();
+            }
+
             UpdateRecentQuery();
         }
 
+        // Single-column sort (the query layer takes one order). A column with no query order is ignored.
         private void SortSidebarAllAchievements(
             string sortMemberPath,
             ListSortDirection direction,
             bool persistState = false,
             bool isAdditive = false)
         {
-            if (isAdditive && !string.IsNullOrWhiteSpace(_sidebarAllSortPath))
-            {
-                UpdateSecondarySorts(
-                    _sidebarAllSecondarySorts,
-                    _sidebarAllSortPath,
-                    sortMemberPath,
-                    direction,
-                    isAdditive: true);
-                sortMemberPath = _sidebarAllSortPath;
-                direction = _sidebarAllSortDirection;
-            }
-            else if (persistState)
-            {
-                _sidebarAllSecondarySorts.Clear();
-            }
-
-            var allSortDirection = (ListSortDirection?)_sidebarAllSortDirection;
-            if (!AchievementSortHelper.TrySortItems(
-                    _filteredSidebarAllAchievements,
-                    sortMemberPath,
-                    direction,
-                    AchievementSortScope.GameAchievements,
-                    ref _sidebarAllSortPath,
-                    ref allSortDirection,
-                    AchievementSortHelper.CreateStableOrderMap(_filteredSidebarAllAchievements)))
+            if (AchievementQuery.SortOfColumn(sortMemberPath) == null)
             {
                 return;
             }
 
-            if (allSortDirection.HasValue)
-            {
-                _sidebarAllSortDirection = allSortDirection.Value;
-            }
-
-            ApplySecondarySorts(
-                _filteredSidebarAllAchievements,
-                _sidebarAllSecondarySorts,
-                AchievementSortScope.GameAchievements,
-                _sidebarAllSortPath,
-                _sidebarAllSortDirection);
-            CollectionHelper.Replace(SidebarAllAchievements, _filteredSidebarAllAchievements);
+            _sidebarAllSortPath = sortMemberPath;
+            _sidebarAllSortDirection = direction;
 
             var persisted = _settings?.Persisted;
             if (persistState && persisted != null)
@@ -4363,12 +4448,11 @@ namespace PlayniteAchievements.ViewModels
                 persisted.SidebarAllAchievementsCustomSortPath = _sidebarAllSortPath;
                 persisted.SidebarAllAchievementsCustomSortDescending =
                     _sidebarAllSortDirection == ListSortDirection.Descending;
-                persisted.SidebarAllAchievementsCustomSecondarySorts =
-                    SerializeSecondarySorts(_sidebarAllSecondarySorts);
                 persisted.SidebarAllAchievementsCustomSortUsesSourceOrder = false;
                 SaveSortSettingsWithoutRefreshingViews();
             }
 
+            UpdateSidebarAllQuery();
             OnPropertyChanged(nameof(SidebarAllSortPath));
             OnPropertyChanged(nameof(SidebarAllSortDirection));
         }
