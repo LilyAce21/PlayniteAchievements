@@ -1,3 +1,4 @@
+﻿using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -45,6 +46,80 @@ namespace PlayniteAchievements.ViewModels
         /// Returns true if unplayed games are included during refreshes.
         /// </summary>
         public bool IncludeUnplayedGames => _settings?.Persisted?.IncludeUnplayedGames ?? true;
+
+        public CompactListSortMode DefaultAchievementSortMode
+        {
+            get => _settings?.Persisted?.DefaultAchievementSortMode ?? CompactListSortMode.None;
+            set
+            {
+                var persisted = _settings?.Persisted;
+                if (persisted == null || persisted.DefaultAchievementSortMode == value)
+                {
+                    return;
+                }
+
+                persisted.DefaultAchievementSortMode = value;
+                if (value == CompactListSortMode.DisplayOrder)
+                {
+                    persisted.DefaultAchievementSortDescending = false;
+                }
+
+                if (value == CompactListSortMode.Custom)
+                {
+                    RefreshManualSortSettings();
+                }
+                else
+                {
+                    _recentSortPath = null;
+                    _sidebarAllSortPath = null;
+                    _selectedGameSortPath = null;
+                }
+
+                _persistSettingsForUi?.Invoke();
+                OnPropertyChanged(nameof(DefaultAchievementSortMode));
+                OnPropertyChanged(nameof(DefaultAchievementSortModeText));
+                OnPropertyChanged(nameof(DefaultAchievementSortDescending));
+                OnPropertyChanged(nameof(IsDefaultAchievementSortCustom));
+                ApplyRightFilters();
+            }
+        }
+
+        public bool DefaultAchievementSortDescending
+        {
+            get => _settings?.Persisted?.DefaultAchievementSortDescending ?? true;
+            set
+            {
+                var persisted = _settings?.Persisted;
+                if (persisted == null || persisted.DefaultAchievementSortDescending == value)
+                {
+                    return;
+                }
+
+                persisted.DefaultAchievementSortDescending = value;
+                _persistSettingsForUi?.Invoke();
+                OnPropertyChanged(nameof(DefaultAchievementSortDescending));
+                ApplyRightFilters();
+            }
+        }
+
+        public bool IsDefaultAchievementSortCustom =>
+            DefaultAchievementSortMode == CompactListSortMode.Custom;
+
+        public string DefaultAchievementSortModeText
+        {
+            get
+            {
+                switch (DefaultAchievementSortMode)
+                {
+                    case CompactListSortMode.DisplayOrder:
+                        return L("LOCPlayAch_SortMode_RetroAchievements");
+                    case CompactListSortMode.Custom:
+                        return L("LOCPlayAch_SortMode_CustomManual");
+                    default:
+                        return L("LOCPlayAch_Common_Default");
+                }
+            }
+        }
 
         private readonly RefreshRuntime _refreshService;
         private readonly Action _persistSettingsForUi;
@@ -115,23 +190,37 @@ namespace PlayniteAchievements.ViewModels
         private LiveQuery<HashSet<Guid>> _matchingGames;
 
         private List<AchievementDisplayItem> _filteredSelectedGameAchievements = new List<AchievementDisplayItem>();
+        private List<AchievementDisplayItem> _filteredSidebarAllAchievements = new List<AchievementDisplayItem>();
         private List<AchievementDisplayItem> _selectedGameDefaultOrderedAchievements = new List<AchievementDisplayItem>();
         private readonly SearchTextIndex<GameSummaryItem> _gameSummarySearchIndex =
             new SearchTextIndex<GameSummaryItem>(item => SearchTextBuilder.ForGameSummary(item?.GameName));
         // Selected-game achievements grid: search box, Unlocked/Locked/Hidden toggles,
         // Type/Category filters, and the filter predicate all live in the shared adapter.
         private readonly AchievementGridControlBarAdapter _selectedGameControlBar = new AchievementGridControlBarAdapter();
+        private readonly AchievementGridControlBarAdapter _allAchievementsControlBar = new AchievementGridControlBarAdapter();
         private List<string> _availableProviders = new List<string>();
+        private readonly Dictionary<string, HashSet<string>> _persistedProviderFilterSelections
+            = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _selectedCompletenessFilters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _selectedPlayStatusFilters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Sort state tracking for quick reverse
         private string _overviewSortPath;
         private ListSortDirection _overviewSortDirection;
+        private readonly List<(string Path, ListSortDirection Direction)> _overviewSecondarySorts
+            = new List<(string Path, ListSortDirection Direction)>();
         private string _recentSortPath;
         private ListSortDirection _recentSortDirection;
+        private readonly List<(string Path, ListSortDirection Direction)> _recentSecondarySorts
+            = new List<(string Path, ListSortDirection Direction)>();
         private string _selectedGameSortPath;
         private ListSortDirection _selectedGameSortDirection;
+        private readonly List<(string Path, ListSortDirection Direction)> _selectedGameSecondarySorts
+            = new List<(string Path, ListSortDirection Direction)>();
+        private string _sidebarAllSortPath;
+        private ListSortDirection _sidebarAllSortDirection;
+        private readonly List<(string Path, ListSortDirection Direction)> _sidebarAllSecondarySorts
+            = new List<(string Path, ListSortDirection Direction)>();
 
         // Compare-friend selection for the selected-game grid: enriches the self rows with a
         // friend's unlock state. Selection clears whenever the selected game changes.
@@ -167,6 +256,13 @@ namespace PlayniteAchievements.ViewModels
             _logger = logger;
             _settings = settings;
             _launchContext = launchContext;
+            _sidebarAllSortPath = _settings?.Persisted?.SidebarAllAchievementsCustomSortUsesSourceOrder == true
+                ? null
+                : _settings?.Persisted?.SidebarAllAchievementsCustomSortPath;
+            _sidebarAllSortDirection =
+                (_settings?.Persisted?.SidebarAllAchievementsCustomSortDescending ?? true)
+                    ? ListSortDirection.Descending
+                    : ListSortDirection.Ascending;
             _dataBuilder = new OverviewDataBuilder(
                 _achievementDataService,
                 _refreshService.Providers,
@@ -194,10 +290,12 @@ namespace PlayniteAchievements.ViewModels
             var gameSummaries = new BulkObservableCollection<GameSummaryItem>();
             gameSummaries.ReplaceAll(PlaceholderRows.Create(() => new GameSummaryItem { IsPlaceholder = true }));
             GameSummaries = gameSummaries;
+            SidebarAllAchievements = new BulkObservableCollection<AchievementDisplayItem>();
             SelectedGameAchievements = new BulkObservableCollection<AchievementDisplayItem>();
             SelectedGameAllAchievements = new BulkObservableCollection<AchievementDisplayItem>();
             CompletenessFilterOptions = new ObservableCollection<string>();
 
+            LoadPersistedOverviewFilters();
             // Like every other filter, the Progress dropdown starts with nothing picked, which
             // keeps every game.
             RestoreGameSummariesBarState();
@@ -235,6 +333,7 @@ namespace PlayniteAchievements.ViewModels
                     FriendCompare.AdoptSelection(state);
                 });
             _selectedGameControlBar.FilterChanged += OnSelectedGameControlBarFilterChanged;
+            _allAchievementsControlBar.FilterChanged += OnAllAchievementsControlBarFilterChanged;
 
             // Initialize commands
             RefreshViewCommand = new AsyncCommand(_ => RefreshViewAsync());
@@ -633,8 +732,10 @@ namespace PlayniteAchievements.ViewModels
 
         private readonly List<AchievementDisplayItem> _recentPlaceholders =
             PlaceholderRows.Create(() => new AchievementDisplayItem { IsPlaceholder = true });
+        public ObservableCollection<AchievementDisplayItem> SidebarAllAchievements { get; }
         public GridControlBarViewModel GameSummariesControlBar { get; private set; }
         public GridControlBarViewModel RecentAchievementsControlBar { get; private set; }
+        public GridControlBarViewModel AllAchievementsControlBar => _allAchievementsControlBar.ControlBar;
         public GridControlBarViewModel SelectedGameAchievementsControlBar => _selectedGameControlBar.ControlBar;
 
         private List<GameSummaryItem> _allGameSummaries = new List<GameSummaryItem>();
@@ -675,6 +776,32 @@ namespace PlayniteAchievements.ViewModels
             ApplyRightFilters();
         }
 
+        private void OnAllAchievementsControlBarFilterChanged(object sender, EventArgs e)
+        {
+            if (IsAllAchievementsTabSelected)
+            {
+                ApplyRightFilters();
+            }
+        }
+
+        private int _selectedRightTabIndex;
+        public int SelectedRightTabIndex
+        {
+            get => _selectedRightTabIndex;
+            set
+            {
+                if (!SetValueAndReturn(ref _selectedRightTabIndex, value))
+                {
+                    return;
+                }
+
+                OnPropertyChanged(nameof(IsAllAchievementsTabSelected));
+                ApplyRightFilters();
+            }
+        }
+
+        public bool IsAllAchievementsTabSelected => !IsGameSelected && SelectedRightTabIndex == 1;
+
         private bool _selectedGameHasCustomAchievementOrder;
         public bool SelectedGameHasCustomAchievementOrder
         {
@@ -696,12 +823,31 @@ namespace PlayniteAchievements.ViewModels
                 ? (ListSortDirection?)null
                 : _overviewSortDirection;
 
+        public IReadOnlyList<(string Path, ListSortDirection Direction)> OverviewSecondarySorts =>
+            _overviewSecondarySorts;
+
+        public IReadOnlyList<(string Path, ListSortDirection Direction)> RecentSecondarySorts =>
+            _recentSecondarySorts;
+
+        public IReadOnlyList<(string Path, ListSortDirection Direction)> SidebarAllSecondarySorts =>
+            _sidebarAllSecondarySorts;
+
+        public IReadOnlyList<(string Path, ListSortDirection Direction)> SelectedGameSecondarySorts =>
+            _selectedGameSecondarySorts;
+
         public string RecentSortPath => _recentSortPath;
 
         public ListSortDirection? RecentSortDirection =>
             string.IsNullOrWhiteSpace(_recentSortPath)
                 ? (ListSortDirection?)null
                 : _recentSortDirection;
+
+        public string SidebarAllSortPath => _sidebarAllSortPath;
+
+        public ListSortDirection? SidebarAllSortDirection =>
+            string.IsNullOrWhiteSpace(_sidebarAllSortPath)
+                ? (ListSortDirection?)null
+                : _sidebarAllSortDirection;
 
         private ObservableCollection<ProviderFilterGroup> _providerFilterGroups
             = new ObservableCollection<ProviderFilterGroup>();
@@ -732,6 +878,7 @@ namespace PlayniteAchievements.ViewModels
         /// </summary>
         private void OnProviderFilterSelectionChanged()
         {
+            PersistOverviewFilterSelections();
             OnPropertyChanged(nameof(SelectedProviderFilterText));
             // The shared pass merges a burst (clearing several groups raises once per group).
             ScheduleFilterApply();
@@ -797,6 +944,7 @@ namespace PlayniteAchievements.ViewModels
                 return;
             }
 
+            PersistOverviewFilterSelections();
             OnPropertyChanged(nameof(SelectedCompletenessFilterText));
             SaveGameSummariesBarState();
             // Defer filter application to avoid interfering with menu click handling.
@@ -827,6 +975,7 @@ namespace PlayniteAchievements.ViewModels
                 return;
             }
 
+            PersistOverviewFilterSelections();
             OnPropertyChanged(nameof(SelectedPlayStatusFilterText));
             SaveGameSummariesBarState();
             // Defer filter application to avoid interfering with menu click handling.
@@ -847,6 +996,7 @@ namespace PlayniteAchievements.ViewModels
                 _selectedCompletenessFilters.Add(key);
             }
 
+            PersistOverviewFilterSelections();
             OnPropertyChanged(nameof(SelectedCompletenessFilterText));
             SaveGameSummariesBarState();
             ScheduleFilterApply();
@@ -1243,6 +1393,7 @@ namespace PlayniteAchievements.ViewModels
         private void NotifySelectedGameViewStateChanged()
         {
             OnPropertyChanged(nameof(IsGameSelected));
+            OnPropertyChanged(nameof(IsAllAchievementsTabSelected));
             OnPropertyChanged(nameof(IsSelectedGameContentReady));
             OnPropertyChanged(nameof(ShowRecentAchievementsPanel));
         }
@@ -1844,6 +1995,15 @@ namespace PlayniteAchievements.ViewModels
                 return;
             }
 
+            // A settings save can replace the Persisted instance immediately before this
+            // refresh. Reload the manual sort snapshot so Display > Overview defaults never
+            // overwrite an active Custom (Manual) configuration during ApplySnapshot.
+            if (DefaultAchievementSortMode == CompactListSortMode.Custom)
+            {
+                LoadManualSortSettings();
+                LogManualSortState("ApplySnapshot");
+            }
+
             _selectedGamePipeline.InvalidateAll();
 
             // A canary on the OUTGOING game rows: a live count that grows per refresh means the
@@ -2131,6 +2291,7 @@ namespace PlayniteAchievements.ViewModels
             var priorSelections = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             var priorExpanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var priorSelectedCount = 0;
+            var hadExistingGroups = (ProviderFilterGroups?.Count ?? 0) > 0;
             foreach (var existing in ProviderFilterGroups ?? Enumerable.Empty<ProviderFilterGroup>())
             {
                 var selected = existing.SelectedPlatformNames.ToList();
@@ -2144,6 +2305,15 @@ namespace PlayniteAchievements.ViewModels
                 if (existing.IsExpanded)
                 {
                     priorExpanded.Add(existing.ProviderKey);
+                }
+            }
+
+            if (!hadExistingGroups)
+            {
+                foreach (var persistedSelection in _persistedProviderFilterSelections)
+                {
+                    priorSelections[persistedSelection.Key] =
+                        new HashSet<string>(persistedSelection.Value, StringComparer.OrdinalIgnoreCase);
                 }
             }
 
@@ -2202,11 +2372,12 @@ namespace PlayniteAchievements.ViewModels
                 }
 
                 priorSelections.TryGetValue(providerKey, out var selectedSet);
+                var selectAll = selectedSet?.Contains("*") == true;
                 var group = new ProviderFilterGroup(
                     providerKey,
                     GetProviderFilterDisplayName(providerKey),
                     platformNames,
-                    name => selectedSet != null && selectedSet.Contains(name),
+                    name => selectAll || (selectedSet != null && selectedSet.Contains(name)),
                     OnProviderFilterSelectionChanged)
                 {
                     IsExpanded = priorExpanded.Contains(providerKey)
@@ -2273,6 +2444,249 @@ namespace PlayniteAchievements.ViewModels
             OnPropertyChanged(nameof(SelectedPlayStatusFilterText));
         }
 
+        private void LoadPersistedOverviewFilters()
+        {
+            _persistedProviderFilterSelections.Clear();
+            foreach (var token in SplitPersistedFilterTokens(_settings?.Persisted?.OverviewProviderFilterKeys))
+            {
+                var separator = token.IndexOf("::", StringComparison.Ordinal);
+                var providerKey = separator > 0 ? token.Substring(0, separator).Trim() : token;
+                var platformName = separator > 0 ? token.Substring(separator + 2).Trim() : "*";
+                if (string.IsNullOrWhiteSpace(providerKey) || string.IsNullOrWhiteSpace(platformName))
+                {
+                    continue;
+                }
+
+                if (!_persistedProviderFilterSelections.TryGetValue(providerKey, out var platforms))
+                {
+                    platforms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    _persistedProviderFilterSelections[providerKey] = platforms;
+                }
+
+                platforms.Add(platformName);
+            }
+
+            _selectedCompletenessFilters.Clear();
+            if (!TryLoadCanonicalFilters(
+                    _settings?.Persisted?.OverviewCompletenessFilterKeys,
+                    ResolveCompletenessFilterToken,
+                    _selectedCompletenessFilters))
+            {
+                _selectedCompletenessFilters.Add(ProgressFilterChoices.Completed);
+                _selectedCompletenessFilters.Add(ProgressFilterChoices.InProgress);
+            }
+
+            _selectedPlayStatusFilters.Clear();
+            if (!TryLoadCanonicalFilters(
+                    _settings?.Persisted?.OverviewPlayStatusFilterKeys,
+                    ResolvePlayStatusFilterToken,
+                    _selectedPlayStatusFilters))
+            {
+                ApplyConfiguredDefaultPlayStatusFilter();
+            }
+        }
+
+        private void PersistOverviewFilterSelections()
+        {
+            var persisted = _settings?.Persisted;
+            if (persisted == null)
+            {
+                return;
+            }
+
+            var providerTokens = new List<string>();
+            foreach (var group in ProviderFilterGroups ?? Enumerable.Empty<ProviderFilterGroup>())
+            {
+                if (group.IsFullySelected)
+                {
+                    providerTokens.Add(group.ProviderKey);
+                    continue;
+                }
+
+                providerTokens.AddRange(group.SelectedPlatformNames.Select(
+                    platform => $"{group.ProviderKey}::{platform}"));
+            }
+
+            var providerKeys = SerializePersistedFilterTokens(providerTokens);
+            var completenessKeys = SerializeCanonicalFilters(
+                _selectedCompletenessFilters,
+                GetCompletenessFilterToken);
+            var playStatusKeys = SerializeCanonicalFilters(
+                _selectedPlayStatusFilters,
+                GetPlayStatusFilterToken);
+
+            if (string.Equals(persisted.OverviewProviderFilterKeys, providerKeys, StringComparison.Ordinal) &&
+                string.Equals(persisted.OverviewCompletenessFilterKeys, completenessKeys, StringComparison.Ordinal) &&
+                string.Equals(persisted.OverviewPlayStatusFilterKeys, playStatusKeys, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            persisted.OverviewProviderFilterKeys = providerKeys;
+            persisted.OverviewCompletenessFilterKeys = completenessKeys;
+            persisted.OverviewPlayStatusFilterKeys = playStatusKeys;
+            _persistedProviderFilterSelections.Clear();
+            foreach (var group in ProviderFilterGroups ?? Enumerable.Empty<ProviderFilterGroup>())
+            {
+                var selected = group.IsFullySelected
+                    ? new HashSet<string>(new[] { "*" }, StringComparer.OrdinalIgnoreCase)
+                    : new HashSet<string>(group.SelectedPlatformNames, StringComparer.OrdinalIgnoreCase);
+                if (selected.Count > 0)
+                {
+                    _persistedProviderFilterSelections[group.ProviderKey] = selected;
+                }
+            }
+            _persistSettingsForUi?.Invoke();
+        }
+
+        private static IEnumerable<string> SplitPersistedFilterTokens(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value) ||
+                string.Equals(value.Trim(), "__none", StringComparison.OrdinalIgnoreCase))
+            {
+                return Enumerable.Empty<string>();
+            }
+
+            return value.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(token => token.Trim())
+                .Where(token => !string.IsNullOrWhiteSpace(token));
+        }
+
+        private static string SerializePersistedFilterTokens(IEnumerable<string> values)
+        {
+            var tokens = values?
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Select(value => value.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
+                .ToList() ?? new List<string>();
+            return tokens.Count == 0 ? "__none" : string.Join(";", tokens);
+        }
+
+        private bool TryLoadCanonicalFilters(
+            string persistedValue,
+            Func<string, string> resolveToken,
+            HashSet<string> target)
+        {
+            if (string.IsNullOrWhiteSpace(persistedValue))
+            {
+                return false;
+            }
+
+            if (string.Equals(persistedValue.Trim(), "__none", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            foreach (var token in SplitPersistedFilterTokens(persistedValue))
+            {
+                var resolved = resolveToken(token);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                {
+                    target.Add(resolved);
+                }
+            }
+
+            return true;
+        }
+
+        private static string SerializeCanonicalFilters(
+            HashSet<string> values,
+            Func<string, string> getToken)
+        {
+            var tokens = values?
+                .Select(getToken)
+                .Where(token => !string.IsNullOrWhiteSpace(token))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(token => token, StringComparer.OrdinalIgnoreCase)
+                .ToList() ?? new List<string>();
+            return tokens.Count == 0 ? "__none" : string.Join(";", tokens);
+        }
+
+        private string ResolveCompletenessFilterToken(string token)
+        {
+            switch ((token ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case "complete":
+                    return ProgressFilterChoices.Completed;
+                case "incomplete":
+                case "inprogress":
+                    return ProgressFilterChoices.InProgress;
+                case "noprogress":
+                    return ProgressFilterChoices.NoProgress;
+                default:
+                    return token;
+            }
+        }
+
+        private string ResolvePlayStatusFilterToken(string token)
+        {
+            switch ((token ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case "played":
+                    return L("LOCPlayAch_Filter_Played");
+                case "unplayed":
+                    return L("LOCPlayAch_Filter_Unplayed");
+                default:
+                    return token;
+            }
+        }
+
+        private string GetCompletenessFilterToken(string value)
+        {
+            if (string.Equals(value, ProgressFilterChoices.Completed, StringComparison.OrdinalIgnoreCase)) return "complete";
+            if (string.Equals(value, ProgressFilterChoices.InProgress, StringComparison.OrdinalIgnoreCase)) return "inprogress";
+            if (string.Equals(value, ProgressFilterChoices.NoProgress, StringComparison.OrdinalIgnoreCase)) return "noprogress";
+
+            if (string.Equals(value, L("LOCPlayAch_Filter_Complete"), StringComparison.OrdinalIgnoreCase))
+            {
+                return "complete";
+            }
+
+            if (string.Equals(value, L("LOCPlayAch_Filter_InProgress"), StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(value, L("LOCPlayAch_Overview_Incomplete"), StringComparison.OrdinalIgnoreCase))
+            {
+                return "inprogress";
+            }
+
+            if (string.Equals(value, L("LOCPlayAch_Filter_NoProgress"), StringComparison.OrdinalIgnoreCase))
+            {
+                return "noprogress";
+            }
+
+            return value;
+        }
+
+        private string GetPlayStatusFilterToken(string value)
+        {
+            if (string.Equals(value, L("LOCPlayAch_Filter_Played"), StringComparison.OrdinalIgnoreCase))
+            {
+                return "played";
+            }
+
+            if (string.Equals(value, L("LOCPlayAch_Filter_Unplayed"), StringComparison.OrdinalIgnoreCase))
+            {
+                return "unplayed";
+            }
+
+            return value;
+        }
+
+        private void ApplyConfiguredDefaultPlayStatusFilter()
+        {
+            var configured = (_settings?.Persisted?.SidebarDefaultPlayStatusFilter ?? "played")
+                .Trim()
+                .ToLowerInvariant();
+            if (configured == "played")
+            {
+                _selectedPlayStatusFilters.Add(L("LOCPlayAch_Filter_Played"));
+            }
+            else if (configured == "unplayed")
+            {
+                _selectedPlayStatusFilters.Add(L("LOCPlayAch_Filter_Unplayed"));
+            }
+        }
+
         private void OnSettingsChanged(object sender, PropertyChangedEventArgs e)
         {
             if (e.PropertyName == nameof(PlayniteAchievementsSettings.Persisted))
@@ -2296,6 +2710,11 @@ namespace PlayniteAchievements.ViewModels
         {
             if (string.IsNullOrWhiteSpace(propertyName))
             {
+                LoadPersistedOverviewFilters();
+                if (DefaultAchievementSortMode == CompactListSortMode.Custom)
+                {
+                    LoadManualSortSettings();
+                }
                 OnPropertyChanged(nameof(UseCoverImagesGameSummaries));
                 OnPropertyChanged(nameof(UseCoverImagesRecentAchievements));
                 OnPropertyChanged(nameof(ShowRarityGlowRecentAchievements));
@@ -2491,6 +2910,60 @@ namespace PlayniteAchievements.ViewModels
                 OnPropertyChanged(nameof(UseUniformRarityBadges));
                 ApplyScoreCards();
                 InvalidateLinkedSnapshots(rebuild: true);
+            }
+            else if (propertyName == nameof(PersistedSettings.DefaultAchievementSortMode))
+            {
+                OnPropertyChanged(nameof(DefaultAchievementSortMode));
+                OnPropertyChanged(nameof(DefaultAchievementSortModeText));
+                OnPropertyChanged(nameof(IsDefaultAchievementSortCustom));
+                if (DefaultAchievementSortMode == CompactListSortMode.Custom)
+                {
+                    RefreshManualSortSettings();
+                }
+                else
+                {
+                    ApplyLeftFilters();
+                    ApplyRightFilters();
+                }
+            }
+            else if (propertyName == nameof(PersistedSettings.GamesOverviewCustomSortPath) ||
+                propertyName == nameof(PersistedSettings.GamesOverviewCustomSortDescending) ||
+                propertyName == nameof(PersistedSettings.GamesOverviewCustomSecondarySorts) ||
+                propertyName == nameof(PersistedSettings.GamesOverviewCustomSortUsesSourceOrder) ||
+                propertyName == nameof(PersistedSettings.RecentAchievementsCustomSortPath) ||
+                propertyName == nameof(PersistedSettings.RecentAchievementsCustomSortDescending) ||
+                propertyName == nameof(PersistedSettings.RecentAchievementsCustomSecondarySorts) ||
+                propertyName == nameof(PersistedSettings.RecentAchievementsCustomSortUsesSourceOrder) ||
+                propertyName == nameof(PersistedSettings.SidebarSelectedGameCustomSortPath) ||
+                propertyName == nameof(PersistedSettings.SidebarSelectedGameCustomSortDescending) ||
+                propertyName == nameof(PersistedSettings.SidebarSelectedGameCustomSecondarySorts) ||
+                propertyName == nameof(PersistedSettings.SidebarSelectedGameCustomSortUsesSourceOrder))
+            {
+                if (DefaultAchievementSortMode == CompactListSortMode.Custom)
+                {
+                    RefreshManualSortSettings();
+                }
+            }
+            else if (propertyName == nameof(PersistedSettings.SidebarAllAchievementsCustomSortPath) ||
+                propertyName == nameof(PersistedSettings.SidebarAllAchievementsCustomSortDescending) ||
+                propertyName == nameof(PersistedSettings.SidebarAllAchievementsCustomSecondarySorts) ||
+                propertyName == nameof(PersistedSettings.SidebarAllAchievementsCustomSortUsesSourceOrder))
+            {
+                _sidebarAllSortPath = _settings.Persisted.SidebarAllAchievementsCustomSortUsesSourceOrder
+                    ? null
+                    : _settings.Persisted.SidebarAllAchievementsCustomSortPath;
+                _sidebarAllSortDirection = _settings.Persisted.SidebarAllAchievementsCustomSortDescending
+                    ? ListSortDirection.Descending
+                    : ListSortDirection.Ascending;
+                ReplaceSecondarySorts(
+                    _sidebarAllSecondarySorts,
+                    _settings.Persisted.SidebarAllAchievementsCustomSecondarySorts);
+                OnPropertyChanged(nameof(SidebarAllSortPath));
+                OnPropertyChanged(nameof(SidebarAllSortDirection));
+                if (IsAllAchievementsTabSelected)
+                {
+                    ApplyRightFilters();
+                }
             }
             else if (GameSummariesSortHelper.IsConfiguredDefaultSortPropertyName(propertyName))
             {
@@ -3040,6 +3513,11 @@ namespace PlayniteAchievements.ViewModels
             {
                 SortGameSummaries(_overviewSortPath, _overviewSortDirection);
             }
+            else if (DefaultAchievementSortMode == CompactListSortMode.Custom &&
+                _settings?.Persisted?.GamesOverviewCustomSortUsesSourceOrder == true)
+            {
+                SyncGameSummariesDisplay();
+            }
             else
             {
                 GameSummariesSortHelper.SortByConfiguredDefault(_filteredGameSummaries, _settings?.Persisted);
@@ -3197,8 +3675,39 @@ namespace PlayniteAchievements.ViewModels
                     .Apply(_allSelectedGameAchievements)
                     .ToList();
 
-                OrderSelectedGameAchievements(useSourceOrder: skipDefaultSort);
+                OrderSelectedGameAchievements(useSourceOrder: skipDefaultSort ||
+                    DefaultAchievementSortMode == CompactListSortMode.DisplayOrder ||
+                    (DefaultAchievementSortMode == CompactListSortMode.Custom &&
+                     _settings?.Persisted?.SidebarSelectedGameCustomSortUsesSourceOrder == true));
                 SyncSelectedGameAchievementsDisplay();
+            }
+            else if (IsAllAchievementsTabSelected)
+            {
+                _allAchievementsControlBar.UpdateOptions(_allAchievements);
+                _filteredSidebarAllAchievements = _allAchievementsControlBar
+                    .Apply(_allAchievements)
+                    .ToList();
+
+                if (!string.IsNullOrEmpty(_sidebarAllSortPath))
+                {
+                    SortSidebarAllAchievements(_sidebarAllSortPath, _sidebarAllSortDirection);
+                }
+                else if (DefaultAchievementSortMode == CompactListSortMode.DisplayOrder ||
+                    (DefaultAchievementSortMode == CompactListSortMode.Custom &&
+                     _settings?.Persisted?.SidebarAllAchievementsCustomSortUsesSourceOrder == true))
+                {
+                    CollectionHelper.Replace(SidebarAllAchievements, _filteredSidebarAllAchievements);
+                }
+                else
+                {
+                    AchievementSortHelper.ApplyConfiguredDefaultSort(
+                        _filteredSidebarAllAchievements,
+                        _settings?.Persisted,
+                        AchievementSortSurface.AchievementDataGrid,
+                        AchievementSortScope.GameAchievements,
+                        stableOrder: AchievementSortHelper.CreateStableOrderMap(_filteredSidebarAllAchievements));
+                    CollectionHelper.Replace(SidebarAllAchievements, _filteredSidebarAllAchievements);
+                }
             }
             else
             {
@@ -3258,14 +3767,35 @@ namespace PlayniteAchievements.ViewModels
             _allSelectedGameAchievements = _selectedGameDefaultOrderedAchievements != null
                 ? new List<AchievementDisplayItem>(_selectedGameDefaultOrderedAchievements)
                 : new List<AchievementDisplayItem>();
+
+            var persisted = _settings?.Persisted;
+            var useManualSort = persisted != null &&
+                (persisted.DefaultAchievementSortMode == CompactListSortMode.Custom ||
+                 persisted.SidebarSelectedGameGridSortMode == CompactListSortMode.Custom);
+            if (useManualSort)
+            {
+                _selectedGameSortPath = persisted.SidebarSelectedGameCustomSortUsesSourceOrder
+                    ? null
+                    : persisted.SidebarSelectedGameCustomSortPath;
+                _selectedGameSortDirection = persisted.SidebarSelectedGameCustomSortDescending
+                    ? ListSortDirection.Descending
+                    : ListSortDirection.Ascending;
+                ReplaceSecondarySorts(
+                    _selectedGameSecondarySorts,
+                    persisted.SidebarSelectedGameCustomSecondarySorts);
+                return;
+            }
+
+            _selectedGameSecondarySorts.Clear();
             _selectedGameSortPath = null;
             _selectedGameSortDirection = AchievementSortHelper.GetConfiguredDefaultSort(
-                _settings?.Persisted,
+                persisted,
                 AchievementSortSurface.OverviewSelectedGame).Direction;
         }
 
         private void ResetOverviewSortToDefault()
         {
+            _overviewSecondarySorts.Clear();
             GameSummariesSortHelper.SortByConfiguredDefault(_allGameSummaries, _settings?.Persisted);
             _overviewSortPath = null;
             _overviewSortDirection = GameSummariesSortHelper.GetConfiguredDefaultSort(_settings?.Persisted).Direction;
@@ -3282,6 +3812,13 @@ namespace PlayniteAchievements.ViewModels
         public void ApplyDefaultSelectedGameSort()
         {
             ResetSelectedGameSortToDefault();
+            if (DefaultAchievementSortMode == CompactListSortMode.Custom && _settings?.Persisted != null)
+            {
+                _settings.Persisted.SidebarSelectedGameCustomSortPath = null;
+                _settings.Persisted.SidebarSelectedGameCustomSecondarySorts = string.Empty;
+                _settings.Persisted.SidebarSelectedGameCustomSortUsesSourceOrder = true;
+                _persistSettingsForUi?.Invoke();
+            }
 
             if (IsGameSelected)
             {
@@ -3292,14 +3829,132 @@ namespace PlayniteAchievements.ViewModels
         public void ApplyDefaultOverviewSort()
         {
             ResetOverviewSortToDefault();
+            if (DefaultAchievementSortMode == CompactListSortMode.Custom && _settings?.Persisted != null)
+            {
+                _settings.Persisted.GamesOverviewCustomSortPath = null;
+                _settings.Persisted.GamesOverviewCustomSecondarySorts = string.Empty;
+                _settings.Persisted.GamesOverviewCustomSortUsesSourceOrder = true;
+                _persistSettingsForUi?.Invoke();
+            }
             ApplyLeftFilters();
         }
 
         public void ApplyDefaultRecentSort()
         {
             ResetRecentSortToDefault();
+            if (DefaultAchievementSortMode == CompactListSortMode.Custom && _settings?.Persisted != null)
+            {
+                _settings.Persisted.RecentAchievementsCustomSortPath = null;
+                _settings.Persisted.RecentAchievementsCustomSecondarySorts = string.Empty;
+                _settings.Persisted.RecentAchievementsCustomSortUsesSourceOrder = true;
+                _persistSettingsForUi?.Invoke();
+            }
 
             if (!IsGameSelected)
+            {
+                ApplyRightFilters();
+            }
+        }
+
+        public void RefreshManualSortSettings()
+        {
+            LoadManualSortSettings();
+
+            OnPropertyChanged(nameof(OverviewSortPath));
+            OnPropertyChanged(nameof(OverviewSortDirection));
+            OnPropertyChanged(nameof(RecentSortPath));
+            OnPropertyChanged(nameof(RecentSortDirection));
+            OnPropertyChanged(nameof(SidebarAllSortPath));
+            OnPropertyChanged(nameof(SidebarAllSortDirection));
+            OnPropertyChanged(nameof(SelectedGameSortPath));
+            OnPropertyChanged(nameof(SelectedGameSortDirection));
+
+            ApplyLeftFilters();
+            ApplyRightFilters();
+        }
+
+        private void LoadManualSortSettings()
+        {
+            var persisted = _settings?.Persisted;
+            if (persisted == null)
+            {
+                return;
+            }
+
+            _overviewSortPath = persisted.GamesOverviewCustomSortUsesSourceOrder
+                ? null
+                : persisted.GamesOverviewCustomSortPath;
+            _overviewSortDirection = persisted.GamesOverviewCustomSortDescending
+                ? ListSortDirection.Descending
+                : ListSortDirection.Ascending;
+            ReplaceSecondarySorts(
+                _overviewSecondarySorts,
+                persisted.GamesOverviewCustomSecondarySorts);
+
+            _recentSortPath = persisted.RecentAchievementsCustomSortUsesSourceOrder
+                ? null
+                : persisted.RecentAchievementsCustomSortPath;
+            _recentSortDirection = persisted.RecentAchievementsCustomSortDescending
+                ? ListSortDirection.Descending
+                : ListSortDirection.Ascending;
+            ReplaceSecondarySorts(
+                _recentSecondarySorts,
+                persisted.RecentAchievementsCustomSecondarySorts);
+
+            _sidebarAllSortPath = persisted.SidebarAllAchievementsCustomSortUsesSourceOrder
+                ? null
+                : persisted.SidebarAllAchievementsCustomSortPath;
+            _sidebarAllSortDirection = persisted.SidebarAllAchievementsCustomSortDescending
+                ? ListSortDirection.Descending
+                : ListSortDirection.Ascending;
+            ReplaceSecondarySorts(
+                _sidebarAllSecondarySorts,
+                persisted.SidebarAllAchievementsCustomSecondarySorts);
+
+            _selectedGameSortPath = persisted.SidebarSelectedGameCustomSortUsesSourceOrder
+                ? null
+                : persisted.SidebarSelectedGameCustomSortPath;
+            _selectedGameSortDirection = persisted.SidebarSelectedGameCustomSortDescending
+                ? ListSortDirection.Descending
+                : ListSortDirection.Ascending;
+            ReplaceSecondarySorts(
+                _selectedGameSecondarySorts,
+                persisted.SidebarSelectedGameCustomSecondarySorts);
+        }
+
+        private void LogManualSortState(string context)
+        {
+            var persisted = _settings?.Persisted;
+            if (persisted == null)
+            {
+                return;
+            }
+
+            ForkLog.Wrap(_logger)?.Debug(
+                $"[OverviewSort] context={context} mode={persisted.DefaultAchievementSortMode} " +
+                $"recentPath='{_recentSortPath ?? "<source>"}' recentSource={persisted.RecentAchievementsCustomSortUsesSourceOrder} " +
+                $"selectedPath='{_selectedGameSortPath ?? "<source>"}' selectedSource={persisted.SidebarSelectedGameCustomSortUsesSourceOrder}");
+        }
+
+        public void ApplyDefaultSidebarAllSort()
+        {
+            _sidebarAllSecondarySorts.Clear();
+            _sidebarAllSortPath = null;
+            _sidebarAllSortDirection = AchievementSortHelper.GetConfiguredDefaultSort(
+                _settings?.Persisted,
+                AchievementSortSurface.AchievementDataGrid).Direction;
+
+            if (_settings?.Persisted != null)
+            {
+                _settings.Persisted.SidebarAllAchievementsCustomSortPath = null;
+                _settings.Persisted.SidebarAllAchievementsCustomSecondarySorts = string.Empty;
+                _settings.Persisted.SidebarAllAchievementsCustomSortUsesSourceOrder = true;
+                _persistSettingsForUi?.Invoke();
+            }
+
+            OnPropertyChanged(nameof(SidebarAllSortPath));
+            OnPropertyChanged(nameof(SidebarAllSortDirection));
+            if (IsAllAchievementsTabSelected)
             {
                 ApplyRightFilters();
             }
@@ -3424,6 +4079,12 @@ namespace PlayniteAchievements.ViewModels
                     AchievementSortHelper.ApplyGoalsFirst(_allSelectedGameAchievements);
                     FriendCompare?.SetTargetItems(items);
                     UpdateSelectedGameAchievementFilterOptions(_allSelectedGameAchievements);
+                    if (DefaultAchievementSortMode == CompactListSortMode.Custom ||
+                        _settings?.Persisted?.SidebarSelectedGameGridSortMode == CompactListSortMode.Custom)
+                    {
+                        LoadManualSortSettings();
+                        LogManualSortState("SelectedGameLoaded");
+                    }
                     ApplyRightFilters();
                 }
 
@@ -3556,6 +4217,13 @@ namespace PlayniteAchievements.ViewModels
         #endregion
 
         public void SortDataGrid(DataGrid dataGrid, string sortMemberPath, ListSortDirection direction)
+            => SortDataGrid(dataGrid, sortMemberPath, direction, isAdditive: false);
+
+        public void SortDataGrid(
+            DataGrid dataGrid,
+            string sortMemberPath,
+            ListSortDirection direction,
+            bool isAdditive)
         {
             if (dataGrid == null || string.IsNullOrEmpty(sortMemberPath)) return;
 
@@ -3564,24 +4232,49 @@ namespace PlayniteAchievements.ViewModels
 
             if (itemsSource == GameSummaries)
             {
-                SortGameSummaries(sortMemberPath, direction);
+                SortGameSummaries(sortMemberPath, direction, persistState: true, isAdditive: isAdditive);
             }
             else if (itemsSource == RecentAchievements)
             {
-                SortRecentAchievements(sortMemberPath, direction);
+                SortRecentAchievements(sortMemberPath, direction, persistState: true, isAdditive: isAdditive);
+            }
+            else if (itemsSource == SidebarAllAchievements)
+            {
+                SortSidebarAllAchievements(sortMemberPath, direction, persistState: true, isAdditive: isAdditive);
             }
             else if (itemsSource == SelectedGameAchievements)
             {
-                SortSelectedGameAchievements(sortMemberPath, direction);
+                SortSelectedGameAchievements(sortMemberPath, direction, persistState: true, isAdditive: isAdditive);
             }
         }
 
-        private void SortGameSummaries(string sortMemberPath, ListSortDirection direction)
+        private void SortGameSummaries(
+            string sortMemberPath,
+            ListSortDirection direction,
+            bool persistState = false,
+            bool isAdditive = false)
         {
+            if (isAdditive && !string.IsNullOrWhiteSpace(_overviewSortPath))
+            {
+                UpdateSecondarySorts(
+                    _overviewSecondarySorts,
+                    _overviewSortPath,
+                    sortMemberPath,
+                    direction,
+                    isAdditive: true);
+                sortMemberPath = _overviewSortPath;
+                direction = _overviewSortDirection;
+            }
+            else if (persistState)
+            {
+                _overviewSecondarySorts.Clear();
+            }
+
             if (!GameSummariesSortHelper.TrySortItems(
                     _filteredGameSummaries,
                     sortMemberPath,
                     direction,
+                    _overviewSecondarySorts,
                     ref _overviewSortPath,
                     ref _overviewSortDirection))
             {
@@ -3589,6 +4282,18 @@ namespace PlayniteAchievements.ViewModels
             }
 
             SyncGameSummariesDisplay();
+            if (persistState &&
+                DefaultAchievementSortMode == CompactListSortMode.Custom &&
+                _settings?.Persisted != null)
+            {
+                _settings.Persisted.GamesOverviewCustomSortPath = _overviewSortPath;
+                _settings.Persisted.GamesOverviewCustomSortDescending =
+                    _overviewSortDirection == ListSortDirection.Descending;
+                _settings.Persisted.GamesOverviewCustomSecondarySorts =
+                    SerializeSecondarySorts(_overviewSecondarySorts);
+                _settings.Persisted.GamesOverviewCustomSortUsesSourceOrder = false;
+                SaveSortSettingsWithoutRefreshingViews();
+            }
         }
 
         // A column with no query order is ignored.
@@ -3604,7 +4309,75 @@ namespace PlayniteAchievements.ViewModels
             UpdateRecentQuery();
         }
 
-        private void SortSelectedGameAchievements(string sortMemberPath, ListSortDirection direction)
+        private void SortSidebarAllAchievements(
+            string sortMemberPath,
+            ListSortDirection direction,
+            bool persistState = false,
+            bool isAdditive = false)
+        {
+            if (isAdditive && !string.IsNullOrWhiteSpace(_sidebarAllSortPath))
+            {
+                UpdateSecondarySorts(
+                    _sidebarAllSecondarySorts,
+                    _sidebarAllSortPath,
+                    sortMemberPath,
+                    direction,
+                    isAdditive: true);
+                sortMemberPath = _sidebarAllSortPath;
+                direction = _sidebarAllSortDirection;
+            }
+            else if (persistState)
+            {
+                _sidebarAllSecondarySorts.Clear();
+            }
+
+            var allSortDirection = (ListSortDirection?)_sidebarAllSortDirection;
+            if (!AchievementSortHelper.TrySortItems(
+                    _filteredSidebarAllAchievements,
+                    sortMemberPath,
+                    direction,
+                    AchievementSortScope.GameAchievements,
+                    ref _sidebarAllSortPath,
+                    ref allSortDirection,
+                    AchievementSortHelper.CreateStableOrderMap(_filteredSidebarAllAchievements)))
+            {
+                return;
+            }
+
+            if (allSortDirection.HasValue)
+            {
+                _sidebarAllSortDirection = allSortDirection.Value;
+            }
+
+            ApplySecondarySorts(
+                _filteredSidebarAllAchievements,
+                _sidebarAllSecondarySorts,
+                AchievementSortScope.GameAchievements,
+                _sidebarAllSortPath,
+                _sidebarAllSortDirection);
+            CollectionHelper.Replace(SidebarAllAchievements, _filteredSidebarAllAchievements);
+
+            var persisted = _settings?.Persisted;
+            if (persistState && persisted != null)
+            {
+                persisted.SidebarAllAchievementsCustomSortPath = _sidebarAllSortPath;
+                persisted.SidebarAllAchievementsCustomSortDescending =
+                    _sidebarAllSortDirection == ListSortDirection.Descending;
+                persisted.SidebarAllAchievementsCustomSecondarySorts =
+                    SerializeSecondarySorts(_sidebarAllSecondarySorts);
+                persisted.SidebarAllAchievementsCustomSortUsesSourceOrder = false;
+                SaveSortSettingsWithoutRefreshingViews();
+            }
+
+            OnPropertyChanged(nameof(SidebarAllSortPath));
+            OnPropertyChanged(nameof(SidebarAllSortDirection));
+        }
+
+        private void SortSelectedGameAchievements(
+            string sortMemberPath,
+            ListSortDirection direction,
+            bool persistState = false,
+            bool isAdditive = false)
         {
             if (string.IsNullOrWhiteSpace(sortMemberPath) ||
                 AchievementSortHelper.GetComparison(sortMemberPath, direction, AchievementSortScope.GameAchievements) == null)
@@ -3612,10 +4385,34 @@ namespace PlayniteAchievements.ViewModels
                 return;
             }
 
+            if (isAdditive && !string.IsNullOrWhiteSpace(_selectedGameSortPath))
+            {
+                UpdateSecondarySorts(_selectedGameSecondarySorts, _selectedGameSortPath,
+                    sortMemberPath, direction, isAdditive: true);
+                sortMemberPath = _selectedGameSortPath;
+                direction = _selectedGameSortDirection;
+            }
+            else if (persistState)
+            {
+                _selectedGameSecondarySorts.Clear();
+            }
+
             _selectedGameSortPath = sortMemberPath;
             _selectedGameSortDirection = direction;
             OrderSelectedGameAchievements(useSourceOrder: false);
             SyncSelectedGameAchievementsDisplay();
+
+            if (persistState && DefaultAchievementSortMode == CompactListSortMode.Custom &&
+                _settings?.Persisted != null)
+            {
+                _settings.Persisted.SidebarSelectedGameCustomSortPath = _selectedGameSortPath;
+                _settings.Persisted.SidebarSelectedGameCustomSortDescending =
+                    _selectedGameSortDirection == ListSortDirection.Descending;
+                _settings.Persisted.SidebarSelectedGameCustomSecondarySorts =
+                    SerializeSecondarySorts(_selectedGameSecondarySorts);
+                _settings.Persisted.SidebarSelectedGameCustomSortUsesSourceOrder = false;
+                SaveSortSettingsWithoutRefreshingViews();
+            }
         }
 
         /// <summary>
@@ -3635,12 +4432,150 @@ namespace PlayniteAchievements.ViewModels
                     useSourceOrder,
                     _settings?.Persisted,
                     AchievementSortSurface.OverviewSelectedGame);
+                ApplySecondarySorts(items, _selectedGameSecondarySorts,
+                    AchievementSortScope.GameAchievements, _selectedGameSortPath, _selectedGameSortDirection);
             }
         }
 
         private static string L(string key)
         {
             return ResourceProvider.GetString(key);
+        }
+
+        private static void ReplaceSecondarySorts(
+            List<(string Path, ListSortDirection Direction)> target,
+            string serialized)
+        {
+            target.Clear();
+            if (string.IsNullOrWhiteSpace(serialized))
+            {
+                return;
+            }
+
+            foreach (var part in serialized.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var token = part.Trim();
+                var separator = token.LastIndexOf(':');
+                if (separator <= 0 || separator >= token.Length - 1)
+                {
+                    continue;
+                }
+
+                var path = token.Substring(0, separator).Trim();
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    continue;
+                }
+
+                var direction = string.Equals(
+                    token.Substring(separator + 1).Trim(),
+                    "Desc",
+                    StringComparison.OrdinalIgnoreCase)
+                    ? ListSortDirection.Descending
+                    : ListSortDirection.Ascending;
+                target.Add((path, direction));
+            }
+        }
+
+        private static void UpdateSecondarySorts(
+            List<(string Path, ListSortDirection Direction)> secondaries,
+            string currentPrimaryPath,
+            string newSortPath,
+            ListSortDirection newDirection,
+            bool isAdditive)
+        {
+            if (!isAdditive)
+            {
+                secondaries.Clear();
+                return;
+            }
+
+            var existing = secondaries.FindIndex(entry =>
+                string.Equals(entry.Path, newSortPath, StringComparison.Ordinal));
+            if (existing >= 0)
+            {
+                secondaries[existing] = (newSortPath, newDirection);
+            }
+            else if (!string.Equals(newSortPath, currentPrimaryPath, StringComparison.Ordinal))
+            {
+                secondaries.Add((newSortPath, newDirection));
+            }
+        }
+
+        private static string SerializeSecondarySorts(
+            IEnumerable<(string Path, ListSortDirection Direction)> secondaries)
+        {
+            return string.Join(
+                "|",
+                (secondaries ?? Enumerable.Empty<(string Path, ListSortDirection Direction)>())
+                    .Where(entry => !string.IsNullOrWhiteSpace(entry.Path))
+                    .Select(entry =>
+                        $"{entry.Path}:{(entry.Direction == ListSortDirection.Descending ? "Desc" : "Asc")}"));
+        }
+
+        private void SaveSortSettingsWithoutRefreshingViews()
+        {
+            try
+            {
+                // Column sorting only changes persisted UI state. Raising the global
+                // SettingsSaved event here starts a full overview rebuild and used to
+                // overwrite the just-applied manual ordering during ApplySnapshot.
+                PlayniteAchievementsPlugin.Instance?.SavePluginSettings(_settings);
+            }
+            catch (Exception ex)
+            {
+                ForkLog.Wrap(_logger)?.Warn(ex, "Failed to persist overview sort settings.");
+            }
+        }
+
+        private static void ApplySecondarySorts(
+            List<AchievementDisplayItem> items,
+            IReadOnlyList<(string Path, ListSortDirection Direction)> secondaries,
+            AchievementSortScope scope,
+            string primaryPath,
+            ListSortDirection primaryDirection)
+        {
+            if (items == null || items.Count == 0 || secondaries == null || secondaries.Count == 0)
+            {
+                return;
+            }
+
+            var primaryComparison = AchievementSortHelper.GetComparison(
+                primaryPath,
+                primaryDirection,
+                scope);
+            var secondaryComparisons = secondaries
+                .Select(sort => AchievementSortHelper.GetComparison(sort.Path, sort.Direction, scope))
+                .Where(comparison => comparison != null)
+                .ToList();
+            if (primaryComparison == null || secondaryComparisons.Count == 0)
+            {
+                return;
+            }
+
+            var indexed = items.Select((item, index) => (item, index)).ToList();
+            indexed.Sort((left, right) =>
+            {
+                var result = primaryComparison(left.item, right.item);
+                if (result != 0)
+                {
+                    return result;
+                }
+
+                foreach (var comparison in secondaryComparisons)
+                {
+                    result = comparison(left.item, right.item);
+                    if (result != 0)
+                    {
+                        return result;
+                    }
+                }
+
+                return left.index.CompareTo(right.index);
+            });
+
+            items.Clear();
+            items.AddRange(indexed.Select(entry => entry.item));
         }
 
         public void Dispose()
@@ -3653,6 +4588,8 @@ namespace PlayniteAchievements.ViewModels
             _disposed = true;
             Common.RetentionProbes.Unregister(this);
             SetActive(false);
+            _selectedGameControlBar.FilterChanged -= OnSelectedGameControlBarFilterChanged;
+            _allAchievementsControlBar.FilterChanged -= OnAllAchievementsControlBarFilterChanged;
             CancelSelectedGameLoad();
             _reloadTimer?.Stop();
             CancelPendingRefresh();
