@@ -864,6 +864,8 @@ namespace PlayniteAchievements.Services
 
         private void WarmUpSanWebView2()
         {
+            if (!ShouldPreloadSantodanNotificationBrowser()) return;
+
             if (_sanWebViewWarmupStarted)
             {
                 return;

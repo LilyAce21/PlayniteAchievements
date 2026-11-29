@@ -1231,7 +1231,7 @@ namespace PlayniteAchievements.Services
                 if (warm == null)
                 {
                     var html = File.ReadAllText(hostPath, Encoding.UTF8)
-                        .Replace("<!--PA_PAYLOAD-->", "<script>window.__SAN_PAYLOAD__ = " + json + ";</script>");
+                        .Replace("<!--PA_PAYLOAD-->", "<script>window.__SAN_PAYLOAD__ = " + json + ";</script>" + SantodanReducedEffectsStyleTag());
                     htmlPath = WriteSanWebViewDocumentToTempFile(html);
                     webView = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.Transparent };
                     window = CreateSanOverlayWindow(webView, windowWidth, windowHeight);
@@ -1585,6 +1585,11 @@ namespace PlayniteAchievements.Services
                     return;
                 }
 
+                if (!ShouldPreloadSantodanNotificationBrowser())
+                {
+                    return;
+                }
+
                 var hostPath = Path.Combine(GetPluginAssemblyDirectory(), "Resources", "Tools", "OfficialSan", "san-host.html");
                 if (!File.Exists(hostPath))
                 {
@@ -1604,7 +1609,7 @@ namespace PlayniteAchievements.Services
                         await webView.EnsureCoreWebView2Async(environment);
                         webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                         webView.CoreWebView2.Settings.AreDevToolsEnabled = false;
-                        var html = File.ReadAllText(hostPath, Encoding.UTF8).Replace("<!--PA_PAYLOAD-->", string.Empty);
+                        var html = File.ReadAllText(hostPath, Encoding.UTF8).Replace("<!--PA_PAYLOAD-->", SantodanReducedEffectsStyleTag());
                         host.HtmlPath = WriteSanWebViewDocumentToTempFile(html);
                         webView.CoreWebView2.NavigationCompleted += (s, e) =>
                         {
@@ -1693,7 +1698,7 @@ namespace PlayniteAchievements.Services
             // so a second move in quick succession carries on from there instead of jumping.
             var from = window.Top;
             window.Top = top;
-            if (animate && window.IsVisible && Math.Abs(from - top) > 0.5)
+            if (animate && !ReducedSantodanNotificationEffects && window.IsVisible && Math.Abs(from - top) > 0.5)
             {
                 // Slide to the new slot. The window's own base value is already the destination, so
                 // when the animation ends (or is replaced) the card simply stays there.
