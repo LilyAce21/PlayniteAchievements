@@ -23,6 +23,15 @@
             </Border>
             <Border Style="{StaticResource SettingGroupCardStyle}">
                 <StackPanel>
+                    <TextBlock Text="Notifications and screen capture" Style="{StaticResource SubSectionHeaderStyle}"/>
+                    <controls:SettingRow Label="Keep notifications visible to recording and streaming"
+                                         Hint="Lets OBS, Discord and other screen recorders or streams see achievement notifications. A notification's live blurred background normally hides the notification from capture when it has no game window to capture and has to use the whole monitor; with this on, that case shows the card's own background without the live blur instead, so nothing is hidden. It adds no work: no capture is started in that case, and the notification's timing and the game are not affected. When the game's window is known the notification was already visible to display and window capture and nothing changes. Recorders that hook the game itself (OBS Game Capture, Discord's game-specific streaming) only see what the game draws, so use Display Capture or screen sharing to include notifications.">
+                        <CheckBox IsChecked="{Binding Persisted.NotificationsVisibleToScreenCapture, Mode=TwoWay}"/>
+                    </controls:SettingRow>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource SettingGroupCardStyle}">
+                <StackPanel>
                     <TextBlock Text="Estimated trophy grades and Gamerscore" Style="{StaticResource SubSectionHeaderStyle}"/>
                     <TextBlock Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,8"
                                Text="Generates the PlayStation trophy grade and Xbox Gamerscore a developer would most likely have chosen, for achievements that have none. Generated values never replace native data, count toward totals like native ones, and can be deleted at any time without touching anything native. Only public game information is sent to Google's Gemini service: achievement names, descriptions, categories and any native values. Nothing about your account, unlocks or dates is sent."/>

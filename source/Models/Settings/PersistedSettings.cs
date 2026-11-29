@@ -3767,6 +3767,7 @@ namespace PlayniteAchievements.Models.Settings
                 ExtraLocalPaths = this.ExtraLocalPaths,
                 ExcludedLocalPaths = this.ExcludedLocalPaths,
                 EstimatedValuesEnabled = this.EstimatedValuesEnabled,
+                NotificationsVisibleToScreenCapture = this.NotificationsVisibleToScreenCapture,
                 EstimatedValuesResearchEnabled = this.EstimatedValuesResearchEnabled,
                 EstimatedValuesResearchBatchSize = this.EstimatedValuesResearchBatchSize,
                 EstimatedValuesResearchModel = this.EstimatedValuesResearchModel,

@@ -3355,7 +3355,8 @@ namespace PlayniteAchievements.Services.UI
                 if (visible)
                 {
                     liveBackdrop = ToastLiveBackdrop.TryStart(
-                        window, items, _activeIsGame ? _activeReferenceHwnd : IntPtr.Zero, out var blurSkipped);
+                        window, items, _activeIsGame ? _activeReferenceHwnd : IntPtr.Zero, out var blurSkipped,
+                        _settings?.Persisted?.NotificationsVisibleToScreenCapture ?? true);
                     if (liveBackdrop != null && _activePresenter != null)
                     {
                         liveBackdrop.Motion = PresentedMotion;

@@ -1364,7 +1364,9 @@ namespace PlayniteAchievements.Services
                         }
                         catch { }
 
-                        liveBackdrop = SanLiveBackdrop.TryStart(window, slot.LiveBlurStrength, gameHwnd, out var blurSkipped);
+                        liveBackdrop = SanLiveBackdrop.TryStart(
+                            window, slot.LiveBlurStrength, gameHwnd, out var blurSkipped,
+                            _settings?.Persisted?.NotificationsVisibleToScreenCapture ?? true);
                         if (liveBackdrop != null)
                         {
                             // The page may already have reported its card before the backdrop existed.

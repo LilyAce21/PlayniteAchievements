@@ -180,9 +180,10 @@ namespace PlayniteAchievements.Services.UI
         /// <paramref name="gameHwnd"/> when it is not zero and the whole monitor otherwise. Null
         /// when capture is unavailable, with <paramref name="skipped"/> saying why; the card then
         /// shows only its own background. <paramref name="strengthPercent"/> is the 0-100 blur
-        /// strength. UI thread; the window must already have a handle.
+        /// strength. With <paramref name="visibleToScreenCapture"/> and no game window, nothing is started and nothing
+        /// is hidden from capture (see <see cref="CaptureVisibilityPolicy"/>). UI thread; the window must already have a handle.
         /// </summary>
-        public static SanLiveBackdrop TryStart(Window sanWindow, double strengthPercent, IntPtr gameHwnd, out string skipped)
+        public static SanLiveBackdrop TryStart(Window sanWindow, double strengthPercent, IntPtr gameHwnd, out string skipped, bool visibleToScreenCapture = false)
         {
             skipped = null;
             LiveRegionCapture capture = null;
@@ -205,6 +206,13 @@ namespace PlayniteAchievements.Services.UI
                 }
 
                 var wholeMonitor = gameHwnd == IntPtr.Zero;
+                if (CaptureVisibilityPolicy.SkipsLiveBackdrop(wholeMonitor, visibleToScreenCapture))
+                {
+                    // Nothing is excluded from capture and no capture is started: the card stays visible to recorders.
+                    skipped = CaptureVisibilityPolicy.SkippedReason;
+                    return null;
+                }
+
                 if (wholeMonitor)
                 {
                     if (!SetWindowDisplayAffinity(sanHwnd, WdaExcludeFromCapture))

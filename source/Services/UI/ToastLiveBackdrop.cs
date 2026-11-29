@@ -64,7 +64,7 @@ namespace PlayniteAchievements.Services.UI
         /// no card asked for it); the cards then show their tint over the opaque surface. UI thread;
         /// needs the toast window's handle.
         /// </summary>
-        public static ToastLiveBackdrop TryStart(Window window, ItemsControl surface, IntPtr gameHwnd, out string skipped)
+        public static ToastLiveBackdrop TryStart(Window window, ItemsControl surface, IntPtr gameHwnd, out string skipped, bool visibleToScreenCapture = false)
         {
             skipped = null;
             try
@@ -93,6 +93,13 @@ namespace PlayniteAchievements.Services.UI
                 }
 
                 var wholeMonitor = gameHwnd == IntPtr.Zero;
+                if (CaptureVisibilityPolicy.SkipsLiveBackdrop(wholeMonitor, visibleToScreenCapture))
+                {
+                    // Nothing is excluded from capture and no capture is started: the toast stays visible to recorders.
+                    skipped = CaptureVisibilityPolicy.SkippedReason;
+                    return null;
+                }
+
                 if (wholeMonitor && !SetWindowDisplayAffinity(toastHwnd, WdaExcludeFromCapture))
                 {
                     skipped = "the toast could not be excluded from the monitor capture (error " +
