@@ -42,6 +42,10 @@ namespace PlayniteAchievements.Services.Estimation
                     IsHidden = a.Hidden,
                     Category = a.Category,
                     CategoryKind = a.CategoryKind,
+                    // The platform's own grouping, apart from whatever a metadata source (SteamHunters, Exophase) set.
+                    PlatformCategoryKnown = true,
+                    PlatformCategory = a.PlatformLayer != null ? a.PlatformLayer.Category : a.ProviderCategory,
+                    PlatformCategoryKind = a.PlatformLayer != null ? a.PlatformLayer.CategoryKind : a.ProviderCategoryKind,
                     RarityPercent = a.GlobalPercentUnlocked,
                     NativeTrophyType = a.IsTrophyTypeEstimated ? null : a.TrophyType,
                     NativePoints = a.IsPointsEstimated ? null : a.Points,

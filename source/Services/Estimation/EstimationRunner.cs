@@ -19,6 +19,18 @@ namespace PlayniteAchievements.Services.Estimation
         /// <summary>The raw category kind PA holds (for example a DLC or update kind). Used only for calibration.</summary>
         public string CategoryKind { get; set; }
 
+        /// <summary>
+        /// True when <see cref="PlatformCategory"/> and <see cref="PlatformCategoryKind"/> describe the platform's own
+        /// grouping (which may be none: Xbox's own lists have no groups). False when only the resolved
+        /// <see cref="Category"/> is known, which a metadata source such as SteamHunters may have set.
+        /// </summary>
+        public bool PlatformCategoryKnown { get; set; }
+
+        /// <summary>The category the platform itself gives the row (a PSN trophy group), not what a metadata source set.</summary>
+        public string PlatformCategory { get; set; }
+
+        public string PlatformCategoryKind { get; set; }
+
         public double? RarityPercent { get; set; }
 
         /// <summary>

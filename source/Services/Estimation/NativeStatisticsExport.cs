@@ -16,7 +16,7 @@ namespace PlayniteAchievements.Services.Estimation
     {
         public static readonly string[] Columns =
         {
-            "Game", "Platform", "Origin", "List", "Group", "GroupKind", "Achievements",
+            "Game", "Platform", "Origin", "List", "Group", "GroupKind", "GroupSource", "Achievements",
             "Bronze", "Silver", "Gold", "TrophyPoints", "Gamerscore", "HasPlatinum"
         };
 
@@ -61,18 +61,39 @@ namespace PlayniteAchievements.Services.Estimation
                 ? record.Rows.Where(r => !NativeListRecord.IsPlatinum(r.TrophyType)).ToList()
                 : record.Rows;
 
+            // The grouping the platform or the source itself uses: a PSN trophy group, or an Exophase pack. Xbox's own
+            // lists have no groups, so a native Xbox list is one block however a metadata source files its rows.
+            var source = string.Equals(record.Origin, "Native", StringComparison.OrdinalIgnoreCase) ? "Platform" : "Exophase";
             var baseRows = rows.Where(r => !CalibrationProfile.IsExtraCategory(r.CategoryKind)).ToList();
             var packs = rows
                 .Where(r => CalibrationProfile.IsExtraCategory(r.CategoryKind))
                 .GroupBy(r => string.IsNullOrWhiteSpace(r.Category) ? "(pack)" : r.Category, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            if (baseRows.Count > 0) yield return Line(record, "Base", "Base", baseRows);
-            foreach (var pack in packs) yield return Line(record, pack.Key, KindOf(pack.First().CategoryKind), pack.ToList());
-            if (packs.Count > 0) yield return Line(record, "Total", "Total", rows);
+            if (baseRows.Count > 0) yield return Line(record, "Base", "Base", source, baseRows);
+            foreach (var pack in packs) yield return Line(record, pack.Key, KindOf(pack.First().CategoryKind), source, pack.ToList());
+            if (packs.Count > 0) yield return Line(record, "Total", "Total", source, rows);
+
+            // Where the app shows a different grouping (a metadata source such as SteamHunters filed rows under a pack
+            // or update the platform does not have), it is listed too, labelled, for comparison. Never used for statistics.
+            if (rows.Any(r => r.DisplayedCategory != null || r.DisplayedCategoryKind != null))
+            {
+                string Cat(NativeSourceRow r) => r.DisplayedCategory != null || r.DisplayedCategoryKind != null ? r.DisplayedCategory : r.Category;
+                string Kind(NativeSourceRow r) => r.DisplayedCategory != null || r.DisplayedCategoryKind != null ? r.DisplayedCategoryKind : r.CategoryKind;
+
+                var shownBase = rows.Where(r => !CalibrationProfile.IsExtraCategory(Kind(r))).ToList();
+                var shownPacks = rows
+                    .Where(r => CalibrationProfile.IsExtraCategory(Kind(r)))
+                    .GroupBy(r => string.IsNullOrWhiteSpace(Cat(r)) ? "(pack)" : Cat(r), StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                const string shown = "Shown in app (metadata source)";
+                if (shownBase.Count > 0) yield return Line(record, "Base", "Base", shown, shownBase);
+                foreach (var pack in shownPacks) yield return Line(record, pack.Key, KindOf(Kind(pack.First())), shown, pack.ToList());
+            }
         }
 
-        private static string Line(NativeListRecord record, string group, string kind, List<NativeSourceRow> rows)
+        private static string Line(NativeListRecord record, string group, string kind, string groupSource, List<NativeSourceRow> rows)
         {
             var trophy = record.Platform == NativePlatform.PlayStation;
             var bronze = rows.Count(r => Is(r, "bronze"));
@@ -81,7 +102,7 @@ namespace PlayniteAchievements.Services.Estimation
 
             var cells = new[]
             {
-                record.Title, record.Platform.ToString(), record.Origin, record.ListName, group, kind,
+                record.Title, record.Platform.ToString(), record.Origin, record.ListName, group, kind, groupSource,
                 rows.Count.ToString(CultureInfo.InvariantCulture),
                 trophy ? bronze.ToString(CultureInfo.InvariantCulture) : string.Empty,
                 trophy ? silver.ToString(CultureInfo.InvariantCulture) : string.Empty,

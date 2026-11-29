@@ -24,6 +24,14 @@ namespace PlayniteAchievements.Services.Estimation
         public string Category { get; set; }
 
         public string CategoryKind { get; set; }
+
+        /// <summary>
+        /// What the app shows for the row after metadata sources have been applied, when that differs from the
+        /// platform's own grouping in <see cref="Category"/>. Null when the two are the same (or unknown).
+        /// </summary>
+        public string DisplayedCategory { get; set; }
+
+        public string DisplayedCategoryKind { get; set; }
     }
 
     /// <summary>One saved list from a metadata source (Exophase's PlayStation or Xbox page) for a game.</summary>
@@ -110,19 +118,33 @@ namespace PlayniteAchievements.Services.Estimation
                 if (game?.Achievements == null) continue;
                 if (game.PlayniteGameId != Guid.Empty) titles[game.PlayniteGameId] = game.Title;
 
+                var ownPsn = !string.IsNullOrWhiteSpace(game.ProviderKey) && PsnFamilyProviders.Contains(game.ProviderKey);
+                var nativeList = ownPsn || game.PointsAreGamerscore;
+
+                // A native list is grouped by its platform's own categories (a PSN trophy group; Xbox has none), never
+                // by what a metadata source set: SteamHunters, for one, files part of a base list under an "update",
+                // which is not how Xbox or PlayStation group it. The shown grouping is kept for the export only.
                 var rows = game.Achievements
                     .Where(a => a != null)
-                    .Select(a => new NativeSourceRow
+                    .Select(a =>
                     {
-                        ApiName = a.ApiName,
-                        TrophyType = a.NativeTrophyType,
-                        Points = a.NativePoints,
-                        Category = a.Category,
-                        CategoryKind = a.CategoryKind
+                        var ownKnown = nativeList && a.PlatformCategoryKnown;
+                        var own = ownKnown ? a.PlatformCategory : a.Category;
+                        var ownKind = ownKnown ? a.PlatformCategoryKind : a.CategoryKind;
+                        var differs = ownKnown && (!string.Equals(a.PlatformCategory ?? string.Empty, a.Category ?? string.Empty, StringComparison.Ordinal) ||
+                                                   !string.Equals(a.PlatformCategoryKind ?? string.Empty, a.CategoryKind ?? string.Empty, StringComparison.Ordinal));
+                        return new NativeSourceRow
+                        {
+                            ApiName = a.ApiName,
+                            TrophyType = a.NativeTrophyType,
+                            Points = a.NativePoints,
+                            Category = own,
+                            CategoryKind = ownKind,
+                            DisplayedCategory = differs ? a.Category : null,
+                            DisplayedCategoryKind = differs ? a.CategoryKind : null
+                        };
                     })
                     .ToList();
-
-                var ownPsn = !string.IsNullOrWhiteSpace(game.ProviderKey) && PsnFamilyProviders.Contains(game.ProviderKey);
                 if ((ownPsn || (game.TrophiesFromPlayStationMetadata && !HasSavedList(game.PlayniteGameId, NativePlatform.PlayStation))) && IsCompleteTrophyList(rows))
                 {
                     result.Add(new NativeListRecord

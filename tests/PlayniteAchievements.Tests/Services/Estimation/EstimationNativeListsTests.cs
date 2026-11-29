@@ -188,5 +188,46 @@ namespace PlayniteAchievements.Tests.Services.Estimation
             StringAssert.Contains(csv, "Game,Platform,Origin,Rows,Reason");
             StringAssert.Contains(csv, "\"Game, The\",PlayStation,Exophase,42,2 of 40 trophies in the saved list have no grade.");
         }
+
+        [TestMethod]
+        public void NativeListsAreGroupedByThePlatformsOwnCategoriesNotTheOnesAMetadataSourceSet()
+        {
+            // A native Xbox list: the platform has no groups, but SteamHunters filed four rows under an update.
+            var xbox = new EstimationSourceGame
+            {
+                PlayniteGameId = Guid.NewGuid(), Title = "A Short Hike", ProviderKey = "Xbox", PointsAreGamerscore = true,
+                Achievements = Enumerable.Range(0, 12).Select(i => new EstimationSourceAchievement
+                {
+                    ApiName = "x" + i, NativePoints = 1000 / 12 + (i == 0 ? 1000 % 12 : 0),
+                    PlatformCategoryKnown = true, PlatformCategory = null, PlatformCategoryKind = null,
+                    Category = i < 8 ? null : "The Boating Update", CategoryKind = i < 8 ? null : "Update"
+                }).ToList()
+            };
+
+            var record = NativeListCollector.Collect(new[] { xbox }).Single();
+
+            Assert.IsTrue(record.Rows.All(r => r.Category == null && r.CategoryKind == null), "grouped by what Xbox says: nothing");
+            Assert.AreEqual(4, record.Rows.Count(r => r.DisplayedCategory == "The Boating Update"), "the shown grouping is kept for the export");
+        }
+
+        [TestMethod]
+        public void APsnProvidersOwnTrophyGroupsAreKept()
+        {
+            var psn = new EstimationSourceGame
+            {
+                PlayniteGameId = Guid.NewGuid(), Title = "Bloodborne", ProviderKey = "PSN",
+                Achievements = Enumerable.Range(0, 10).Select(i => new EstimationSourceAchievement
+                {
+                    ApiName = "t" + i, NativeTrophyType = "bronze", PlatformCategoryKnown = true,
+                    PlatformCategory = i < 6 ? null : "The Old Hunters", PlatformCategoryKind = i < 6 ? null : "DLC",
+                    Category = i < 6 ? null : "The Old Hunters", CategoryKind = i < 6 ? null : "DLC"
+                }).Concat(new[] { new EstimationSourceAchievement { ApiName = "plat", NativeTrophyType = "platinum" } }).ToList()
+            };
+
+            var record = NativeListCollector.Collect(new[] { psn }).Single();
+
+            Assert.AreEqual(4, record.Rows.Count(r => r.Category == "The Old Hunters" && r.CategoryKind == "DLC"));
+            Assert.IsTrue(record.Rows.All(r => r.DisplayedCategory == null), "nothing differs, so nothing extra is shown");
+        }
     }
 }
