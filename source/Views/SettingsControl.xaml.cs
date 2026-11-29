@@ -520,7 +520,9 @@ namespace PlayniteAchievements.Views
             if (!(sender is TabControl) || !ReferenceEquals(e.OriginalSource, sender)) return;
 
             // SelectionChanged bubbles up from lists and dropdowns inside the tabs.
-            if (!ReferenceEquals(e.OriginalSource, SettingsTabControl)) return;
+            // The Santodan-Fork tab holds its own nested tab control that shares this handler.
+            if (!ReferenceEquals(e.OriginalSource, SettingsTabControl) &&
+                !ReferenceEquals(e.OriginalSource, ForkSettingsTabControl)) return;
 
             // Inspect the newly selected TabItem by name (uses x:Name from XAML)
             if (e.AddedItems == null || e.AddedItems.Count == 0) return;
@@ -532,24 +534,42 @@ namespace PlayniteAchievements.Views
 
             if (ReferenceEquals(selected, SantodanForkTab))
             {
-                if (ReferenceEquals(ForkSettingsTabControl?.SelectedItem, ForkThemeMigrationTab))
+                // Opening the fork tab shows whichever nested page was last selected, so build that one.
+                if (ForkSettingsTabControl?.SelectedItem is TabItem forkSelected)
                 {
-                    EnsureLegacyNotificationSettingsContent();
-                    _legacyNotificationSettingsControl?.RefreshThemeMigrationContent();
+                    EnsureForkTabContent(forkSelected);
                 }
             }
-            else if (string.Equals(name, "ProvidersTab", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(name, "ForkPlatformsTab", StringComparison.OrdinalIgnoreCase))
+            else if (ForkSettingsTabControl != null && ForkSettingsTabControl.Items.Contains(selected))
+            {
+                EnsureForkTabContent(selected);
+            }
+            else if (string.Equals(name, "ProvidersTab", StringComparison.OrdinalIgnoreCase))
             {
                 BuildProviderNavigationItems(selectDefault: string.IsNullOrWhiteSpace(PendingNavigationProviderKey));
                 NavigateToPendingProvider();
             }
-            else if (string.Equals(name, "ForkThemeMigrationTab", StringComparison.OrdinalIgnoreCase))
+        }
+
+        /// <summary>Builds the content of a page inside the Santodan-Fork tab when it is shown.</summary>
+        private void EnsureForkTabContent(TabItem forkTab)
+        {
+            if (forkTab == null)
+            {
+                return;
+            }
+
+            if (ReferenceEquals(forkTab, ForkPlatformsTab))
+            {
+                BuildProviderNavigationItems(selectDefault: string.IsNullOrWhiteSpace(PendingNavigationProviderKey));
+                NavigateToPendingProvider();
+            }
+            else if (ReferenceEquals(forkTab, ForkThemeMigrationTab))
             {
                 EnsureLegacyNotificationSettingsContent();
                 _legacyNotificationSettingsControl?.RefreshThemeMigrationContent();
             }
-            else if (string.Equals(name, "AchievementNotificationsTab", StringComparison.OrdinalIgnoreCase))
+            else if (ReferenceEquals(forkTab, AchievementNotificationsTab))
             {
                 EnsureLegacyNotificationSettingsContent();
             }
