@@ -40,7 +40,7 @@ jobs:
         if: failure() && steps.build.outcome == 'failure'
         shell: pwsh
         run: |
-          $errs = Select-String -Path build.log -Pattern ': error ' | Select-Object -First 30 | ForEach-Object { $_.Line.Trim() }
+          $errs = Select-String -Path build.log -Pattern ": error " | Select-Object -Unique -First 400 | ForEach-Object { $_.Line.Trim() }
           if (-not $errs) { $errs = Get-Content build.log -Tail 25 }
           $msg = ($errs -join "`n") -replace '%','%25' -replace "`r",'' -replace "`n",'%0A'
           Write-Host "::error title=msbuild failed::$msg"
