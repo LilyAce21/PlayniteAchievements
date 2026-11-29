@@ -1,524 +1,556 @@
-AddonId: PlayniteAchievementsSantodan
+AddonId: PlayniteAchievements
 Packages:
-  - Version: 4.2.1.1
-    RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-11-03
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v4.2.1.1/PlayniteAchievementsSantodan_4_2_1_1.pext
-    Changelog:
-    - "v4.2.1 merge (upstream metadata system, achievement tags, platinum capstones, blurred notification backgrounds, progress notifications)"
-    - "Removed the PSN capstone feature; upstream's platinum auto capstones replace it"
-    - "Fork-specific Steam accounts, Local provider handling, RetroAchievements subset selection and notification options are kept"
-    - "Custom data schema is now v10 so existing data runs upstream's category/tags migration"
-  - Version: 4.1.1.1
-    RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-09-09
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v4.1.1.1/PlayniteAchievementsSantodan_4_1_1_1.pext
-    Changelog:
-    - "v4.1.1 merge"
-    - "Fixed the missing key for the `Cancel` button for the `Logs` buttons"
-    - "Fixed the theme migration for `Solaris` theme"
-    - "Fixed the missing label for the `Revert` button under the `Theme Migration` tab"
-    - "Fixed the `Revert` button not finding any backups to revert under the `Theme Migration` tab"
-    - "Fixed blank button labels across `Local` settings, `Local Overrides`, `Custom Schema`, `import dialogs`, and `notification` settings."
-    - "Restored the `Edit Local Achievements` action for `Local` provider games."
-    - "Fixed the installation folder disappearing from the multiple-folders dropdown after applying a folder override."
-    - "Standardized folder and source-path displays to use the casing stored on disk, with uppercase drive letters."
-    - "Added detection for nested `steam_settings` folders beneath the game’s installation directory, including their `settings` and `stats` subfolders. The search respects excluded paths and skips directory links."
-    - "Updated the `Automatic folders` list with missing scan locations and an explanation of nested `steam_settings` detection."
-    - "Restored the upstream themes tabs to the original state"
-    - "Moved all the settings related to this fork to the `Santodan-Fork` tab so it is more clear to differentiate the upstream from mine"
-    - "Added wildcards to both `Custom Folders` and for `Local Save Folder Override`"
-    - "Added wildcards to the `Excluded Folders`"
-    - "Changed the entries for my fork related log to be called as `[PlayniteAchievementsPlugin-Santodan]`"
-    - "Fixed the progress detecting for achievements with progress"
-    - "Added progress related wildcards to the custom notification - `<progress>`, `<progressCurrent>`, `<progressMax>`, and `<progressPercent>`"
-    - "Fixed custom schema overrides contaminating the Steam schema cache"
-    - "Removed the `Custom Background Image` from the `Achievement Notification` since you can add a `Custom banner image`"
-    - "Added a progress bar like option to the `Achievement Notification`"
-    - "Redesigned the `Notification Style` tab"
-    - "Fixed the `Show Notification` not respecting the `Custom Style`"
-    - "Fixed the `Custom Notification` not taking into consideration the settings in the `Notifications` --> `Platforms`"
-    - "Fixed `Custom Notification` bypassing platform filters"
-    - "Fixed the missing ranks from the `Theme Migration` for the `PS5-Experience`"
-    - "Added conditions to the wildcards in the `Custom Notification` under the `Add a condition to a text row` menu under the wildcards"
-    - "Added the option to choose between multiple notification or update the current notification for multiple achievements"
-      - "Option present in `Achievement Notifications` --> `General` --> `Use a Single custom notification`"
-    - "Added the option to use the upstream notification template instead"
 
-  - Version: 4.1.0.1
+  - Version: 4.3.3
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-09-09
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v4.1.0.1/PlayniteAchievementsSantodan_4_1_0_1.pext
+    ReleaseDate: 2026-11-24
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v4.3.3/PlayniteAchievements_4_3_3.pext
     Changelog:
-    - "v4.1.0 merge"
-    - "Fixed `PS5-Experience` theme not showing the trophy for 100% games"
+    - "[New] A new surprise unlocks on December 1!"
+    - "[New] Friends widgets for Showcase pages and the start page: Friend Unlocks, Friend Leaderboard and Friend Games."
+    - "[Adjusted] The Achievement Editor can be opened on the selected games from the game menu."
+    - "[Adjusted] The editor's Tags filter can show achievements without tags."
+    - "[Adjusted] Friends can be sorted by completed games."
+    - "[Adjusted] The stats theme element lists a count for each achievement tag, and themes can show tag counts."
+    - "[Fixed] Steam sign-in no longer being recognized after a change to the Steam website."
+    - "[Fixed] Changes to a game's achievement settings occasionally being lost while a linked file was being read."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 4.0.1.2
+  - Version: 4.3.2
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-09-09
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v4.0.1.2/PlayniteAchievementsSantodan_4_0_1_2.pext
+    ReleaseDate: 2026-11-22
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v4.3.2/PlayniteAchievements_4_3_2.pext
     Changelog:
-    - "`PS5-Experience` theme now available in the `Theme Migration`"
-    - "`Automatically migrate new themes` will respect the selected settings"
-    - "Clicking the `New Theme Migrated` popup will restart playnite automatically"
-    - "Fixed achievement notification replay after cache relocks and update fork bundle"
-    - "Added some log management buttons in the `General`--> `Maintenance` window"
+    - "[Fixed] Opening the editor could stop a game's Auto Capstone from unlocking when you finished the game. Affected capstones are repaired automatically."
 
-  - Version: 4.0.1.1
+  - Version: 4.3.1
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-09-09
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v4.0.1.1/PlayniteAchievementsSantodan_4_0_1_1.pext
+    ReleaseDate: 2026-11-22
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v4.3.1/PlayniteAchievements_4_3_1.pext
     Changelog:
-    - "v4.0.1 merge"
-      - "Hopefully I got everything fixed since there were a lot of conflicts"
-    - "New UI for the `Local Overrides` tab in the `Manage Achievements` to be equal to the `Platform` tab in the `Settings`"
-    - "RetroAchievements subnet selector was moved to the `Local Overrides` tab"
-    - "`Local` platform separated into tabs for a more user friendly UI ( General / Import / SuccessStory)"
-    - "`Custom Folders` and `Excluded Folders` are now presented side by side"
-    - "Added an option to respect the achievements cache if the new refresh ahs less achievements than the cache"
-      - "Also added to the `Local Overrides` --> `Local saves & schema` for individual game toggle"
-    - "Fixed Local achievement replay and screenshot floods"
-    - "Added epic emulator compatibility"
-    - "Fixed `SAN` transition screenshot"
-      - "There is now an option in `Memories` to choose the `SAN` view and how many ms before it ends to take the screenshot"
-    - "Added a preview of `VIew 1` and `View 2` for `SAN`transitions"
-      - "`Show Vew1` and `Show View2` buttons located under the `Show Notification` in the `Notification Style` menu"
-    - "Fix `<rarityIcon>` not taking the achievements points instead of the percentage rarity text"
-    - "Fixed the `Show Notification` not hiding on the second click"
-    - "Added a on/off background option for primary and secondary icons"
-    - "Added a color picker for the primary and secondary icon"
-    - "Builder will now populate all the element details under the `Manual Element CSS`"
-    - "Fixed the Builder not changing the preview to the correct `Position` when no `SAN` element / transition are present"
-    - "Fixed the `Cover` size after changing it size through the builder"
-    - "Added a on/off background option for the `Cover` background"
-    - "Added a color picker for the `Cover` background"
-    - "Added the possibility of attaching icons to the lines"
-    - "Corrected the height not changing in the builder with the `Auto height` enabled"
-    - "Added a center option for the cover when the `Auto height` is selected"
-    - "Added a border-aware text wrapping in both the builder and extension"
-    - "Cover element will now appear even when no `Preview Game` is selected"
-    - "Added a border size settings"
-    - "Added compatibility with `SOVEREIGN.ini`"
-    - "Added the installation folder to the Auto-scanned folders' list"
-    - "Added the file also to the `Local save folder override` shown path"
-    - "Added `<gameUnlockedCount>` and `<gameAchievementCount>` to the notification wildcards"
-    - "Added a setting for the extensions to continue to search for the local achievement file when it doesn't exist."
-      - "It will respect all the default nd custom folders, for all acceptable files"
-      - "The setting for the interval for this check is under `Local` platform in the top of the `Local Achievements Folders and Settings` (default is 5 seconds)"
+    - "[New] Achievement Editor: edit achievements across your whole library in one window, from the main menu or a hotkey."
+    - "[New] Corner rounding options for game art, achievement icons, and buttons, cards and menus."
+    - "[Adjusted] Much faster Overview, Friends Overview, settings and theme lists on large libraries."
+    - "[Adjusted] Link File is available on every game, and a linked file can add unlocks and progress to a game's platform achievements."
+    - "[Adjusted] More control linking files to achievements."
+    - "[Adjusted] Tags and features renamed in Playnite keep their new names."
+    - "[Adjusted] Plugin windows, cards and inputs follow the Playnite theme's colors more closely."
+    - "[Adjusted] Capstone names and locks use the completed gradient colors."
+    - "[Fixed] ShadPS4 trophies not found for games added by ROM path or packed as .zar."
+    - "[Fixed] PS Vita games not matching on Exophase."
+    - "[Fixed] Metadata categories filing unmatched achievements under the wrong category."
+    - "[Fixed] Duplicate World of Warcraft Forever achievements."
+    - "[Fixed] Theme elements and trophy icons ignoring your color settings."
+    - "[Fixed] Tag settings applied to the library being lost on Cancel."
+    - "[Fixed] Linked-file games not refreshing when no platform is signed in, and linked files duplicating achievements."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 3.2.1.1
+  - Version: 4.3.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-09-09
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v3.2.1.1/PlayniteAchievementsSantodan_3_2_1_1.pext
+    ReleaseDate: 2026-11-17
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v4.3.0/PlayniteAchievements_4_3_0.pext
     Changelog:
-    - "v3.2.1 merge"
-    - "Made the extension setting to open quicker. It will now load the `Achievement Notification` UI only when entering in it's tab."
+    - "[New] Linked files: track a game's achievements from a CSV, JSON, INI, XML, TOML, Excel or save file, with unlocks while you play."
+    - "[New] Achievement styles: turn on Trophy and Points alongside Rarity in General settings and drag them into the order you prefer. Progress bars, badges and the Completions pie chart show the first one each game or achievement has."
+    - "[New] World of Warcraft Forever and Classic support."
+    - "[New] Option to show rarity, trophy or points next to achievement names or descriptions."
+    - "[New] Progress bars and completion badges can show points, with a Mythic badge for games where you've earned all of them."
+    - "[New] Feature Sync: add Playnite features to games for each achievement platform."
+    - "[New] Option to exclude a game from metadata."
+    - "[New] Option to move the icon cache to another folder or drive."
+    - "[New] Metadata can set achievement order."
+    - "[New] Options to hide the rarity of hidden or locked achievements."
+    - "[New] Option to take captures both at the unlock and after the capture delay."
+    - "[Adjusted] Lists have a Sort By dropdown and a Filters panel, and can be sorted by any column by default."
+    - "[Adjusted] The compare dropdown is available on every achievement list and remembers your choice."
+    - "[Adjusted] The Completions pie chart and the Progress filter group games by completion badge."
+    - "[Adjusted] Profile medals can show points and total unlocks, and can be reordered."
+    - "[Adjusted] Platform data, metadata and custom data can each be cleared separately."
+    - "[Adjusted] Manual tracking is now called Custom, and Tag Sync is now the Playnite Library page."
+    - "[Adjusted] Smoother notifications over running games, with less impact on game performance."
+    - "[Fixed] Issues with StarCraft II achievements and World of Warcraft rarity."
+    - "[Fixed] Custom tracking not working for games that already had achievements from another platform."
+    - "[Fixed] Achievement lists showing values from the previously selected game."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 3.2.0.2
+  - Version: 4.2.1
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-09-09
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v3.2.0.2/PlayniteAchievementsSantodan_3_2_0_2.pext
+    ReleaseDate: 2026-11-02
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v4.2.1/PlayniteAchievements_4_2_1.pext
     Changelog:
-    - "Fixed not taking the screenshot when achievements were unlocked"
-    - "Fixed video recording not working with the custom notification style"
-    - "Changed the `[InGameMonitor] Configured...` logs to only when there are changes or every 5 minutes"
+    - "[Fixed] Trophy types from other platforms not showing until Playnite was restarted."
+    - "[Fixed] Achievement sounds now appear with the plugin's name and icon in the Windows Volume Mixer."
 
-  - Version: 3.2.0.1
+  - Version: 4.2.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-09-09
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v3.2.0.1/PlayniteAchievementsSantodan_3_2_0_1.pext
+    ReleaseDate: 2026-11-02
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v4.2.0/PlayniteAchievements_4_2_0.pext
     Changelog:
-    - "v3.2.0 merge"
+    - "[New] Metadata: fill in data from other platforms. For each platform, choose where icons, rarity, categories, trophy types, points and text come from, using Exophase or SteamHunters, and whether to prefer the newest or oldest console version of a game."
+    - "[New] Sharper achievement icons from other sites, PlayStation trophy types and Xbox gamerscore for games without their own, and an option for names and descriptions in your language."
+    - "[New] Auto capstones can use the game's platinum trophy, with its art, title and description."
+    - "[New] Achievement tags: label achievements with your own tags, each with an icon and color, or get tags like Missable and Collectible from TrueAchievements and TrueTrophies."
+    - "[New] Blurred backgrounds for achievement notifications, shown in screenshots and clips."
+    - "[New] Progress notifications every set percentage, and an option to skip the 100% notification when a capstone already completes the game."
+    - "[New] Optional Playnite library tags for which parts of a game you've customized."
+    - "[Adjusted] Categories can be marked Base, DLC, Update or Subset."
+    - "[Adjusted] Choose which control bar items each list and widget shows, and limit any Showcase widget to a game collection."
+    - "[Adjusted] The timeline and activity calendar can count completed games, and the timeline can split by rarity or trophy."
+    - "[Adjusted] Hide a column's header text from the column menu while keeping its width and sorting."
+    - "[Adjusted] Exophase metadata and manual tracking no longer need an Exophase sign-in."
+    - "[Fixed] Issues with GOG achievements not loading, PlayStation sign-in expiring silently, and World of Warcraft rarity."
+    - "[Fixed] Rarity disappearing after a refresh, and start page widgets forgetting their filter choices."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 3.1.3.3
+  - Version: 4.1.1
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-09-06
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v3.1.3.3/PlayniteAchievementsSantodan_3_1_3_3.pext
+    ReleaseDate: 2026-10-19
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v4.1.1/PlayniteAchievements_4_1_1.pext
     Changelog:
-    - "Fixed achievements not been retrieve correctly when an `<appid>.json` existed in the steam's folder"
-    - "Fixed freezing when right clicking a game in the library"
-    - "Fixed `Solaris` theme migration"
+    - "[New] Filter the Workshop by tags, showing only items with the tags you pick or hiding them."
+    - "[Adjusted] Paste buttons beside image and sound slots."
+    - "[Fixed] Steam achievement categories no longer disappear when SteamHunters is slow or busy during large refreshes."
+    - "[Fixed] Clearing an achievement's trophy type or description in Manage Achievements now persists."
+    - "[Fixed] Improved stability of sharing and liking Workshop items."
+    - "[Fixed] Improved stability of notifications, recordings and captures."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 3.1.3.2
+  - Version: 4.1.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-08-30
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v3.1.3.2/PlayniteAchievementsSantodan_3_1_3_2.pext
+    ReleaseDate: 2026-10-17
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v4.1.0/PlayniteAchievements_4_1_0.pext
     Changelog:
-    - "Fixed missing categorized achievements fro `Local` platform"
-    - "Attempt to fix / prevent the `CookiesBadAfterRefresh` in steam refresh"
+    - "[Critical Fix] Steam achievements work again after Steam's achievement page redesign."
+    - "[Adjusted] Steam achievement sets show as categories, DLC sets are marked DLC, and retired achievements are marked Unobtainable. Choose whether SteamHunters categories merge with them or replace them."
+    - "[New] Workshop! Browse, preview and install color sets, notification and frame styles, sounds, showcase pages and achievement customizations shared by other players, and share your own in one click, no account needed."
+    - "[New] Library: everything you've saved or added from the Workshop in one place, showing where each item is used. Workshop items are checked for updates every hour, and updates keep the changes you made."
+    - "[New] Bundles: share your colors, sounds, notification and frame together, choosing which saved preset each part comes from."
+    - "[New] Save, export and import color sets and sound packs, like notification styles."
+    - "[New] Meta Quest support."
+    - "[New] Ubisoft Connect support."
+    - "[New] Vita3K support."
+    - "[New] Minecraft: Java Edition support."
+    - "[New] Mini Showcase in the Overview window: build a set of custom widgets for interacting with your overview."
+    - "[New] Image and Text widgets for Showcase and the start page. Text widgets support bold, italic, links and more."
+    - "[New] Filter the Overview's Achievements grid by unlock date, rarity and trophy."
+    - "[New] Split the unlocks-over-time chart by platform."
+    - "[New] Pie chart options: a legend on either side, a full pie or a ring with or without the percentage, and hiding the icons."
+    - "[New] Different unlock sounds for each platform or game, on the new Sounds tab of the notification Styles page."
+    - "[New] Give a game its own notification behavior and capture settings, including its own capture folder, in Manage Achievements."
+    - "[New] Screenshot frames can use your own background image, and animated frame images play in framed clips. Choose which moment of an animated image your screenshots show."
+    - "[New] Quality rendering option keeps notifications smooth while a game keeps the GPU busy."
+    - "[New] Animated WebM images, transparency included, for achievement icons and notifications."
+    - "[New] Edit a game's achievements in a spreadsheet: export them to CSV from the editor, change anything, icons included, and import it back."
+    - "[New] Post Game, Completion, Cumulative and Challenge achievement types. Side Progression is now called Side Quest."
+    - "[New] Option to show the rarity badge next to the game name in notifications."
+    - "[New] Choose how notifications enter and leave the screen: slide, slide from the side, fade or zoom, with your choice of speed and a smooth or bouncy feel."
+    - "[New] Notifications can appear at the bottom center of the screen, and each notification style can carry its own position."
+    - "[New] Points score cards for Gamerscore, Epic XP, RetroAchievements, and every other platform, showing points earned out of the total. Pick any two score cards for the Overview header, and add them to Showcase or the start page."
+    - "[New] Option for score cards to use your custom rarity colors."
+    - "[New] Completion frame: an optional laurel frame on the covers of completed games in game grids and Game Mosaic widgets."
+    - "[New] Option to leave games hidden in Playnite out of the Overview, Showcase and theme totals."
+    - "[New] Automatically exclude games that match your saved Playnite filters, from refreshes or from your stats. Games you include or exclude yourself keep your choice."
+    - "[Adjusted] Games without rarity data no longer show rarity badges or columns (refresh needed)."
+    - "[Adjusted] Choose which side of each score card its badge sits on, from Display settings, the card's right-click menu or the Score Card widget. Clicking a score card opens its score info."
+    - "[Adjusted] Final Fantasy XIV now only needs your Lodestone profile link instead of your name, world and region."
+    - "[Adjusted] Drag and drop or paste images and sound files onto their slots. Sounds you pick are copied in, so moving the original no longer breaks them."
+    - "[Adjusted] The Manage Achievements sidebar shows stats for the categories you've selected."
+    - "[Adjusted] Smoother notification animations, including on variable refresh rate displays and while a game is busy. Animations across the plugin run at your display's refresh rate."
+    - "[Adjusted] Smoother, lighter GIF playback and a faster achievement editor."
+    - "[Adjusted] Sharper, more consistent icons throughout the plugin."
+    - "[Fixed] Better Exophase matching for Xbox, EA, Ubisoft, RPCS3, ShadPS4 and Xenia games."
+    - "[Fixed] Battle.net no longer signs you out after a day."
+    - "[Fixed] Platform overrides for Ubisoft, EA, Epic, GOG, PlayStation, Xbox, Battle.net and HoYoverse are now saved."
+    - "[Fixed] Start page widget options apply right away instead of after a restart."
+    - "[Fixed] Sorting theme achievement lists by rarity keeps percentages in order."
+    - "[Fixed] The 100% notification now shows even when your notification filters hide the final unlock."
+    - "[Fixed] Fixed auto capstone notifications going missing in game, or showing before category capstones."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 3.1.3.1
+  - Version: 4.0.1
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-08-24
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v3.1.3.1/PlayniteAchievementsSantodan_3_1_3_1.pext
+    ReleaseDate: 2026-09-30
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v4.0.1/PlayniteAchievements_4_0_1.pext
     Changelog:
-    - "v3.1.3 merge"
+    - "[New] Hypixel support. Set your Minecraft username in Settings, then give a game the Hypixel platform override in Manage Achievements."
+    - "[New] Choose the title and description that auto capstones get, in the new Settings > General > Editor tab. Apply updates existing auto capstones you haven't edited."
+    - "[Adjusted] Auto capstone text follows Playnite's language, including capstones already created."
+    - "[Adjusted] A new auto capstone is placed first in the achievement order."
+    - "[Adjusted] Game mosaics in Showcase show each cover at its own shape, with an optional rarity bar for the game's capstone."
+    - "[Adjusted] Showcase widgets on the start page no longer draw a card background, so your start page shows through."
+    - "[Adjusted] Guild Wars 2, Riot, ShadPS4 and RPCS3 categories get their platform's artwork as their default image."
+    - "[Fixed] Sharing a .pa package no longer includes your own unlocks, progress or goals, and importing one keeps your existing unlocks."
+    - "[Fixed] Screenshots from other tools saved in the captures folder no longer show up in the captures gallery or slideshow."
+    - "[Fixed] View Achievements was missing the summary row for games excluded from your stats."
+    - "[Fixed] The start page Profile widget's settings were missing the name, avatar, background and link options."
+    - "[Fixed] Achievement rows no longer shift right because of a small empty box at their start."
+    - "[Fixed] Improved hover and click behavior in plugin windows on multi-monitor setups with mixed display scaling."
+    - "[Fixed] Some theme notifications no longer appear offset from the corner of the screen."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 3.1.2.1
+  - Version: 4.0.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-08-13
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v3.1.2.1/PlayniteAchievementsSantodan_3_1_2_1.pext
+    ReleaseDate: 2026-09-29
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v4.0.0/PlayniteAchievements_4_0_0.pext
     Changelog:
-    - "v3.1.2 merge"
-    - "Fixed steamhunters hidden achievements not respecting the extension language setting"
-    - "Fixed the multiple folders dropdown not showing correctly"
-    - "Fixed the RA subset selection not been saved after Playnite's restart"
-    - "Added the option in the `Theme Migration` to change the right click behavior for the `StartPage` extension to use the default playnite context menu"
+    - "Playnite Achievements 4.0!"
+    - "[New] Showcase! A new tab in the Overview window where you build your own achievement dashboards from widgets like your profile, scores, an activity calendar, mosaics, grids and a screenshot slideshow. Every widget can also be added to the Playnite start page."
+    - "[New] Pin achievements and games into your own collections from any right-click menu, to feature them in Showcase."
+    - "[New] Custom achievements! Write your own achievements for any game, and create custom platforms with their own name, color and icon."
+    - "[New] Share custom achievements with others as .pa packages, icons included."
+    - "[New] Unified achievement editor! Manage Achievements now edits everything about an achievement in one place, for one achievement or many at once, with undo and redo. It replaces the separate Filters, Order, Capstones, Goals, Notes, Icons and Manual Tracking tabs."
+    - "[New] Multiple capstones per game: each category can have its own."
+    - "[New] Guild Wars 2 support, including live achievement progress while you play."
+    - "[New] Style notifications separately for each rarity tier."
+    - "[New] Score Mastery! Levels no longer stop at 250. Each 250 levels earns a Mastery and starts the tiers again."
+    - "[New] New Missable, Unobtainable, Progression and Win Condition types, filled in automatically for Steam, RetroAchievements, Riot, World of Warcraft and Guild Wars 2. Missable and unobtainable achievements get a red lock."
+    - "[New] Auto Capstone: one click sets a game's capstone to its platinum, or creates one if the game has none. Turn on Automatically Generate Auto Capstones in Settings > General > Sync & Updates to add one to every game as it refreshes."
+    - "[New] Rebuilt unlocks-over-time chart: pick a range (7D, 1M, 3M, 6M, 1Y, All, or your own dates) and a bar size."
+    - "[New] Themes can show a game's latest unlocked achievement."
+    - "[New] Show only your favorite friends in the Friends Overview and View Friends Achievements."
+    - "[New] Set an exact column width or lock a column from a grid's header menu, and see widths while you drag."
+    - "[New] Show or hide each grid's control bar with the arrow in its header."
+    - "[New] Exclude a category and its subcategories from your stats in one click."
+    - "[New] Unlock clips can be saved clean, with the notification, or inside your screenshot frame, each for the rarities and platforms you choose."
+    - "[New] Option to hide the icon in notifications."
+    - "[New] Xenia, ShadPS4 and RPCS3 accept more than one install folder."
+    - "[Adjusted] Spoiler settings can now also hide trophies and points, and the names and descriptions of locked achievements."
+    - "[Adjusted] Right-click any grid to open its display settings directly."
+    - "[Adjusted] Common is now its own choice in the rarity glow settings, off by default, and achievements without rarity data no longer glow as Common."
+    - "[Adjusted] Reorganized and simplified settings."
+    - "[Adjusted] Redesigned score cards."
+    - "[Adjusted] Much faster with large libraries, with lower memory use."
+    - "[Fixed] Better Xenia game detection, thanks to a contribution from Matt."
+    - "[Fixed] Achievement grids inside themes scroll on their own instead of scrolling the whole page."
+    - "[Fixed] Achievement tags on newly added games no longer stop Playnite from downloading the game's other tags."
+    - "[Fixed] Many more RetroAchievements disc games are recognized, including RVZ images."
+    - "[Fixed] Final Fantasy XIV now fetches from FFXIV Collect politely, so it stays available."
+    - "[Fixed] RetroAchievements clips line up with the moment you unlocked the achievement."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 3.1.1.1
+  - Version: 3.2.1
+    RequiredApiVersion: 6.14.0
+    ReleaseDate: 2026-09-10
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v3.2.1/PlayniteAchievements_3_2_1.pext
+    Changelog:
+    - "[Fixed] Icons in progress notifications and friend unlock notifications now show correctly."
+    - "[Adjusted] Progress notifications keep descriptions to a single line, so the progress bar has room."
+    - "[Adjusted] Progress notifications follow the Reveal Locked/Hidden achievement settings."
+    - "[New] Hidden achievements now show progress notifications too. Respecting spoiler settings."
+
+  - Version: 3.2.0
+    RequiredApiVersion: 6.14.0
+    ReleaseDate: 2026-09-08
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v3.2.0/PlayniteAchievements_3_2_0.pext
+    Changelog:
+    - "[New] Subcategories! Categories can now contain other categories. Platforms that group their achievements (Steam DLC, PlayStation collections, World of Warcraft, StarCraft II, Final Fantasy XIV, and more) show their real structure, and category lists draw the tree."
+    - "[New] Improved category management in Manage Achievements: create, rename, duplicate, merge, and delete categories and subcategories."
+    - "[New] Progress notifications! See a quiet notification when you make progress toward an achievement while in game. Can be turned off overall or per platform."
+    - "[New] Riot Games support: track your League of Legends Challenges."
+    - "[New] Choose your own cover images for locked and hidden achievements."
+    - "[New] Notifications and captures can each be delayed after an unlock."
+    - "[New] Display option to show rarity badges below the progress bar in game grids."
+    - "[New] Test notification hotkey has been renamed to Retrigger notification, and allows you to re-capture your latest notification while in game."
+    - "[New] Removed dependency on UniPlaySong, enabling more flexible audio processing. New sound settings are available in Settings > Notifications > Behavior. Please continue to support the dev!"
+    - "[Adjusted] Improved in-game unlock detection for GOG Galaxy and Epic games."
+    - "[Adjusted] Capstone unlock and 100% completion unlock notifications are now more distinct."
+    - "[Adjusted] The compare dropdown in friends views now includes yourself."
+    - "[Fixed] PlayStation collections now include every trophy set, not just the first."
+    - "[Fixed] Tag sync better respects which tags you have enabled."
+    - "[Fixed] Final Fantasy XIV explains what to do when FFXIV Collect or the Lodestone is down, or when your achievements are private."
+    - "[Fixed] Steam games where every achievement is hidden now refresh correctly."
+    - "[Fixed] Fixed clips that recorded without any sound on some setups, and the notification chime in clips is quieter and better timed."
+    - "[Fixed] Recordings now follow the game itself, not its launcher window."
+    - "[Fixed] Clips export faster after an unlock."
+    - "[Fixed] Achievements unlocked at the same moment keep the game's own order in lists and notifications."
+    - "[Fixed] Smoother notification slide-in, especially while a refresh is running."
+    - "[Fixed] HoYoverse achievements now display in Chinese for Chinese languages."
+    - "[Fixed] MSX2 games now match the right RetroAchievements console."
+    - "[Fixed] Games with no achievements no longer show an empty progress bar."
+    - "[Fixed] Plugin windows now respond to clicks after switching to a display with a different scale."
+    - "As always, many additional improvements and fixes behind the scenes."
+
+  - Version: 3.1.3
+    RequiredApiVersion: 6.14.0
+    ReleaseDate: 2026-08-23
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v3.1.3/PlayniteAchievements_3_1_3.pext
+    Changelog:
+    - "[New] Achievement Goals! Right-click any achievement to set it as a goal. Goals are pinned to the top of your achievement lists (including in themes), marked with a pin in the status column, and managed from a new Goals tab in Manage Achievements. A goal retires itself automatically when you unlock it."
+    - "[New] RPCS3 trophies can now be read directly from PS3 disc images, without extracting the ISO first."
+    - "[New] Themes can now offer capstone and goal toggles on achievement rows."
+    - "[New] Display option to hide completion badges from category mode grids."
+    - "[Adjusted] Recent friend refreshes now also pick up friends' games you don't own, when unowned games are enabled. A new Skip Full Scans checkbox in Friends settings stops this discovery for chosen friends, while their already-tracked games keep updating."
+    - "[Fixed] RPCS3 and ShadPS4 trophies now show names and descriptions in your language when the game includes translations."
+    - "[Fixed] RPCS3, ShadPS4, and Xenia have improved rarity fetching from Exophase."
+    - "[Fixed] Notifications slide in more smoothly, and animated images in notifications play more efficiently."
+    - "[Fixed] Smoother rarity glow animations when many achievements are on screen."
+    - "[Fixed] Some cases where RetroAchievements video captures would have duplicate audio."
+    - "[Fixed] The View Achievements window now correctly uses its own settings for rarity glow, achievement name color, and column headers."
+    - "[Fixed] World of Warcraft rarity fetching from DataForAzeroth was fixed by adding a new authentication flow in settings."
+    - "[Adjusted] Smaller download: the plugin no longer ships debug files it does not use."
+    - "As always, many additional improvements and fixes behind the scenes."
+
+  - Version: 3.1.2
+    RequiredApiVersion: 6.14.0
+    ReleaseDate: 2026-08-12
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v3.1.2/PlayniteAchievements_3_1_2.pext
+    Changelog:
+    - "[New] Added a rotating sunburst glow, and you can now pick which rarities get the halo, the sunburst, both, or neither."
+    - "[New] Added settings for screenshot size and clip quality."
+    - "[New] Added a Compress Cached Images button to settings, to shrink oversized images and free up disk space."
+    - "[New] Added a separate unlock sound for hidden achievements."
+    - "[New] The rarity percentage in notifications can now use its own font."
+    - "[New] Right-clicking a game can now launch it, alongside opening it in your library."
+    - "[Adjusted] The compare dropdown is now available in the View Friends Achievements window and in Category Mode."
+    - "[Fixed] In-game notifications and unlock clips no longer stay silent until you finish first-time setup."
+    - "[Fixed] Steam unlocks are detected in game more reliably, including when Steam is installed somewhere unusual or a game has never saved its stats locally."
+    - "[Fixed] Many recording fixes: smoother playback, sound in sync with the picture, correct notification timing, and recording keeps working when you resize the game window."
+    - "[Fixed] Fixed issues with disappearing achievements and duplicate notifications."
+    - "[Fixed] Games with a manual capstone no longer show a Game Complete notification on every unlock after it."
+    - "[Fixed] Animated images no longer play too fast or loop only their beginning."
+    - "[Fixed] Fixed clip seeking in the captures viewer, and added a volume slider."
+    - "[Fixed] The Captures button no longer disappears when you unlock something, and now appears as soon as a screenshot or clip is taken in game."
+    - "[Fixed] More reliable controller vibration on DualSense and DualShock 4."
+    - "[Fixed] Notification text no longer cuts off the bottoms of letters."
+    - "As always, many additional improvements and fixes behind the scenes."
+
+  - Version: 3.1.1
     RequiredApiVersion: 6.14.0
     ReleaseDate: 2026-08-06
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v3.1.1.1/PlayniteAchievementsSantodan_3_1_1_1.pext
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v3.1.1/PlayniteAchievements_3_1_1.pext
     Changelog:
-    - "v3.1.1 merge"
-    - "Fixed Hidden achievements description not respecting the language setting"
-    - "Added the option to apply a selected subset to the RA Game ID Override"
-    - "Fixed the achievement refresh to `New Game` when adding a new game to playnite"
-    - "Fixed the `clear` in the `Manage Achievements` not clearing the `Provider Override` selection"
-    - "Changed the `Inline real-time preview` to show the WebView2 preview instead of the WPF"
-    - "Added `Font` to the `Line` customization"
-    - "Added `Text formatting` below the `Corners` and `Opacity` settings"
-    - "Changed the `Achievement Notification` UI, it now has two tabs:"
-      - "`General`"
-      - "`Notification Style` with all the settings for the custom notification"
-      - "`Memories` with all the settings for the screenshot and the video recording"
-    - "Made the `Achievement Notification` screenshot and video recording to work independently if the notification is active or not"
-      - "This way it can be used with the original notification from the original fork with the changes to the settings."
-    - "Changed the Screenshot behavior to be a mirror of the original fork screenshot mechanism with the additional wildcard in the path and name"
+    - "[Fixed] Fixed cases where notifications appeared in the wrong spot, or settings and popout windows looked blurry, on scaled or multi-monitor setups."
+    - "[Fixed] Improved the colors in recorded clips, and the quality of screenshots taken at higher resolutions."
+    - "[Fixed] Improved detection of RetroAchievements unlocks that the emulator does not report right away."
+    - "[Fixed] Fixed cases where a bad notification preset or style file could break notification settings."
+    - "[New] Controller vibration now also works with DualSense, DualShock 4, and Steam Controller."
+    - "[New] Font pickers are now searchable dropdowns with more weight options, and animated WebP images can be used anywhere GIFs can."
+    - "[New] Manual tracking now lets you choose which platform a game shows as."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 3.1.0.1
+  - Version: 3.1.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-08-06
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v3.1.0.1/PlayniteAchievementsSantodan_3_1_0_1.pext
+    ReleaseDate: 2026-08-04
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v3.1.0/PlayniteAchievements_3_1_0.pext
     Changelog:
-    - "v3.1.0 merge"
-    - "Added the setting for the automatic theme migration under the `Theme Migration` tab"
-    - "Fixed the friend's achievements not appearing correctly when two friends's accounts are merged"
-    - "Added logs for the screenshot and for the video from the `Achievement Notification`"
-    - "Removed the always on overlay for the `Achievement Notification`"
-    - "Fixed the `<rarity>` wildcard showing the rarity tier instead of percentage."
+    - "Notifications 2.0!"
+    - "[New] Many new customization options for Notifications and Screenshot Frames."
+    - "[New] You can now choose which rarities should be captured by screenshhots/videos."
+    - "[New] Notifications and Screenshot Frame configurations can be exported and imported, allowing for easy sharing."
+    - "[New] Notifications and Screenshot Frames can be customized per game."
+    - "[New] The screenshot and video capture engine has been completely rewritten, and will be able to capture obscured windows and windows that are not in focus. FFMPEG is no longer required."
+    - "[New] Captures viewer in achievement grids, and via context menus."
+    - "[New] Vibration setting for controllers, which fire when you get an achievement notification."
+    - "[New] New GameJolt provider support, with full authentication and achievement tracking."
+    - "[New] Steam and RetroAchievements will now instantly detect achievement unlocks while in game."
+    - "[New] Dropdown to compare against your friends in achievement grids."
+    - "[New] More controls in Friends settings, and the ability to differentiate between Steam Display names and Nicknames."
+    - "[New] Option to mark Favorite friends."
+    - "[Fixed] Xbox icons will return to a square aspect ratio following a refresh."
+    - "[Fixed] Removed many cases where a no provider found error would pop up."
+    - "[Fixed] Many RPCS3 improvements."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 3.0.0.1
+
+  - Version: 3.0.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-08-02
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v3.0.0.1/PlayniteAchievementsSantodan_3_0_0_1.pext
+    ReleaseDate: 2026-07-26
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v3.0.0/PlayniteAchievements_3_0_0.pext
     Changelog:
-    - "v3.0.0 merge"
-    - "`Start-page` migration fixed to not show the friend's achievements"
-    - "Added the option for the highlighted achievement in the `Theme Migration`"
-    - "Changed the trigger for the `Achievement Notification` to use the one from the original fork"
-    - "Changed the screenshot in the `Achievement Notification` to use the one from the original fork but with these custom settings"
-    - "Added the video settings to the `Achievement Notification` to use the one from the original fork but with these custom settings"
-    - "Change the `Local save folder override` to mention that it isn't using any local folder if that's the case"
-    - "Added a refresh icon in the `View Achievements` window to refresh the achievements from that window"
-    - "Added a dedicated file for the `Debug` setting for the `Achievement Notification`. The file is called `AchNotifDebug.log`"
+    - "The largest PlayniteAchievements update yet! Almost every file in the project was touched in some way, and many large new features have been added. This changelog will cover the largest changes, but there are dozens of smaller improvements and fixes that are documented in the Wiki."
+    - "[New] Added support for Friend Achievements. Steam, RetroAchievements, and Exophase now support tracking your friends' achievements, and comparing them to your own."
+    - "[New] Added Category Mode for all achievement grids. Toggling into Category Mode will group achievements by their category."
+    - "[Adjusted] Redesigned Categories tab in Manage Achievements. Now, categories can be re-ordered, and given custom Category Art."
+    - "[New] Added SteamHunters support to the Steam platform. Enabling this setting now automatically fetches SteamHunters category data for your Steam games, after a refresh."
+    - "[New] Added live achievement polling while in game."
+    - "[New] Added a customizable notification overlay for in-game achievement unlocks. Themes have full control over the overlay's appearance as well."
+    - "[New] Added achievement unlock music, enabled when UniPlaySong (https://github.com/aHuddini/UniPlaySong) is installed. Please check it out, and consider supporting the developer!"
+    - "[New] Added Screenshot and Recording support. When new achievements are unlocked via live achievement polling, screenshots and videos can now be automatically captured."
+    - "[New] Added Appearance customization. Now, every color in the theme can be customized, including rarity badges. Presets are available, and colors follow Playnite by default."
+    - "[New] Added support for Final Fantasy XIV achievements."
+    - "[Fixed] Greatly improved World of Warcraft achievement support."
+    - "[New] Many new column customization options for grids, for various colors and features."
+    - "[New] Added Hardcore icon borders for RetroAchievements."
+    - "[Fixed] Too many things to count."
+    - "[Fixed] Many performance improvements, especially for large libraries."
+    - "[Feedback] Please continue to leave Github issues, or come chat in the Playnite discord."
+    - "[Plug] Check out Aniki-ReMake 3.3.0 (https://github.com/Mike-Aniki/Aniki-ReMake), which fully supports the new Friend features in this update!"
+    - "[Plug] Check out UniPlaySong (https://github.com/aHuddini/UniPlaySong), which adds achievement unlock music support!"
+    - "[Plug] This update has taken an immense amount of work to develop, and I would greatly appreciate any support you can provide! Please consider supporting me on Ko-fi (https://ko-fi.com/justindelano)!"
 
-  - Version: 2.5.3.4
+  - Version: 2.5.3
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-07-27
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.5.3.4/PlayniteAchievementsSantodan_2_5_3_4.pext
+    ReleaseDate: 2026-06-21
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.5.3/PlayniteAchievements_2_5_3.pext
     Changelog:
-    - "Fixed `RetroAchievements Game ID Override` displaying `No override set` after setting an override"
-    - "Removed `Display Order` column since the third click feature sorts with the correct RA order"
-    - "Restored the third click in the header to remove the column sort"
-    - "Fixed an error in the WebView2 warm-up window"
-    - "Fixed an issue where the `Achievement Notification` wasn't trigger any custom setting"
-    - "Fixed the first click in the column header is always ascending, the second descending and the third removes the sort"
-    - "Added `Opacity` setting for the `Achievement Notification`"
-    - "Fixed `Banner opacity` changing the notification opacity"
-    - "Fixed the defined overrides not appearing in the `Overview` tab"
-    - "Added Debug mode for the achievement notification to generate additional logs"
-    - "The setting to have the overlay in the same monitor as the game for multiple monitors is set to false as default"
+    - "[Fixed] More performance improvements."
+    - "[Fixed] Image columns in grids have better width defaults, minimums, and maximums."
 
-  - Version: 2.5.3.3
+  - Version: 2.5.2
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-07-20
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.5.3.3/PlayniteAchievementsSantodan_2_5_3_3.pext
+    ReleaseDate: 2026-06-19
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.5.2/PlayniteAchievements_2_5_2.pext
     Changelog:
-    - "Trying to make the WebView notification quicker"
-    - "Fixed a duplicate playnite window in the `ALT+TAB` menu in windows"
-    - "Removed duplicated variables in the `Achievement Notification`"
-    - "Moved `Sound lead` to the sound part"
-    - "Removed the limit in the `Sound lead`, it can now accept negative values"
-    - "Added notification for `Prestige` and `Collection` level up and tier up"
-    - "Added wildcards to the `Save Folder` for the `Achievement Notification` screenshot"
-    - "Fixed `Auto resize window to fit text` not working with SAN elements / transitions"
-    - "Fixed the screenshot feature nto working with the `API Verification` for `exophase` and `RetroAchievements`"
-    - "Fixed the `Remove current slot` size and strange characters"
-    - "Fixed the san template remaining active when changed back to the "normal" notifications"
-    - "Added `Corners` setting for the icons"
-    - "Added `Preview Achievement` next to the `Preview Game`"
-    - "Fixed the square shadow when using corners in the notification"
-    - "Fixed the screenshot feature taking effect when enabled and the real-time notification been disabled"
-    - "Fixed the `Provider Override` not been properly set"
-    - "Fixed the `Clear` in the `Manage Achievement` not clearing the `Provider Override`"
-    - "Pressing the multiple folders notification will take you to the folder selection page"
-    - "Added a setting to have the overlay in the same monitor as the game for multiple monitors"
-    - "Fixed the notification not showing the achievement's icon when offline"
-    - "Guides added to the github"
+    - "[Fixed] Performance improvements when editing in Manage Achievements window."
+    - "[Fixed] Memory leak during large library refreshes."
 
-  - Version: 2.5.3.2
-    RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-07-09
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.5.3.2/PlayniteAchievementsSantodan_2_5_3_2.pext
-    Changelog:
-    - "Fixed the multiple folders detection showing the list index instead of the folder path"
-    - "Fixed missing `Prestige Score` and `Collection Score` when using `SteamHunters` to fetch the schema"
-    - "Fixed `LumaPlay` refreshing without a `LumaPlay.ini` override setting been set"
-    - "Fixed the extension trying to fetch achievement for `New Game` when pressing to add a new manual game to the library"
-    - "Fixed freeze when `Custom Refresh` checks the authentications"
-    - "Fixed missing providers inside the `Overrides` -> `Local` -> `Change Providers`"
-    - "Changed the `Real-time monitoring` logs to only be generated every 10 minutes or in case of error"
-    - "Fixed some icons missing from schemas from Steam"
-    - "Fixed schema fetch not been done through steam when authenticated"
-    - "Added support for achievements with a progress bar"
-    - "Fixed fullscreen themes showing `Unknown` instead of `Local` provider in the achievements"
-    - "Added `RetroAchievement` to `Achievement Notification`"
-      - "It might trigger some rate-limit since it is through API"
-    - "`Achievement notification` reimagined (`SAN-Integration` branch merged)"
-      - "You can see the changelog in https://github.com/Santodan/PlayniteAchievements/issues/5#issuecomment-4877909986"
-
-  - Version: 2.5.3.1
-    RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-06-22
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.5.3.1/PlayniteAchievementsSantodan_2_5_3_1.pext
-    Changelog:
-    - "v2.5.2 + v2.5.3 merge"
-    - "Fixed the missing `Collection Score`, `Prestige Score` and `Points` columns from the `Game Summary` tab"
-    - "Fixed the tooltip when hovering the `Prestige Score` and the `Collection Score` is not been the same as it is in the main fork"
-    - "Fixed the main extension page not saving the filters when exiting the page"
-    - "Fixed the locked achievements not been greyed out when doing the theme migrations without the scrollable option enabled."
-    - "Fixed the sort for the `Selected Game` in the `Custom (Manual)` menu not saving correctly"
-    - "Fixed the stuttering when using the `Game Overview` global hotkey"
-    - "Fixed the missing tooltip menu for the `Prestige Score` and the `Collection Score`"
-    - "Fixed the wrong placement for the level and points in `Prestige Score` and the `Collection Score`"
-
-  - Version: 2.5.1.1
+  - Version: 2.5.1
     RequiredApiVersion: 6.14.0
     ReleaseDate: 2026-06-18
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.5.1.1/PlayniteAchievementsSantodan_2_5_1_1.pext
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.5.1/PlayniteAchievements_2_5_1.pext
     Changelog:
-    - "v2.5.1 merge"
-    - "Fixed `RetroAchievement` sort"
-    - "Fixed missing the `DisplayOrder` to confirm the `RetroAchievement` order"
-    - "Fixed `Prestige Score` showing wrong values on startup"
-    - "Fixed missing tooltip from `Collection Score` and `Prestige Score`"
-    - "Fixed the missing right click options in the `Game Summary`"
-    - "Fixed the locked achievements have the same icon"
-    - "Fixed the Achievements rarity not been filled when there is no achievement file"
+    - "[New] Added Note marker and Note column to achievement grids."
+    - "[New] Notes now support hyperlinking."
+    - "[New] Added Exophase metadata support for native Battle.net platform."
+    - "[New] Added Hotkeys section to Settings. View or manage achievements while in game, or in Playnite. Hotkeys can be customized."
+    - "[New] Greatly expanded functionality of Dynamic Lists for theme devs. Check the wiki for more information, but this is the new best way to access achievement data in themes."
+    - "[Fixed] Fixed case where some RetroAchievements subsets were not being shared between games."
+    - "[Fixed] Fixed column widths adjustment when window is resized."
+    - "[Fixed] Triggering platform authentication checks in settings is more clear."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 2.5.0.1
+  - Version: 2.5.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-06-16
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.5.0.1/PlayniteAchievementsSantodan_2_5_0_1.pext
+    ReleaseDate: 2026-06-15
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.5.0/PlayniteAchievements_2_5_0.pext
     Changelog:
-    - "v2.5.0 merge"
-    - "Possibility to change to `Manual` from inside the `Overrides`"
-    - "Correct string in the `Provider` inside the `Override` menu when set to something different than `Automatic`"
-    - "`Manual Tracking` will not appear when a `Provider` has been set besides `Automatic` and `Manual`"
-    - "Fix the `Achievement Notification` was not respecting the excluded setting"
-    - "The `Collection Score` and `Prestige Score` always appear the bronze and then it refreshes to the actual value"
-    - "Fixed the `Refresh this game when it closes` that was not possible to enable per game when the global setting was disabled"
-    - "Fixed the wrong notification template appearing when the refresh pool detected more than one achievement"
+    - "A massive customization update!"
+    - "[New] Added native StartPage support! All PlayniteAchievements summary features are now available on the StartPage. StartPage widget configuration is separate from main settings, allowing for further customization."
+    - "[New] Added Notes tab to Game Options, allowing you to save custom notes for each achievement."
+    - "[Adjusted] Moved the Ignored and SummaryIgnored categories to a new Filters tab, for clarity."
+    - "[Adjusted] Tweaked the calculations for Collection and Prestige scores, and new columns show scores per achievement. You may notice some differences in your scores now, but they will remain stable unless I get critical feedback."
+    - "[Adjusted] Prestige and Collection levels now go up to 250, and tiers are set at every 10 levels. This should lead to more consistent progression."
+    - "[New] MANY new grid customization options. Per grid maximum rows count, per grid row height, per column and global text alignment settings, to name a few."
+    - "[New] Redesigned the Display tab of Settings to match the Platforms tab."
+    - "[Adjusted] Image columns can now be resized in all grids."
+    - "[Adjusted] The Sidebar view has been renamed to the Overview and Games Overview (left of sidebar) has been renamed to Game Summaries, for clarity."
+    - "[Adjusted] Game Options has been renamed to Manage Achievements and the View Achievements window naming is more consistent."
+    - "[New] Added command for themes to open Manage Achievements window."
+    - "[Fixed] Fixed 3-way sorting issues in grids"
+    - "[New] Window positions and sizes are now saved between uses."
+    - "[New] Capstone achievements are now marked in the Status column of grids."
+    - "[Fixed] Colors in the Overview are improved."
+    - "[Fixed] RetroAchievements overrides now should find Subsets."
+    - "Localization updates."
+    - "As always, many additional improvements and fixes behind the scenes."
 
-  - Version: 2.4.0.1
+  - Version: 2.4.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-06-03
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.4.0.1/PlayniteAchievementsSantodan_2_4_0_1.pext
+    ReleaseDate: 2026-06-02
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.4.0/PlayniteAchievements_2_4_0.pext
     Changelog:
-    - "v2.4.0 merge"
-    - "Fixed manual tracking custom refresh matching for manually linked games."
-    - "Added the option for a scrollable area in the `Theme Migration` maintaining the original fork option"
+    - "Added native support for EA achievements. These do not come with Icons or Rarity data natively at the moment, but this additional data can be fetched from Exophase."
+    - "Added new Library Scores in the Overview. The Collection Score prioritizes the total number of earned achievements, weighted by rarity, while the Prestige Score highly prioritizes rare achievements, and deprioritizes common achievements. More granular scoring display may follow, to show much each achievement boosts your score."
+    - "Middle divider position in the Overview now saves its position."
+    - "Added option in Display to hide Score cards."
+    - "Fixed issue where Exophase was trying to provide data even when it was not enabled. A refresh may be necessary to fix any games which were affected."
+    - "Fixed issue where some PC Gamepass Games were not being detected."
+    - "Localization updates."
 
-  - Version: 2.3.0.1
+  - Version: 2.3.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-05-31
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.3.0.1/PlayniteAchievementsSantodan_2_3_0_1.pext
+    ReleaseDate: 2026-05-30
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.3.0/PlayniteAchievements_2_3_0.pext
     Changelog:
-    - "v2.3.0 merge"
-    - "Added <rarityIcon> to the `Achievement Notification`"
-    - "Added stackable notification like in Steam"
-    - "Hopefully, fixed the settings reset issue"
+    - "Added native support for HoYoverse achievements."
+    - "Improved override system. Steam and RPCS3 overrides are now supported, and multiple Playnite library items can use the same override data."
+    - "Fixed WoW Housing and Delves achievements not showing."
+    - "Fixed issues where PSN was taking priority over RPCS3/ShadPS4."
+    - "Fixed scrolling issues in Game Options tabs."
+    - "(Re-)Added French localization! Thanks to @Mike-Aniki for the contribution!"
 
-  - Version: 2.2.0.1
-    RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-05-29
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.2.0.1/PlayniteAchievementsSantodan_2_2_0_1.pext
-    Changelog:
-    - "v2.2.0 merge"
-    - "`Custom Schema` always visible"
-    - "Fixed `Clear Data` not removing the `Custom Schema`"
-    - "Added `Custom Schema` enabled / disabled option"
-    - "Added the possibility to create the `Custom Schema` directly form the extension"
-    - "Added the option of fetching the icon from `View Achievements` when there is no icon in the `Custom Schema` JSON"
-    - "Added the option of setting a `Default` icon in the `Custom Schema`, in the `Icon` tab, that will be set for all the achievements that don't have an icon in the JSON."
-    - "Added more customizations to the `Achievement Notification`"
-    - "Added a template builder to create a JSON file that can be imported as the notification template"
-    - "Workaround for the reset of the configurations"
-    - "`Platform` filter also applies to `All Achievements` tab"
-    - "Added support to `TENOKE` achievements"
-    - "`Custom Schema` will now take priority over online schema when enabled"
 
-  - Version: 2.1.5.1
+  - Version: 2.2.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-05-21
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.1.5.1/PlayniteAchievementsSantodan_2_1_5_1.pext
+    ReleaseDate: 2026-05-24
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.2.0/PlayniteAchievements_2_2_0.pext
     Changelog:
-    - "v2.1.5 merge"
-    - "Fixed local `Steam` achievements ( part 99 )"
-    - "Added the possibility to have a more than one steam account for achievements"
-      - "It is only possible through API for the additionall accounts"
-    - "Fixed some `LumaPlay` compatibility bugs"
-    - "Fixed `OnlineFix` games wrong achievement detection"
-    - "Fixed some missing `Theme Migration` compatibility"
-    - "Fixes the duplicated achievements in the `SuccessStory` import"
-    - "Added the option to overwritting existing achievements when using the `SuccessStory` import"
-    - "Added the possibility to exclude sources when using the `SuccessStory` import"
-    - "Added the possibility to edit the achievements through the `View Achievements` view in the game options"
-    - "Added the possibility to change the `Local` icon to one of the others platforms"
-    - "Added the option to refresh the achievements when the game closes"
-    - "Added the option to import custom achievements schemas"
-    - "Changed the `Overrides` page to seperate this fork's options fromthe main fork"
-    - "`Change Provider` added to the `Overrides`"
-    - "Added a dropdown in the `Local save folder override` when multiple folders are found"
-    - "Fixed the issue of no icons when the achievement file has a broken icon path"
+    - "Added native support for World of Warcraft achievements. This now allows for localized achievements that Exophase does not provide. Seeking beta testers for other Battle.net games!"
+    - "Redesigned the platform settings tab."
+    - "Added experimental fullscreen controller support for the Achievement Overview (overview), Single Game view, and Game Options window. This is still a work in progress, but should allow for basic navigation and interaction."
+    - "Added a Source Page button in the Game Options Overview tab, which links to the web page where achievement data is sourced for that game."
+    - "Added .cue file support for RetroAchievements."
+    - "Improved Steam authentication."
+    - "Fixed issue where overview grids did not take the full window height."
+    - "Fixed issue where RetroAchievements override was not being respected."
+    - "Added German localization! Thanks to @afroemberg for the contribution!"
 
-  - Version: 2.1.3.3
+  - Version: 2.1.5
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-05-09
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.1.3.3/PlayniteAchievementsSantodan_2_1_3_3.pext
+    ReleaseDate: 2026-05-16
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.1.5/PlayniteAchievements_2_1_5.pext
     Changelog:
-    - "`LumaPLay` achievements integrated"
-    - "Import Local `SuccessStory` achievements history"
-    - "Fixed local `Steam` achievements ( Hopefully this is the one )"
-    - "Fixed Steam path auto-detect"
-    - "Added the option of showing the game's banner and cover in the `Achievement Notification`"
-    - "Added exception folders list to the Local tab to never get achievements from it"
+    - "Fixed Steam Authentication issues with Manual Tracking, and improved Manual Tracking performance."
+    - "Fixed World of Warcraft achievement icons not being downloaded from Exophase."
+    - "The fix above should also resolve any StartPage crashes due to missing icons."
+    - "Added better defaults for datagrid sizes (due to performance concerns) and Exohase platform managament (so platforms without native support are automatically captured by Exophase)."
 
-  - Version: 2.1.3.2
+  - Version: 2.1.4
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-05-05
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.1.3.2/PlayniteAchievementsSantodan_2_1_3_2.pext
+    ReleaseDate: 2026-05-16
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.1.4/PlayniteAchievements_2_1_4.pext
     Changelog:
-    - "Fixed the `Local` achievements not respecting the language setting"
-      - "Added an API token fetch or manual insert for the hidden achievements"
-    - "Fixex the extension not clearing the `Steam` authentication"
-    - "Added `SteamGridDB` as a icon fetcher for `SteamHunters` and `Completionist` metadata providers"
-      - "If no icon found, will add the cover image as icon"
-    - "The `Automatic` metadata fetch will not attempt the correct order:"
-      - "Universal Steam Metadata"
-      - "Steamhunters"
-      - "Completionest.me"
-      - "IGDB"
-    - "Add more settings to the overlay notification"
-    - "Fixed the `Theme Migration`"
-    - "Add `Custom (Manual)` option for the `Default Achievement Sort`"
-    - "Add the `Default Achievement Sort` to the main page for a quicker change of sort order"
-    - "Sorting by the `Icon` will sort with `RetroAchievement` order"
-    - "Added a `StartPage` section in the `Theme Migration` to make it compatibile with the `Local` provider"
+    - "Added three-way clicking to datagrids, to allow for easier sorting and filtering. Clicking on a column header will now cycle between ascending, descending, and unsorted states."
+    - "Added SummaryIgnored category type. Now, Ignored achievements will be excluded from all UI, and SummaryIgnored achievements will be excluded from overview summaries and pie charts. Full games can still be excluded from refreshes or summaries, and this allows for more granular control."
+    - "Added display option for Uniform Rarity badges, which will use the same badge shape for each rarity tier, but with the existing color schemes."
+    - "Added experimental support for Exophase to supply rarity data for platforms that don't provide it themselves. This is still a work in progress, please provide feedback if you have any issues."
+    - "ShadPS4 will now show achievement data for games without any unlocked achievements."
+    - "Fixed text wrapping in some datagrid columns."
+    - "Fixed many pixel rounding issues in the overview, and improved icon quality."
+    - "Fixed integration with fullscreen child windows."
+    - "More legacy manual tracking import fixes."
+    - "Fixed some Steam achievements not showing up when they contained whitespace in the Steam API."
+    - "Added Chinese localization! Thanks to @hugsyf for the contribution!"
+    - "Additional bug fixes and optimizations throughout."
 
-  - Version: 2.1.3.1
+  - Version: 2.1.3
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-04-30
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.1.3.1/PlayniteAchievementsSantodan_2_1_3_1.pext
+    ReleaseDate: 2026-04-24
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.1.3/PlayniteAchievements_2_1_3.pext
     Changelog:
-    - "Merge from original v2.1.3 - https://github.com/justin-delano/PlayniteAchievements/releases/tag/v2.1.3"
-    - "The default icon will now appear in the `Local` under the `Local provider Icon` when no custom icon was selected"
-    - "Corrected some sentence and button sizes in the `Achievement Notification` tab"
-    - "Fix the renaming a slot in the `Achievement Notification` custom style not saving"
-    - "Fix some settings not been saved in the `Achievement Notification`"
-    - "Changed the list of custom style in `Achievement Notification` to only show the saved slots"
-      - "You will have a big list in the dropdown which you can delete and maintain only the one that you want"
-    - "Added Exophase to `Achievement Notification`"
-      - "Exophase can apply a rate limit, to be honest, I wouldn't recommend it using it"
-    - "Change the default sort on the first click to Descending instead of ascending"
-      - "Text will be A to Z and dates will be newest to latest"
-    - "Added the possibility to sort for more than one column by pressing CTRL+MOUSE in the columns"
-    - "Added a RetroAchievement like sort"
-    - "Correct some UI aligments in the `Local` tab"
-    - "Correct an Out Of Memory error when saving the settings"
-    - "Added a setting to stop receiving the notificaitons when is detected more than one save location for the game"
-    - "Remove the notification for the upstream fork updates"
-    - "Fixed the compatibility with the new Aniki-Remake theme"
-    - "Fixed the compatibility with the new Solaris theme"
-    - "Fixed the compatibility with the Toggle theme"
-    - "Fixed the compatibility with the PS5Reborn theme"
-    - "Updated the `Theme Migration` for themes that are pointing to the original fork"
-    - "In the `Theme Migration` no more need to revert and apply again the same theme, it will now do that when applying it to a theme that was already migrated"
+    - "Steam authentication fixes."
+    - "Overview Game Summaries sort options added"
+    - "RetroAchievements subset fix for when multiple games share a subset"
 
-  - Version: 2.1.2.2
+  - Version: 2.1.2
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-04-22
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.1.2.2/PlayniteAchievementsSantodan_2_1_2_2.pext
+    ReleaseDate: 2026-04-14
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.1.2/PlayniteAchievements_2_1_2.pext
     Changelog:
-    - "Fixed the local steam achievements not having rarity"
-    - "Added the option to change the steam user for local steam achivements detection"
-    - "Added the option to do take a screenshot when a new achievemnt is unlocked with the `Real-time Local unlock checks`"
-    - "Moved `Real-time Local unlock checks` settings to its own setting tab called `Achievements Notification`"
-    - "Changed the sound notification settings for the achievement notification"
-    - "Added a windows notification for new achievements when using the `Achievement Notification`, this can be a Overlay or Windows notification"
-      - "The overlay notification is fully customizable"
-    - "Added the option to disable the `Achivement Notification` for that specific game"
-    - "The grid's column width will now maintain their size when moving out and then in the extension's page"
-    - "Added a setting in the `Display` tab to have the text in the grid as wrap"
-    - "Added an `All Achievements` tab"
-    - "Correct the Steam game import importing DLCs to the library addiitonally to the main game"
-    - "Changed the method to import steam games to be quicker ( I recommend to use the integrated Playnite Steam extension to get the games )"
-    - "Stop detecting all the achievements with the description `Local achievement from Local`"
+    - "Exophase - Added Apple support."
+    - "Steam - removed need for Web API key."
+    - "ShadPS4 - Improved path handling again"
+    - "PSN - Removed extraneous authentication checks."
+    - "Display - Added new default grid sorting options to Overview/Single Game/Theme grids."
+    - "Settings - Hidden games can now be automatically excluded from tracking and refreshes. This reeplaces existing logic tied to Tags."
+    - "Game Options - Added new Ignored category type, which hides achievements from all displays and tracking."
+    - "Fullscreen themes can now implement customized achievement orders."
+    - "Refreshes in fullscreen mode now consistently use Playnite progress bar instead of custom progress bars."
+    - "Another legacy manual import bug fix."
+    - "Additional bug fixes and optimizations throughout."
 
-  - Version: 2.1.2.1
+  - Version: 2.1.1
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-04-21
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.1.2.1/PlayniteAchievementsSantodan_2_1_2_1.pext
+    ReleaseDate: 2026-04-14
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.1.1/PlayniteAchievements_2_1_1.pext
     Changelog:
-    - "Merge from original v2.1.2 - https://github.com/justin-delano/PlayniteAchievements/releases/tag/v2.1.2"
-    - "Corrected the compatability with Anaki themes"
-    - "Corrected the steam import without API key"
-    - "Added the possibility to import Steam family-shared games"
-    - "Added an icon for the local provider and a way of changing to your own icon"
-    - "Import achievements metadata even when there is no achievements file locally"
-    - "Added a list of target games in the custom refresh"
-    - "Added Steam Family Sharing as a separate entry in the custom refresh platform list"
+    - "RetroAchievements - Restored option to automatically assign capstones (default: Disabled). A refresh will be required to update these capstones."
+    - "Fix - Capstone completion will now show correctly show in the Overview"
+    - "Fix - Made sorting of theme elements (compact lists, datagrids) more consistent."
+    - "Fix - Legacy manual tracking import bug fixes."
+    - "Fix - Adjusted dependencies to better match Playnite's."
 
-  - Version: 2.1.1.3
+  - Version: 2.1.0
     RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-04-17
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.1.1.3/PlayniteAchievementsSantodan_2_1_1_3.pext
+    ReleaseDate: 2026-04-14
+    PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v2.1.0/PlayniteAchievements_2_1_0.pext
     Changelog:
-    - "Local provider now supports anonymous Steam metadata lookup without Steam API access, including selectable SteamHunters and Completionist.me source priority in Local settings."
-    - "Steam-mode anonymous fallback now prefers SteamHunters first, with Steam Community kept only as a later title-based fallback and old Community-first configs remapped away from that path."
-    - "Improved Local anonymous schema matching, hidden-achievement handling, and metadata enrichment so public titles, descriptions, icons, and hidden flags resolve more reliably when available."
-    - "Fixed Local provider fallback order so progress-only Goldberg or GSE achievement files are no longer mistaken for schema files."
-    - "Better refresh performance"
-    - "No longer needed the Steam API key for the extension to gather the owned games"
-    - "Added setting in the General tab to select the default filter in the main page"
-    - "Added the option to import all local games with achievements to the library ( Tested with Steam universal Metadata extension )"
-    - "Fixed theme migration"
-
-  - Version: 2.1.1.2
-    RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-04-15
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.1.1.2/PlayniteAchievementsSantodan_2_1_1_2.pext
-    Changelog:
-    - "Fork update based on upstream 2.1.1 changes plus Santodan fork fixes."
-    - "Playnite now sees this as version 2.1.1.2 for fork update notifications."
-    - "Fixed custom refresh UI freezes by moving target estimation off the UI thread."
-    - "Preserved fork-specific addon identity so upstream releases no longer appear as direct Playnite updates for this fork."
-
-  - Version: 2.1.0.1
-    RequiredApiVersion: 6.14.0
-    ReleaseDate: 2026-04-15
-    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v2.1.0.1/PlayniteAchievements_2_1_0_1.pext
-    Changelog:
-    - "Fork release based on upstream 2.1.0 with Santodan local-achievement additions preserved."
-    - "Playnite now follows Santodan releases for plugin updates."
-    - "Startup notification added when the original PlayniteAchievements fork publishes a newer upstream release."
     - "Game Options - New Custom Icon support via Game Options, supporting web links, local files, and even GIFs!"
     - "Game Options - Export/import per-game custom data as .PA files or .PA.ZIP to share your configurations with others."
     - "Display - Added basic default Fullscreen theme support."
     - "Display - Added options to disable individual theme elements."
     - "Display - Added compact list sorting controls (Unlock Time, Rarity)."
-    - "Display - Added option to show platform/playtime/region metadata in sidebar and single-game views."
+    - "Display - Added option to show platform/playtime/region metadata in overview and single-game views."
     - "Display - Added Show Completion Border option for completed games."
     - "Display - Added more icon options (download full resolution/compressed, download separate locked icons or greyscale the unlocked icons)"
     - "Game Options - Added override to download locked icons for specified game"
@@ -562,7 +594,7 @@ Packages:
         - "Theme Integration: New modern theme controls for better integration with existing themes and easier use in new themes. The theme migration tool has been updated to support this Full migration mode, as well as a Custom migration mode, if your theme needs more granular updates."
         - "Github now has a full Wiki with documentation for using the plugin, troubleshooting, and developing themes. Check it out here: https://github.com/justin-delano/PlayniteAchievements/wiki"
         - "Community localization is now set up via Crowdin, and the plugin is available for translation into more languages! If you'd like to contribute a translation, head over to the Crowdin page here: https://crowdin.com/project/playniteachievements"
-        - "Display settings tab now shows previews for each of the new theme controls, and adds additional new settings for pie chart display and other sidebar options."
+        - "Display settings tab now shows previews for each of the new theme controls, and adds additional new settings for pie chart display and other overview options."
         - "Playnite Tagging support added. From the General settings tab, you can now automatically tag games with achievement data. Completing a game's achievements will now also add the builtin Completion Status."
         - "RetroAchievements subset support option added, allowing automatic categorization of achievements."
         - "Massive code refactor and optimization under the hood, improving performance and stability across the board, and setting the stage for future features and platforms."
@@ -576,7 +608,7 @@ Packages:
     PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v1.6.2/PlayniteAchievements_1_6_2.pext
     Changelog:
         - "Fixed issues with new cache creation."
-        - "Fixed issues with Pie Charts and Sidebar Display settings."
+        - "Fixed issues with Pie Charts and Overview Display settings."
         - "Added option to hide top menu button."
 
   - Version: 1.6.1
@@ -586,8 +618,8 @@ Packages:
     Changelog:
         - "Manual achievement tracking now supports Exophase linking (with experimental SuccessStory legacy import)"
         - "New Collectable, Missable, Difficulty, and Stackable category types"
-        - "Sidebar popout window accessible from top panel"
-        - "Sidebar ShowGamesWithNoUnlocks and ShowUnplayedGames options now moved to Display settings"
+        - "Overview popout window accessible from top panel"
+        - "Overview ShowGamesWithNoUnlocks and ShowUnplayedGames options now moved to Display settings"
         - "ShowGamesWithNoUnlocks and ShowUnplayedGames settings now apply to aggregate pie charts"
         - "Rare startup crashes should be fixed."
         - "Daylight Savings Time bugs fixed for Steam achievements, refreshes will fix any incorrect unlock times"
@@ -603,10 +635,10 @@ Packages:
        - "SuccessStory Import - Import manual tracking data from SuccessStory via Settings > Manual (do this first if you have existing data!)"
        - "Achievement Categories - Organize achievements into custom categories"
        - "Achievement Sort Order - Customize display order per game"
-       - "Multi-Select Filters - Filter sidebar by multiple providers, completion status, game type, and category"
+       - "Multi-Select Filters - Filter overview by multiple providers, completion status, game type, and category"
        - "Contextual Pie Charts - Trophy pie chart for PSN games, pie charts have more interactability, and rarity/trophy charts now reflect the selected game."
        - "New Platform, Type, and Category columns"
-       - "Summary Exclusions - Exclude games from sidebar summaries"
+       - "Summary Exclusions - Exclude games from overview summaries"
        - "Exclude Hidden Games - New option to automatically remove achievement data and exclude games from refreshes when hiding them in Playnite"
        - "PSN Provider Fixes - Improved authentication and DLC trophy tracking"
        - "Various other UI improvements, bug fixes, and optimizations throughout"
@@ -633,7 +665,7 @@ Packages:
       - "PlayStation Trophy System added in addition to rarity & points"
       - "Enhanced Pie Charts: New hover tooltips and icon placement"
       - "Custom Refresh Dialog - New unified refresh UI allowing for full customization of which games and platforms are refreshed"
-      - "Started to implement Display settings via a new tab in settings, with options to hide some Sidebar charts."
+      - "Started to implement Display settings via a new tab in settings, with options to hide some Overview charts."
       - "Performance - Parallel platform refresh option (enabled by default) and various optimizations throughout"
       - "Theme Migration - Auto-migrate upgraded themes that had been migrated, and notifications on startup"
       - "New Logging - Dedicated plugin data folder & log file accessible from settings"
@@ -673,7 +705,7 @@ Packages:
     Changelog:
       - PlayStation Network (PSN) support! Track trophies from your PlayStation library with full authentication flow in settings.
       - New data grid options - resize and hide columns to customize your view, plus a new score column for gamerscore/rarity display.
-      - Right-click context menus - new polish in the sidebar view, allowing you to edit visible columns, open or scan games, via right clicking.
+      - Right-click context menus - new polish in the overview view, allowing you to edit visible columns, open or scan games, via right clicking.
       - Steam datetime parsing improvements - better handling of unlock times with automatic retry on Steam redirects and expanded language support.
       - Improved parsing of legacy Steam achievement pages for users with older games
       - Epic Games localization fixed - API clients now properly handle localization across all supported providers.
@@ -686,7 +718,7 @@ Packages:
     PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v1.3.0/PlayniteAchievements_1_3_0.pext
     Changelog:
       - Epic Games support! XP is being tracked, but UI is not quite prepared for displaying it yet.
-      - Critical Fix - database syncing fix, where scans could show achievements for single games, but not appear in the sidebar overview, or disappear completely.
+      - Critical Fix - database syncing fix, where scans could show achievements for single games, but not appear in the overview overview, or disappear completely.
       - The database has changed again, and data should automatically migrate. If you encounter any issues, please report them, and try clearing your cache from settings and rescanning for achievements. 
       - Steam - progress bar fallback should actually work now.
       - More language fixes and global language setting. Please report any other datetime parsing issues you encounter.
@@ -729,7 +761,7 @@ Packages:
       - Happy Valentine's Day!
       - Achievement lists - added unlocked/locked/hidden visibility filters and a new status column with lock/check icons
       - Sorting UX - improved default sort indicators and reset behavior when selecting or clearing games
-      - Sidebar/single-game UI - moved search above stats and refined spacing, margins, and control styling
+      - Overview/single-game UI - moved search above stats and refined spacing, margins, and control styling
       - Steam and RetroAchievements - improved icon fallback, emulator path expansion, and console/path resolution
       - Performance and stability - improved async threading and added Steam session warmup for smoother scans
       - GOG support coming soon!

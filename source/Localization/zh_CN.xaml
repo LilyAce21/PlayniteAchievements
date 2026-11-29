@@ -747,6 +747,7 @@ The mapping is removed from this game. Saved mappings and recorded unlocks are k
     <sys:String x:Key="LOCPlayAch_Settings_ToastDurationSeconds">通知持续时间（秒）：</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NotificationDelaySeconds">通知延迟（秒）：</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_CaptureDelaySeconds">捕获延迟（秒）：</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_CaptureAtUnlockAndAfterDelay">Also capture at the moment of unlock</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_EnableControllerVibration">显示通知时振动手柄</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_ControllerVibrationStrength">振动强度（%）：</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_ControllerVibrationDuration">振动持续时间（毫秒）：</sys:String>
@@ -1957,5 +1958,4 @@ The mapping is removed from this game. Saved mappings and recorded unlocks are k
     <sys:String x:Key="LOCPlayAch_Showcase_Profile_DefaultName">成就展示</sys:String>
     <sys:String x:Key="LOCPlayAch_Showcase_SlideshowSource_All">所有捕获内容</sys:String>
     <sys:String x:Key="LOCPlayAch_Timeline_SplitByPlatform">按平台分组</sys:String>
-
 </ResourceDictionary>
