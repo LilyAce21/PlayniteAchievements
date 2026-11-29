@@ -1543,10 +1543,7 @@ namespace PlayniteAchievements
                         ToggleWorkshopTabWindow,
                         ToggleLibraryEditorWindow);
 
-                    DiscoveredThemes = new ThemeDiscoveryCache(
-                        _logger,
-                        PlayniteApi,
-                        () => Providers.ProviderRegistry.Settings<Providers.Local.LocalSettings>()?.UseForkThemeMigrationCache == true);
+                    DiscoveredThemes = new ThemeDiscoveryCache(_logger, PlayniteApi);
                     _themeAutoMigrationService = new ThemeAutoMigrationService(
                         _logger,
                         PlayniteApi,
