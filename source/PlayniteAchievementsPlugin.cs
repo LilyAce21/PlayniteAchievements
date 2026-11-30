@@ -1781,6 +1781,7 @@ namespace PlayniteAchievements
                 _achievementHotkeyTargetResolver?.NotifyGameStarted(args?.Game);
                 _inGameMonitor?.Start(args?.Game);
                 _unlockRecordings?.OnGameStarted(args?.Game);
+                StartAutoLocalDetection(args?.Game);
             }
             catch (Exception ex)
             {
@@ -1795,6 +1796,7 @@ namespace PlayniteAchievements
                 // Detach exact-path watchers and cancel queued progress reads before clearing
                 // session toasts or handing recording ownership to another running game.
                 _inGameMonitor?.Stop(args?.Game);
+                StopAutoLocalDetection(args?.Game);
             }
             catch (Exception ex)
             {

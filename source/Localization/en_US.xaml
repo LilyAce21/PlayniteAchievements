@@ -1387,6 +1387,13 @@
     <sys:String x:Key="LOCPlayAch_Tagging_ManualAchievements">Manual Tracking</sys:String>
     <sys:String x:Key="LOCPlayAch_Tagging_LinkedFile">Linked File</sys:String>
     <sys:String x:Key="LOCPlayAch_Tagging_Row_Tracking">Tracking</sys:String>
+    <sys:String x:Key="LOCPlayAch_Tagging_Row_LocalSource">Local source</sys:String>
+    <sys:String x:Key="LOCPlayAch_Tagging_Row_LocalSourceMore">Local source (more)</sys:String>
+    <sys:String x:Key="LOCPlayAch_Tagging_TrackingGoldberg">Goldberg Tracking</sys:String>
+    <sys:String x:Key="LOCPlayAch_Tagging_TrackingOnlineFix">OnlineFix Tracking</sys:String>
+    <sys:String x:Key="LOCPlayAch_Tagging_TrackingCodex">CODEX Tracking</sys:String>
+    <sys:String x:Key="LOCPlayAch_Tagging_TrackingEmpress">EMPRESS Tracking</sys:String>
+    <sys:String x:Key="LOCPlayAch_Tagging_TrackingSmartSteamEmu">SmartSteamEmu Tracking</sys:String>
     <sys:String x:Key="LOCPlayAch_Tagging_NoAchievements">No Achievements</sys:String>
     <sys:String x:Key="LOCPlayAch_Tagging_Customized">Customized</sys:String>
     <sys:String x:Key="LOCPlayAch_Tagging_NotCustomized">Not Customized</sys:String>
