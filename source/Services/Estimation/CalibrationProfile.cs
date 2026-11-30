@@ -129,6 +129,9 @@ namespace PlayniteAchievements.Services.Estimation
         /// <summary>Lists left out because their base total is too high to be one base game (unlabelled DLC mixed in).</summary>
         public int UnlabelledPackLists { get; set; }
 
+        /// <summary>Gamerscore lists of 100 or fewer achievements left out because they add up to more than one base block's 1,000.</summary>
+        public int UnlabelledGamerscoreLists { get; set; }
+
         /// <summary>The base lists the statistics and the band are built from: complete, with a platinum, no DLC mixed in.</summary>
         public int BaseListCount { get; set; }
 
@@ -307,8 +310,13 @@ namespace PlayniteAchievements.Services.Estimation
             return profile;
         }
 
-        private static void AddGamerscore(CalibrationProfile profile, List<List<int>> lists)
+        private static void AddGamerscore(CalibrationProfile profile, List<List<int>> allLists)
         {
+            // A base game is at most 1,000 G in up to 100 achievements. A list that size adding up to more has DLC mixed
+            // in with no label (older Xbox 360 lists, for one), so it says nothing about how a base block is spread.
+            var lists = allLists.Where(l => l.Count > 100 || l.Sum() <= 1000).ToList();
+            profile.UnlabelledGamerscoreLists = allLists.Count - lists.Count;
+
             foreach (var range in GamerscoreBuckets)
             {
                 var inBucket = lists.Where(l => l.Count >= range[0] && l.Count <= range[1]).ToList();

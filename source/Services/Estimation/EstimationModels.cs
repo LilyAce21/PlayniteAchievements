@@ -145,11 +145,18 @@ namespace PlayniteAchievements.Services.Estimation
         /// </summary>
         public int TrophyBudgetBandWidth { get; set; } = 90;
 
-        /// <summary>List size where the target starts to climb from the bottom of the band (small lists sit low in it).</summary>
-        public int TrophyBandRampStart { get; set; } = 8;
+        /// <summary>
+        /// Where a small list's target sits below the top of the band. In the user's library (334 platinum lists) lists of
+        /// up to about 25 trophies have a median total of about 990, 26 to 35 about 1,005, 36 to 49 about 1,035 and 50 to 65
+        /// 1,050, so the target starts 60 under the top and climbs. The band's hard bottom stays 90 under the top (960).
+        /// </summary>
+        public int TrophySmallListOffset { get; set; } = 60;
+
+        /// <summary>List size where the target starts to climb from the small-list target to the top of the band.</summary>
+        public int TrophyBandRampStart { get; set; } = 22;
 
         /// <summary>List size where the target reaches the top of the band (lists of about 50 trophies and up mostly sit at it).</summary>
-        public int TrophyBandRampEnd { get; set; } = 55;
+        public int TrophyBandRampEnd { get; set; } = 52;
 
         /// <summary>Per-trophy floor (all bronze). Past about 70 trophies the floor exceeds the band.</summary>
         public int TrophyFloorPerTrophy { get; set; } = 15;
@@ -158,11 +165,12 @@ namespace PlayniteAchievements.Services.Estimation
         public int TrophyHeadroomRise { get; set; } = 60;
 
         /// <summary>
-        /// How far above the all-bronze floor a long list's target sits once the headroom has peaked (0.30 = 30% above),
-        /// where a large list is really a base game plus packs. Dead by Daylight in the user's library is about 34%.
-        /// A starting value to be fitted from the user's native library.
+        /// How far above the all-bronze floor a long base list's target sits (0.30 = 30% above). None by default: the one
+        /// native base list past 70 trophies in the user's library (96 trophies, 1,440 points) is exactly the floor, and
+        /// every list of 61 to 65 sits at 1,050. A long list goes over its budget only through clearly earned grades,
+        /// within the native exception limit. Kept as a setting for libraries that show otherwise.
         /// </summary>
-        public double TrophyHeadroomAtPeak { get; set; } = 0.30;
+        public double TrophyHeadroomAtPeak { get; set; } = 0.0;
 
         /// <summary>The most a DLC or update pack's trophies add up to (the long-standing 200 limit, 195 in practice).</summary>
         public int TrophyPackBudget { get; set; } = 195;

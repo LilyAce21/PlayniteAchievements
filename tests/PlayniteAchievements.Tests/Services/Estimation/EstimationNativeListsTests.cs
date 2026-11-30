@@ -229,5 +229,22 @@ namespace PlayniteAchievements.Tests.Services.Estimation
             Assert.AreEqual(4, record.Rows.Count(r => r.Category == "The Old Hunters" && r.CategoryKind == "DLC"));
             Assert.IsTrue(record.Rows.All(r => r.DisplayedCategory == null), "nothing differs, so nothing extra is shown");
         }
+
+        [TestMethod]
+        public void GamerscoreListsOverOneBaseBlockAreLeftOutOfTheBlockStatistics()
+        {
+            NativeSourceList Xbox(int count, int each) => new NativeSourceList
+            {
+                GameId = Guid.NewGuid(), SourceKey = "Xbox",
+                Rows = Enumerable.Range(0, count).Select(i => new NativeSourceRow { ApiName = "x" + i, Points = each }).ToList()
+            };
+
+            var profile = CalibrationProfile.FromSources(new List<EstimationSourceGame>(),
+                new[] { Xbox(40, 25), Xbox(40, 25), Xbox(50, 40) /* 2,000: DLC mixed in */, Xbox(12, 16) /* 192 */ });
+
+            Assert.AreEqual(1, profile.UnlabelledGamerscoreLists);
+            Assert.AreEqual(3, profile.GamerscoreRows.Sum(r => r.Lists), "the three single-block lists are summarised");
+            Assert.IsTrue(profile.GamerscoreRows.All(r => r.AverageTotal <= 1000), "no bucket is inflated by the 2,000 list");
+        }
     }
 }

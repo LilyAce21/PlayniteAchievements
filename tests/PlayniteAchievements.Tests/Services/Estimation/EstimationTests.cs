@@ -215,8 +215,14 @@ namespace PlayniteAchievements.Services.Estimation.Tests
                 previous = target;
             }
 
-            // Long lists keep a headroom of about 30% above the all-bronze floor instead of fading to it.
-            Assert.AreEqual((int)Math.Round(15 * 400 * 1.3), TrophyGradeEstimator.BudgetTarget(400, settings));
+            // Past the point where the floor exceeds the band, a base list's target is the floor: the one native base list
+            // past 70 trophies in the user's library (96 trophies) adds up to exactly 15 per trophy.
+            Assert.AreEqual(15 * 400, TrophyGradeEstimator.BudgetTarget(400, settings));
+            Assert.AreEqual(15 * 96, TrophyGradeEstimator.BudgetTarget(96, settings));
+
+            // The headroom is still available for a library that shows one.
+            var generous = new EstimationSettings { TrophyHeadroomAtPeak = 0.30 };
+            Assert.AreEqual((int)Math.Round(15 * 400 * 1.3), TrophyGradeEstimator.BudgetTarget(400, generous));
         }
 
         [TestMethod]
@@ -294,7 +300,7 @@ namespace PlayniteAchievements.Services.Estimation.Tests
             Assert.IsTrue(Total(n => n.StartsWith("DLC1_")) >= 180 && Total(n => n.StartsWith("DLC1_")) <= 210, "a ten-trophy pack lands near 195: " + Total(n => n.StartsWith("DLC1_")));
             Assert.IsTrue(Total(n => n.StartsWith("DLC2_")) >= 180 && Total(n => n.StartsWith("DLC2_")) <= 210);
             var patch = Total(n => n.StartsWith("Patch_"));
-            Assert.IsTrue(patch >= 75 && patch <= 135, "a five-trophy update lands well below a full pack: " + patch);
+            Assert.IsTrue(patch >= 150 && patch <= 195, "a five-trophy update lands near the 170 or so real five-trophy packs have: " + patch);
         }
 
         [TestMethod]
@@ -356,7 +362,8 @@ namespace PlayniteAchievements.Services.Estimation.Tests
             var target = TrophyGradeEstimator.BudgetTarget(220, new EstimationSettings());
 
             Assert.IsTrue(Enumerable.Range(0, 40).All(i => guided["lvl" + i].Grade == TrophyGrade.Silver), "all forty clear silvers are kept");
-            Assert.IsTrue(Enumerable.Range(0, 40).All(i => strict["lvl" + i].Grade >= TrophyGrade.Silver), "and the native preset keeps them while they fit its allowance");
+            // The native preset's allowance is 15% over a floor-sized budget (495 points here): thirty-three silvers' worth.
+            Assert.IsTrue(Enumerable.Range(0, 40).Count(i => strict["lvl" + i].Grade >= TrophyGrade.Silver) >= 30, "and the native preset keeps most of them, within its allowance");
             Assert.IsTrue(Points(guided.Values) <= target * 1.25 + 1, "value-based exceptions stay within their limit");
             Assert.IsTrue(Points(strict.Values) <= target * 1.15 + 1, "native exceptions stay within the tighter limit");
         }

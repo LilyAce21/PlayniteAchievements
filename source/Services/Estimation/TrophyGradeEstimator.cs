@@ -156,7 +156,7 @@ namespace PlayniteAchievements.Services.Estimation
 
                 if (group.IsPack)
                 {
-                    ApplyBudget(members, scoreByName, grades, reasons, settings, silverCut, goldCut, PackBudgetTarget(members.Count, settings));
+                    ApplyBudget(members, scoreByName, grades, reasons, settings, silverCut, goldCut, PackBudgetTarget(members.Count, settings), isPack: true);
                 }
                 else
                 {
@@ -335,9 +335,12 @@ namespace PlayniteAchievements.Services.Estimation
             var high = Math.Max(settings.TrophyFloorPerTrophy, settings.TrophyBudget);
             var low = Math.Max(settings.TrophyFloorPerTrophy, high - Math.Max(0, settings.TrophyBudgetBandWidth));
 
+            // Small lists sit below the top of the band and climb to it (the offset is fitted from the user's library),
+            // never below the band's own bottom.
+            var small = Math.Max(low, high - Math.Max(0, settings.TrophySmallListOffset));
             var rampStart = settings.TrophyBandRampStart;
             var rampEnd = Math.Max(rampStart + 1, settings.TrophyBandRampEnd);
-            var band = low + (high - low) * Smooth((count - rampStart) / (double)(rampEnd - rampStart));
+            var band = small + (high - small) * Smooth((count - rampStart) / (double)(rampEnd - rampStart));
 
             var floorTotal = settings.TrophyFloorPerTrophy * (double)count;
             var crossover = high / (double)settings.TrophyFloorPerTrophy;
@@ -353,19 +356,50 @@ namespace PlayniteAchievements.Services.Estimation
         }
 
         /// <summary>
-        /// The budget target for a DLC or update pack: the all-bronze floor for a handful of trophies, rising to
-        /// the pack limit (195 in the user's native library) by about nine, and never below the floor (a 27-trophy
-        /// pack simply has 405).
+        /// Median points of a DLC or update pack by its trophy count, from the 607 packs in the user's native library:
+        /// one trophy is a silver, two or three come to 45, four are about 150, five or six about 170, and from seven up a
+        /// pack adds up to 195. (Index = trophy count.)
+        /// </summary>
+        private static readonly int[] PackBudgetBySize = { 0, 30, 45, 45, 150, 170, 170 };
+
+        /// <summary>
+        /// The budget target for a DLC or update pack: the median real pack of that size, then the pack limit (195) from
+        /// seven trophies up, and never below the all-bronze floor (a 27-trophy pack simply has 405).
         /// </summary>
         internal static int PackBudgetTarget(int count, EstimationSettings settings)
         {
             if (count <= 0) return 0;
 
             var floorTotal = settings.TrophyFloorPerTrophy * count;
-            var cap = Math.Max(floorTotal, settings.TrophyPackBudget);
-            var climb = Smooth((count - 3) / 6.0);
-            var target = (int)Math.Round(Math.Min(cap, floorTotal + (settings.TrophyPackBudget - settings.TrophyFloorPerTrophy * 3) * climb));
-            return Math.Min(Math.Max(target, floorTotal), GoldPoints * count);
+            var typical = count < PackBudgetBySize.Length ? PackBudgetBySize[count] : settings.TrophyPackBudget;
+            return Math.Min(Math.Max(typical, floorTotal), GoldPoints * count);
+        }
+
+        /// <summary>
+        /// The share of the points above the all-bronze floor that real lists spend on golds rather than silvers, by list
+        /// size, measured on the user's native library: a small list is almost all gold (92% at 12 to 16 trophies), and
+        /// the share falls steadily as the list grows (79% at 21 to 25, 61% at 36 to 42, 53% at 43 to 49), rising again
+        /// only where very little is left above the floor. Packs of seven or fewer take about half in gold; larger packs
+        /// are silvers only.
+        /// </summary>
+        internal static double GoldExtraShare(int count, bool isPack)
+        {
+            if (isPack)
+            {
+                return count >= 8 ? 0.0 : count == 7 ? 0.6 : 0.45;
+            }
+
+            var sizes = new[] { 12.0, 16, 18.5, 23, 28, 33, 39, 46, 53, 60 };
+            var shares = new[] { 0.93, 0.92, 0.88, 0.79, 0.72, 0.67, 0.61, 0.53, 0.56, 0.70 };
+            if (count <= sizes[0]) return shares[0];
+            for (var i = 1; i < sizes.Length; i++)
+            {
+                if (count > sizes[i]) continue;
+                var t = (count - sizes[i - 1]) / (sizes[i] - sizes[i - 1]);
+                return shares[i - 1] + (shares[i] - shares[i - 1]) * t;
+            }
+
+            return shares[shares.Length - 1];
         }
 
         private static double Smooth(double x)
@@ -421,7 +455,8 @@ namespace PlayniteAchievements.Services.Estimation
             double goldCut,
             int target,
             int? bandLow = null,
-            int? bandHigh = null)
+            int? bandHigh = null,
+            bool isPack = false)
         {
             var n = targets.Count;
             var largeList = n >= LargeListThreshold;
@@ -448,13 +483,19 @@ namespace PlayniteAchievements.Services.Estimation
             // Which achievements keep their value-based grade whatever the budget says.
             var pinned = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase); // api name -> how clear
             var exceptionLimit = valueBased ? ExceptionLimit : NativeLargeListExceptionLimit;
-            if (valueBased || largeList)
+            // A list whose all-bronze floor already exceeds the band has no room left for any silver or gold, so, like a
+            // large list, it keeps clearly earned grades (within the exception limit) instead of becoming all bronze.
+            var floorLimited = bandHigh.HasValue && target > bandHigh.Value;
+            if (valueBased || largeList || floorLimited)
             {
                 foreach (var t in targets)
                 {
                     var score = scoreByName[t.ApiName];
                     var grade = grades[t.ApiName];
                     if (grade == TrophyGrade.Gold && score >= goldCut + ClearMargin) pinned[t.ApiName] = score - goldCut;
+                    // In a long list gold needs a stated reason (a capstone, a true ending, an extreme challenge); one that
+                    // has it is deserved, so it keeps its gold even where the budget has nothing above the floor to give.
+                    else if (!valueBased && grade == TrophyGrade.Gold && reasonsByName.ContainsKey(t.ApiName)) pinned[t.ApiName] = 0.0;
                     else if (grade == TrophyGrade.Silver && score >= silverCut + ClearMargin) pinned[t.ApiName] = score - silverCut;
                     // An achievement with a stated gold reason (capstone, ending...) is never "clearly bronze".
                     else if (valueBased && grade == TrophyGrade.Bronze && score < silverCut - ClearMargin && !reasonsByName.ContainsKey(t.ApiName)) pinned[t.ApiName] = silverCut - score;
@@ -467,7 +508,9 @@ namespace PlayniteAchievements.Services.Estimation
             if (free.Count == 0) return;
 
             var pinnedPoints = targets.Where(t => pinned.ContainsKey(t.ApiName)).Sum(t => PointsOf(grades[t.ApiName]));
-            var goal = total < low ? low : high;
+            // Value-based: the budget is only a guide, so it nudges to the nearest edge of its tolerance. Native: the target is
+            // the median of real lists of this size, so a list that falls outside the tolerance is brought to the target.
+            var goal = valueBased ? (total < low ? low : high) : target;
             var nFree = free.Count;
             var floor = BronzePoints * nFree;
 
@@ -477,6 +520,8 @@ namespace PlayniteAchievements.Services.Estimation
             var goldRequiresReason = largeList || valueBased;
             var reasonedFree = free.Count(t => reasonsByName.ContainsKey(t.ApiName));
             var goldCap = nFree;
+            // Real packs of eight or more trophies have no golds at all (a ten-trophy pack is nearly always three silvers).
+            if (isPack && n >= 8 && !valueBased) goldCap = 0;
             if (goldRequiresReason)
             {
                 goldCap = reasonedFree;
@@ -502,21 +547,15 @@ namespace PlayniteAchievements.Services.Estimation
                 .ThenBy(s => s.ApiName, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            // The shape the scores suggested for these achievements: how many golds and silvers.
-            var gold0 = free.Count(t => grades[t.ApiName] == TrophyGrade.Gold);
-            var silver0 = free.Count(t => grades[t.ApiName] == TrophyGrade.Silver);
-            if (gold0 + silver0 == 0) { gold0 = 1; silver0 = 3; } // nothing to scale: seed a typical shape
-            var extra0 = (GoldPoints - BronzePoints) * gold0 + (SilverPoints - BronzePoints) * silver0;
-            var factor = extra / extra0;
-
+            // The shape real lists have: the budget fixes how many points go above the floor, and the library's own
+            // gold-versus-silver split for a list or pack of this size says how many golds and silvers that is. The
+            // scores then decide which achievements get them.
             var bestGold = 0;
             var bestSilver = 0;
             var bestError = double.MaxValue;
-            // Golds are the rarest, best-justified grade. When the budget is squeezed they scale with
-            // the square root of the factor, so a tight list gives up silvers before it gives up
-            // golds; when the budget is generous (small lists) they scale fully with it.
-            var goldIdeal = gold0 * (factor < 1 ? Math.Sqrt(factor) : factor);
-            var silverIdeal = silver0 * factor;
+            var goldShare = GoldExtraShare(n, isPack);
+            var goldIdeal = goldShare * extra / (GoldPoints - BronzePoints);
+            var silverIdeal = (1 - goldShare) * extra / (SilverPoints - BronzePoints);
 
             // Every gold count is tried, so a list that started with no golds can still reach its
             // budget. Points decide first; among near-equal fits the mix closest to the scaled shape wins.
