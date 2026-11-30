@@ -71,15 +71,118 @@ namespace PlayniteAchievements.Services.Estimation.Tests
         [TestMethod]
         public void Special_FailureInDlcMayBeZeroAndTheBlockStaysExact()
         {
+            // Ten DLC achievements, one of them a failure moment worth 0 G; the other thirty are the base game.
             var scores = Forty();
-            scores[3].SpecialKind = SpecialValueKind.Failure; scores[3].SpecialValue = 0; scores[3].SpecialConfidence = 0.98; scores[3].Category = "Pack";
+            for (var i = 0; i < 10; i++) scores[i].Category = "Pack";
+            scores[3].SpecialKind = SpecialValueKind.Failure; scores[3].SpecialValue = 0; scores[3].SpecialConfidence = 0.98;
             var game = new GameScoring { OverallConfidence = 0.9 };
             game.CategoryKinds["Pack"] = CategoryKind.Dlc;
 
             var values = Run(scores, game);
 
             Assert.AreEqual(0, values["a3"]);
+            Assert.AreEqual(1000, Enumerable.Range(10, 30).Sum(i => values["a" + i]), "the base game keeps its exact 1,000 G");
+            Assert.AreEqual(GamerscoreEstimator.PackTotal(10, 0.0, new EstimationSettings()), Enumerable.Range(0, 10).Sum(i => values["a" + i]), "and the pack its own exact total");
+        }
+
+        [TestMethod]
+        public void Packs_DlcCategoriesGetTheirOwnTotalsAndTheBaseKeepsItsThousandUpdateIncluded()
+        {
+            var scores = Enumerable.Range(0, 56).Select(i => Score("a" + i)).ToList();
+            for (var i = 40; i < 50; i++) scores[i].Category = "Expansion";
+            for (var i = 50; i < 52; i++) scores[i].Category = "Patch";
+            for (var i = 52; i < 56; i++) scores[i].Category = "Mini";
+            var game = new GameScoring { OverallConfidence = 0.9 };
+            game.CategoryKinds["Expansion"] = CategoryKind.Dlc;
+            game.CategoryKinds["Patch"] = CategoryKind.Update;
+            game.CategoryKinds["Mini"] = CategoryKind.Dlc;
+
+            var values = Run(scores, game);
+
+            Assert.AreEqual(1000, Enumerable.Range(0, 40).Concat(Enumerable.Range(50, 2)).Sum(i => values["a" + i]), "the base game is a full block, with its free update inside it");
+            Assert.AreEqual(250, Enumerable.Range(40, 10).Sum(i => values["a" + i]), "a ten-achievement pack is 250 G, as 13 of 27 real ones are");
+            Assert.AreEqual(90, Enumerable.Range(52, 4).Sum(i => values["a" + i]), "a four-achievement pack is about 90 G");
+        }
+
+        [TestMethod]
+        public void Packs_AFreeUpdateFiledSeparatelyByAMetadataSourceIsStillPartOfTheBaseGame()
+        {
+            // A Short Hike: SteamHunters files four of the twelve achievements under "The Boating Update", but on Xbox
+            // all twelve are the base game and add up to 1,000 G.
+            var scores = Enumerable.Range(0, 12).Select(i => Score("a" + i)).ToList();
+            for (var i = 8; i < 12; i++) scores[i].Category = "The Boating Update";
+            var game = new GameScoring { OverallConfidence = 0.9 };
+            game.CategoryKinds["The Boating Update"] = CategoryKind.Update;
+
+            var values = Run(scores, game);
+
             Assert.AreEqual(1000, values.Values.Sum());
+        }
+
+        [TestMethod]
+        public void Packs_ATwoAchievementDlcIs30G()
+        {
+            var scores = Enumerable.Range(0, 32).Select(i => Score("a" + i)).ToList();
+            for (var i = 30; i < 32; i++) scores[i].Category = "Mini DLC";
+            var game = new GameScoring { OverallConfidence = 0.9 };
+            game.CategoryKinds["Mini DLC"] = CategoryKind.Dlc;
+
+            var values = Run(scores, game);
+
+            Assert.AreEqual(30, values["a30"] + values["a31"], "23 of 36 real two-achievement packs are 30 G");
+            Assert.AreEqual(1000, Enumerable.Range(0, 30).Sum(i => values["a" + i]));
+        }
+
+        [TestMethod]
+        public void Packs_TotalsAreNotAFixedTableTheyLeanWithTheContent()
+        {
+            var settings = new EstimationSettings();
+            Assert.AreEqual(250, GamerscoreEstimator.PackTotal(10, 0.0, settings));
+            Assert.IsTrue(GamerscoreEstimator.PackTotal(10, -1.0, settings) >= 180 && GamerscoreEstimator.PackTotal(10, -1.0, settings) < 250, "a thin ten-achievement pack sits low (real ones: 180)");
+            Assert.IsTrue(GamerscoreEstimator.PackTotal(5, 1.0, settings) > GamerscoreEstimator.PackTotal(5, -1.0, settings), "a five-achievement pack ranges with its content");
+            Assert.AreEqual(500, GamerscoreEstimator.PackTotal(20, 0.0, settings), "big packs are about 500");
+            Assert.IsTrue(Enumerable.Range(1, 60).All(n => GamerscoreEstimator.PackTotal(n, 0.0, settings) % 5 == 0), "always multiples of 5");
+            Assert.IsTrue(Enumerable.Range(1, 60).All(n => GamerscoreEstimator.PackTotal(n, 1.0, settings) <= 200 * n), "never more than 200 G each");
+        }
+
+        [TestMethod]
+        public void Packs_ContentMovesAPacksTotalWithinItsRealRange()
+        {
+            List<AchievementScore> WithPack(Func<int, AchievementScore> pack)
+            {
+                var list = Enumerable.Range(0, 30).Select(i => Score("b" + i, difficulty: 3)).ToList();
+                list.AddRange(Enumerable.Range(0, 10).Select(pack));
+                return list;
+            }
+
+            var game = new GameScoring { OverallConfidence = 0.9 };
+            game.CategoryKinds["Pack"] = CategoryKind.Dlc;
+            var thin = WithPack(i => new AchievementScore { ApiName = "p" + i, Difficulty = 1, Confidence = 0.9, Kind = AchievementKind.Collectible, Phase = GamePhase.Early });
+            var strong = WithPack(i => new AchievementScore { ApiName = "p" + i, Difficulty = 5, Confidence = 0.9, Kind = AchievementKind.Boss, Phase = GamePhase.Late, IsCapstone = i == 9 });
+            foreach (var s in thin.Concat(strong).Where(s => s.ApiName.StartsWith("p"))) s.Category = "Pack";
+
+            int PackSum(List<AchievementScore> scores) { var v = Run(scores, game); return Enumerable.Range(0, 10).Sum(i => v["p" + i]); }
+
+            var thinTotal = PackSum(thin);
+            var strongTotal = PackSum(strong);
+            Assert.IsTrue(strongTotal > thinTotal, "a pack of bosses and a capstone is worth more than one of collectibles: " + thinTotal + " vs " + strongTotal);
+            Assert.IsTrue(thinTotal >= 180 && strongTotal <= 250, "both inside the real range for ten achievements (180 to 250)");
+        }
+
+        [TestMethod]
+        public void Packs_FillInsNextToNativeValuesKeepTheirNativeAveragePricing()
+        {
+            var scores = Enumerable.Range(0, 24).Select(i => Score("a" + i)).ToList();
+            for (var i = 14; i < 24; i++) scores[i].Category = "Pack";
+            var game = new GameScoring { OverallConfidence = 0.9 };
+            game.CategoryKinds["Pack"] = CategoryKind.Dlc;
+            var natives = Enumerable.Range(0, 14).ToDictionary(i => "a" + i, i => 50);
+
+            var values = GamerscoreEstimator.Estimate(new GamerscoreEstimationInput { Scores = scores, Game = game, NativeValues = natives })
+                .ToDictionary(e => e.ApiName, e => e.Value);
+
+            Assert.AreEqual(10, values.Count, "only the missing achievements are generated");
+            Assert.AreEqual(500, values.Values.Sum(), "priced from the native average (50 G each), not from the pack table");
         }
 
         [TestMethod]

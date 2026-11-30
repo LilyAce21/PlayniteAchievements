@@ -71,11 +71,9 @@ namespace PlayniteAchievements.Services.Estimation
 
             var blockSize = Math.Max(1, settings.GamerscoreBlockSize);
             var blockIndex = 0;
-            for (var offset = 0; offset < targets.Count; offset += blockSize, blockIndex++)
-            {
-                var chunk = targets.Skip(offset).Take(blockSize).ToList();
-                var total = BlockTotal(chunk.Count, nativeAverage, settings);
 
+            void AllocateChunk(List<AchievementScore> chunk, int total)
+            {
                 // A rare joke or failure-moment value comes off the block first; the rest share what is left.
                 var special = SelectSpecialValues(chunk, game, total, settings, input.OtherPlatformGrades);
                 BalanceSpecialValues(special, chunk, weights, milestone, total, settings);
@@ -98,7 +96,75 @@ namespace PlayniteAchievements.Services.Estimation
                 }
             }
 
+            // The base game is its own block (or blocks of up to 100); each DLC category is a pack with its own
+            // smaller total, the way developers hand it out. Fill-ins next to native values are priced from the native
+            // average instead, so they keep the single-list handling.
+            var groups = natives.Count == 0
+                ? TrophyGradeEstimator.SplitIntoBudgetGroups(targets, game)
+                : new List<TrophyGradeEstimator.BudgetGroup> { WholeList(targets) };
+
+            var baseMeanWeight = groups.Where(g => !g.IsPack).SelectMany(g => g.Members).Select(m => weights[m.ApiName]).DefaultIfEmpty(double.NaN).Average();
+            foreach (var group in groups)
+            {
+                if (group.IsPack && group.Members.Count <= blockSize)
+                {
+                    var packMean = group.Members.Average(m => weights[m.ApiName]);
+                    var lean = double.IsNaN(baseMeanWeight) || baseMeanWeight <= 0 ? 0.0 : Math.Max(-1.0, Math.Min(1.0, (packMean / baseMeanWeight - 1.0) / 0.5));
+                    AllocateChunk(group.Members, PackTotal(group.Members.Count, lean, settings));
+                    blockIndex++;
+                    continue;
+                }
+
+                for (var offset = 0; offset < group.Members.Count; offset += blockSize, blockIndex++)
+                {
+                    var chunk = group.Members.Skip(offset).Take(blockSize).ToList();
+                    AllocateChunk(chunk, BlockTotal(chunk.Count, nativeAverage, settings));
+                }
+            }
+
             return result;
+        }
+
+        private static TrophyGradeEstimator.BudgetGroup WholeList(List<AchievementScore> targets)
+        {
+            var group = new TrophyGradeEstimator.BudgetGroup();
+            group.Members.AddRange(targets);
+            return group;
+        }
+
+        // Real DLC packs by their achievement count, from the 210 packs of 52 clean lists (a 1,000 G base) in the
+        // user's library: the usual total, and the range the middle 80% of real packs fall in. Sizes with few packs are
+        // smoothed. Index = achievement count; larger packs are about 500.
+        private static readonly int[] PackUsual = { 0, 35, 30, 80, 90, 150, 120, 220, 180, 240, 250, 250, 250, 350 };
+        private static readonly int[] PackLow = { 0, 15, 30, 30, 60, 100, 90, 120, 80, 180, 180, 195, 180, 195 };
+        private static readonly int[] PackHigh = { 0, 100, 75, 250, 230, 250, 300, 260, 250, 500, 250, 360, 500, 975 };
+        private const int LargePackTotal = 500;
+
+        /// <summary>
+        /// The total of a DLC pack. The usual real total for its size, moved within the range real packs of that
+        /// size reach by how deserving its achievements are (lean, -1 to 1: a pack of thin collectibles sits low, one of
+        /// milestones and a capstone high), in multiples of the Gamerscore step and within what its achievements can hold.
+        /// </summary>
+        internal static int PackTotal(int count, double lean, EstimationSettings settings)
+        {
+            var step = Math.Max(1, settings.GamerscoreStep);
+            var min = Math.Max(step, settings.GamerscoreMinValue) * count;
+            var max = settings.GamerscoreMaxValue * count;
+
+            double usual, low, high;
+            if (count < PackUsual.Length)
+            {
+                usual = PackUsual[count]; low = PackLow[count]; high = PackHigh[count];
+            }
+            else
+            {
+                usual = LargePackTotal; low = LargePackTotal / 2.0; high = LargePackTotal;
+            }
+
+            lean = Math.Max(-1.0, Math.Min(1.0, lean));
+            var total = lean >= 0 ? usual + lean * (high - usual) : usual + lean * (usual - low);
+            var rounded = (int)Math.Round(total / step) * step;
+            return Math.Max(min, Math.Min(max, rounded));
         }
 
         /// <summary>

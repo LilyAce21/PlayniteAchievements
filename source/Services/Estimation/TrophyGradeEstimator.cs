@@ -127,7 +127,7 @@ namespace PlayniteAchievements.Services.Estimation
             var grades = new Dictionary<string, TrophyGrade>(StringComparer.OrdinalIgnoreCase);
             var reasons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-            // The base game and each DLC or update pack are budgeted on their own, the way developers hand out
+            // The base game and each DLC pack are budgeted on their own, the way developers hand out
             // trophy points (a base list near 1,050 and each pack near 195), not as one long list.
             var groups = SplitIntoBudgetGroups(targets, game);
             foreach (var group in groups)
@@ -181,17 +181,19 @@ namespace PlayniteAchievements.Services.Estimation
                 .ToList();
         }
 
-        private sealed class BudgetGroup
+        internal sealed class BudgetGroup
         {
             public List<AchievementScore> Members { get; } = new List<AchievementScore>();
             public bool IsPack { get; set; }
         }
 
         /// <summary>
-        /// The base game's achievements first, then one group per DLC or update category. Achievements with no
-        /// category, or in a base or mixed one, belong to the base game. Order follows first appearance.
+        /// The base game's achievements first, then one group per DLC category. Achievements with no category, or in a
+        /// base, mixed or update one, belong to the base game: on PlayStation and Xbox a free update has no points budget
+        /// of its own (no update pack in the user's native library, 840 DLC packs; a "Boating Update" that SteamHunters
+        /// files separately is part of the base list there). Order follows first appearance.
         /// </summary>
-        private static List<BudgetGroup> SplitIntoBudgetGroups(List<AchievementScore> targets, GameScoring game)
+        internal static List<BudgetGroup> SplitIntoBudgetGroups(List<AchievementScore> targets, GameScoring game)
         {
             var baseGroup = new BudgetGroup();
             var packs = new Dictionary<string, BudgetGroup>(StringComparer.OrdinalIgnoreCase);
@@ -202,7 +204,7 @@ namespace PlayniteAchievements.Services.Estimation
                 var isPack = !string.IsNullOrWhiteSpace(s.Category) &&
                              game?.CategoryKinds != null &&
                              game.CategoryKinds.TryGetValue(s.Category, out var kind) &&
-                             (kind == CategoryKind.Dlc || kind == CategoryKind.Update);
+                             kind == CategoryKind.Dlc;
                 if (!isPack)
                 {
                     baseGroup.Members.Add(s);
@@ -388,14 +390,14 @@ namespace PlayniteAchievements.Services.Estimation
         }
 
         /// <summary>
-        /// Median points of a DLC or update pack by its trophy count, from the 607 packs in the user's native library:
+        /// Median points of a DLC pack by its trophy count, from the 607 packs in the user's native library:
         /// one trophy is a silver, two or three come to 45, four are about 150, five or six about 170, and from seven up a
         /// pack adds up to 195. (Index = trophy count.)
         /// </summary>
         private static readonly int[] PackBudgetBySize = { 0, 30, 45, 45, 150, 170, 170 };
 
         /// <summary>
-        /// The budget target for a DLC or update pack: the median real pack of that size, then the pack limit (195) from
+        /// The budget target for a DLC pack: the median real pack of that size, then the pack limit (195) from
         /// seven trophies up, and never below the all-bronze floor (a 27-trophy pack simply has 405).
         /// </summary>
         internal static int PackBudgetTarget(int count, EstimationSettings settings, double lean = 0)

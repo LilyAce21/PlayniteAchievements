@@ -279,7 +279,7 @@ namespace PlayniteAchievements.Services.Estimation.Tests
         }
 
         [TestMethod]
-        public void Trophies_DlcAndUpdatePacksAreBudgetedOnTheirOwn()
+        public void Trophies_DlcPacksAreBudgetedOnTheirOwnAndUpdatesStayInTheBaseGame()
         {
             var scores = Spread(50);
             var kinds = new Dictionary<string, CategoryKind>(StringComparer.OrdinalIgnoreCase);
@@ -296,11 +296,9 @@ namespace PlayniteAchievements.Services.Estimation.Tests
             var estimates = TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = scores, Game = new GameScoring { CategoryKinds = kinds } });
             int Total(Func<string, bool> inGroup) => Points(estimates.Where(e => inGroup(e.ApiName)).ToList());
 
-            Assert.AreEqual(1050, Total(n => n.StartsWith("ach")), "the base game fills its own band");
+            Assert.AreEqual(1050, Total(n => n.StartsWith("ach") || n.StartsWith("Patch_")), "the base game, free update included, fills its own band");
             Assert.IsTrue(Total(n => n.StartsWith("DLC1_")) >= 180 && Total(n => n.StartsWith("DLC1_")) <= 210, "a ten-trophy pack lands near 195: " + Total(n => n.StartsWith("DLC1_")));
             Assert.IsTrue(Total(n => n.StartsWith("DLC2_")) >= 180 && Total(n => n.StartsWith("DLC2_")) <= 210);
-            var patch = Total(n => n.StartsWith("Patch_"));
-            Assert.IsTrue(patch >= 150 && patch <= 195, "a five-trophy update lands near the 170 or so real five-trophy packs have: " + patch);
         }
 
         [TestMethod]
