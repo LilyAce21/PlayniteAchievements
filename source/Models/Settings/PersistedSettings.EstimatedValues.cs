@@ -23,7 +23,7 @@ namespace PlayniteAchievements.Models.Settings
         /// <summary>Where research comes from: the plugin's own web search (works on a free key) or Gemini's Google Search (paid).</summary>
         public ResearchProvider EstimatedValuesResearchProvider { get; set; } = ResearchProvider.TavilyWebSearch;
 
-        /// <summary>The Tavily API key for web search research, lightly obfuscated like the Gemini key. Use EstimatedValuesConfig to read or set it.</summary>
+        /// <summary>The Tavily API key for web search research, protected like the Gemini key. Use EstimatedValuesConfig to read or set it.</summary>
         public string EstimatedValuesTavilyKey { get; set; } = string.Empty;
 
         /// <summary>The most search credits to spend per month. Tavily's free plan includes 1,000; this keeps some in reserve.</summary>
@@ -61,7 +61,7 @@ namespace PlayniteAchievements.Models.Settings
         /// <summary>Gemini model id. Stays configurable because lineups and quotas change.</summary>
         public string EstimatedValuesGeminiModel { get; set; } = "gemini-3.5-flash-lite";
 
-        /// <summary>The Gemini API key, lightly obfuscated (see <see cref="SecretObfuscator"/>). Use EstimatedValuesConfig to read or set it.</summary>
+        /// <summary>The Gemini API key, protected with Windows DPAPI (see <see cref="SecretObfuscator"/>). Use EstimatedValuesConfig to read or set it.</summary>
         public string EstimatedValuesGeminiKey { get; set; } = string.Empty;
 
         /// <summary>Minimum seconds between requests, for the free tier's per-minute limit.</summary>

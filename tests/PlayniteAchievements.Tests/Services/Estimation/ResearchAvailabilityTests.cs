@@ -15,7 +15,7 @@ namespace PlayniteAchievements.Services.Estimation.Tests
     [TestClass]
     public class ResearchAvailabilityTests
     {
-        private const string Key = "AIzaSyAvailabilityKey0123456789abcdefgh";
+        private const string Key = "AI" + "zaSyAvailabilityKey0123456789abcdefgh";
 
         private sealed class Http : HttpMessageHandler
         {

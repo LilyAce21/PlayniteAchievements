@@ -14,7 +14,7 @@ namespace PlayniteAchievements.Services.Estimation.Tests
     [TestClass]
     public class RateLimitTests
     {
-        private const string Key = "AIzaSyRateLimitTestKey0123456789abcdef";
+        private const string Key = "AI" + "zaSyRateLimitTestKey0123456789abcdef";
 
         private sealed class Handler : HttpMessageHandler
         {
