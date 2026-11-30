@@ -59,6 +59,20 @@ namespace PlayniteAchievements.Tests.Services.Estimation
         }
 
         [TestMethod]
+        public void TwoLibraryEntriesWithTheSameNativeListCountOnce()
+        {
+            var a = Guid.NewGuid();
+            var b = Guid.NewGuid();
+            var c = Guid.NewGuid();
+            var games = new[] { Steam(a, "Slime Rancher"), Steam(b, "Slime Rancher"), Steam(c, "Other Game") };
+            var sources = new[] { Psn(a, Grades(14, 10, 6)), Psn(b, Grades(14, 10, 6)), Psn(c, Grades(14, 10, 6)) };
+
+            var profile = CalibrationProfile.FromSources(games, sources);
+
+            Assert.AreEqual(2, profile.BaseListCount, "the repeated game counts once; a different game with the same grades still counts");
+        }
+
+        [TestMethod]
         public void NoPlatinumAndUnlabelledPackListsAreLeftOutOfTheBudgetStatistics()
         {
             var tight = Psn(Guid.NewGuid(), Grades(8, 2, 0), platinum: false);            // 300 points: a no-platinum budget
