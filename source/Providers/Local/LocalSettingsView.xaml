@@ -148,6 +148,15 @@
                                Margin="18,0,0,12"
                                TextWrapping="Wrap"/>
 
+                    <!-- Automatic Local detection for Steam games -->
+                    <CheckBox Content="Automatically switch Steam games to Local when an emulator save is found"
+                              IsChecked="{Binding Settings.AutoDetectLocalTracking, Mode=TwoWay}"
+                              Margin="0,0,0,4"/>
+                    <TextBlock Text="Checked when a Steam game starts (and every few seconds while it runs) for games that have no unlocked achievements and no provider or folder override. Recognizes Goldberg/GSE, OnlineFix, CODEX, EMPRESS and SmartSteamEmu saves."
+                              Style="{StaticResource MutedTextStyle}"
+                              Margin="18,0,0,12"
+                              TextWrapping="Wrap"/>
+
                     <!-- Multiple folder detection warning -->
                     <CheckBox Content="Warn when multiple folders are detected for the same game"
                               IsChecked="{Binding Settings.WarnOnAmbiguousLocalFolder, Mode=TwoWay}"

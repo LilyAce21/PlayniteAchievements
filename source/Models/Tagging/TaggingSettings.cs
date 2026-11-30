@@ -151,6 +151,19 @@ namespace PlayniteAchievements.Models.Tagging
         };
 
         /// <summary>
+        /// The kinds that name the emulator a Local game's unlocks come from. Tag sync only;
+        /// they start disabled so a library gets no empty tags until one is switched on.
+        /// </summary>
+        public static readonly IReadOnlyList<TagType> TrackingSourceKinds = new[]
+        {
+            TagType.TrackingGoldberg,
+            TagType.TrackingOnlineFix,
+            TagType.TrackingCodex,
+            TagType.TrackingEmpress,
+            TagType.TrackingSmartSteamEmu
+        };
+
+        /// <summary>
         /// Kinds that are no longer synced. Defaults never recreate their configs, and
         /// TagSyncService.RemoveRetiredKinds deletes the Playnite item a stored config still
         /// names, then drops the config.
@@ -189,6 +202,8 @@ namespace PlayniteAchievements.Models.Tagging
             Row("LOCPlayAch_Achievements", TagType.HasAchievements, TagType.CustomAchievements, null, TagType.NoAchievements),
             Row("LOCPlayAch_Tagging_Row_Tracking", TagType.ManualAchievements, TagType.LinkedFile, null, null),
             Row("LOCPlayAch_Progress", TagType.InProgress, TagType.Completed, null, null),
+            Row("LOCPlayAch_Tagging_Row_LocalSource", TagType.TrackingGoldberg, TagType.TrackingOnlineFix, TagType.TrackingCodex, TagType.TrackingEmpress),
+            Row("LOCPlayAch_Tagging_Row_LocalSourceMore", TagType.TrackingSmartSteamEmu, null, null, null),
             Row("LOCPlayAch_ManageAchievements_Status_Excluded", TagType.Excluded, TagType.ExcludedFromSummaries, null, null)
         };
 
@@ -327,6 +342,11 @@ namespace PlayniteAchievements.Models.Tagging
                 TagType.CustomAchievements => "[PA] Custom Achievements",
                 TagType.ManualAchievements => "[PA] Manual Tracking",
                 TagType.LinkedFile => "[PA] Linked File",
+                TagType.TrackingGoldberg => "[PA] Goldberg Tracking",
+                TagType.TrackingOnlineFix => "[PA] OnlineFix Tracking",
+                TagType.TrackingCodex => "[PA] CODEX Tracking",
+                TagType.TrackingEmpress => "[PA] EMPRESS Tracking",
+                TagType.TrackingSmartSteamEmu => "[PA] SmartSteamEmu Tracking",
                 TagType.InProgress => "[PA] In Progress",
                 TagType.Completed => "[PA] Completed",
                 TagType.NoAchievements => "[PA] No Achievements",
@@ -348,7 +368,8 @@ namespace PlayniteAchievements.Models.Tagging
         /// </summary>
         public static bool IsEnabledByDefault(TagType tagType)
         {
-            return !CustomizationTagAreas.TryGetArea(tagType, out _, out _);
+            return !CustomizationTagAreas.TryGetArea(tagType, out _, out _) &&
+                   !TrackingSourceKinds.Contains(tagType);
         }
 
         /// <summary>

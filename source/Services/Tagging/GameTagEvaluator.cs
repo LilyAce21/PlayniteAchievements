@@ -125,6 +125,14 @@ namespace PlayniteAchievements.Services.Tagging
                 types.Add(TagType.HasAchievements);
             }
 
+            // Which emulator a Local game reads its unlocks from. Costs nothing unless one of
+            // the source kinds is enabled.
+            var trackingKind = DetermineTrackingSourceTagType(game, data);
+            if (trackingKind.HasValue)
+            {
+                types.Add(trackingKind.Value);
+            }
+
             // Completed means every achievement unlocked, or every capstone earned. Raw cached data
             // has not been through hydration, so its IsCapstone flags are the provider seed and the
             // stored set has to be applied here before the rule is applied.
@@ -150,6 +158,37 @@ namespace PlayniteAchievements.Services.Tagging
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// The tracking-source kind for a game read by the Local provider, or null when no source
+        /// kind is enabled, the game is not a Local game, or its save is not a recognized emulator's.
+        /// </summary>
+        private TagType? DetermineTrackingSourceTagType(Game game, GameAchievementData data)
+        {
+            var tagConfigs = Settings?.TaggingSettings?.TagConfigs;
+            if (tagConfigs == null ||
+                !TaggingSettings.TrackingSourceKinds.Any(kind =>
+                    tagConfigs.TryGetValue(kind, out var config) && config?.IsEnabled == true) ||
+                !string.Equals(data?.ProviderKey, "Local", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            if (!(Providers.ProviderRegistry.Instance?.GetProvider("Local") is Providers.Local.LocalSavesProvider local))
+            {
+                return null;
+            }
+
+            switch (local.GetTrackingSource(game))
+            {
+                case Providers.Local.LocalSavesProvider.LocalTrackingSource.Goldberg: return TagType.TrackingGoldberg;
+                case Providers.Local.LocalSavesProvider.LocalTrackingSource.OnlineFix: return TagType.TrackingOnlineFix;
+                case Providers.Local.LocalSavesProvider.LocalTrackingSource.Codex: return TagType.TrackingCodex;
+                case Providers.Local.LocalSavesProvider.LocalTrackingSource.Empress: return TagType.TrackingEmpress;
+                case Providers.Local.LocalSavesProvider.LocalTrackingSource.SmartSteamEmu: return TagType.TrackingSmartSteamEmu;
+                default: return null;
+            }
         }
 
         /// <summary>

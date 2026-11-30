@@ -111,6 +111,14 @@ namespace PlayniteAchievements.Models.Tagging
         NoFilters,
 
         /// <summary>Game's unlocks are read from a linked file.</summary>
-        LinkedFile
+        LinkedFile,
+
+        // Which emulator's save the Local provider reads a game's unlocks from. Disabled by
+        // default; see TaggingSettings.TrackingSourceKinds.
+        TrackingGoldberg,
+        TrackingOnlineFix,
+        TrackingCodex,
+        TrackingEmpress,
+        TrackingSmartSteamEmu
     }
 }

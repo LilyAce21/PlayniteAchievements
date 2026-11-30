@@ -468,6 +468,7 @@ namespace PlayniteAchievements.Providers.Local
         private string _customProviderIconPath = string.Empty;
         private string _borrowedProviderIconKey = string.Empty;
         private bool _warnOnAmbiguousLocalFolder = true;
+        private bool _autoDetectLocalTracking = true;
 
         public override string ProviderKey => "Local";
 
@@ -1198,6 +1199,17 @@ namespace PlayniteAchievements.Providers.Local
         {
             get => _warnOnAmbiguousLocalFolder;
             set => SetValue(ref _warnOnAmbiguousLocalFolder, value);
+        }
+
+        /// <summary>
+        /// When true, a Steam game that starts with no unlocked achievements, no provider override
+        /// and no Local folder override is checked for a Goldberg/OnlineFix/CODEX/EMPRESS/
+        /// SmartSteamEmu save; if one exists (or appears during play) the game switches to Local.
+        /// </summary>
+        public bool AutoDetectLocalTracking
+        {
+            get => _autoDetectLocalTracking;
+            set => SetValue(ref _autoDetectLocalTracking, value);
         }
 
 
