@@ -154,15 +154,25 @@ namespace PlayniteAchievements.Services.Estimation
                     continue;
                 }
 
+                // How deserving the list is: its value-based total against the typical total for its size. This moves the
+                // target within the range real lists of this size reach; it does not replace the budget.
+                var initialTotal = members.Sum(m => PointsOf(grades[m.ApiName]));
+                var floorTotal = settings.TrophyFloorPerTrophy * members.Count;
+                double LeanAgainst(int typical) => Math.Max(-1.0, Math.Min(1.0, (initialTotal - typical) / (double)Math.Max(1, typical - floorTotal)));
+
                 if (group.IsPack)
                 {
-                    ApplyBudget(members, scoreByName, grades, reasons, settings, silverCut, goldCut, PackBudgetTarget(members.Count, settings), isPack: true);
+                    var typical = PackBudgetTarget(members.Count, settings);
+                    ApplyBudget(members, scoreByName, grades, reasons, settings, silverCut, goldCut,
+                        PackBudgetTarget(members.Count, settings, LeanAgainst(typical)), isPack: true);
                 }
                 else
                 {
                     var top = Math.Max(settings.TrophyFloorPerTrophy, settings.TrophyBudget);
+                    var typical = BudgetTarget(members.Count, settings);
                     ApplyBudget(members, scoreByName, grades, reasons, settings, silverCut, goldCut,
-                        BudgetTarget(members.Count, settings), Math.Max(settings.TrophyFloorPerTrophy, top - Math.Max(0, settings.TrophyBudgetBandWidth)), top);
+                        BudgetTarget(members.Count, settings, LeanAgainst(typical)),
+                        Math.Max(settings.TrophyFloorPerTrophy, top - Math.Max(0, settings.TrophyBudgetBandWidth)), top);
                 }
             }
 
@@ -328,7 +338,7 @@ namespace PlayniteAchievements.Services.Estimation
         /// with a headroom above it that rises and then fades to nothing, so a long list is bronze-dominant. The
         /// target never falls as the list grows, never jumps, and is never more than an all-gold list.
         /// </summary>
-        internal static int BudgetTarget(int count, EstimationSettings settings)
+        internal static int BudgetTarget(int count, EstimationSettings settings, double lean = 0)
         {
             if (count <= 0) return 0;
 
@@ -351,8 +361,30 @@ namespace PlayniteAchievements.Services.Estimation
             // the floor.
             var headroom = settings.TrophyHeadroomAtPeak * Smooth((count - crossover) / (peakAt - crossover));
 
-            var target = (int)Math.Round(Math.Max(band, floorTotal * (1 + headroom)));
+            var typical = Math.Max(band, floorTotal * (1 + headroom));
+
+            // Where inside the range real lists of this size fall depends on the list itself: one full of deserved
+            // grades sits toward the top of the band, one of easy collectibles toward the bottom of what real lists
+            // of this size reach. Only inside the band; a list the floor has pushed past it has no room to move.
+            if (lean != 0 && typical <= high)
+            {
+                var envelopeLow = EnvelopeLow(count, low, high, settings);
+                lean = Math.Max(-1.0, Math.Min(1.0, lean));
+                typical = lean >= 0 ? typical + lean * (high - typical) : typical + lean * (typical - envelopeLow);
+            }
+
+            var target = (int)Math.Round(typical);
             return Math.Min(target, GoldPoints * count);
+        }
+
+        /// <summary>
+        /// The lowest total real platinum lists of this size reach (10th percentile in the user's library): the bottom of the
+        /// band up to about 35 trophies, then climbing to 1,005 (15 under the top) by 52, as bigger lists sit closer to it.
+        /// </summary>
+        internal static double EnvelopeLow(int count, double bandLow, double bandHigh, EstimationSettings settings)
+        {
+            var t = Smooth((count - 35.0) / (settings.TrophyBandRampEnd - 35.0));
+            return bandLow + (Math.Max(bandLow, bandHigh - 45) - bandLow) * t;
         }
 
         /// <summary>
@@ -366,13 +398,20 @@ namespace PlayniteAchievements.Services.Estimation
         /// The budget target for a DLC or update pack: the median real pack of that size, then the pack limit (195) from
         /// seven trophies up, and never below the all-bronze floor (a 27-trophy pack simply has 405).
         /// </summary>
-        internal static int PackBudgetTarget(int count, EstimationSettings settings)
+        internal static int PackBudgetTarget(int count, EstimationSettings settings, double lean = 0)
         {
             if (count <= 0) return 0;
 
             var floorTotal = settings.TrophyFloorPerTrophy * count;
-            var typical = count < PackBudgetBySize.Length ? PackBudgetBySize[count] : settings.TrophyPackBudget;
-            return Math.Min(Math.Max(typical, floorTotal), GoldPoints * count);
+            var typical = Math.Max(count < PackBudgetBySize.Length ? PackBudgetBySize[count] : settings.TrophyPackBudget, floorTotal);
+
+            // A pack of a given size varies too (a ten-trophy pack is 195 as three silvers, or 165 as one): a pack full
+            // of deserved grades sits at the top of its range, a thin one toward the bottom.
+            lean = Math.Max(-1.0, Math.Min(1.0, lean));
+            var cap = Math.Max(typical, settings.TrophyPackBudget);
+            var packLow = floorTotal + 0.35 * (typical - floorTotal);
+            var leaned = lean >= 0 ? typical + lean * (cap - typical) : typical + lean * (typical - packLow);
+            return Math.Min((int)Math.Round(Math.Max(leaned, floorTotal)), GoldPoints * count);
         }
 
         /// <summary>
@@ -382,7 +421,35 @@ namespace PlayniteAchievements.Services.Estimation
         /// only where very little is left above the floor. Packs of seven or fewer take about half in gold; larger packs
         /// are silvers only.
         /// </summary>
-        internal static double GoldExtraShare(int count, bool isPack)
+        internal static double GoldExtraShare(int count, bool isPack, double initialShare = double.NaN)
+        {
+            var prior = GoldExtraSharePrior(count, isPack);
+            if (double.IsNaN(initialShare) || prior <= 0) return prior;
+
+            // Real lists of one size differ a lot (at 36 to 42 trophies the gold share runs from about a third to
+            // over four fifths), so the list's own value-based mix moves the share within that real spread.
+            var spread = 1.25 * GoldShareSpread(count, isPack);
+            var z = Math.Max(-1.0, Math.Min(1.0, (initialShare - prior) / 0.25));
+            return Math.Max(0.0, Math.Min(1.0, prior + z * spread));
+        }
+
+        /// <summary>The standard deviation of the gold share across real lists of this size (the user's library).</summary>
+        private static double GoldShareSpread(int count, bool isPack)
+        {
+            if (isPack) return 0.25;
+            var sizes = new[] { 12.0, 20, 25, 30, 35, 42, 49, 55, 65 };
+            var sds = new[] { 0.05, 0.05, 0.06, 0.10, 0.13, 0.16, 0.17, 0.20, 0.18 };
+            if (count <= sizes[0]) return sds[0];
+            for (var i = 1; i < sizes.Length; i++)
+            {
+                if (count > sizes[i]) continue;
+                return sds[i - 1] + (sds[i] - sds[i - 1]) * (count - sizes[i - 1]) / (sizes[i] - sizes[i - 1]);
+            }
+
+            return sds[sds.Length - 1];
+        }
+
+        private static double GoldExtraSharePrior(int count, bool isPack)
         {
             if (isPack)
             {
@@ -553,7 +620,11 @@ namespace PlayniteAchievements.Services.Estimation
             var bestGold = 0;
             var bestSilver = 0;
             var bestError = double.MaxValue;
-            var goldShare = GoldExtraShare(n, isPack);
+            var gold0 = free.Count(t => grades[t.ApiName] == TrophyGrade.Gold);
+            var silver0 = free.Count(t => grades[t.ApiName] == TrophyGrade.Silver);
+            var extra0 = (GoldPoints - BronzePoints) * gold0 + (SilverPoints - BronzePoints) * silver0;
+            var initialShare = extra0 > 0 ? (GoldPoints - BronzePoints) * gold0 / (double)extra0 : double.NaN;
+            var goldShare = GoldExtraShare(n, isPack, initialShare);
             var goldIdeal = goldShare * extra / (GoldPoints - BronzePoints);
             var silverIdeal = (1 - goldShare) * extra / (SilverPoints - BronzePoints);
 

@@ -322,6 +322,67 @@ namespace PlayniteAchievements.Services.Estimation.Tests
             Assert.AreEqual(405, TrophyGradeEstimator.PackBudgetTarget(27, settings));
         }
 
+        [TestMethod]
+        public void Trophies_ListsOfTheSameSizeAreNotAllGradedTheSameWay()
+        {
+            // Native lists are not a fixed table: at 40 to 55 trophies and 1,050 points the user's library has 2 gold and
+            // 10 silver, 3 and 5, 1 and 15, 3 and 13 and more. The content of the list decides where it falls.
+            List<AchievementScore> Make(string tag, Func<int, AchievementScore> make) => Enumerable.Range(0, 50).Select(make).ToList();
+            var shapes = new List<List<AchievementScore>>
+            {
+                Make("easy", i => Score("e" + i, difficulty: 1, kind: AchievementKind.Collectible, phase: GamePhase.Early)),
+                Make("mixed", i => Score("m" + i, difficulty: 1 + i % 5, kind: i % 7 == 0 ? AchievementKind.Boss : AchievementKind.StoryMilestone, phase: (GamePhase)(i % 3))),
+                Make("hard", i => Score("h" + i, difficulty: 4 + i % 2, kind: i % 2 == 0 ? AchievementKind.Boss : AchievementKind.Challenge, phase: GamePhase.Late)),
+                Make("story", i => Score("s" + i, difficulty: 2 + i % 2, kind: AchievementKind.StoryMilestone, phase: (GamePhase)(i % 3), capstone: i == 49)),
+            };
+
+            var outcomes = shapes
+                .Select(scores =>
+                {
+                    var estimates = TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = scores });
+                    return new { Total = Points(estimates), Gold = estimates.Count(e => e.Grade == TrophyGrade.Gold), Silver = estimates.Count(e => e.Grade == TrophyGrade.Silver) };
+                })
+                .ToList();
+
+            Assert.IsTrue(outcomes.Select(o => o.Gold + "/" + o.Silver).Distinct().Count() >= 3, "different content gives different gold and silver counts: " + string.Join(" | ", outcomes.Select(o => o.Total + " " + o.Gold + "G " + o.Silver + "S")));
+            Assert.IsTrue(outcomes.Select(o => o.Total).Distinct().Count() >= 2, "and different totals");
+            Assert.IsTrue(outcomes.All(o => o.Total >= 1005 && o.Total <= 1050), "all inside what real 50-trophy lists reach (1,005 to 1,050)");
+            Assert.IsTrue(outcomes.All(o => o.Gold >= 1 && o.Gold <= 3), "golds stay in the real 1 to 3");
+        }
+
+        [TestMethod]
+        public void Trophies_TheSameListAlwaysGetsTheSameGrades()
+        {
+            var scores = Spread(40);
+            var first = TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = scores }).Select(e => e.ApiName + ":" + e.Grade).ToList();
+            var second = TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = Spread(40) }).Select(e => e.ApiName + ":" + e.Grade).ToList();
+            CollectionAssert.AreEqual(first, second);
+        }
+
+        [TestMethod]
+        public void Trophies_SmallListsAlsoSpreadInsideTheRealRange()
+        {
+            var easy = Enumerable.Range(0, 20).Select(i => Score("e" + i, difficulty: 1, kind: AchievementKind.Collectible, phase: GamePhase.Early)).ToList();
+            var hard = Enumerable.Range(0, 20).Select(i => Score("h" + i, difficulty: 4 + i % 2, kind: i % 2 == 0 ? AchievementKind.Boss : AchievementKind.Challenge, phase: GamePhase.Late)).ToList();
+
+            var easyTotal = Points(TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = easy }));
+            var hardTotal = Points(TrophyGradeEstimator.Estimate(new TrophyEstimationInput { Scores = hard }));
+
+            Assert.IsTrue(easyTotal >= 960 && hardTotal <= 1050, "both inside the band");
+            Assert.IsTrue(hardTotal > easyTotal, "a list of hard achievements sits higher in the band than a list of easy ones: " + easyTotal + " vs " + hardTotal);
+        }
+
+        [TestMethod]
+        public void Trophies_PackBudgetLeansWithTheContentButStaysInTheRealRange()
+        {
+            var settings = new EstimationSettings();
+            Assert.AreEqual(195, TrophyGradeEstimator.PackBudgetTarget(10, settings));
+            Assert.IsTrue(TrophyGradeEstimator.PackBudgetTarget(10, settings, -1) < 195, "a thin ten-trophy pack can sit lower (real ones: 165)");
+            Assert.IsTrue(TrophyGradeEstimator.PackBudgetTarget(10, settings, -1) >= 150, "but never below the floor");
+            Assert.AreEqual(195, TrophyGradeEstimator.PackBudgetTarget(10, settings, 1), "and none is above the pack limit");
+            Assert.IsTrue(TrophyGradeEstimator.PackBudgetTarget(5, settings, 1) > TrophyGradeEstimator.PackBudgetTarget(5, settings, -1), "a five-trophy pack ranges with its content");
+        }
+
         // ---- value-based preset: the budget is a strong guide, with exceptions where value is clear ----
 
         private static EstimationSettings Strict => new EstimationSettings { Preset = BudgetPreset.Native };
