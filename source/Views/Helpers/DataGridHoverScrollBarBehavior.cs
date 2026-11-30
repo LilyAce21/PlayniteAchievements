@@ -48,20 +48,20 @@ namespace PlayniteAchievements.Views.Helpers
 
         private static void OnIsEnabledChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
-            if (!(d is DataGrid grid))
+            if (!(d is FrameworkElement host))
             {
                 return;
             }
 
             var isEnabled = e.NewValue is bool value && value;
-            var state = GetState(grid);
+            var state = GetState(host);
 
             if (isEnabled)
             {
                 if (state == null)
                 {
-                    state = new HoverScrollBarState(grid);
-                    SetState(grid, state);
+                    state = new HoverScrollBarState(host);
+                    SetState(host, state);
                 }
 
                 state.Attach();
@@ -69,7 +69,7 @@ namespace PlayniteAchievements.Views.Helpers
             }
 
             state?.Detach();
-            SetState(grid, null);
+            SetState(host, null);
         }
 
         private sealed class HoverScrollBarState
@@ -80,7 +80,7 @@ namespace PlayniteAchievements.Views.Helpers
             private static readonly DependencyPropertyDescriptor ScrollBarIsEnabledDescriptor =
                 DependencyPropertyDescriptor.FromProperty(UIElement.IsEnabledProperty, typeof(ScrollBar));
 
-            private readonly DataGrid _grid;
+            private readonly FrameworkElement _host;
             private readonly DispatcherTimer _scrollRevealTimer;
             private readonly List<TrackedScrollBar> _scrollBars = new List<TrackedScrollBar>();
             private ScrollViewer _scrollViewer;
@@ -90,10 +90,10 @@ namespace PlayniteAchievements.Views.Helpers
             private bool _isScrollRevealActive;
             private bool _refreshQueued;
 
-            public HoverScrollBarState(DataGrid grid)
+            public HoverScrollBarState(FrameworkElement host)
             {
-                _grid = grid;
-                _scrollRevealTimer = new DispatcherTimer(DispatcherPriority.Background, grid.Dispatcher)
+                _host = host;
+                _scrollRevealTimer = new DispatcherTimer(DispatcherPriority.Background, host.Dispatcher)
                 {
                     Interval = ScrollRevealDuration
                 };
@@ -107,24 +107,24 @@ namespace PlayniteAchievements.Views.Helpers
                     return;
                 }
 
-                _grid.Loaded += OnLoaded;
-                _grid.Unloaded += OnUnloaded;
-                _grid.MouseEnter += OnMouseEnter;
+                _host.Loaded += OnLoaded;
+                _host.Unloaded += OnUnloaded;
+                _host.MouseEnter += OnMouseEnter;
                 // Use the tunneling PreviewMouseMove so the grid always observes the cursor
                 // first, before any descendant can mark the event handled. The column headers'
                 // resize/reorder logic handles the bubbling MouseMove, which would otherwise
                 // freeze the hover state the moment the cursor leaves the body and prevent it
                 // from updating back to "not over a body cell".
-                _grid.PreviewMouseMove += OnMouseMove;
-                _grid.MouseLeave += OnMouseLeave;
-                _grid.PreviewMouseWheel += OnPreviewMouseWheel;
-                _grid.IsKeyboardFocusWithinChanged += OnKeyboardFocusWithinChanged;
+                _host.PreviewMouseMove += OnMouseMove;
+                _host.MouseLeave += OnMouseLeave;
+                _host.PreviewMouseWheel += OnPreviewMouseWheel;
+                _host.IsKeyboardFocusWithinChanged += OnKeyboardFocusWithinChanged;
 
                 _isAttached = true;
                 _isMouseOverBody = false;
-                _isKeyboardFocusWithin = _grid.IsKeyboardFocusWithin;
+                _isKeyboardFocusWithin = _host.IsKeyboardFocusWithin;
 
-                if (_grid.IsLoaded)
+                if (_host.IsLoaded)
                 {
                     QueueRefreshScrollBars();
                 }
@@ -137,13 +137,13 @@ namespace PlayniteAchievements.Views.Helpers
                     return;
                 }
 
-                _grid.Loaded -= OnLoaded;
-                _grid.Unloaded -= OnUnloaded;
-                _grid.MouseEnter -= OnMouseEnter;
-                _grid.PreviewMouseMove -= OnMouseMove;
-                _grid.MouseLeave -= OnMouseLeave;
-                _grid.PreviewMouseWheel -= OnPreviewMouseWheel;
-                _grid.IsKeyboardFocusWithinChanged -= OnKeyboardFocusWithinChanged;
+                _host.Loaded -= OnLoaded;
+                _host.Unloaded -= OnUnloaded;
+                _host.MouseEnter -= OnMouseEnter;
+                _host.PreviewMouseMove -= OnMouseMove;
+                _host.MouseLeave -= OnMouseLeave;
+                _host.PreviewMouseWheel -= OnPreviewMouseWheel;
+                _host.IsKeyboardFocusWithinChanged -= OnKeyboardFocusWithinChanged;
 
                 ClearTrackedScrollBars();
                 DetachScrollViewer();
@@ -157,7 +157,7 @@ namespace PlayniteAchievements.Views.Helpers
             private void OnLoaded(object sender, RoutedEventArgs e)
             {
                 _isMouseOverBody = false;
-                _isKeyboardFocusWithin = _grid.IsKeyboardFocusWithin;
+                _isKeyboardFocusWithin = _host.IsKeyboardFocusWithin;
                 QueueRefreshScrollBars();
             }
 
@@ -214,11 +214,11 @@ namespace PlayniteAchievements.Views.Helpers
                 }
 
                 _refreshQueued = true;
-                _grid.Dispatcher.BeginInvoke(
+                _host.Dispatcher.BeginInvoke(
                     new Action(() =>
                     {
                         _refreshQueued = false;
-                        if (!_isAttached || !_grid.IsLoaded)
+                        if (!_isAttached || !_host.IsLoaded)
                         {
                             return;
                         }
@@ -259,7 +259,7 @@ namespace PlayniteAchievements.Views.Helpers
 
             private void RefreshScrollBars()
             {
-                var scrollViewer = VisualTreeHelpers.FindVisualChild<ScrollViewer>(_grid);
+                var scrollViewer = _host as ScrollViewer ?? VisualTreeHelpers.FindVisualChild<ScrollViewer>(_host);
                 if (scrollViewer == null)
                 {
                     return;
@@ -277,7 +277,7 @@ namespace PlayniteAchievements.Views.Helpers
                         continue;
                     }
 
-                    _scrollBars.Add(new TrackedScrollBar(scrollBar, ApplyScrollBarState));
+                    _scrollBars.Add(new TrackedScrollBar(scrollBar, _host as ItemsControl, ApplyScrollBarState));
                 }
 
                 ApplyScrollBarState();
@@ -342,14 +342,15 @@ namespace PlayniteAchievements.Views.Helpers
                 ApplyScrollBarState();
             }
 
-            private static bool IsMouseOverBody(System.Windows.Input.MouseEventArgs e)
+            private bool IsMouseOverBody(System.Windows.Input.MouseEventArgs e)
             {
-                // The grid only raises MouseEnter/MouseMove while the cursor is within it, so
-                // any hover counts as "body" except the column-header row: its header cells,
-                // reorder visuals, and resize grippers all live under the
+                // The host only raises MouseEnter/MouseMove while the cursor is within it, so
+                // any hover counts as "body" except a DataGrid's column-header row: its header
+                // cells, reorder visuals, and resize grippers all live under the
                 // DataGridColumnHeadersPresenter.
                 return e?.OriginalSource is DependencyObject source &&
-                       VisualTreeHelpers.FindVisualParent<DataGridColumnHeadersPresenter>(source) == null;
+                       (!(_host is DataGrid) ||
+                        VisualTreeHelpers.FindVisualParent<DataGridColumnHeadersPresenter>(source) == null);
             }
 
             private static IEnumerable<ScrollBar> FindDataGridScrollBars(ScrollViewer scrollViewer)
@@ -440,15 +441,19 @@ namespace PlayniteAchievements.Views.Helpers
                 private readonly object _originalHitTestVisible;
                 private readonly Thumb _thumb;
                 private readonly Action _applyState;
+                private readonly ItemsControl _items;
+                private object _originalCacheLength;
+                private bool _cacheDropped;
                 private bool _isDetached;
                 private bool _isMouseWithin;
                 private bool _isDragging;
 
                 public bool IsInteractionActive => _isMouseWithin || _isDragging;
 
-                public TrackedScrollBar(ScrollBar scrollBar, Action applyState)
+                public TrackedScrollBar(ScrollBar scrollBar, ItemsControl items, Action applyState)
                 {
                     _scrollBar = scrollBar;
+                    _items = scrollBar.Orientation == Orientation.Vertical ? items : null;
                     _applyState = applyState;
                     _originalOpacity = scrollBar.ReadLocalValue(UIElement.OpacityProperty);
                     _originalHitTestVisible = scrollBar.ReadLocalValue(UIElement.IsHitTestVisibleProperty);
@@ -466,11 +471,13 @@ namespace PlayniteAchievements.Views.Helpers
                     _thumbDragStartedHandler = (_, __) =>
                     {
                         _isDragging = true;
+                        DropCacheWhileDragging();
                         _applyState?.Invoke();
                     };
                     _thumbDragCompletedHandler = (_, __) =>
                     {
                         _isDragging = false;
+                        RestoreCache();
                         _applyState?.Invoke();
                     };
 
@@ -532,9 +539,45 @@ namespace PlayniteAchievements.Views.Helpers
                         _thumb.DragCompleted -= _thumbDragCompletedHandler;
                     }
 
+                    RestoreCache();
                     RestoreOriginalValue(_scrollBar, UIElement.OpacityProperty, _originalOpacity);
                     RestoreOriginalValue(_scrollBar, UIElement.IsHitTestVisibleProperty, _originalHitTestVisible);
                     _isDetached = true;
+                }
+
+                // A thumb drag jumps a whole viewport or more per step, so the rows the panel
+                // realizes above and below the viewport are thrown away by the next step unseen;
+                // building them roughly doubled the cost of each step. The cache comes back when
+                // the drag ends, so the rows around the resting viewport are built as before.
+                private void DropCacheWhileDragging()
+                {
+                    if (_items == null || _cacheDropped)
+                    {
+                        return;
+                    }
+
+                    // A bound cache length belongs to its binding; overwriting it would end the binding.
+                    var original = _items.ReadLocalValue(VirtualizingPanel.CacheLengthProperty);
+                    if (original is Expression)
+                    {
+                        return;
+                    }
+
+                    _originalCacheLength = original;
+                    _cacheDropped = true;
+                    _items.SetValue(VirtualizingPanel.CacheLengthProperty, new VirtualizationCacheLength(0));
+                }
+
+                private void RestoreCache()
+                {
+                    if (!_cacheDropped)
+                    {
+                        return;
+                    }
+
+                    _cacheDropped = false;
+                    RestoreOriginalValue(_items, VirtualizingPanel.CacheLengthProperty, _originalCacheLength);
+                    _originalCacheLength = null;
                 }
 
                 private double ResolveIdleOpacity()

@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -45,7 +46,7 @@ namespace PlayniteAchievements.Providers.Ffxiv
         private readonly object _initLock = new object();
         private FfxivApiClient _apiClient;
         private FfxivCatalogCache _catalogCache;
-        private FfxivCharacterCache _characterCache;
+        private bool _retiredCharacterCache;
 
         public FfxivDataProvider(ILogger logger, PlayniteAchievementsSettings settings, IPlayniteAPI playniteApi, string pluginUserDataPath)
         {
@@ -64,17 +65,9 @@ namespace PlayniteAchievements.Providers.Ffxiv
         public PlayniteAchievements.Models.Friends.IFriendsProvider Friends => null;
 
         /// <summary>
-        /// FFXIV is authenticated once a character name and world are configured.
+        /// FFXIV is authenticated once a character profile is configured.
         /// </summary>
-        public bool IsAuthenticated
-        {
-            get
-            {
-                var s = ProviderRegistry.Settings<FfxivSettings>();
-                return !string.IsNullOrWhiteSpace(s.CharacterName) &&
-                       !string.IsNullOrWhiteSpace(s.World);
-            }
-        }
+        public bool IsAuthenticated => ProviderRegistry.Settings<FfxivSettings>().GetCharacterId().HasValue;
 
         public bool IsCapable(Game game)
         {
@@ -111,10 +104,10 @@ namespace PlayniteAchievements.Providers.Ffxiv
         {
             var providerSettings = ProviderRegistry.Settings<FfxivSettings>();
 
-            if (string.IsNullOrWhiteSpace(providerSettings.CharacterName) ||
-                string.IsNullOrWhiteSpace(providerSettings.World))
+            var configuredId = providerSettings.GetCharacterId();
+            if (!configuredId.HasValue)
             {
-                _logger?.Warn("[FFXIV] Missing character name/world - cannot fetch achievements.");
+                _logger?.Warn("[FFXIV] No character profile configured - cannot fetch achievements.");
                 return new RebuildPayload { Summary = new RebuildSummary(), AuthRequired = true };
             }
 
@@ -125,33 +118,13 @@ namespace PlayniteAchievements.Providers.Ffxiv
 
             EnsureInitialized();
 
-            var resolution = await ResolveCharacterIdAsync(providerSettings, cancel).ConfigureAwait(false);
-            if (resolution.Outcome == FfxivResolveOutcome.LookupFailed)
-            {
-                // The Lodestone could not be asked, so nothing is known about the character.
-                // Reporting this as a configuration problem would be wrong.
-                _logger?.Warn($"[FFXIV] Lodestone lookup failed for '{providerSettings.CharacterName}' @ '{providerSettings.World}'; skipping this run.");
-                return new RebuildPayload { Summary = new RebuildSummary() };
-            }
-
-            if (resolution.Outcome != FfxivResolveOutcome.Resolved)
-            {
-                _logger?.Warn($"[FFXIV] Could not resolve character '{providerSettings.CharacterName}' @ '{providerSettings.World}'.");
-                return new RebuildPayload { Summary = new RebuildSummary(), AuthRequired = true };
-            }
-
-            var characterId = resolution.CharacterId;
+            var characterId = configuredId.Value;
             var catalog = await _catalogCache.GetCatalogAsync(_apiClient, characterId, cancel).ConfigureAwait(false);
 
             FfxivCharacter character;
             try
             {
-                // Every refresh path lands here, so the minimum fetch interval holds no matter
-                // what asked for the refresh or how often.
-                character = await _characterCache.GetAsync(
-                    characterId,
-                    token => _apiClient.FetchCharacterAsync(characterId, token),
-                    cancel).ConfigureAwait(false);
+                character = await _apiClient.FetchCharacterAsync(characterId, cancel).ConfigureAwait(false);
             }
             catch (FfxivCharacterNotIndexedException ex)
             {
@@ -172,13 +145,13 @@ namespace PlayniteAchievements.Providers.Ffxiv
             {
                 // FFXIV Collect answered for the character but returned no achievement block.
                 // The cause is not knowable from here, so log it rather than assert one.
-                _logger?.Warn($"[FFXIV] Character '{providerSettings.CharacterName}' returned no achievement data from FFXIV Collect; skipping this run.");
+                _logger?.Warn($"[FFXIV] Character {characterId} returned no achievement data from FFXIV Collect; skipping this run.");
                 return new RebuildPayload { Summary = new RebuildSummary() };
             }
 
             if (!character.Achievements.Public)
             {
-                _logger?.Warn($"[FFXIV] Character '{providerSettings.CharacterName}' has achievements hidden on the Lodestone; skipping this run rather than importing them all as locked.");
+                _logger?.Warn($"[FFXIV] Character {characterId} has achievements hidden on the Lodestone; skipping this run rather than importing them all as locked.");
                 ShowNotification(AchievementsPrivateNotificationId, "LOCPlayAch_Settings_FFXIV_AchievementsPrivate", null);
                 return new RebuildPayload { Summary = new RebuildSummary() };
             }
@@ -209,28 +182,6 @@ namespace PlayniteAchievements.Providers.Ffxiv
                 delayBetweenGamesAsync: null,
                 delayAfterErrorAsync: null,
                 cancel).ConfigureAwait(false);
-        }
-
-        private async Task<FfxivCharacterResolution> ResolveCharacterIdAsync(FfxivSettings providerSettings, CancellationToken cancel)
-        {
-            if (providerSettings.ResolvedCharacterId > 0)
-            {
-                return FfxivCharacterResolution.Resolved(providerSettings.ResolvedCharacterId);
-            }
-
-            var resolution = await _apiClient.ResolveCharacterIdAsync(
-                providerSettings.CharacterName,
-                providerSettings.World,
-                providerSettings.Region,
-                cancel).ConfigureAwait(false);
-
-            if (resolution.Outcome == FfxivResolveOutcome.Resolved)
-            {
-                providerSettings.ResolvedCharacterId = resolution.CharacterId;
-                ProviderRegistry.Write(providerSettings);
-            }
-
-            return resolution;
         }
 
         /// <summary>
@@ -345,7 +296,7 @@ namespace PlayniteAchievements.Providers.Ffxiv
                 Category = CategoryPathHelper.JoinRaw(achievement.Type?.Name, achievement.Category?.Name),
 
                 // Keyed on the leaf: the Missable rule matches a category name, not a path.
-                CategoryType = FfxivParsing.ResolveCategoryType(achievement.Category?.Name),
+                Tags = FfxivParsing.ResolveTag(achievement.Category?.Name),
                 UnlockTimeUtc = unlockTimeUtc,
                 Unlocked = unlocked,
                 Hidden = false,
@@ -388,10 +339,31 @@ namespace PlayniteAchievements.Providers.Ffxiv
                     _catalogCache = new FfxivCatalogCache(_logger, _pluginUserDataPath);
                 }
 
-                if (_characterCache == null)
+                if (!_retiredCharacterCache)
                 {
-                    _characterCache = new FfxivCharacterCache(_logger, _pluginUserDataPath);
+                    _retiredCharacterCache = true;
+                    DeleteRetiredCharacterCache();
                 }
+            }
+        }
+
+        /// <summary>
+        /// Removes the character response file kept by the former fetch interval.
+        /// The catalog cache shares the folder, so only this file is deleted.
+        /// </summary>
+        private void DeleteRetiredCharacterCache()
+        {
+            var path = Path.Combine(_pluginUserDataPath, "ffxiv", "character.json");
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, "[FFXIV] Failed to delete retired character cache.");
             }
         }
 

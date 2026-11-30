@@ -21,12 +21,21 @@ namespace PlayniteAchievements
 {
     public partial class PlayniteAchievementsPlugin
     {
+        /// <summary>
+        /// Shows Log Memory Diagnostics in the extensions menu while memory tracing is armed.
+        /// Off: tracing still logs without the menu item.
+        /// </summary>
+        private static readonly bool MemoryDiagnosticsMenuEnabled = false;
+
         private static string PluginGameMenuSection => ResourceProvider.GetString("LOCPlayAch_Title_PluginName");
         // Nested "Maintenance" submenu under the plugin's game-menu section (Playnite uses | to nest).
         private static string PluginGameMaintenanceSection =>
             PluginGameMenuSection + "|" + ResourceProvider.GetString("LOCPlayAch_Settings_Maintenance_Title");
         private static string PluginLocalGameMenuSection => PluginGameMenuSection + "|Local Saves";
         private static string PluginMainMenuSection => "@" + ResourceProvider.GetString("LOCPlayAch_Title_PluginName");
+        // Nested "Refresh" submenu under the plugin's main-menu section, holding every refresh mode.
+        private static string PluginMainRefreshSection =>
+            PluginMainMenuSection + "|" + ResourceProvider.GetString("LOCPlayAch_Button_Refresh");
         private int _fullscreenMenuGlobalProgressActive;
 
         private bool IsRefreshInProgress()
@@ -146,7 +155,7 @@ namespace PlayniteAchievements
 
             yield return new GameMenuItem
             {
-                Description = ResourceProvider.GetString("LOCPlayAch_Button_Cancel"),
+                Description = ResourceProvider.GetString("LOCPlayAch_Common_Cancel"),
                 MenuSection = PluginGameMenuSection,
                 Action = (a) =>
                 {
@@ -184,7 +193,7 @@ namespace PlayniteAchievements
 
             yield return new MainMenuItem
             {
-                Description = ResourceProvider.GetString("LOCPlayAch_Button_Cancel"),
+                Description = ResourceProvider.GetString("LOCPlayAch_Common_Cancel"),
                 MenuSection = PluginMainMenuSection,
                 Action = (a) =>
                 {
@@ -231,61 +240,33 @@ namespace PlayniteAchievements
                             _ = StartMenuRefreshAsync(new RefreshRequest { GameIds = selectedIds });
                         }
                     };
-
-                    yield return new GameMenuItem
-                    {
-                        Description = "-",
-                        MenuSection = PluginGameMenuSection,
-                    };
                 }
 
+                // The Achievement Editor locked to the selection; shown mid-refresh, as in the main menu.
                 yield return new GameMenuItem
                 {
-                    Description = ResourceProvider.GetString("LOCPlayAch_Menu_ClearData"),
-                    MenuSection = PluginGameMaintenanceSection,
+                    Description = ResourceProvider.GetString("LOCPlayAch_Menu_AchievementEditor"),
+                    MenuSection = PluginGameMenuSection,
                     Action = (a) =>
                     {
-                        ClearSelectedGamesData(selectedGames);
-                    }
-                };
-
-                var allExcludedFromSummaries = selectedGames.All(g => IsGameExcludedFromSummaries(g.Id));
-                yield return new GameMenuItem
-                {
-                    Description = allExcludedFromSummaries
-                        ? ResourceProvider.GetString("LOCPlayAch_Common_Action_IncludeInSummaries")
-                        : ResourceProvider.GetString("LOCPlayAch_Common_Action_ExcludeFromSummaries"),
-                    MenuSection = PluginGameMaintenanceSection,
-                    Action = (a) =>
-                    {
-                        ToggleExcludedFromSummaries(selectedGames);
-                    }
-                };
-
-                var allExcludedFromRefreshes = selectedGames.All(g => IsGameExcluded(g.Id));
-                yield return new GameMenuItem
-                {
-                    Description = allExcludedFromRefreshes
-                        ? ResourceProvider.GetString("LOCPlayAch_Menu_IncludeInRefreshes")
-                        : ResourceProvider.GetString("LOCPlayAch_Menu_ExcludeFromRefreshes"),
-                    MenuSection = PluginGameMaintenanceSection,
-                    Action = (a) =>
-                    {
-                        ToggleExcludedFromRefreshes(selectedGames, clearDataWhenExcluding: false, confirmWhenClearingData: false);
+                        OpenLibraryEditorWindow(selectedGames.Select(g => g.Id).ToList());
                     }
                 };
 
                 yield return new GameMenuItem
                 {
-                    Description = allExcludedFromRefreshes
-                        ? ResourceProvider.GetString("LOCPlayAch_Menu_IncludeInRefreshesAndRefresh")
-                        : ResourceProvider.GetString("LOCPlayAch_Menu_ExcludeFromRefreshesAndClearData"),
-                    MenuSection = PluginGameMaintenanceSection,
-                    Action = (a) =>
-                    {
-                        ToggleExcludedFromRefreshesAndRefresh(selectedGames);
-                    }
+                    Description = "-",
+                    MenuSection = PluginGameMenuSection,
                 };
+                foreach (var item in EstimatedValuesMenuItems(selectedGames.Select(g => g.Id).ToList()))
+                {
+                    yield return item;
+                }
+
+                foreach (var item in MaintenanceMenuItems(selectedGames))
+                {
+                    yield return item;
+                }
 
                 yield break;
             }
@@ -307,7 +288,7 @@ namespace PlayniteAchievements
 
             yield return new GameMenuItem
             {
-                Description = ResourceProvider.GetString("LOCPlayAch_Menu_ViewAchievements"),
+                Description = ResourceProvider.GetString("LOCPlayAch_Common_View"),
                 MenuSection = PluginGameMenuSection,
                 Action = (a) =>
                 {
@@ -319,7 +300,7 @@ namespace PlayniteAchievements
             {
                 yield return new GameMenuItem
                 {
-                    Description = ResourceProvider.GetString("LOCPlayAch_Menu_ViewFriendsAchievements"),
+                    Description = ResourceProvider.GetString("LOCPlayAch_Settings_Friends"),
                     MenuSection = PluginGameMenuSection,
                     Action = (a) =>
                     {
@@ -328,11 +309,26 @@ namespace PlayniteAchievements
                 };
             }
 
+            // Only shown when the game actually has saved captures (Playnite menu items can't be
+            // greyed out, so absence is the "inactive" state here).
+            if (_captureLibraryService?.GameHasCaptures(game.Name) == true)
+            {
+                yield return new GameMenuItem
+                {
+                    Description = ResourceProvider.GetString("LOCPlayAch_Column_Captures"),
+                    MenuSection = PluginGameMenuSection,
+                    Action = (a) =>
+                    {
+                        OpenCapturesViewerForGame(game.Name);
+                    }
+                };
+            }
+
             if (!refreshInProgress)
             {
                 yield return new GameMenuItem
                 {
-                    Description = ResourceProvider.GetString("LOCPlayAch_Menu_RefreshGame"),
+                    Description = ResourceProvider.GetString("LOCPlayAch_Button_Refresh"),
                     MenuSection = PluginGameMenuSection,
                     Action = (a) =>
                     {
@@ -348,9 +344,14 @@ namespace PlayniteAchievements
                 };
             }
 
+            foreach (var item in EstimatedValuesMenuItems(new List<Guid> { game.Id }))
+            {
+                yield return item;
+            }
+
             yield return new GameMenuItem
             {
-                Description = ResourceProvider.GetString("LOCPlayAch_Menu_ManageAchievements"),
+                Description = ResourceProvider.GetString("LOCPlayAch_Common_Manage"),
                 MenuSection = PluginGameMenuSection,
                 Action = (a) =>
                 {
@@ -358,21 +359,7 @@ namespace PlayniteAchievements
                 }
             };
 
-            // Only shown when the game actually has saved captures (Playnite menu items can't be
-            // greyed out, so absence is the "inactive" state here).
-            if (_captureLibraryService?.GameHasCaptures(game.Name) == true)
-            {
-                yield return new GameMenuItem
-                {
-                    Description = ResourceProvider.GetString("LOCPlayAch_Menu_ViewCaptures"),
-                    MenuSection = PluginGameMenuSection,
-                    Action = (a) =>
-                    {
-                        OpenCapturesViewerForGame(game.Name);
-                    }
-                };
-            }
-
+            // Fork: Local provider overrides (AppID, Steam user, folder, preferred provider).
             yield return new GameMenuItem
             {
                 Description = ResourceProvider.GetString("LOCPlayAch_Menu_LocalExpectedJson_Download"),
@@ -482,58 +469,60 @@ namespace PlayniteAchievements
                 };
             }
 
+            foreach (var item in MaintenanceMenuItems(new List<Game> { game }))
+            {
+                yield return item;
+            }
+        }
+
+        /// <summary>The game menu's Maintenance submenu: the per-layer clears, then the exclusions.</summary>
+        private IEnumerable<GameMenuItem> MaintenanceMenuItems(List<Game> games)
+        {
+            var targets = games.Select(game => (Id: game.Id, Name: game.Name)).ToList();
+            foreach (var kind in DataClears)
+            {
+                yield return new GameMenuItem
+                {
+                    Description = ResourceProvider.GetString(ClearLabelKey(kind)),
+                    MenuSection = PluginGameMaintenanceSection,
+                    Action = (a) => ClearData(kind, targets)
+                };
+            }
+
             yield return new GameMenuItem
             {
                 Description = "-",
-                MenuSection = PluginGameMenuSection
+                MenuSection = PluginGameMaintenanceSection
             };
 
-            yield return new GameMenuItem
-            {
-                Description = ResourceProvider.GetString("LOCPlayAch_Menu_ClearData"),
-                MenuSection = PluginGameMaintenanceSection,
-                Action = (a) =>
-                {
-                    ClearSingleGameData(game);
-                }
-            };
-
-            var excludedFromSummaries = IsGameExcludedFromSummaries(game.Id);
+            var excludedFromSummaries = games.All(g => IsGameExcludedFromSummaries(g.Id));
             yield return new GameMenuItem
             {
                 Description = excludedFromSummaries
                     ? ResourceProvider.GetString("LOCPlayAch_Common_Action_IncludeInSummaries")
                     : ResourceProvider.GetString("LOCPlayAch_Common_Action_ExcludeFromSummaries"),
                 MenuSection = PluginGameMaintenanceSection,
-                Action = (a) =>
-                {
-                    ToggleExcludedFromSummaries(new[] { game });
-                }
+                Action = (a) => ToggleExcludedFromSummaries(games)
             };
 
-            var excludedFromRefreshes = IsGameExcluded(game.Id);
+            var excludedFromRefreshes = games.All(g => IsGameExcluded(g.Id));
             yield return new GameMenuItem
             {
                 Description = excludedFromRefreshes
                     ? ResourceProvider.GetString("LOCPlayAch_Menu_IncludeInRefreshes")
                     : ResourceProvider.GetString("LOCPlayAch_Menu_ExcludeFromRefreshes"),
                 MenuSection = PluginGameMaintenanceSection,
-                Action = (a) =>
-                {
-                    ToggleExcludedFromRefreshes(new[] { game }, clearDataWhenExcluding: false, confirmWhenClearingData: false);
-                }
+                Action = (a) => ToggleExcludedFromRefreshes(games)
             };
 
+            var excludedFromMetadata = games.All(g => IsGameExcludedFromMetadata(g.Id));
             yield return new GameMenuItem
             {
-                Description = excludedFromRefreshes
-                    ? ResourceProvider.GetString("LOCPlayAch_Menu_IncludeInRefreshesAndRefresh")
-                    : ResourceProvider.GetString("LOCPlayAch_Menu_ExcludeFromRefreshesAndClearData"),
+                Description = excludedFromMetadata
+                    ? ResourceProvider.GetString("LOCPlayAch_Menu_IncludeInMetadata")
+                    : ResourceProvider.GetString("LOCPlayAch_Menu_ExcludeFromMetadata"),
                 MenuSection = PluginGameMaintenanceSection,
-                Action = (a) =>
-                {
-                    ToggleExcludedFromRefreshesAndRefresh(new[] { game });
-                }
+                Action = (a) => SetExcludedFromMetadata(games.Select(g => g.Id).ToList(), !excludedFromMetadata)
             };
         }
 
@@ -546,58 +535,6 @@ namespace PlayniteAchievements
                 .ToList() ?? new List<Game>();
         }
 
-        private void ExcludeGamesFromSummaries(IEnumerable<Game> games)
-        {
-            var targets = GetDistinctValidGames(games);
-            if (targets.Count == 0)
-            {
-                return;
-            }
-
-            foreach (var game in targets)
-            {
-                _achievementOverridesService.SetExcludedFromSummaries(game.Id, true);
-            }
-        }
-
-        private void ExcludeGamesFromRefreshes(
-            IEnumerable<Game> games,
-            bool clearDataWhenExcluding,
-            bool confirmWhenClearingData)
-        {
-            var targets = GetDistinctValidGames(games);
-            if (targets.Count == 0)
-            {
-                return;
-            }
-
-            if (clearDataWhenExcluding && confirmWhenClearingData)
-            {
-                var confirmText = targets.Count == 1
-                    ? string.Format(ResourceProvider.GetString("LOCPlayAch_Menu_Exclude_ConfirmSingle"), targets[0].Name)
-                    : string.Format(ResourceProvider.GetString("LOCPlayAch_Menu_Exclude_ConfirmSelected"), targets.Count);
-
-                var result = PlayniteApi?.Dialogs?.ShowMessage(
-                    confirmText,
-                    ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning) ?? MessageBoxResult.None;
-
-                if (result != MessageBoxResult.Yes)
-                {
-                    return;
-                }
-            }
-
-            foreach (var game in targets)
-            {
-                _achievementOverridesService.SetExcludedByUser(
-                    game.Id,
-                    excluded: true,
-                    clearCachedDataWhenExcluding: clearDataWhenExcluding);
-            }
-        }
-
         private void ToggleExcludedFromSummaries(IEnumerable<Game> games)
         {
             var targets = GetDistinctValidGames(games);
@@ -608,191 +545,12 @@ namespace PlayniteAchievements
             }
         }
 
-        private void ToggleExcludedFromRefreshes(IEnumerable<Game> games, bool clearDataWhenExcluding, bool confirmWhenClearingData)
+        private void ToggleExcludedFromRefreshes(IEnumerable<Game> games)
         {
-            var targets = GetDistinctValidGames(games);
-            foreach (var game in targets)
+            foreach (var game in GetDistinctValidGames(games))
             {
-                var isExcluded = IsGameExcluded(game.Id);
-                if (isExcluded)
-                {
-                    _achievementOverridesService.SetExcludedByUser(game.Id, false, clearCachedDataWhenExcluding: false);
-                }
-                else
-                {
-                    if (clearDataWhenExcluding && confirmWhenClearingData)
-                    {
-                        var confirmText = string.Format(ResourceProvider.GetString("LOCPlayAch_Menu_Exclude_ConfirmSingle"), game.Name);
-                        var result = PlayniteApi?.Dialogs?.ShowMessage(
-                            confirmText,
-                            ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                            MessageBoxButton.YesNo,
-                            MessageBoxImage.Warning) ?? MessageBoxResult.None;
-                        if (result != MessageBoxResult.Yes) continue;
-                    }
-                    _achievementOverridesService.SetExcludedByUser(game.Id, true, clearCachedDataWhenExcluding: clearDataWhenExcluding);
-                }
+                _achievementOverridesService.SetExcludedByUser(game.Id, !IsGameExcluded(game.Id), clearCachedDataWhenExcluding: false);
             }
-        }
-
-        private void ToggleExcludedFromRefreshesAndRefresh(IEnumerable<Game> games)
-        {
-            var targets = GetDistinctValidGames(games);
-            var gameIdsToRefresh = new List<Guid>();
-            var gamesToExclude = new List<Game>();
-
-            // First pass: categorize games
-            foreach (var game in targets)
-            {
-                var isExcluded = IsGameExcluded(game.Id);
-                if (isExcluded)
-                {
-                    _achievementOverridesService.SetExcludedByUser(game.Id, false, clearCachedDataWhenExcluding: false);
-                    gameIdsToRefresh.Add(game.Id);
-                }
-                else
-                {
-                    gamesToExclude.Add(game);
-                }
-            }
-
-            // Single batch confirmation for all exclusions
-            if (gamesToExclude.Count > 0)
-            {
-                var confirmText = gamesToExclude.Count == 1
-                    ? string.Format(ResourceProvider.GetString("LOCPlayAch_Menu_Exclude_ConfirmSingle"), gamesToExclude[0].Name)
-                    : string.Format(ResourceProvider.GetString("LOCPlayAch_Menu_Exclude_ConfirmSelected"), gamesToExclude.Count);
-                var result = PlayniteApi?.Dialogs?.ShowMessage(
-                    confirmText,
-                    ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning) ?? MessageBoxResult.None;
-
-                if (result == MessageBoxResult.Yes)
-                {
-                    foreach (var game in gamesToExclude)
-                    {
-                        _achievementOverridesService.SetExcludedByUser(game.Id, true, clearCachedDataWhenExcluding: true);
-                    }
-                }
-            }
-
-            // Refresh un-excluded games
-            if (gameIdsToRefresh.Count == 1)
-            {
-                var gameId = gameIdsToRefresh[0];
-                _ = StartMenuRefreshAsync(
-                    new RefreshRequest
-                    {
-                        Mode = RefreshModeType.Single,
-                        SingleGameId = gameId,
-                        SurfaceUserNotices = true
-                    },
-                    gameId);
-            }
-            else if (gameIdsToRefresh.Count > 1)
-            {
-                _ = StartMenuRefreshAsync(new RefreshRequest { GameIds = gameIdsToRefresh });
-            }
-        }
-
-        private void ClearSingleGameData(Game game)
-        {
-            if (game == null || game.Id == Guid.Empty)
-            {
-                return;
-            }
-
-            var result = PlayniteApi?.Dialogs?.ShowMessage(
-                string.Format(ResourceProvider.GetString("LOCPlayAch_Menu_ClearData_ConfirmSingle"), game.Name),
-                ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning) ?? MessageBoxResult.None;
-
-            if (result != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            try
-            {
-                if (_achievementOverridesService != null)
-                {
-                    _achievementOverridesService.ClearGameData(game.Id, game.Name);
-                }
-                else
-                {
-                    _cacheManager.RemoveGameCache(game.Id);
-                }
-
-                PlayniteApi?.Dialogs?.ShowMessage(
-                    ResourceProvider.GetString("LOCPlayAch_Status_Succeeded"),
-                    ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                _logger?.Error(ex, $"Failed to clear cached data for game '{game.Name}' ({game.Id}).");
-                PlayniteApi?.Dialogs?.ShowMessage(
-                    string.Format(ResourceProvider.GetString("LOCPlayAch_Status_Failed"), ex.Message),
-                    ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
-            }
-        }
-
-        private void ClearSelectedGamesData(IEnumerable<Game> selectedGames)
-        {
-            var targets = selectedGames?
-                .Where(g => g != null && g.Id != Guid.Empty)
-                .GroupBy(g => g.Id)
-                .Select(g => g.First())
-                .ToList() ?? new List<Game>();
-
-            if (targets.Count == 0)
-            {
-                return;
-            }
-
-            var result = PlayniteApi?.Dialogs?.ShowMessage(
-                string.Format(ResourceProvider.GetString("LOCPlayAch_Menu_ClearData_ConfirmSelected"), targets.Count),
-                ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning) ?? MessageBoxResult.None;
-
-            if (result != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            var clearedCount = 0;
-            foreach (var game in targets)
-            {
-                try
-                {
-                    if (_achievementOverridesService != null)
-                    {
-                        _achievementOverridesService.ClearGameData(game.Id, game.Name);
-                    }
-                    else
-                    {
-                        _cacheManager.RemoveGameCache(game.Id);
-                    }
-
-                    clearedCount++;
-                }
-                catch (Exception ex)
-                {
-                    _logger?.Warn(ex, $"Failed to clear cached data for game '{game.Name}' ({game.Id}).");
-                }
-            }
-
-            PlayniteApi?.Dialogs?.ShowMessage(
-                ResourceProvider.GetString("LOCPlayAch_Status_Succeeded"),
-                ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
         }
 
         public bool IsGameExcluded(Guid gameId)
@@ -811,84 +569,95 @@ namespace PlayniteAchievements
                 _gameCustomDataStore);
         }
 
-        public void ToggleGameExclusion(Guid gameId)
-        {
-            var isExcluded = IsGameExcluded(gameId);
-
-            // Only show confirmation when excluding (not when including)
-            if (!isExcluded)
-            {
-                var game = PlayniteApi?.Database?.Games?.Get(gameId);
-                var gameName = game?.Name ?? ResourceProvider.GetString("LOCPlayAch_Text_UnknownGame");
-
-                var result = PlayniteApi?.Dialogs?.ShowMessage(
-                    string.Format(ResourceProvider.GetString("LOCPlayAch_Menu_Exclude_ConfirmSingle"), gameName),
-                    ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning) ?? MessageBoxResult.None;
-
-                if (result != MessageBoxResult.Yes)
-                {
-                    return;
-                }
-            }
-
-            _achievementOverridesService.SetExcludedByUser(gameId, !isExcluded, clearCachedDataWhenExcluding: !isExcluded);
-        }
-
         public override IEnumerable<MainMenuItem> GetMainMenuItems(GetMainMenuItemsArgs args)
         {
             var refreshInProgress = IsRefreshInProgress();
+            var isFullscreen = IsFullscreenMode();
             if (refreshInProgress)
             {
                 foreach (var item in GetRefreshInProgressMainMenuHeader())
                 {
                     yield return item;
                 }
-            }
-
-            if (!refreshInProgress)
-            {
-                // Fullscreen-only: overview window (desktop uses the overview panel).
-                var isFullscreen = IsFullscreenMode();
-
-                if (isFullscreen)
-                {
-                    yield return new MainMenuItem
-                    {
-                        Description = ResourceProvider.GetString("LOCPlayAch_Menu_OpenOverview"),
-                        MenuSection = PluginMainMenuSection,
-                        Action = (a) =>
-                        {
-                            OpenOverviewWindow();
-                        }
-                    };
-
-                    // Fullscreen can't open Playnite's native plugin-settings dialog
-                    // (OpenSettingsView is a no-op there), so host the plugin's settings UI in a
-                    // managed popout instead — giving fullscreen access to the notification
-                    // appearance editor and fire-tests. Closing the window saves.
-                    yield return new MainMenuItem
-                    {
-                        Description = ResourceProvider.GetString("LOCPlayAch_Landing_OpenSettings"),
-                        MenuSection = PluginMainMenuSection,
-                        Action = (a) =>
-                        {
-                            OpenSettingsWindow();
-                        }
-                    };
-
-                    yield return new MainMenuItem
-                    {
-                        Description = "-",
-                        MenuSection = PluginMainMenuSection
-                    };
-                }
 
                 yield return new MainMenuItem
                 {
-                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshMode_Recent"),
+                    Description = "-",
+                    MenuSection = PluginMainMenuSection
+                };
+            }
+
+            // The Overview, settings and the Workshop show in every mode, mid-refresh included.
+            // Overview and Settings use Playnite's own labels, which are already translated.
+            // Fullscreen can't open Playnite's native plugin-settings dialog (OpenSettingsView is
+            // a no-op there), so it hosts the plugin's settings UI in a managed popout that saves
+            // on close.
+            yield return new MainMenuItem
+            {
+                Description = ResourceProvider.GetString("LOCPlayAch_Common_Overview"),
+                MenuSection = PluginMainMenuSection,
+                Action = (a) =>
+                {
+                    OpenOverviewWindow();
+                }
+            };
+
+            yield return new MainMenuItem
+            {
+                Description = ResourceProvider.GetString("LOCPlayAch_Menu_AchievementEditor"),
+                MenuSection = PluginMainMenuSection,
+                Action = (a) =>
+                {
+                    OpenLibraryEditorWindow();
+                }
+            };
+
+            if (Services.YearReview.YearReviewAvailability.IsReleased(DateTime.Today))
+            {
+                yield return new MainMenuItem
+                {
+                    Description = ResourceProvider.GetString("LOCPlayAch_YearReview_Title"),
                     MenuSection = PluginMainMenuSection,
+                    Action = (a) =>
+                    {
+                        OpenYearReviewWindow();
+                    }
+                };
+            }
+
+            yield return new MainMenuItem
+            {
+                Description = ResourceProvider.GetString("LOCPlayAch_Common_Settings"),
+                MenuSection = PluginMainMenuSection,
+                Action = (a) =>
+                {
+                    if (isFullscreen)
+                    {
+                        OpenSettingsWindow();
+                    }
+                    else
+                    {
+                        OpenSettingsView();
+                    }
+                }
+            };
+
+            yield return new MainMenuItem
+            {
+                Description = ResourceProvider.GetString("LOCPlayAch_Workshop_Title"),
+                MenuSection = PluginMainMenuSection,
+                Action = (a) =>
+                {
+                    ToggleWorkshopTabWindow();
+                }
+            };
+
+            if (!refreshInProgress)
+            {
+                yield return new MainMenuItem
+                {
+                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshModeShort_Recent"),
+                    MenuSection = PluginMainRefreshSection,
                     Action = (a) =>
                     {
                         _ = StartMenuRefreshAsync(new RefreshRequest { Mode = RefreshModeType.Recent });
@@ -897,8 +666,8 @@ namespace PlayniteAchievements
 
                 yield return new MainMenuItem
                 {
-                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshMode_Full"),
-                    MenuSection = PluginMainMenuSection,
+                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshModeShort_Full"),
+                    MenuSection = PluginMainRefreshSection,
                     Action = (a) =>
                     {
                         _ = StartMenuRefreshAsync(new RefreshRequest { Mode = RefreshModeType.Full });
@@ -907,8 +676,8 @@ namespace PlayniteAchievements
 
                 yield return new MainMenuItem
                 {
-                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshMode_Installed"),
-                    MenuSection = PluginMainMenuSection,
+                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshModeShort_Installed"),
+                    MenuSection = PluginMainRefreshSection,
                     Action = (a) =>
                     {
                         _ = StartMenuRefreshAsync(new RefreshRequest { Mode = RefreshModeType.Installed });
@@ -917,8 +686,8 @@ namespace PlayniteAchievements
 
                 yield return new MainMenuItem
                 {
-                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshMode_Favorites"),
-                    MenuSection = PluginMainMenuSection,
+                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshModeShort_Favorites"),
+                    MenuSection = PluginMainRefreshSection,
                     Action = (a) =>
                     {
                         _ = StartMenuRefreshAsync(new RefreshRequest { Mode = RefreshModeType.Favorites });
@@ -927,8 +696,8 @@ namespace PlayniteAchievements
 
                 yield return new MainMenuItem
                 {
-                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshMode_Selected"),
-                    MenuSection = PluginMainMenuSection,
+                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshModeShort_Selected"),
+                    MenuSection = PluginMainRefreshSection,
                     Action = (a) =>
                     {
                         _ = StartMenuRefreshAsync(new RefreshRequest { Mode = RefreshModeType.LibrarySelected });
@@ -937,8 +706,8 @@ namespace PlayniteAchievements
 
                 yield return new MainMenuItem
                 {
-                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshMode_Missing"),
-                    MenuSection = PluginMainMenuSection,
+                    Description = ResourceProvider.GetString("LOCPlayAch_RefreshModeShort_Missing"),
+                    MenuSection = PluginMainRefreshSection,
                     Action = (a) =>
                     {
                         _ = StartMenuRefreshAsync(new RefreshRequest { Mode = RefreshModeType.Missing });
@@ -947,8 +716,8 @@ namespace PlayniteAchievements
 
                 yield return new MainMenuItem
                 {
-                    Description = ResourceProvider.GetString("LOCPlayAch_CustomRefresh_MenuItem"),
-                    MenuSection = PluginMainMenuSection,
+                    Description = ResourceProvider.GetString("LOCPlayAch_Common_Custom") + "...",
+                    MenuSection = PluginMainRefreshSection,
                     Action = (a) =>
                     {
                         if (!CustomRefreshControl.TryShowDialog(
@@ -972,11 +741,11 @@ namespace PlayniteAchievements
                 };
             }
 
-            // Developer-only diagnostic, hidden unless the hardcoded PerfScope.PerfTracingEnabled
-            // flag is on (never shown in a tracing-off build). Deliberately not localized.
+            // Developer-only diagnostic, hidden unless the hardcoded MemoryDiagnosticsMenuEnabled
+            // flag is on and memory tracing is armed. Deliberately not localized.
             // Available mid-refresh: capturing memory state during and after large scans is the
             // point. The compacting collect logs a managed-vs-native breakdown of residual memory.
-            if (Common.MemoryDiagnostics.Enabled)
+            if (MemoryDiagnosticsMenuEnabled && Common.MemoryDiagnostics.Enabled)
             {
                 yield return new MainMenuItem
                 {
@@ -1004,6 +773,329 @@ namespace PlayniteAchievements
                             _logger?.Debug(ex, "Manual memory diagnostics failed.");
                         }
                     })
+                };
+            }
+
+            // Developer-only, hidden unless the hardcoded LinkedFileTestKit.Enabled flag is on.
+            // Deliberately not localized.
+            if (Services.LinkedFiles.LinkedFileTestKit.Enabled)
+            {
+                yield return new MainMenuItem
+                {
+                    Description = "Linked files: set up test game",
+                    MenuSection = PluginMainMenuSection,
+                    Action = (a) =>
+                    {
+                        try
+                        {
+                            var reportPath = Services.LinkedFiles.LinkedFileTestKit.Run(
+                                PlayniteApi,
+                                _gameCustomDataStore,
+                                _achievementOverridesService,
+                                _linkedFileSyncService,
+                                _linkedFileSchemaStore,
+                                System.IO.Path.Combine(GetPluginUserDataPath(), "diagnostics", "linked-files"),
+                                _logger);
+                            PlayniteApi.Dialogs.ShowMessage(
+                                "The test game \"" + Services.LinkedFiles.LinkedFileTestKit.GameName + "\" is ready, with its CSV linked and applied.\n\n" +
+                                "Report: " + reportPath + "\n\n" +
+                                "Next: open Manage Achievements on the test game. Use Link File to load the other saved mappings (Test JSON, Test TOML, Test XML, Test INI, Test INI flat, Test Excel). " +
+                                "Press Play to watch the file live: edit and save a file, then click the test game's window, because notifications wait until the game is in front. Click OK in that window to stop the game.",
+                                "Linked file test");
+                            System.Diagnostics.Process.Start("explorer.exe", "\"" + System.IO.Path.GetDirectoryName(reportPath) + "\"");
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.Warn(ex, "Linked file test kit failed.");
+                            PlayniteApi.Dialogs.ShowErrorMessage(ex.ToString(), "Linked file test");
+                        }
+                    }
+                };
+            }
+
+            // Developer-only, hidden unless the hardcoded TrueGamingProbe.Enabled flag is on.
+            // Deliberately not localized.
+            if (global::PlayniteAchievements.Providers.Metadata.TrueGaming.TrueGamingProbe.Enabled)
+            {
+                yield return new MainMenuItem
+                {
+                    Description = "Probe TrueGaming",
+                    MenuSection = PluginMainMenuSection,
+                    Action = (a) => _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await global::PlayniteAchievements.Providers.Metadata.TrueGaming.TrueGamingProbe.RunAsync(
+                                PlayniteApi,
+                                _logger,
+                                System.IO.Path.Combine(GetPluginUserDataPath(), "diagnostics", "truegaming"),
+                                CancellationToken.None).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.Warn(ex, "TrueGaming probe failed.");
+                        }
+                    })
+                };
+            }
+
+            // Developer-only, hidden unless the hardcoded MetadataSourceProbe.Enabled flag is on.
+            // Deliberately not localized. Probes a fixed list of games against TrueGaming and SteamHunters.
+            if (global::PlayniteAchievements.Providers.Metadata.MetadataSourceProbe.Enabled)
+            {
+                yield return new MainMenuItem
+                {
+                    Description = "Probe collections (TrueGaming, SteamHunters)",
+                    MenuSection = PluginMainMenuSection,
+                    Action = (a) =>
+                    {
+                        var folder = System.IO.Path.Combine(GetPluginUserDataPath(), "diagnostics", "sources");
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await global::PlayniteAchievements.Providers.Metadata.MetadataSourceProbe.RunAsync(
+                                    PlayniteApi,
+                                    Settings,
+                                    _providerRegistry?.GetMetadataProviders(),
+                                    _logger,
+                                    folder,
+                                    CancellationToken.None).ConfigureAwait(false);
+                                PlayniteApi.Notifications.Add(
+                                    "PlayAch_SourceProbe",
+                                    $"Source probe finished: {folder}",
+                                    NotificationType.Info);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger?.Warn(ex, "Source probe failed.");
+                            }
+                        });
+                    }
+                };
+            }
+
+            // Developer-only, hidden unless the hardcoded TagsCategoriesProbe.Enabled flag is on.
+            // Deliberately not localized. Compares tag and category sources on a fixed list of Steam games.
+            if (global::PlayniteAchievements.Providers.Metadata.TagsCategoriesProbe.Enabled)
+            {
+                yield return new MainMenuItem
+                {
+                    Description = "Probe tags and categories",
+                    MenuSection = PluginMainMenuSection,
+                    Action = (a) =>
+                    {
+                        var folder = System.IO.Path.Combine(GetPluginUserDataPath(), "diagnostics", "tags-categories");
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await global::PlayniteAchievements.Providers.Metadata.TagsCategoriesProbe.RunAsync(
+                                    PlayniteApi,
+                                    Settings,
+                                    _providerRegistry?.GetMetadataProviders(),
+                                    _logger,
+                                    folder,
+                                    CancellationToken.None).ConfigureAwait(false);
+                                PlayniteApi.Notifications.Add(
+                                    "PlayAch_TagsCategoriesProbe",
+                                    $"Tags and categories probe finished: {folder}",
+                                    NotificationType.Info);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger?.Warn(ex, "Tags and categories probe failed.");
+                            }
+                        });
+                    }
+                };
+            }
+
+            // Developer-only, hidden unless the hardcoded ExophaseMissingPageProbe.Enabled flag is on.
+            // Deliberately not localized. Loads a fixed list of Exophase award pages, localized and English.
+            if (global::PlayniteAchievements.Providers.Metadata.Exophase.ExophaseMissingPageProbe.Enabled)
+            {
+                yield return new MainMenuItem
+                {
+                    Description = "Probe missing pages (Exophase)",
+                    MenuSection = PluginMainMenuSection,
+                    Action = (a) =>
+                    {
+                        var folder = System.IO.Path.Combine(GetPluginUserDataPath(), "diagnostics", "exophase-missing-2");
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await global::PlayniteAchievements.Providers.Metadata.Exophase.ExophaseMissingPageProbe.RunAsync(
+                                    PlayniteApi,
+                                    _logger,
+                                    folder,
+                                    CancellationToken.None).ConfigureAwait(false);
+                                PlayniteApi.Notifications.Add(
+                                    "PlayAch_MissingPageProbe",
+                                    $"Missing-page probe finished: {folder}",
+                                    NotificationType.Info);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger?.Warn(ex, "Missing-page probe failed.");
+                            }
+                        });
+                    }
+                };
+            }
+
+            // Developer-only, hidden unless the hardcoded DataForAzerothProbe.Enabled flag is on.
+            // Deliberately not localized. Opens the site for its human check, then compares hosts.
+            if (global::PlayniteAchievements.Providers.BattleNet.DataForAzerothProbe.Enabled)
+            {
+                yield return new MainMenuItem
+                {
+                    Description = "Probe Data for Azeroth hosts",
+                    MenuSection = PluginMainMenuSection,
+                    Action = (a) =>
+                    {
+                        var folder = System.IO.Path.Combine(GetPluginUserDataPath(), "diagnostics", "dfa-probe");
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await global::PlayniteAchievements.Providers.BattleNet.DataForAzerothProbe.RunAsync(
+                                    PlayniteApi,
+                                    _logger,
+                                    folder,
+                                    CancellationToken.None).ConfigureAwait(false);
+                                PlayniteApi.Notifications.Add(
+                                    "PlayAch_DfaProbe",
+                                    $"Data for Azeroth probe finished: {folder}",
+                                    NotificationType.Info);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger?.Warn(ex, "Data for Azeroth probe failed.");
+                            }
+                        });
+                    }
+                };
+            }
+
+            // Developer-only, hidden unless the hardcoded BattleNetGamesProbe.Enabled flag is on.
+            // Deliberately not localized. Runs on a tester's machine and zips its report to send back.
+            if (global::PlayniteAchievements.Providers.BattleNet.BattleNetGamesProbe.Enabled)
+            {
+                yield return new MainMenuItem
+                {
+                    Description = "Probe Battle.net games",
+                    MenuSection = PluginMainMenuSection,
+                    Action = (a) =>
+                    {
+                        var folder = System.IO.Path.Combine(GetPluginUserDataPath(), "diagnostics", "battlenet-probe");
+                        PlayniteApi.Notifications.Add(
+                            "PlayAch_BattleNetGamesProbe",
+                            "Battle.net probe running. A folder opens when it finishes.",
+                            NotificationType.Info);
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var zipPath = await global::PlayniteAchievements.Providers.BattleNet.BattleNetGamesProbe.RunAsync(
+                                    PlayniteApi,
+                                    _logger,
+                                    folder,
+                                    CancellationToken.None).ConfigureAwait(false);
+                                PlayniteApi.Notifications.Add(
+                                    "PlayAch_BattleNetGamesProbe",
+                                    $"Battle.net probe finished. Send back {System.IO.Path.GetFileName(zipPath)} from {System.IO.Path.GetDirectoryName(zipPath)}",
+                                    NotificationType.Info);
+                                System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + zipPath + "\"");
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger?.Warn(ex, "Battle.net probe failed.");
+                                PlayniteApi.Notifications.Add(
+                                    "PlayAch_BattleNetGamesProbe",
+                                    $"Battle.net probe failed: {ex.Message}",
+                                    NotificationType.Error);
+                            }
+                        });
+                    }
+                };
+            }
+
+            // Developer-only, hidden unless the hardcoded ExophaseCollectionProbe.Enabled flag is on.
+            // Deliberately not localized. Probes a fixed list of Steam collections, plus the games
+            // selected in the library.
+            if (global::PlayniteAchievements.Providers.Metadata.Exophase.ExophaseCollectionProbe.Enabled)
+            {
+                yield return new MainMenuItem
+                {
+                    Description = "Probe collections (Exophase PlayStation)",
+                    MenuSection = PluginMainMenuSection,
+                    Action = (a) =>
+                    {
+                        var games = PlayniteApi.MainView.SelectedGames?.ToList() ?? new List<Game>();
+                        var folder = System.IO.Path.Combine(GetPluginUserDataPath(), "diagnostics", "collections");
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await global::PlayniteAchievements.Providers.Metadata.Exophase.ExophaseCollectionProbe.RunAsync(
+                                    PlayniteApi,
+                                    Settings,
+                                    _providerRegistry?.GetMetadataProviders(),
+                                    _achievementDataService,
+                                    games,
+                                    _logger,
+                                    folder,
+                                    CancellationToken.None).ConfigureAwait(false);
+                                PlayniteApi.Notifications.Add(
+                                    "PlayAch_CollectionProbe",
+                                    $"Collection probe finished: {folder}",
+                                    NotificationType.Info);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger?.Warn(ex, "Collection probe failed.");
+                            }
+                        });
+                    }
+                };
+            }
+
+            // Developer-only, hidden unless the hardcoded ExophaseIconProbe.Enabled flag is on.
+            // Deliberately not localized. Saves a fixed list of Exophase pages' icons.
+            if (global::PlayniteAchievements.Providers.Metadata.Exophase.ExophaseIconProbe.Enabled)
+            {
+                yield return new MainMenuItem
+                {
+                    Description = "Probe borrowed icons (Exophase PlayStation)",
+                    MenuSection = PluginMainMenuSection,
+                    Action = (a) =>
+                    {
+                        var folder = System.IO.Path.Combine(GetPluginUserDataPath(), "diagnostics", "icon-probe");
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                await global::PlayniteAchievements.Providers.Metadata.Exophase.ExophaseIconProbe.RunAsync(
+                                    PlayniteApi,
+                                    Settings,
+                                    _refreshService?.IconService,
+                                    _diskImageService,
+                                    _logger,
+                                    folder,
+                                    CancellationToken.None).ConfigureAwait(false);
+                                PlayniteApi.Notifications.Add(
+                                    "PlayAch_IconProbe",
+                                    $"Icon probe finished: {folder}",
+                                    NotificationType.Info);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger?.Warn(ex, "Icon probe failed.");
+                            }
+                        });
+                    }
                 };
             }
         }

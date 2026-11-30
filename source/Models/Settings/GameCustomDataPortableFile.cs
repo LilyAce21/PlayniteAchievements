@@ -9,9 +9,24 @@ namespace PlayniteAchievements.Models.Settings
     /// </summary>
     public sealed class GameCustomDataPortableFile
     {
+        /// <summary>Discriminator shared with the other portable package manifests.</summary>
+        public const string GameCustomDataKind = "PlayniteAchievements.GameCustomData";
+
+        /// <summary>
+        /// Written on export; files from before the field read as null and are still accepted.
+        /// </summary>
+        public string Kind { get; set; }
+
         public int SchemaVersion { get; set; } = 8;
 
         public Guid PlayniteGameId { get; set; }
+
+        /// <summary>
+        /// How another machine can recognize the game this file is for. Import ignores it (the
+        /// caller picks the target game); the workshop uses it to match a shared file to a
+        /// library game.
+        /// </summary>
+        public List<PortableGameKey> GameKeys { get; set; }
 
         public bool? UseSeparateLockedIconsOverride { get; set; }
 
@@ -35,6 +50,15 @@ namespace PlayniteAchievements.Models.Settings
         public List<string> AchievementCategoryOrder { get; set; }
 
         public Dictionary<string, CategoryImageOverrideData> AchievementCategoryImageOverrides { get; set; }
+
+        /// <summary>
+        /// Kind of each category, keyed by category path (see CategoryKindHelper). A category absent
+        /// here takes its kind from the provider; CategoryKindHelper.None says it has none.
+        /// </summary>
+        public Dictionary<string, string> AchievementCategoryKinds { get; set; }
+
+        /// <summary>Tags only this game offers, alongside the global list in settings.</summary>
+        public List<PlayniteAchievements.Models.Achievements.AchievementTagDefinition> AchievementTags { get; set; }
 
         public GameSummaryCategoryData GameSummaryCategory { get; set; }
 
@@ -74,6 +98,10 @@ namespace PlayniteAchievements.Models.Settings
 
         public string ExophaseEnrichmentSlugOverride { get; set; }
 
+        public Dictionary<string, MetadataLinkData> MetadataLinks { get; set; }
+
+        public MetadataChoices MetadataChoices { get; set; }
+
         public ManualAchievementLink ManualLink { get; set; }
 
         public List<CustomAchievementDefinition> CustomAchievements { get; set; }
@@ -87,12 +115,22 @@ namespace PlayniteAchievements.Models.Settings
         /// </summary>
         public CustomProviderDefinition CustomProvider { get; set; }
 
+        /// <summary>
+        /// The mapping that reads the game's linked file, so a recipient can attach their own
+        /// file to it. The package never carries the file path.
+        /// </summary>
+        public LinkedFileSchema LinkedFileSchema { get; set; }
+
         public GameCustomDataPortableFile Clone()
         {
             return new GameCustomDataPortableFile
             {
+                Kind = Kind,
                 SchemaVersion = SchemaVersion,
                 PlayniteGameId = PlayniteGameId,
+                GameKeys = GameKeys != null
+                    ? GameKeys.ConvertAll(item => item?.Clone()).FindAll(item => item != null)
+                    : null,
                 UseSeparateLockedIconsOverride = UseSeparateLockedIconsOverride,
                 ManualCapstoneApiName = ManualCapstoneApiName,
                 CapstonesMaterialized = CapstonesMaterialized,
@@ -113,6 +151,8 @@ namespace PlayniteAchievements.Models.Settings
                     ? new List<string>(AchievementCategoryOrder)
                     : null,
                 AchievementCategoryImageOverrides = GameCustomDataFile.CloneCategoryImageOverrideMap(AchievementCategoryImageOverrides),
+                AchievementCategoryKinds = GameCustomDataFile.CloneCategoryKindMap(AchievementCategoryKinds),
+                AchievementTags = GameCustomDataFile.CloneTagList(AchievementTags),
                 GameSummaryCategory = GameSummaryCategory?.Clone(),
                 FilteredAchievementApiNames = FilteredAchievementApiNames != null
                     ? new List<string>(FilteredAchievementApiNames)
@@ -144,12 +184,15 @@ namespace PlayniteAchievements.Models.Settings
                 NotificationAppearanceOverride = NotificationAppearanceOverride?.Clone(),
                 ProviderOverride = ProviderOverride?.Clone(),
                 ExophaseEnrichmentSlugOverride = ExophaseEnrichmentSlugOverride,
+                MetadataLinks = MetadataLinkData.CloneMap(MetadataLinks),
+                MetadataChoices = MetadataChoices?.Clone(),
                 ManualLink = ManualLink?.Clone(),
                 CustomAchievements = CustomAchievements != null
                     ? CustomAchievements.ConvertAll(item => item?.Clone()).FindAll(item => item != null)
                     : null,
                 CustomProviderId = CustomProviderId,
-                CustomProvider = CustomProvider?.Clone()
+                CustomProvider = CustomProvider?.Clone(),
+                LinkedFileSchema = LinkedFileSchema?.Clone()
             };
         }
     }

@@ -22,6 +22,50 @@ namespace PlayniteAchievements.Models.Settings
             public const string StartPageRecent = "StartPageRecent";
             public const string StartPageFriendAchievements = "StartPageFriendAchievements";
             public const string DesktopTheme = "DesktopTheme";
+
+            /// <summary>
+            /// The surface whose saved Compare pick <paramref name="surfaceKey"/> uses. The
+            /// grids of one window share a pick, kept under the window's first grid; every other
+            /// surface keeps its own.
+            /// </summary>
+            public static string CompareGroup(string surfaceKey)
+            {
+                switch (surfaceKey)
+                {
+                    case OverviewSelectedGame:
+                        return OverviewRecent;
+                    case FriendsOverviewSelectedFriend:
+                    case FriendsOverviewSelectedGame:
+                    case FriendsOverviewSelectedFriendGame:
+                        return FriendsOverviewRecent;
+                    case ViewFriendsAchievementsSelectedFriend:
+                        return ViewFriendsAchievements;
+                    default:
+                        return surfaceKey;
+                }
+            }
+
+            /// <summary>Every surface whose Compare pick is kept under <paramref name="groupKey"/>.</summary>
+            public static IReadOnlyList<string> CompareGroupMembers(string groupKey)
+            {
+                switch (groupKey)
+                {
+                    case OverviewRecent:
+                        return new[] { OverviewRecent, OverviewSelectedGame };
+                    case FriendsOverviewRecent:
+                        return new[]
+                        {
+                            FriendsOverviewRecent,
+                            FriendsOverviewSelectedFriend,
+                            FriendsOverviewSelectedGame,
+                            FriendsOverviewSelectedFriendGame
+                        };
+                    case ViewFriendsAchievements:
+                        return new[] { ViewFriendsAchievements, ViewFriendsAchievementsSelectedFriend };
+                    default:
+                        return new[] { groupKey };
+                }
+            }
         }
 
         public static class GameSummaries
@@ -45,6 +89,9 @@ namespace PlayniteAchievements.Models.Settings
         public static class ManageAchievements
         {
             public const string Editor = "ManageAchievementsEditor";
+
+            /// <summary>The library editor's grid, which adds a Game column to the per-game one.</summary>
+            public const string LibraryEditor = "LibraryAchievementEditor";
         }
 
         public static class CategorySummaries
@@ -54,6 +101,7 @@ namespace PlayniteAchievements.Models.Settings
             public const string FriendsOverview = "FriendsOverview";
             public const string ViewFriendsAchievements = "ViewFriendsAchievements";
             public const string DesktopTheme = "DesktopTheme";
+            public const string WorkshopPreview = "WorkshopPreview";
         }
     }
 
@@ -66,6 +114,7 @@ namespace PlayniteAchievements.Models.Settings
         private Dictionary<string, GridVerticalAlignment> _cellVerticalAlignments = new Dictionary<string, GridVerticalAlignment>(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, GridAlignment> _headerAlignments = new Dictionary<string, GridAlignment>(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, bool> _locked = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, bool> _hiddenHeaders = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
         public Dictionary<string, bool> Visibility
         {
@@ -114,6 +163,17 @@ namespace PlayniteAchievements.Models.Settings
             set => SetValue(ref _locked, NormalizeVisibility(value));
         }
 
+        /// <summary>
+        /// Columns whose header text is blanked (true) or explicitly shown (false): the header
+        /// menu's eye. The header keeps its size, sort arrow and click-to-sort; only the text is
+        /// not drawn. A column absent from the map shows its text unless its grid defaults it to hidden.
+        /// </summary>
+        public Dictionary<string, bool> HiddenHeaders
+        {
+            get => _hiddenHeaders;
+            set => SetValue(ref _hiddenHeaders, NormalizeVisibility(value));
+        }
+
         public GridColumnLayoutOptions Clone()
         {
             return new GridColumnLayoutOptions
@@ -124,7 +184,8 @@ namespace PlayniteAchievements.Models.Settings
                 CellAlignments = CellAlignments,
                 CellVerticalAlignments = CellVerticalAlignments,
                 HeaderAlignments = HeaderAlignments,
-                Locked = Locked
+                Locked = Locked,
+                HiddenHeaders = HiddenHeaders
             };
         }
 
@@ -247,6 +308,64 @@ namespace PlayniteAchievements.Models.Settings
             set => SetValue(ref _showControlBar, value);
         }
 
+        private IReadOnlyList<string> _hiddenControlBarItems;
+
+        /// <summary>
+        /// The control bar items (by id) this grid's bar leaves out while it shows; null or empty
+        /// shows every item. Always replaced, never edited in place, so a settings snapshot can
+        /// restore it.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(ObjectCreationHandling = Newtonsoft.Json.ObjectCreationHandling.Replace)]
+        public IReadOnlyList<string> HiddenControlBarItems
+        {
+            get => _hiddenControlBarItems;
+            set => SetValue(
+                ref _hiddenControlBarItems,
+                value == null || value.Count == 0 ? null : (IReadOnlyList<string>)value.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+        }
+
+        public bool IsControlBarItemHidden(string itemId) =>
+            !string.IsNullOrWhiteSpace(itemId) &&
+            _hiddenControlBarItems?.Contains(itemId, StringComparer.OrdinalIgnoreCase) == true;
+
+        /// <summary>Shows or hides one control bar item, replacing the list.</summary>
+        public void SetControlBarItemHidden(string itemId, bool hidden)
+        {
+            if (string.IsNullOrWhiteSpace(itemId) || IsControlBarItemHidden(itemId) == hidden)
+            {
+                return;
+            }
+
+            var items = (_hiddenControlBarItems ?? Array.Empty<string>()).ToList();
+            if (hidden)
+            {
+                items.Add(itemId);
+            }
+            else
+            {
+                items.RemoveAll(item => string.Equals(item, itemId, StringComparison.OrdinalIgnoreCase));
+            }
+
+            HiddenControlBarItems = items;
+        }
+
+        private IReadOnlyList<string> _controlBarItemOrder;
+
+        /// <summary>
+        /// The order of this grid's control bar items (by id, earliest first), on the bar and in
+        /// its Filters panel; null or empty keeps the default order, and an item it does not name
+        /// keeps its default neighbour. Always replaced, never edited in place, so a settings
+        /// snapshot can restore it.
+        /// </summary>
+        [Newtonsoft.Json.JsonProperty(ObjectCreationHandling = Newtonsoft.Json.ObjectCreationHandling.Replace)]
+        public IReadOnlyList<string> ControlBarItemOrder
+        {
+            get => _controlBarItemOrder;
+            set => SetValue(
+                ref _controlBarItemOrder,
+                value == null || value.Count == 0 ? null : (IReadOnlyList<string>)value.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+        }
+
         public double? RowHeight
         {
             get => _rowHeight;
@@ -269,6 +388,8 @@ namespace PlayniteAchievements.Models.Settings
         {
             target.ShowColumnHeaders = ShowColumnHeaders;
             target.ShowControlBar = ShowControlBar;
+            target.HiddenControlBarItems = HiddenControlBarItems?.ToList();
+            target.ControlBarItemOrder = ControlBarItemOrder?.ToList();
             target.RowHeight = RowHeight;
             target.MaxRows = MaxRows;
             target.Columns = Columns?.Clone() ?? new GridColumnLayoutOptions();
@@ -279,14 +400,18 @@ namespace PlayniteAchievements.Models.Settings
     {
         private bool _useCoverImages;
         private bool _showRarityGlow = true;
-        private bool _colorNamesByRarity;
+        private AchievementNameColorSource _nameColor;
+        private AchievementTagDisplay _tagDisplay = AchievementTagDisplay.Icons;
+        private AchievementStatusColorMode _statusColor = AchievementStatusColorMode.MissableUnobtainable;
         private bool _colorRarityColumnsByRarity;
         private DateDisplayMode _unlockDateMode = DateDisplayMode.DateAndTime;
-        private CompactListSortMode _sortMode = CompactListSortMode.UnlockTime;
+        private string _sortColumn = GridSortColumns.FromAchievementMode(CompactListSortMode.UnlockTime);
         private bool _sortDescending = true;
         private double? _maxHeight;
         private bool _startInCategoryMode;
         private bool _hideCategorySummaryRow;
+        private bool _inlineDetailsBeforeName;
+        private bool _inlineDetailsBeforeDescription;
 
         public bool UseCoverImages
         {
@@ -300,10 +425,60 @@ namespace PlayniteAchievements.Models.Settings
             set => SetValue(ref _showRarityGlow, value);
         }
 
+        public AchievementNameColorSource NameColor
+        {
+            get => _nameColor;
+            set
+            {
+                if (_nameColor == value)
+                {
+                    return;
+                }
+
+                var wasRarity = ColorNamesByRarity;
+                SetValue(ref _nameColor, value);
+                if (wasRarity != ColorNamesByRarity)
+                {
+                    OnPropertyChanged(nameof(ColorNamesByRarity));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Compatibility view of <see cref="NameColor"/> for the flat settings names themes bind:
+        /// true while names follow rarity. Clearing it turns name colors off only when they
+        /// followed rarity. Read from older settings and showcase page files but never written
+        /// (<see cref="ShouldSerializeColorNamesByRarity"/>), so a file carrying it still loads
+        /// and still passes the Workshop field list.
+        /// </summary>
         public bool ColorNamesByRarity
         {
-            get => _colorNamesByRarity;
-            set => SetValue(ref _colorNamesByRarity, value);
+            get => _nameColor == AchievementNameColorSource.Rarity;
+            set
+            {
+                if (value)
+                {
+                    NameColor = AchievementNameColorSource.Rarity;
+                }
+                else if (_nameColor == AchievementNameColorSource.Rarity)
+                {
+                    NameColor = AchievementNameColorSource.None;
+                }
+            }
+        }
+
+        public bool ShouldSerializeColorNamesByRarity() => false;
+
+        public AchievementTagDisplay TagDisplay
+        {
+            get => _tagDisplay;
+            set => SetValue(ref _tagDisplay, value);
+        }
+
+        public AchievementStatusColorMode StatusColor
+        {
+            get => _statusColor;
+            set => SetValue(ref _statusColor, value);
         }
 
         public bool ColorRarityColumnsByRarity
@@ -318,10 +493,22 @@ namespace PlayniteAchievements.Models.Settings
             set => SetValue(ref _unlockDateMode, value);
         }
 
-        public CompactListSortMode SortMode
+        /// <summary>
+        /// The default sort's column, by sort member path (see <see cref="GridSortColumns"/>).
+        /// Empty keeps the grid's source order.
+        /// </summary>
+        public string SortColumn
         {
-            get => _sortMode;
-            set => SetValue(ref _sortMode, value);
+            get => _sortColumn;
+            set => SetValue(ref _sortColumn, value ?? GridSortColumns.SourceOrder);
+        }
+
+        // Records saved before column keys hold the sort as an enum; read only, never written.
+        // Public because Playnite's settings serializer reads only public members.
+        [Newtonsoft.Json.JsonProperty(GridSortColumns.LegacySortModeName)]
+        public CompactListSortMode LegacySortMode
+        {
+            set => _sortColumn = GridSortColumns.FromAchievementMode(value);
         }
 
         public bool SortDescending
@@ -350,20 +537,39 @@ namespace PlayniteAchievements.Models.Settings
             set => SetValue(ref _hideCategorySummaryRow, value);
         }
 
+        // Show the first detail of the global detail priority (PersistedSettings.ProgressDetails)
+        // that each achievement has, in front of its name.
+        public bool InlineDetailsBeforeName
+        {
+            get => _inlineDetailsBeforeName;
+            set => SetValue(ref _inlineDetailsBeforeName, value);
+        }
+
+        // The same detail, in front of the description.
+        public bool InlineDetailsBeforeDescription
+        {
+            get => _inlineDetailsBeforeDescription;
+            set => SetValue(ref _inlineDetailsBeforeDescription, value);
+        }
+
         public AchievementGridOptions Clone()
         {
             var clone = new AchievementGridOptions();
             CopyCommonTo(clone);
             clone.UseCoverImages = UseCoverImages;
             clone.ShowRarityGlow = ShowRarityGlow;
-            clone.ColorNamesByRarity = ColorNamesByRarity;
+            clone.NameColor = NameColor;
+            clone.TagDisplay = TagDisplay;
+            clone.StatusColor = StatusColor;
             clone.ColorRarityColumnsByRarity = ColorRarityColumnsByRarity;
             clone.UnlockDateMode = UnlockDateMode;
-            clone.SortMode = SortMode;
+            clone.SortColumn = SortColumn;
             clone.SortDescending = SortDescending;
             clone.MaxHeight = MaxHeight;
             clone.StartInCategoryMode = StartInCategoryMode;
             clone.HideCategorySummaryRow = HideCategorySummaryRow;
+            clone.InlineDetailsBeforeName = InlineDetailsBeforeName;
+            clone.InlineDetailsBeforeDescription = InlineDetailsBeforeDescription;
             return clone;
         }
     }
@@ -374,12 +580,17 @@ namespace PlayniteAchievements.Models.Settings
         private bool _showMetadataPlatform = true;
         private bool _showMetadataPlaytime = true;
         private bool _showMetadataRegion = true;
+        private bool _showMetadataTotal;
+        private bool _showMetadataPoints;
+        private bool _showMetadataCollection;
+        private bool _showMetadataPrestige;
         private bool _showCompletionGlow = true;
         private bool _colorRarityColumnsByRarity;
         private bool _showNameAboveProgress;
         private bool _showRarityBadgesBelowProgress = true;
+        private bool _showCompletionFrame;
         private DateDisplayMode _lastPlayedDateMode = DateDisplayMode.DateAndTime;
-        private GameSummariesSortMode _sortMode = GameSummariesSortMode.RecentUnlock;
+        private string _sortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.RecentUnlock);
         private bool _sortDescending = true;
 
         public bool UseCoverImages
@@ -404,6 +615,34 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _showMetadataRegion;
             set => SetValue(ref _showMetadataRegion, value);
+        }
+
+        // Adds the total achievement count to the line under the name.
+        public bool ShowMetadataTotal
+        {
+            get => _showMetadataTotal;
+            set => SetValue(ref _showMetadataTotal, value);
+        }
+
+        // Adds the earned points to the line under the name.
+        public bool ShowMetadataPoints
+        {
+            get => _showMetadataPoints;
+            set => SetValue(ref _showMetadataPoints, value);
+        }
+
+        // Adds the Collection score total to the line under the name.
+        public bool ShowMetadataCollection
+        {
+            get => _showMetadataCollection;
+            set => SetValue(ref _showMetadataCollection, value);
+        }
+
+        // Adds the Prestige score total to the line under the name.
+        public bool ShowMetadataPrestige
+        {
+            get => _showMetadataPrestige;
+            set => SetValue(ref _showMetadataPrestige, value);
         }
 
         public bool ShowCompletionGlow
@@ -435,16 +674,36 @@ namespace PlayniteAchievements.Models.Settings
             set => SetValue(ref _showRarityBadgesBelowProgress, value);
         }
 
+        // Frames a completed game's cover in the completed brush, with the completion badge
+        // centred on the cover's bottom edge.
+        public bool ShowCompletionFrame
+        {
+            get => _showCompletionFrame;
+            set => SetValue(ref _showCompletionFrame, value);
+        }
+
         public DateDisplayMode LastPlayedDateMode
         {
             get => _lastPlayedDateMode;
             set => SetValue(ref _lastPlayedDateMode, value);
         }
 
-        public GameSummariesSortMode SortMode
+        /// <summary>
+        /// The default sort's column, by sort member path (see <see cref="GridSortColumns"/>).
+        /// Empty keeps the grid's source order (pin order on a pinned-games grid).
+        /// </summary>
+        public string SortColumn
         {
-            get => _sortMode;
-            set => SetValue(ref _sortMode, value);
+            get => _sortColumn;
+            set => SetValue(ref _sortColumn, value ?? GridSortColumns.SourceOrder);
+        }
+
+        // Records saved before column keys hold the sort as an enum; read only, never written.
+        // Public because Playnite's settings serializer reads only public members.
+        [Newtonsoft.Json.JsonProperty(GridSortColumns.LegacySortModeName)]
+        public GameSummariesSortMode LegacySortMode
+        {
+            set => _sortColumn = GridSortColumns.FromGameSummariesMode(value);
         }
 
         public bool SortDescending
@@ -461,12 +720,17 @@ namespace PlayniteAchievements.Models.Settings
             clone.ShowMetadataPlatform = ShowMetadataPlatform;
             clone.ShowMetadataPlaytime = ShowMetadataPlaytime;
             clone.ShowMetadataRegion = ShowMetadataRegion;
+            clone.ShowMetadataTotal = ShowMetadataTotal;
+            clone.ShowMetadataPoints = ShowMetadataPoints;
+            clone.ShowMetadataCollection = ShowMetadataCollection;
+            clone.ShowMetadataPrestige = ShowMetadataPrestige;
             clone.ShowCompletionGlow = ShowCompletionGlow;
             clone.ColorRarityColumnsByRarity = ColorRarityColumnsByRarity;
             clone.ShowNameAboveProgress = ShowNameAboveProgress;
             clone.ShowRarityBadgesBelowProgress = ShowRarityBadgesBelowProgress;
+            clone.ShowCompletionFrame = ShowCompletionFrame;
             clone.LastPlayedDateMode = LastPlayedDateMode;
-            clone.SortMode = SortMode;
+            clone.SortColumn = SortColumn;
             clone.SortDescending = SortDescending;
             return clone;
         }
@@ -540,6 +804,11 @@ namespace PlayniteAchievements.Models.Settings
         private bool _colorRarityColumnsByRarity;
         private bool _showNameAboveProgress;
         private bool _showRarityBadgesBelowProgress = true;
+        private bool _showMetadataTotal;
+        private bool _showMetadataPoints;
+        private bool _showMetadataCollection;
+        private bool _showMetadataPrestige;
+        private bool _showTreeOnly;
 
         public GridColumnLayoutOptions Columns
         {
@@ -596,6 +865,41 @@ namespace PlayniteAchievements.Models.Settings
             set => SetValue(ref _showRarityBadgesBelowProgress, value);
         }
 
+        // Adds the total achievement count to the line under the category name.
+        public bool ShowMetadataTotal
+        {
+            get => _showMetadataTotal;
+            set => SetValue(ref _showMetadataTotal, value);
+        }
+
+        // Adds the earned points to the line under the category name.
+        public bool ShowMetadataPoints
+        {
+            get => _showMetadataPoints;
+            set => SetValue(ref _showMetadataPoints, value);
+        }
+
+        // Adds the Collection score total to the line under the category name.
+        public bool ShowMetadataCollection
+        {
+            get => _showMetadataCollection;
+            set => SetValue(ref _showMetadataCollection, value);
+        }
+
+        // Adds the Prestige score total to the line under the category name.
+        public bool ShowMetadataPrestige
+        {
+            get => _showMetadataPrestige;
+            set => SetValue(ref _showMetadataPrestige, value);
+        }
+
+        // Leaves only the tree guide in the category name cell, so a row without one is blank.
+        public bool ShowTreeOnly
+        {
+            get => _showTreeOnly;
+            set => SetValue(ref _showTreeOnly, value);
+        }
+
         public CategorySummaryGridOptions Clone()
         {
             return new CategorySummaryGridOptions
@@ -607,7 +911,12 @@ namespace PlayniteAchievements.Models.Settings
                 ShowCompletionGlow = ShowCompletionGlow,
                 ColorRarityColumnsByRarity = ColorRarityColumnsByRarity,
                 ShowNameAboveProgress = ShowNameAboveProgress,
-                ShowRarityBadgesBelowProgress = ShowRarityBadgesBelowProgress
+                ShowRarityBadgesBelowProgress = ShowRarityBadgesBelowProgress,
+                ShowMetadataTotal = ShowMetadataTotal,
+                ShowMetadataPoints = ShowMetadataPoints,
+                ShowMetadataCollection = ShowMetadataCollection,
+                ShowMetadataPrestige = ShowMetadataPrestige,
+                ShowTreeOnly = ShowTreeOnly
             };
         }
     }
@@ -817,6 +1126,62 @@ namespace PlayniteAchievements.Models.Settings
             return _gameSummaries.Remove(id);
         }
 
+        public bool RemoveFriendSummaries(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id) || !_friendSummaries.TryGetValue(id, out var options))
+            {
+                return false;
+            }
+
+            DetachOptions(options);
+            return _friendSummaries.Remove(id);
+        }
+
+        /// <summary>
+        /// Stores a clone of <paramref name="options"/> under the surface, replacing (and
+        /// detaching) any existing record so change notifications follow the new instance.
+        /// </summary>
+        public void SetFriendSummaries(string id, FriendSummaryGridOptions options)
+        {
+            if (string.IsNullOrWhiteSpace(id) || options == null)
+            {
+                return;
+            }
+
+            RemoveFriendSummaries(id);
+            var copy = options.Clone();
+            _friendSummaries[id] = copy;
+            AttachOptions(FriendSummariesKindName, id, copy);
+        }
+
+        public bool RemoveCategorySummaries(string id)
+        {
+            if (string.IsNullOrWhiteSpace(id) || !_categorySummaries.TryGetValue(id, out var options))
+            {
+                return false;
+            }
+
+            DetachOptions(options);
+            return _categorySummaries.Remove(id);
+        }
+
+        /// <summary>
+        /// Stores a clone of <paramref name="options"/> under the surface, replacing (and
+        /// detaching) any existing record so change notifications follow the new instance.
+        /// </summary>
+        public void SetCategorySummaries(string id, CategorySummaryGridOptions options)
+        {
+            if (string.IsNullOrWhiteSpace(id) || options == null)
+            {
+                return;
+            }
+
+            RemoveCategorySummaries(id);
+            var copy = options.Clone();
+            _categorySummaries[id] = copy;
+            AttachOptions(CategorySummariesKindName, id, copy);
+        }
+
         /// <summary>
         /// Stores a clone of <paramref name="options"/> under the surface, replacing (and
         /// detaching) any existing record so change notifications follow the new instance.
@@ -948,6 +1313,12 @@ namespace PlayniteAchievements.Models.Settings
         /// </summary>
         public static bool TryResolveFriendSummariesId(string columnSettingsKey, out string id)
         {
+            if (ShowcaseGridSurfaces.IsFriendSummariesSurface(columnSettingsKey))
+            {
+                id = columnSettingsKey;
+                return true;
+            }
+
             return FriendSummaryIdsByColumnKey.TryGetValue(columnSettingsKey ?? string.Empty, out id);
         }
 
@@ -990,6 +1361,12 @@ namespace PlayniteAchievements.Models.Settings
 
         public static string ResolveFriendSummariesId(string columnSettingsKey)
         {
+            // The friends leaderboard widget keeps a record per instance, keyed by the raw key.
+            if (ShowcaseGridSurfaces.IsFriendSummariesSurface(columnSettingsKey))
+            {
+                return columnSettingsKey;
+            }
+
             return FriendSummaryIdsByColumnKey.TryGetValue(columnSettingsKey ?? string.Empty, out var id)
                 ? id
                 : GridOptionKeys.FriendSummaries.FriendsOverview;
@@ -1030,6 +1407,12 @@ namespace PlayniteAchievements.Models.Settings
 
         public static string ResolveCategorySummariesId(string columnSettingsKey)
         {
+            // An achievement grid widget's category list keeps its own per-instance record.
+            if (ShowcaseGridSurfaces.IsAchievementCategorySurface(columnSettingsKey))
+            {
+                return columnSettingsKey;
+            }
+
             switch (columnSettingsKey)
             {
                 case "OverviewSelectedGameCategorySummaries":
@@ -1042,6 +1425,8 @@ namespace PlayniteAchievements.Models.Settings
                     return GridOptionKeys.CategorySummaries.ViewFriendsAchievements;
                 case "DesktopThemeCategorySummaries":
                     return GridOptionKeys.CategorySummaries.DesktopTheme;
+                case "WorkshopPreviewCategorySummaries":
+                    return GridOptionKeys.CategorySummaries.WorkshopPreview;
                 case "ViewAchievementsCategorySummaries":
                 case "SingleGameCategorySummaries":
                 default:
@@ -1084,6 +1469,7 @@ namespace PlayniteAchievements.Models.Settings
             Ensure(_categorySummaries, GridOptionKeys.CategorySummaries.DesktopTheme, CreateDefaultCategorySummaries);
 
             Ensure(_manageAchievements, GridOptionKeys.ManageAchievements.Editor, () => new ManageAchievementsGridOptions());
+            Ensure(_manageAchievements, GridOptionKeys.ManageAchievements.LibraryEditor, () => new ManageAchievementsGridOptions());
 
             RefreshOptionSubscriptions();
         }
@@ -1184,7 +1570,7 @@ namespace PlayniteAchievements.Models.Settings
                 options.ShowControlBar = false;
                 // The projection's source order (recency, or pin order for the pinned source)
                 // holds until the user picks a sort.
-                options.SortMode = CompactListSortMode.None;
+                options.SortColumn = GridSortColumns.SourceOrder;
                 options.MaxRows = DefaultShowcaseRecentMaxRows;
             }
 
@@ -1222,7 +1608,16 @@ namespace PlayniteAchievements.Models.Settings
 
         private static FriendSummaryGridOptions CreateDefaultFriendSummaries(string key)
         {
-            return new FriendSummaryGridOptions();
+            var options = new FriendSummaryGridOptions();
+            if (ShowcaseGridSurfaces.IsFriendSummariesSurface(key))
+            {
+                // The friends leaderboard ranks by score until the user picks another sort.
+                options.ShowControlBar = false;
+                options.SortMode = FriendSummariesSortMode.CollectionScore;
+                options.MaxRows = DefaultShowcaseRecentMaxRows;
+            }
+
+            return options;
         }
 
         private static CategorySummaryGridOptions CreateDefaultCategorySummaries()

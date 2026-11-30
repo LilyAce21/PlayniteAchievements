@@ -9,6 +9,7 @@ using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Providers;
 using PlayniteAchievements.Providers.EmuLibrary;
 using PlayniteAchievements.Providers.RPCS3;
+using PlayniteAchievements.Providers.PlayStationTrophies;
 using PlayniteAchievements.Services;
 using PlayniteAchievements.Services.GameCustomData;
 using PlayniteAchievements.Services.Images;
@@ -466,7 +467,7 @@ namespace PlayniteAchievements.Providers.Tests
         }
 
         [TestMethod]
-        public async Task RefreshAsync_Collection_EnrichesRarityPerTrophySetTitle()
+        public async Task RefreshAsync_Collection_HintsEachTrophySetTitle()
         {
             var tempDir = CreateTempDirectory();
             var rpcs3Root = Path.Combine(tempDir, "rpcs3");
@@ -474,8 +475,6 @@ namespace PlayniteAchievements.Providers.Tests
 
             try
             {
-                Exophase.ExophaseMetadataEnricher.EnrichCalls.Clear();
-
                 CreateRpcs3TrophyData(rpcs3Root, "NPWR01435_00", "Sly 1", "Sly 1 Trophy");
                 CreateRpcs3TrophyData(rpcs3Root, "NPWR01433_00", "Sly 2", "Sly 2 Trophy");
 
@@ -505,12 +504,9 @@ namespace PlayniteAchievements.Providers.Tests
                 Assert.IsNotNull(data);
                 Assert.AreEqual(2, data.Achievements.Count);
 
-                var calls = Exophase.ExophaseMetadataEnricher.EnrichCalls;
-                Assert.AreEqual(2, calls.Count);
-                CollectionAssert.AreEquivalent(
-                    new[] { "Sly 1", "Sly 2" },
-                    calls.Select(call => call.SearchName).ToArray());
-                Assert.IsTrue(calls.All(call => call.AchievementCount == 1));
+                CollectionAssert.AreEquivalent(new[] { "Sly 1", "Sly 2" }, data.MetadataHints.SetTitles.ToArray());
+                // A collection's name belongs to no single set, so it is not searched.
+                Assert.IsNull(data.MetadataHints.SearchName);
             }
             finally
             {
@@ -519,67 +515,40 @@ namespace PlayniteAchievements.Providers.Tests
         }
 
         [TestMethod]
-        public async Task RefreshAsync_CollectionWithEnrichmentSlugOverride_EnrichesMergedListOnce()
+        public async Task RefreshAsync_SingleTrophySet_HintsItsSetTitle()
         {
             var tempDir = CreateTempDirectory();
             var rpcs3Root = Path.Combine(tempDir, "rpcs3");
-            var gameRoot = Path.Combine(tempDir, "Sly Collection");
-            var gameId = Guid.NewGuid();
-            var previousPlugin = PlayniteAchievementsPlugin.Instance;
+            var gameRoot = Path.Combine(tempDir, "Sly");
 
             try
             {
-                Exophase.ExophaseMetadataEnricher.EnrichCalls.Clear();
-
-                CreateRpcs3TrophyData(rpcs3Root, "NPWR01435_00", "Sly 1", "Sly 1 Trophy");
-                CreateRpcs3TrophyData(rpcs3Root, "NPWR01433_00", "Sly 2", "Sly 2 Trophy");
+                CreateRpcs3TrophyData(rpcs3Root, "NPWR01435_00", "Sly Cooper &amp; the Thievius Raccoonus", "Sly 1 Trophy");
 
                 Directory.CreateDirectory(gameRoot);
                 File.WriteAllText(Path.Combine(gameRoot, "PS3_DISC.SFB"), "SFB");
                 CreateTrpFile(
                     Path.Combine(gameRoot, "PS3_GAME", "TROPDIR", "NPWR01435_00", "TROPHY.TRP"),
                     "NPWR01435_00",
-                    "Sly 1",
+                    "Sly Cooper &amp; the Thievius Raccoonus",
                     "Sly 1 Disc Trophy");
-                CreateTrpFile(
-                    Path.Combine(gameRoot, "PS3_GAME", "TROPDIR", "NPWR01433_00", "TROPHY.TRP"),
-                    "NPWR01433_00",
-                    "Sly 2",
-                    "Sly 2 Disc Trophy");
-
-                var store = new GameCustomDataStore(Path.Combine(tempDir, "store"));
-                store.Save(gameId, new GameCustomDataFile
-                {
-                    PlayniteGameId = gameId,
-                    ExophaseEnrichmentSlugOverride = "sly-cooper-and-the-thievius-raccoonus"
-                });
-
-                PlayniteAchievementsPlugin.Instance = new PlayniteAchievementsPlugin
-                {
-                    GameCustomDataStore = store
-                };
 
                 var provider = CreateProvider(rpcs3Root, useExophaseForRarity: true);
                 var game = new Game
                 {
-                    Id = gameId,
-                    Name = "The Sly Collection",
+                    Id = Guid.NewGuid(),
+                    Name = "Sly 1 (PS3)",
                     InstallDirectory = gameRoot
                 };
 
                 var data = await RefreshSingleGameAsync(provider, game).ConfigureAwait(false);
 
                 Assert.IsNotNull(data);
-                Assert.AreEqual(2, data.Achievements.Count);
-
-                var calls = Exophase.ExophaseMetadataEnricher.EnrichCalls;
-                Assert.AreEqual(1, calls.Count);
-                Assert.IsNull(calls[0].SearchName);
-                Assert.AreEqual(2, calls[0].AchievementCount);
+                Assert.AreEqual("Sly Cooper & the Thievius Raccoonus", data.MetadataHints.SearchName);
+                Assert.AreEqual(0, data.MetadataHints.SetTitles.Count);
             }
             finally
             {
-                PlayniteAchievementsPlugin.Instance = previousPlugin;
                 DeleteDirectory(tempDir);
             }
         }
@@ -2735,7 +2704,7 @@ BCUS98246: 'D:\RPCS3\Other Collection.iso' # trailing comment
                 var paramSfo = Path.Combine(tempDir, "PARAM.SFO");
                 CreateParamSfo(paramSfo, "Sly 1", "BCUS00001");
 
-                var values = Rpcs3ParamSfoReader.ReadStringValues(paramSfo);
+                var values = ParamSfoReader.ReadStringValues(paramSfo);
 
                 Assert.AreEqual("Sly 1", values["TITLE"]);
                 Assert.AreEqual("BCUS00001", values["TITLE_ID"]);
@@ -2773,8 +2742,14 @@ BCUS98246: 'D:\RPCS3\Other Collection.iso' # trailing comment
             var registry = new ProviderRegistry(settings, new[] { "RPCS3" });
             var providerSettings = registry.GetSettings<Rpcs3Settings>();
             providerSettings.ExecutablePaths = new List<string> { Path.Combine(rpcs3Root, "rpcs3.exe") };
-            providerSettings.UseExophaseForRarity = useExophaseForRarity;
             registry.Save(providerSettings);
+            if (useExophaseForRarity)
+            {
+                settings.Persisted.MetadataPlatformChoices = new Dictionary<string, MetadataChoices>
+                {
+                    ["RPCS3"] = new MetadataChoices { Rarity = MetadataChoices.Exophase }
+                };
+            }
 
             return new Rpcs3DataProvider(
                 new FakeLogger(),

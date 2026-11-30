@@ -7,6 +7,7 @@
              xmlns:helpers="clr-namespace:PlayniteAchievements.Views.Helpers"
              xmlns:controls="clr-namespace:PlayniteAchievements.Views.Controls"
              xmlns:converters="clr-namespace:PlayniteAchievements.Views.Converters"
+             xmlns:local="clr-namespace:PlayniteAchievements.Views.ManageAchievements"
              mc:Ignorable="d"
              d:DesignHeight="620"
              d:DesignWidth="980"
@@ -19,8 +20,10 @@
             </ResourceDictionary.MergedDictionaries>
 
             <converters:BooleanConverter x:Key="BoolToVis" Mode="ToVisibility" />
+            <converters:DefaultGameImageConverter x:Key="EditorDefaultGameImage" />
             <converters:BooleanConverter x:Key="InverseBoolToVis" Mode="InvertedToVisibility" />
             <converters:ProviderIconConverter x:Key="ProviderIconConverter" />
+            <converters:FontLineHeightConverter x:Key="FontLineHeightConverter" />
 
             <!-- Column headers reach the view model through this rather than through
                  RelativeSource. A DataGridColumn is not in the visual tree, so a FindAncestor
@@ -30,10 +33,10 @@
             <helpers:BindingProxy x:Key="EditorTabContext" Data="{Binding}" />
 
             <Style x:Key="CardBorderStyle" TargetType="Border">
-                <Setter Property="Background" Value="{DynamicResource ControlBackgroundBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource NormalBorderBrush}" />
+                <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Panel}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Border}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="CornerRadius" Value="{DynamicResource PlayAch.Radius.Layout}" />
                 <Setter Property="Padding" Value="12" />
             </Style>
 
@@ -43,21 +46,136 @@
                 <Setter Property="Margin" Value="0,0,8,8" />
             </Style>
 
+            <!-- The row actions as glyphs, so the toolbar leaves room for the header beside it on a
+                 narrow window. The label moves to the tooltip, which a disabled button still shows.
+                 Codepoints are IcoFont glyph names read from Playnite's shipped icofont.ttf: undo,
+                 redo, plus, copy, history, trash, download, upload-alt. (upload proper is a drive
+                 with indicator dots on one side, so it reads off-center beside download.) -->
+            <Style x:Key="ToolbarIconButtonStyle" TargetType="Button" BasedOn="{StaticResource PlayAch.Button.ToolbarIconStyle}">
+                <Setter Property="Margin" Value="0,0,8,8" />
+            </Style>
+
             <Style x:Key="GridEditorTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
                 <Setter Property="MinHeight" Value="26" />
                 <Setter Property="Padding" Value="6,2" />
                 <Setter Property="VerticalAlignment" Value="Center" />
-                <Setter Property="Background" Value="{DynamicResource PanelBackgroundBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource NormalBorderBrush}" />
+                <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Input.Background}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Input.Border}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-                <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}" />
+                <Setter Property="CaretBrush" Value="{DynamicResource PlayAch.Brush.Text}" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
+                <!-- The font's own pitch, fixed, so a wrapped line sits at the same height in the
+                     TextBox and in its resting TextBlock face; see FontLineHeightConverter. -->
+                <Setter Property="TextBlock.LineStackingStrategy" Value="BlockLineHeight" />
+                <Setter Property="TextBlock.LineHeight">
+                    <Setter.Value>
+                        <MultiBinding Converter="{StaticResource FontLineHeightConverter}">
+                            <Binding Path="FontFamily" RelativeSource="{RelativeSource Self}" />
+                            <Binding Path="FontSize" RelativeSource="{RelativeSource Self}" />
+                        </MultiBinding>
+                    </Setter.Value>
+                </Setter>
                 <Style.Triggers>
                     <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                        <Setter Property="BorderBrush" Value="{DynamicResource HighlightGlyphBrush}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Accent}" />
                     </Trigger>
                 </Style.Triggers>
+            </Style>
+
+            <!-- The resting face of a grid text editor: the same box as GridEditorTextBoxStyle with
+                 a TextBlock inside, so a row costs a border and a text run rather than a TextBox.
+                 EditOnClickPresenter swaps the real box in on a press. Corner, hover border and font
+                 come from the same tokens as PlayAch.TextBox.BaseStyle, and the text margin is the
+                 box's padding plus the TextBox content host's own 2px inset (measured: text at 9,5
+                 in both), so nothing moves when the box takes over. -->
+            <Style x:Key="GridEditorDisplayBorderStyle" TargetType="Border">
+                <Setter Property="MinHeight" Value="26" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Input.Background}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Input.Border}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="{DynamicResource PlayAch.Radius.Layout}" />
+                <Setter Property="SnapsToDevicePixels" Value="True" />
+                <Setter Property="Cursor" Value="IBeam" />
+                <Style.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Accent}" />
+                    </Trigger>
+                    <!-- A cell whose editor would be disabled: the presenter takes the IsEnabled
+                         binding, so presses never reach it, and the face dims as the box would. -->
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Opacity" Value="{StaticResource PlayAch.Opacity.Disabled}" />
+                        <Setter Property="Cursor" Value="Arrow" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- Built like the TextBox it stands in for, so rounding lands on the same element with the
+                 same values at any DPI: a centered host with the box's 6,2 padding (the ScrollViewer
+                 content host), and the text inset 2px at the sides as the TextBoxView is. Centering the
+                 TextBlock itself put a single line half a pixel off the TextBox's. -->
+            <Style x:Key="GridEditorDisplayHostStyle" TargetType="Border">
+                <Setter Property="Padding" Value="6,2" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+
+            <Style x:Key="GridEditorDisplayTextStyle" TargetType="TextBlock">
+                <Setter Property="Margin" Value="2,0" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}" />
+                <Setter Property="FontFamily" Value="{DynamicResource PlayAch.FontFamily.Body}" />
+                <Setter Property="FontSize" Value="{DynamicResource PlayAch.FontSize.Body}" />
+                <!-- The font's own pitch, fixed, so a wrapped line sits at the same height in the
+                     TextBox and in its resting TextBlock face; see FontLineHeightConverter. -->
+                <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+                <Setter Property="LineHeight">
+                    <Setter.Value>
+                        <MultiBinding Converter="{StaticResource FontLineHeightConverter}">
+                            <Binding Path="FontFamily" RelativeSource="{RelativeSource Self}" />
+                            <Binding Path="FontSize" RelativeSource="{RelativeSource Self}" />
+                        </MultiBinding>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- The unlock-time cell's resting faces stand in for a DatePicker, a TextBox and a
+                 ComboBox in their PlayAch base styles, so they take those controls' input chrome:
+                 the input brushes, the control height and the small corner. Padding 0,7 gives the
+                 measured 32px box with the text at y=8, as the real editors have it. -->
+            <Style x:Key="GridInputDisplayBorderStyle" TargetType="Border">
+                <Setter Property="MinHeight" Value="{StaticResource PlayAch.Size.Control.Height}" />
+                <Setter Property="Padding" Value="0,7" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Input.Background}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Input.Border}" />
+                <Setter Property="BorderThickness" Value="{StaticResource PlayAch.Thickness.Border}" />
+                <Setter Property="CornerRadius" Value="{DynamicResource PlayAch.Radius.Layout}" />
+                <Setter Property="SnapsToDevicePixels" Value="True" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Style.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Accent}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style x:Key="GridInputDisplayTextStyle" TargetType="TextBlock">
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="TextWrapping" Value="NoWrap" />
+                <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}" />
+                <Setter Property="FontFamily" Value="{DynamicResource PlayAch.FontFamily.Body}" />
+                <Setter Property="FontSize" Value="{DynamicResource PlayAch.FontSize.Body}" />
+            </Style>
+
+            <!-- The drop-down chevron the DatePicker and ComboBox base styles draw. -->
+            <Style x:Key="GridInputDisplayChevronStyle" TargetType="TextBlock">
+                <Setter Property="Text" Value="6" />
+                <Setter Property="FontFamily" Value="Marlett" />
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="TextAlignment" Value="Center" />
+                <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Glyph}" />
             </Style>
 
             <!-- Sits inside the name and description cells, so it is sized to the editor text box
@@ -107,22 +225,12 @@
             </Style>
 
             <Style x:Key="MaskedCellTextStyle" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}" />
                 <Setter Property="Opacity" Value="0.55" />
                 <Setter Property="FontStyle" Value="Italic" />
                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="Margin" Value="6,0" />
-            </Style>
-
-            <!-- The clear button for an icon slot, beside its box rather than over it. The shared
-                 style is built for a search field, where the box is wide and its text short; an
-                 icon path fills the box, so the button sat on top of the text and could not be
-                 picked out. Only the placement changes - the look, and the rule that hides it when
-                 there is nothing to clear, come from the shared style. -->
-            <Style x:Key="IconClearButtonStyle" TargetType="Button" BasedOn="{StaticResource ClearSearchButtonStyle}">
-                <Setter Property="HorizontalAlignment" Value="Center" />
-                <Setter Property="Margin" Value="4,0,0,0" />
             </Style>
 
             <Style x:Key="DropdownButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -140,48 +248,82 @@
                 <Setter Property="Margin" Value="8,0,0,0" />
                 <Setter Property="FontSize" Value="16" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Background" Value="{DynamicResource PanelBackgroundBrush}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource NormalBorderBrush}" />
+                <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Button.Background}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Button.Border}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}" />
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
 
+            <!-- Paste and Browse stacked beside an icon slot: two half-height buttons together
+                 span the 56px thumbnail, so the slot stays narrow enough for two across. -->
+            <Style x:Key="InlineSlotButtonStyle" TargetType="Button" BasedOn="{StaticResource InlineBrowseButtonStyle}">
+                <Setter Property="Height" Value="26" />
+            </Style>
+
             <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}" />
                 <Setter Property="Opacity" Value="0.72" />
                 <Setter Property="Margin" Value="0,8,0,4" />
             </Style>
 
             <Style x:Key="StatusTextStyle" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}" />
                 <Setter Property="Opacity" Value="0.82" />
                 <Setter Property="TextWrapping" Value="Wrap" />
                 <Style.Triggers>
                     <DataTrigger Binding="{Binding StatusIsError}" Value="True">
-                        <Setter Property="Foreground" Value="#FFE07070" />
+                        <Setter Property="Foreground" Value="{StaticResource PlayAch.Brush.ErrorText}" />
                         <Setter Property="Opacity" Value="1" />
                     </DataTrigger>
                 </Style.Triggers>
             </Style>
 
-            <Style x:Key="PreviewBorderStyle" TargetType="Border">
-                <Setter Property="Width" Value="38" />
-                <Setter Property="Height" Value="38" />
-                <Setter Property="CornerRadius" Value="4" />
-                <Setter Property="BorderBrush" Value="{DynamicResource NormalBorderBrush}" />
+            <Style x:Key="PreviewBorderStyle" TargetType="Border" BasedOn="{StaticResource PlayAch.FilePickTarget.Style}">
+                <Setter Property="Width" Value="56" />
+                <Setter Property="Height" Value="56" />
+                <Setter Property="CornerRadius" Value="{DynamicResource PlayAch.Radius.Layout}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Border}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="Background" Value="{DynamicResource PanelBackgroundBrush}" />
+                <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Panel}" />
                 <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+
+            <!-- Under an icon slot's thumbnail: whether it shows the user's own art. Tag carries
+                 the slot's override flag. -->
+            <Style x:Key="IconSourceCaptionStyle" TargetType="TextBlock">
+                <Setter Property="Text" Value="{DynamicResource LOCPlayAch_Common_Default}" />
+                <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}" />
+                <Setter Property="Opacity" Value="{StaticResource PlayAch.Opacity.Secondary}" />
+                <Setter Property="FontSize" Value="{DynamicResource PlayAch.FontSize.Caption}" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="Margin" Value="0,3,0,0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                        <Setter Property="Text" Value="{DynamicResource LOCPlayAch_Common_Custom}" />
+                        <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Accent}" />
+                        <Setter Property="FontWeight" Value="SemiBold" />
+                        <Setter Property="Opacity" Value="1" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+
+            <!-- The unlocked caption names a borrowed icon's source; the user's own art still reads Custom. -->
+            <Style x:Key="UnlockedIconSourceCaptionStyle" TargetType="TextBlock" BasedOn="{StaticResource IconSourceCaptionStyle}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding HasBorrowedUnlockedIcon}" Value="True">
+                        <Setter Property="Text" Value="{Binding BorrowedIconSourceName}" />
+                    </DataTrigger>
+                </Style.Triggers>
             </Style>
 
             <Style x:Key="VariantBadgeStyle" TargetType="Border">
                 <Setter Property="Width" Value="24" />
                 <Setter Property="Height" Value="24" />
                 <Setter Property="CornerRadius" Value="12" />
-                <Setter Property="BorderBrush" Value="{DynamicResource NormalBorderBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Border}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="Background" Value="#12000000" />
+                <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Chrome.Background}" />
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
         </ResourceDictionary>
@@ -207,12 +349,12 @@
                          custom bucket, or the provider. The rail already says which tab this is. -->
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="{Binding SourceHeading}"
-                                   Foreground="{DynamicResource TextBrush}"
+                                   Foreground="{DynamicResource PlayAch.Brush.Text}"
                                    FontWeight="SemiBold"
                                    VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
                         <!-- One button: it links an unlinked game and relinks a linked one. -->
-                        <Button Content="{DynamicResource LOCPlayAch_ManageAchievements_Tab_ManualTracking}"
+                        <Button Content="{DynamicResource LOCPlayAch_ManageAchievements_LinkDefinitions}"
                                 Command="{Binding ManualLinkCommand}"
                                 Style="{StaticResource ToolbarButtonStyle}"
                                 Margin="12,0,0,0"
@@ -222,6 +364,31 @@
                                 Style="{StaticResource ToolbarButtonStyle}"
                                 Margin="0"
                                 Visibility="{Binding IsManuallyTrackedGame, Converter={StaticResource BoolToVis}}" />
+                        <!-- The linked file: Link File until a file is linked, then Edit Linked File,
+                             which opens the same window. The file and its state are in the tooltip;
+                             a warning glyph shows when the link cannot be read. -->
+                        <Button Content="{DynamicResource LOCPlayAch_LinkedFile_LinkButton}"
+                                ToolTip="{DynamicResource LOCPlayAch_LinkedFile_LinkHint}"
+                                Command="{Binding OpenLinkedFileCommand}"
+                                Style="{StaticResource ToolbarButtonStyle}"
+                                Margin="12,0,0,0"
+                                Visibility="{Binding ShowLinkFileButton, Converter={StaticResource BoolToVis}}" />
+                        <Button ToolTip="{Binding LinkedFileToolTip}"
+                                Command="{Binding OpenLinkedFileCommand}"
+                                Style="{StaticResource ToolbarButtonStyle}"
+                                Margin="12,0,0,0"
+                                Visibility="{Binding ShowEditLinkedFileButton, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xEF1B;"
+                                           FontFamily="{DynamicResource PlayAch.FontFamily.Icon}"
+                                           Foreground="{DynamicResource PlayAch.Brush.AuthError}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0"
+                                           Visibility="{Binding LinkedFileHasProblem, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="{DynamicResource LOCPlayAch_LinkedFile_EditButton}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                     <TextBlock Text="{Binding StatusText}"
                                Style="{StaticResource StatusTextStyle}"
@@ -234,7 +401,7 @@
                     <StackPanel Orientation="Horizontal"
                                 Margin="0,10,0,0"
                                 Visibility="{Binding IsManuallyTrackedGame, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{DynamicResource LOCPlayAch_ManageAchievements_Overview_Provider}"
+                        <TextBlock Text="{DynamicResource LOCPlayAch_Common_Platform}"
                                    Style="{StaticResource FieldLabelStyle}"
                                    Margin="0,0,8,0"
                                    VerticalAlignment="Center" />
@@ -251,7 +418,7 @@
                     <StackPanel Margin="0,10,0,0"
                                 Visibility="{Binding IsCustomOnlyGame, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="{DynamicResource LOCPlayAch_ManageAchievements_Overview_Provider}"
+                            <TextBlock Text="{DynamicResource LOCPlayAch_Common_Platform}"
                                        Style="{StaticResource FieldLabelStyle}"
                                        Margin="0,0,8,0"
                                        VerticalAlignment="Center" />
@@ -301,100 +468,106 @@
                             HorizontalAlignment="Right"
                             VerticalAlignment="Top"
                             Margin="12,0,0,0">
-                    <!-- Three groups: row edits, transfer, and the destructive reset kept apart on the right. -->
-                    <WrapPanel HorizontalAlignment="Right">
-                    <!-- The history, in a group of its own rather than at the head of the row of
-                         per-achievement actions. It applies to everything in this tab, not only
-                         to those, and the second row below centres under that row - counting
-                         these two would push it off the buttons it belongs under.
+                    <!-- Two rows, both right-aligned. The first is icons: the history, the actions
+                         on the selected achievements, and transfer, in groups. The second is the
+                         text buttons that rewrite the whole list, with the destructive reset kept
+                         apart at the end.
 
-                         Disabled rather than hidden when there is nothing to undo, like the other
-                         conditional buttons here: hiding them would reflow the row as the user
-                         works. The tooltip names the edit, since the label cannot. -->
+                         The history applies to everything in this tab, not only the selection, so
+                         it is its own group. Disabled rather than hidden when there is nothing to
+                         undo, like the other conditional buttons here: hiding them would reflow the
+                         row as the user works. The tooltip names the edit. -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <StackPanel Orientation="Horizontal"
-                                VerticalAlignment="Top"
                                 Margin="0,0,16,0">
                         <Button x:Name="UndoButton"
-                                Content="{DynamicResource LOCPlayAch_Common_Undo}"
+                                Content="&#xEE0B;"
                                 ToolTip="{Binding UndoDescription}"
                                 Command="{Binding UndoCommand}"
-                                Style="{StaticResource ToolbarButtonStyle}" />
+                                Style="{StaticResource ToolbarIconButtonStyle}" />
                         <Button x:Name="RedoButton"
-                                Content="{DynamicResource LOCPlayAch_Common_Redo}"
+                                Content="&#xEDFE;"
                                 ToolTip="{Binding RedoDescription}"
                                 Command="{Binding RedoCommand}"
-                                Style="{StaticResource ToolbarButtonStyle}" />
+                                Style="{StaticResource ToolbarIconButtonStyle}" />
                     </StackPanel>
 
-                    <StackPanel Margin="0,0,16,0">
-                    <StackPanel Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,0">
                         <Button x:Name="AddButton"
-                                Content="{DynamicResource LOCPlayAch_Common_Add}"
+                                Content="&#xEFC2;"
+                                ToolTip="{DynamicResource LOCPlayAch_Common_Add}"
                                 Command="{Binding AddCommand}"
-                                Style="{StaticResource ToolbarButtonStyle}" />
+                                Style="{StaticResource ToolbarIconButtonStyle}" />
                         <Button x:Name="DuplicateButton"
-                                Content="{DynamicResource LOCPlayAch_Common_Duplicate}"
+                                Content="&#xEDEA;"
+                                ToolTip="{DynamicResource LOCPlayAch_Common_Duplicate}"
                                 Command="{Binding DuplicateCommand}"
-                                Style="{StaticResource ToolbarButtonStyle}" />
+                                Style="{StaticResource ToolbarIconButtonStyle}" />
                         <Button x:Name="RevertButton"
-                                Content="{DynamicResource LOCPlayAch_ManageAchievements_Editor_Revert}"
+                                Content="&#xEF46;"
                                 ToolTip="{DynamicResource LOCPlayAch_ManageAchievements_Editor_RevertHint}"
                                 Command="{Binding RevertCommand}"
-                                Style="{StaticResource ToolbarButtonStyle}" />
+                                Style="{StaticResource ToolbarIconButtonStyle}" />
                         <Button x:Name="DeleteButton"
-                                Content="{DynamicResource LOCPlayAch_Common_Delete}"
+                                Content="&#xEE09;"
+                                ToolTip="{DynamicResource LOCPlayAch_Common_Delete}"
                                 Command="{Binding DeleteCommand}"
-                                Style="{StaticResource ToolbarButtonStyle}" />
+                                Style="{StaticResource ToolbarIconButtonStyle}" />
                     </StackPanel>
-                        <!-- Second row: the shortcuts that rewrite one facet of the list, kept
-                             off the row of per-achievement actions and centered under the group
-                             they sit beneath. -->
-                        <WrapPanel HorizontalAlignment="Center">
-                            <Button x:Name="AutoCapstoneButton"
-                                    Content="{DynamicResource LOCPlayAch_ManageAchievements_Custom_AutoCapstone}"
-                                    ToolTip="{DynamicResource LOCPlayAch_ManageAchievements_Custom_AutoCapstoneHint}"
-                                    Command="{Binding AutoCapstoneCommand}"
-                                    Style="{StaticResource ToolbarButtonStyle}"
-                                    Margin="0,0,0,8" />
-                            <Button x:Name="ResetOrderButton"
-                                    Content="{DynamicResource LOCPlayAch_ManageAchievements_Order_Reset}"
-                                    Command="{Binding ResetOrderCommand}"
-                                    Style="{StaticResource ToolbarButtonStyle}"
-                                    Margin="0,0,0,8" />
-                        </WrapPanel>
-                    </StackPanel>
-                    <!-- Top of the line, not stretched down it: the group beside these carries a
-                         second row, and a wrap panel would otherwise give every item that height. -->
-                    <StackPanel Orientation="Horizontal" Margin="0,0,16,0" VerticalAlignment="Top">
+                    <StackPanel Orientation="Horizontal">
                         <Button x:Name="ImportFileButton"
-                                Content="{DynamicResource LOCPlayAch_Common_Import}"
-                                Command="{Binding ImportFileCommand}"
-                                Style="{StaticResource ToolbarButtonStyle}" />
-                        <Button x:Name="ExportButton"
-                                Content="{DynamicResource LOCPlayAch_ManageAchievements_Overrides_ExportButton}"
+                                Content="&#xEF08;"
+                                ToolTip="{DynamicResource LOCPlayAch_Common_Import}"
                                 Click="ContextMenuButton_Click"
-                                Style="{StaticResource ToolbarButtonStyle}">
+                                Style="{StaticResource ToolbarIconButtonStyle}">
                             <Button.ContextMenu>
-                                <ContextMenu>
+                                <ContextMenu Style="{StaticResource AchievementContextMenuStyle}"
+                                             ItemContainerStyle="{StaticResource AchievementContextMenuItemStyle}">
+                                    <MenuItem Header="{DynamicResource LOCPlayAch_Workshop_Menu_FromFile}"
+                                              Command="{Binding ImportFileCommand}" />
+                                    <MenuItem Header="{DynamicResource LOCPlayAch_Workshop_Menu_FromWorkshop}"
+                                              Command="{Binding ImportFromWorkshopCommand}" />
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                        <Button x:Name="ExportButton"
+                                Content="&#xF01C;"
+                                ToolTip="{DynamicResource LOCPlayAch_ManageAchievements_Overrides_ExportButton}"
+                                Click="ContextMenuButton_Click"
+                                Style="{StaticResource ToolbarIconButtonStyle}">
+                            <Button.ContextMenu>
+                                <ContextMenu Style="{StaticResource AchievementContextMenuStyle}"
+                                             ItemContainerStyle="{StaticResource AchievementContextMenuItemStyle}">
                                     <MenuItem Header="{DynamicResource LOCPlayAch_ManageAchievements_Overrides_CustomDataHeader}"
                                               Command="{Binding ExportAllCustomDataCommand}" />
-                                    <Separator />
-                                    <MenuItem Header="{DynamicResource LOCPlayAch_ManageAchievements_Custom_ExportAchievements}"
-                                              Command="{Binding ExportAchievementsCommand}" />
+                                    <MenuItem Header="{DynamicResource LOCPlayAch_Workshop_Share}"
+                                              Command="{Binding ShareToWorkshopCommand}" />
+                                    <Separator Style="{StaticResource AchievementContextMenuSeparatorStyle}" />
                                     <MenuItem Header="{DynamicResource LOCPlayAch_ManageAchievements_Custom_ExportTemplate}"
                                               Command="{Binding ExportTemplateCommand}" />
                                 </ContextMenu>
                             </Button.ContextMenu>
                         </Button>
                     </StackPanel>
-                    <Button x:Name="ResetButton"
-                            VerticalAlignment="Top"
-                            Content="{DynamicResource LOCPlayAch_Button_ResetAll}"
-                            ToolTip="{DynamicResource LOCPlayAch_ManageAchievements_Custom_ResetHint}"
-                            Command="{Binding ResetCommand}"
-                            Style="{StaticResource ToolbarButtonStyle}"
-                            Margin="0,0,0,8" />
-                    </WrapPanel>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button x:Name="AutoCapstoneButton"
+                                Content="{DynamicResource LOCPlayAch_ManageAchievements_Custom_AutoCapstone}"
+                                ToolTip="{DynamicResource LOCPlayAch_ManageAchievements_Custom_AutoCapstoneHint}"
+                                Command="{Binding AutoCapstoneCommand}"
+                                Style="{StaticResource ToolbarButtonStyle}" />
+                        <Button x:Name="ResetOrderButton"
+                                Content="{DynamicResource LOCPlayAch_ManageAchievements_Order_Reset}"
+                                Command="{Binding ResetOrderCommand}"
+                                Style="{StaticResource ToolbarButtonStyle}"
+                                Margin="0,0,24,8" />
+                        <Button x:Name="ResetButton"
+                                Content="{DynamicResource LOCPlayAch_Button_ResetAll}"
+                                ToolTip="{DynamicResource LOCPlayAch_ManageAchievements_Custom_ResetHint}"
+                                Command="{Binding ResetCommand}"
+                                Style="{StaticResource ToolbarButtonStyle}" />
+                    </StackPanel>
 
                 </StackPanel>
             </Grid>
@@ -412,23 +585,16 @@
                      the pane away hands the whole width to the grid. -->
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-            <!-- The grid owns its own scrolling. Nested in a ScrollViewer it was measured with
-                 unbounded height, which defeats row virtualization entirely and realizes every
-                 row: fine for a handful of authored achievements, but this editor now lists a
-                 whole library. The add button therefore sits below the grid rather than trailing
-                 the last row. -->
-            <Grid Grid.Column="0">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-
-                <!-- Narrowing the list and acting on a selection, above the grid they apply to.
-                     The filter drives the collection view only: the rows behind it stay whole, so
-                     every write still sees every achievement. -->
-                <Grid Grid.Row="0" Margin="0,0,0,8">
+                <!-- Narrowing the list and acting on a selection, across the grid and the details
+                     pane so the search box keeps its width beside the dropdowns. The filter drives
+                     the collection view only: the rows behind it stay whole, so every write still
+                     sees every achievement. -->
+                <Grid Grid.Row="0" Grid.ColumnSpan="3" Margin="0,0,0,8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -439,7 +605,7 @@
                         <TextBox x:Name="FilterTextBox"
                                  Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged, Delay=150, Mode=TwoWay}"
                                  Style="{StaticResource ManageAchievementsSearchTextBoxStyle}" />
-                        <TextBlock Text="{DynamicResource LOCPlayAch_Common_FilterAchievementsPlaceholder}"
+                        <TextBlock Text="{DynamicResource LOCPlayAch_Filter_Achievements}"
                                    Tag="{Binding Text, ElementName=FilterTextBox}"
                                    Style="{StaticResource ManageAchievementsEditSearchPlaceholderTextStyle}" />
                         <Button x:Name="ClearFilterButton"
@@ -449,6 +615,25 @@
                     </Grid>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0">
+                        <!-- The library editor's games: one picked lists that game whole, with every
+                             editing feature; none or several list rows across games. -->
+                        <Button x:Name="GameFilterButton"
+                                DataContext="{Binding GameFilter.Item}"
+                                Style="{StaticResource AchievementSelectorButtonStyle}"
+                                Content="{Binding DisplayText}"
+                                Click="MultiSelectFilter_Click"
+                                MinWidth="140"
+                                MaxWidth="{Binding Width}"
+                                Height="{StaticResource PlayAch.Size.Control.Height}"
+                                Margin="0,0,6,0"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding DataContext.IsLibraryScope, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}"
+                                ToolTip="{DynamicResource LOCPlayAch_Column_Game}">
+                            <Button.ContextMenu>
+                                <ContextMenu Style="{StaticResource AchievementSelectorContextMenuStyle}"
+                                             ItemContainerStyle="{StaticResource AchievementMultiSelectMenuItemStyle}" />
+                            </Button.ContextMenu>
+                        </Button>
                         <!-- The same summary-button-over-checkable-menu the overview grids use,
                              so these read and behave like every other filter in the plugin: several
                              choices at once, and a button that names its facet until something is
@@ -463,7 +648,7 @@
                                 Height="{StaticResource PlayAch.Size.Control.Height}"
                                 Margin="0,0,6,0"
                                 VerticalAlignment="Center"
-                                ToolTip="{DynamicResource LOCPlayAch_Common_Label_Category}">
+                                ToolTip="{DynamicResource LOCPlayAch_Common_Category}">
                             <Button.ContextMenu>
                                 <ContextMenu Style="{StaticResource AchievementSelectorContextMenuStyle}"
                                              ItemContainerStyle="{StaticResource AchievementMultiSelectMenuItemStyle}" />
@@ -478,7 +663,7 @@
                                 Height="{StaticResource PlayAch.Size.Control.Height}"
                                 Margin="0,0,6,0"
                                 VerticalAlignment="Center"
-                                ToolTip="{DynamicResource LOCPlayAch_Common_Label_Type}">
+                                ToolTip="{DynamicResource LOCPlayAch_Common_Tags}">
                             <Button.ContextMenu>
                                 <ContextMenu Style="{StaticResource AchievementSelectorContextMenuStyle}"
                                              ItemContainerStyle="{StaticResource AchievementMultiSelectMenuItemStyle}" />
@@ -540,10 +725,22 @@
                     </StackPanel>
                 </Grid>
 
+            <!-- The grid owns its own scrolling. Nested in a ScrollViewer it was measured with
+                 unbounded height, which defeats row virtualization entirely and realizes every
+                 row: fine for a handful of authored achievements, but this editor now lists a
+                 whole library. The add button therefore sits below the grid rather than trailing
+                 the last row. -->
+            <Grid Grid.Row="1" Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
             <DataGrid x:Name="CustomAchievementsGrid"
-                      Grid.Row="1"
-                      ItemsSource="{Binding AchievementRows}"
+                      Grid.Row="0"
+                      Style="{StaticResource PlayAch.DataGrid.BaseStyle}"
+                      Foreground="{DynamicResource PlayAch.Brush.Text}"
+                      ItemsSource="{Binding GridRows}"
                       SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
                       SelectionChanged="AchievementsGrid_SelectionChanged"
                       AutoGenerateColumns="False"
@@ -553,7 +750,6 @@
                       AllowDrop="True"
                       HeadersVisibility="Column"
                       GridLinesVisibility="None"
-                      RowBackground="Transparent"
                       BorderThickness="0"
                       Background="Transparent"
                       CanUserAddRows="False"
@@ -594,11 +790,19 @@
                     <!-- Row order is the achievement order, so the list is dragged directly.
                          Custom achievements take part like any other row, which is what lets an
                          authored one sit between two provider ones. -->
-                    <DataGridTemplateColumn Width="44" MinWidth="44" MaxWidth="44" CanUserResize="False" CanUserSort="False" CanUserReorder="False" IsReadOnly="True"
-                                            helpers:ColumnVisibilityHelper.ColumnKey="EditorOrder">
+                    <DataGridTemplateColumn Header="{DynamicResource LOCPlayAch_ManageAchievements_Tab_AchievementOrder}"
+                                            Width="44" MinWidth="44" MaxWidth="44" CanUserResize="False" CanUserSort="False" CanUserReorder="False" IsReadOnly="True"
+                                            helpers:ColumnVisibilityHelper.ColumnKey="EditorOrder"
+                                            helpers:DataGridColumnLayoutService.IsHeaderTextHidden="True">
                         <DataGridTemplateColumn.CellStyle>
                             <Style TargetType="DataGridCell" BasedOn="{StaticResource ManageAchievementsControllerCellStyle}">
                                 <Setter Property="Cursor" Value="SizeAll" />
+                                <!-- Rows listed across games keep their games' orders and do not drag. -->
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsListEditLocked}" Value="True">
+                                        <Setter Property="Cursor" Value="Arrow" />
+                                    </DataTrigger>
+                                </Style.Triggers>
                             </Style>
                         </DataGridTemplateColumn.CellStyle>
                         <DataGridTemplateColumn.CellTemplate>
@@ -609,9 +813,19 @@
                                 <Border Tag="DragHandle"
                                         Background="Transparent"
                                         HorizontalAlignment="Stretch"
-                                        VerticalAlignment="Stretch"
-                                        Cursor="SizeAll"
-                                        ToolTip="{DynamicResource LOCPlayAch_ManageAchievements_Order_Hint}">
+                                        VerticalAlignment="Stretch">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Cursor" Value="SizeAll" />
+                                            <Setter Property="ToolTip" Value="{DynamicResource LOCPlayAch_ManageAchievements_Order_Hint}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsListEditLocked}" Value="True">
+                                                    <Setter Property="Cursor" Value="Arrow" />
+                                                    <Setter Property="ToolTip" Value="{x:Null}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
                                     <Grid>
                                         <!-- Customization marker. It shares the handle cell rather
                                              than taking a column of its own: the grid is already
@@ -629,30 +843,45 @@
                                              starts a drag, which the reorder behavior decides by
                                              column rather than by what was hit. The arrow cursor
                                              marks it as something to read rather than drag. -->
-                                        <Border Width="14"
-                                                HorizontalAlignment="Left"
-                                                VerticalAlignment="Stretch"
-                                                Margin="-4,0,0,0"
-                                                Background="Transparent"
-                                                Cursor="Arrow"
-                                                ToolTip="{Binding CustomizationToolTip}"
-                                                Visibility="{Binding IsCustomized, Converter={StaticResource BoolToVis}}">
-                                            <Border Width="5"
-                                                    HorizontalAlignment="Left"
-                                                    VerticalAlignment="Stretch"
-                                                    Margin="4,3,0,3"
-                                                    CornerRadius="2.5"
-                                                    SnapsToDevicePixels="True"
-                                                    UseLayoutRounding="True"
-                                                    Background="{DynamicResource PlayAch.Brush.Text.Secondary}" />
-                                        </Border>
+                                        <controls:LazyContent IsActive="{Binding IsCustomized}">
+                                            <controls:LazyContent.Template>
+                                                <DataTemplate>
+                                                    <Border Width="14"
+                                                            HorizontalAlignment="Left"
+                                                            VerticalAlignment="Stretch"
+                                                            Margin="-4,0,0,0"
+                                                            Background="Transparent"
+                                                            Cursor="Arrow"
+                                                            ToolTip="{Binding CustomizationToolTip}">
+                                                        <Border Width="5"
+                                                                HorizontalAlignment="Left"
+                                                                VerticalAlignment="Stretch"
+                                                                Margin="4,3,0,3"
+                                                                CornerRadius="2.5"
+                                                                SnapsToDevicePixels="True"
+                                                                UseLayoutRounding="True"
+                                                                Background="{DynamicResource PlayAch.Brush.Text.Secondary}" />
+                                                    </Border>
+                                                </DataTemplate>
+                                            </controls:LazyContent.Template>
+                                        </controls:LazyContent>
                                         <TextBlock Tag="DragHandle"
                                                    Text="&#x2630;"
                                                    HorizontalAlignment="Center"
                                                    Margin="8,0,0,0"
                                                    VerticalAlignment="Center"
                                                    Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                                   Opacity="0.65" />
+                                                   Opacity="0.65">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource PlayAch.TextBlock.BaseStyle}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsListEditLocked}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
                                     </Grid>
                                 </Border>
                             </DataTemplate>
@@ -661,13 +890,15 @@
 
                     <!-- The same status glyphs the other achievement grids use: unlocked, capstone
                          and goal at a glance, rather than reading three separate controls. -->
-                    <DataGridTemplateColumn Width="36"
+                    <DataGridTemplateColumn Header="{DynamicResource LOCPlayAch_Column_Status}"
+                                            Width="36"
                                             MinWidth="36"
                                             MaxWidth="36"
                                             CanUserResize="False"
                                             CanUserReorder="False"
                                             IsReadOnly="True"
                                             helpers:ColumnVisibilityHelper.ColumnKey="EditorStatus"
+                                            helpers:DataGridColumnLayoutService.IsHeaderTextHidden="True"
                                             CellStyle="{StaticResource ManageAchievementsIconCellStyle}"
                                             CellTemplate="{StaticResource AchievementStatusTemplate}" />
 
@@ -700,13 +931,48 @@
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
 
+                    <!-- The library editor's rows span games, so each names its own. A per-game
+                         editor drops this column before its layout is read. -->
+                    <!-- The library editor's only: the game's icon, named in its tooltip, sized by the
+                         column like the achievement icon beside it. The Manage window removes it. -->
+                    <DataGridTemplateColumn x:Name="EditorGameColumn"
+                                            Width="58"
+                                            MinWidth="32"
+                                            MaxWidth="180"
+                                            SortMemberPath="GameName"
+                                            IsReadOnly="True"
+                                            helpers:ColumnVisibilityHelper.ColumnKey="EditorGameIcon"
+                                            helpers:ColumnVisibilityHelper.ColumnDisplayName="{DynamicResource LOCPlayAch_Column_Game}"
+                                            Header="{DynamicResource LOCPlayAch_Column_Game}">
+                        <DataGridTemplateColumn.CellStyle>
+                            <Style TargetType="DataGridCell" BasedOn="{StaticResource ManageAchievementsIconCellStyle}">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="ToolTip" Value="{Binding GameName}"/>
+                            </Style>
+                        </DataGridTemplateColumn.CellStyle>
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <controls:SquareDecorator>
+                                    <Image Stretch="Uniform"
+                                           Margin="2"
+                                           RenderOptions.BitmapScalingMode="HighQuality"
+                                           helpers:AsyncImage.Uri="{Binding GameIconPath, Converter={StaticResource EditorDefaultGameImage}, ConverterParameter=icon}"
+                                           helpers:AsyncImage.DecodePixel="96"
+                                           helpers:AsyncImage.CapAtOwnSize="{DynamicResource PlayAch.Image.CapAtOwnSize}"
+                                           helpers:RoundedClip.Radius="{DynamicResource PlayAch.Radius.Art}" />
+                                </controls:SquareDecorator>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
                     <!-- Bounded like the other achievement grids' icon columns: the icon fills the
                          cell, so the column width is the icon size. -->
-                    <DataGridTemplateColumn Width="58"
+                    <DataGridTemplateColumn x:Name="EditorIconColumn"
+                                            Width="58"
                                             MinWidth="32"
                                             MaxWidth="180"
                                             helpers:ColumnVisibilityHelper.ColumnKey="EditorIcon"
-                                            helpers:ColumnVisibilityHelper.ColumnDisplayName="{DynamicResource LOCPlayAch_Column_Icon}">
+                                            helpers:ColumnVisibilityHelper.ColumnDisplayName="{DynamicResource LOCPlayAch_Common_Icon}">
                         <!-- The column's own toggle, reaching every masked icon on screen at once
                              rather than one click per row. Shown only while something is maskable,
                              like the per-row toggles. -->
@@ -759,36 +1025,40 @@
                                      whole cell should accept it. The grid's own drag handler has
                                      already moved the selection onto this row by then, so the
                                      pane shows the icon that changed. -->
-                                <!-- Square from the column width, so the row height is settled in
-                                     the first layout pass and never waits on the bitmap. -->
-                                <Grid Background="Transparent"
-                                      Height="{Binding ActualWidth, RelativeSource={RelativeSource Self}}"
-                                      AllowDrop="True"
-                                      PreviewDragOver="IconDropTarget_PreviewDragOver"
-                                      PreviewDrop="IconDropTarget_Drop">
-                                    <!-- Sized by the cell rather than fixed, the way the shared
-                                         AchievementIconTemplate is, so resizing the column
-                                         resizes the icon instead of the space around it. -->
-                                    <Image Stretch="Uniform"
-                                           Margin="2"
-                                           RenderOptions.BitmapScalingMode="HighQuality"
-                                           helpers:AsyncImage.Uri="{Binding DisplayIcon}"
-                                           helpers:AsyncImage.DecodePixel="128"
-                                           PreviewMouseLeftButtonDown="IconImage_PreviewMouseLeftButtonDown">
-                                        <Image.Style>
-                                            <Style TargetType="Image">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding CanReveal}" Value="True">
-                                                        <Setter Property="Cursor" Value="Hand" />
-                                                    </DataTrigger>
-                                                    <DataTrigger Binding="{Binding IsIconCovered}" Value="True">
-                                                        <Setter Property="ToolTip" Value="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Image.Style>
-                                    </Image>
-                                </Grid>
+                                <!-- Square from the width the cell offers while measuring, so a new row has its
+                                     height in the first layout pass. A Height bound to ActualWidth arrived a pass
+                                     late, and the grid packed rows in at the short height before they grew. -->
+                                <controls:SquareDecorator>
+                                    <Grid Background="Transparent"
+                                          AllowDrop="{Binding CanEditIcons}"
+                                          PreviewDragOver="IconDropTarget_PreviewDragOver"
+                                          PreviewDrop="IconDropTarget_Drop">
+                                        <!-- Sized by the cell rather than fixed, the way the shared
+                                             AchievementIconTemplate is, so resizing the column
+                                             resizes the icon instead of the space around it. -->
+                                        <Image Stretch="Uniform"
+                                               Margin="2"
+                                               RenderOptions.BitmapScalingMode="HighQuality"
+                                               helpers:AsyncImage.Uri="{Binding DisplayIcon}"
+                                               helpers:AsyncImage.DecodePixel="128"
+                                               helpers:AsyncImage.CapAtOwnSize="{DynamicResource PlayAch.Image.CapAtOwnSize}"
+                                               helpers:RoundedClip.Radius="{DynamicResource PlayAch.Radius.AchievementIcon}"
+                                               PreviewMouseLeftButtonDown="IconImage_PreviewMouseLeftButtonDown">
+                                            <Image.Style>
+                                                <Style TargetType="Image">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CanReveal}" Value="True">
+                                                            <Setter Property="Cursor" Value="Hand" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsIconCovered}" Value="True">
+                                                            <Setter Property="ToolTip" Value="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Image.Style>
+                                        </Image>
+                                    </Grid>
+                                </controls:SquareDecorator>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
@@ -855,39 +1125,65 @@
                                          readable at the column's width instead of only where the
                                          caret happens to be. Enter commits and Shift+Enter starts
                                          a line, which is what AcceptsReturn is here for. -->
-                                    <TextBox Grid.Column="0"
-                                             Text="{Binding DisplayName, Mode=OneWay}"
-                                             Style="{StaticResource GridEditorTextBoxStyle}"
-                                             Visibility="{Binding IsTitleHidden, Converter={StaticResource InverseBoolToVis}}"
-                                             TextWrapping="Wrap"
-                                             AcceptsReturn="True"
-                                             LostFocus="RoutedCellTextBox_Commit"
-                                             PreviewKeyDown="RoutedCellTextBox_KeyDown"
-                                             helpers:EditorCellRouting.Field="DisplayName" />
-                                    <Border Grid.Column="0"
-                                            Background="Transparent"
-                                            HorizontalAlignment="Stretch"
-                                            VerticalAlignment="Stretch"
-                                            Cursor="Hand"
-                                            ToolTip="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
-                                            Visibility="{Binding IsTitleHidden, Converter={StaticResource BoolToVis}}"
-                                            PreviewMouseLeftButtonDown="MaskedTitle_PreviewMouseLeftButtonDown">
-                                        <TextBlock Text="{DynamicResource LOCPlayAch_Achievements_HiddenTitle}"
-                                                   Style="{StaticResource MaskedCellTextStyle}" />
-                                    </Border>
-                                    <Button Grid.Column="1"
-                                            Style="{StaticResource RevealToggleButtonStyle}"
-                                            Visibility="{Binding CanRevealTitle, Converter={StaticResource BoolToVis}}"
-                                            Click="ToggleTitleRevealButton_Click">
-                                        <Grid>
-                                        <TextBlock Text="&#xEF22;"
-                                                   Style="{StaticResource RevealGlyphTextStyle}"
-                                                   Visibility="{Binding IsTitleHidden, Converter={StaticResource BoolToVis}}" />
-                                        <TextBlock Text="&#xEF24;"
-                                                   Style="{StaticResource RevealGlyphTextStyle}"
-                                                   Visibility="{Binding IsTitleHidden, Converter={StaticResource InverseBoolToVis}}" />
-                                    </Grid>
-                                    </Button>
+                                    <controls:EditOnClickPresenter Grid.Column="0"
+                                                                   VerticalAlignment="Center"
+                                                                   helpers:EditorCellRouting.Field="DisplayName"
+                                                                   PreviewDragOver="TextDropCell_PreviewDragOver"
+                                                                   PreviewDrop="TextDropCell_Drop"
+                                                                   Visibility="{Binding IsTitleHidden, Converter={StaticResource InverseBoolToVis}}">
+                                        <controls:EditOnClickPresenter.DisplayTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource GridEditorDisplayBorderStyle}">
+                                                    <Border Style="{StaticResource GridEditorDisplayHostStyle}">
+                                                        <TextBlock Text="{Binding DisplayName}"
+                                                                   Style="{StaticResource GridEditorDisplayTextStyle}" />
+                                                    </Border>
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.DisplayTemplate>
+                                        <controls:EditOnClickPresenter.EditorTemplate>
+                                            <DataTemplate>
+                                                <TextBox Text="{Binding DisplayName, Mode=OneWay}"
+                                                         Style="{StaticResource GridEditorTextBoxStyle}"
+                                                         TextWrapping="Wrap"
+                                                         AcceptsReturn="True"
+                                                         PreviewKeyDown="RoutedCellTextBox_KeyDown"
+                                                         helpers:EditorCellRouting.Field="DisplayName" />
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.EditorTemplate>
+                                    </controls:EditOnClickPresenter>
+                                    <controls:LazyContent Grid.Column="0" IsActive="{Binding IsTitleHidden}">
+                                        <controls:LazyContent.Template>
+                                            <DataTemplate>
+                                                <Border Background="Transparent"
+                                                        HorizontalAlignment="Stretch"
+                                                        VerticalAlignment="Stretch"
+                                                        Cursor="Hand"
+                                                        ToolTip="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
+                                                        PreviewMouseLeftButtonDown="MaskedTitle_PreviewMouseLeftButtonDown">
+                                                    <TextBlock Text="{DynamicResource LOCPlayAch_Achievements_HiddenTitle}"
+                                                               Style="{StaticResource MaskedCellTextStyle}" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:LazyContent.Template>
+                                    </controls:LazyContent>
+                                    <controls:LazyContent Grid.Column="1" IsActive="{Binding CanRevealTitle}">
+                                        <controls:LazyContent.Template>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource RevealToggleButtonStyle}"
+                                                        Click="ToggleTitleRevealButton_Click">
+                                                    <Grid>
+                                                    <TextBlock Text="&#xEF22;"
+                                                               Style="{StaticResource RevealGlyphTextStyle}"
+                                                               Visibility="{Binding IsTitleHidden, Converter={StaticResource BoolToVis}}" />
+                                                    <TextBlock Text="&#xEF24;"
+                                                               Style="{StaticResource RevealGlyphTextStyle}"
+                                                               Visibility="{Binding IsTitleHidden, Converter={StaticResource InverseBoolToVis}}" />
+                                                </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </controls:LazyContent.Template>
+                                    </controls:LazyContent>
                                 </Grid>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
@@ -906,7 +1202,7 @@
                                             helpers:ColumnVisibilityHelper.ColumnKey="EditorDescription"
                                             IsReadOnly="True"
                                             helpers:EditorCellRouting.RoutesToSelection="True"
-                                            helpers:ColumnVisibilityHelper.ColumnDisplayName="{DynamicResource LOCPlayAch_Column_Description}">
+                                            helpers:ColumnVisibilityHelper.ColumnDisplayName="{DynamicResource LOCPlayAch_Common_Description}">
                         <DataGridTemplateColumn.Header>
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -922,7 +1218,7 @@
                                         Width="30"
                                         Visibility="{Binding Data.CanRevealAnyDescription, Source={StaticResource EditorTabContext}, Converter={StaticResource BoolToVis}}" />
                                 <TextBlock Grid.Column="1"
-                                           Text="{DynamicResource LOCPlayAch_Column_Description}"
+                                           Text="{DynamicResource LOCPlayAch_Common_Description}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" />
@@ -948,39 +1244,122 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox Grid.Column="0"
-                                             Text="{Binding Description, Mode=OneWay}"
-                                             Style="{StaticResource GridEditorTextBoxStyle}"
-                                             Visibility="{Binding IsDescriptionHidden, Converter={StaticResource InverseBoolToVis}}"
-                                             TextWrapping="Wrap"
-                                             AcceptsReturn="True"
-                                             LostFocus="RoutedCellTextBox_Commit"
-                                             PreviewKeyDown="RoutedCellTextBox_KeyDown"
-                                             helpers:EditorCellRouting.Field="Description" />
-                                    <Border Grid.Column="0"
-                                            Background="Transparent"
-                                            HorizontalAlignment="Stretch"
-                                            VerticalAlignment="Stretch"
-                                            Cursor="Hand"
-                                            ToolTip="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
-                                            Visibility="{Binding IsDescriptionHidden, Converter={StaticResource BoolToVis}}"
-                                            PreviewMouseLeftButtonDown="MaskedDescription_PreviewMouseLeftButtonDown">
-                                        <TextBlock Text="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
-                                                   Style="{StaticResource MaskedCellTextStyle}" />
-                                    </Border>
-                                    <Button Grid.Column="1"
-                                            Style="{StaticResource RevealToggleButtonStyle}"
-                                            Visibility="{Binding CanRevealDescription, Converter={StaticResource BoolToVis}}"
-                                            Click="ToggleDescriptionRevealButton_Click">
-                                        <Grid>
-                                        <TextBlock Text="&#xEF22;"
-                                                   Style="{StaticResource RevealGlyphTextStyle}"
-                                                   Visibility="{Binding IsDescriptionHidden, Converter={StaticResource BoolToVis}}" />
-                                        <TextBlock Text="&#xEF24;"
-                                                   Style="{StaticResource RevealGlyphTextStyle}"
-                                                   Visibility="{Binding IsDescriptionHidden, Converter={StaticResource InverseBoolToVis}}" />
-                                    </Grid>
-                                    </Button>
+                                    <controls:EditOnClickPresenter Grid.Column="0"
+                                                                   VerticalAlignment="Center"
+                                                                   helpers:EditorCellRouting.Field="Description"
+                                                                   PreviewDragOver="TextDropCell_PreviewDragOver"
+                                                                   PreviewDrop="TextDropCell_Drop"
+                                                                   Visibility="{Binding IsDescriptionHidden, Converter={StaticResource InverseBoolToVis}}">
+                                        <controls:EditOnClickPresenter.DisplayTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource GridEditorDisplayBorderStyle}">
+                                                    <Border Style="{StaticResource GridEditorDisplayHostStyle}">
+                                                        <TextBlock Text="{Binding Description}"
+                                                                   Style="{StaticResource GridEditorDisplayTextStyle}" />
+                                                    </Border>
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.DisplayTemplate>
+                                        <controls:EditOnClickPresenter.EditorTemplate>
+                                            <DataTemplate>
+                                                <TextBox Text="{Binding Description, Mode=OneWay}"
+                                                         Style="{StaticResource GridEditorTextBoxStyle}"
+                                                         TextWrapping="Wrap"
+                                                         AcceptsReturn="True"
+                                                         PreviewKeyDown="RoutedCellTextBox_KeyDown"
+                                                         helpers:EditorCellRouting.Field="Description" />
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.EditorTemplate>
+                                    </controls:EditOnClickPresenter>
+                                    <controls:LazyContent Grid.Column="0" IsActive="{Binding IsDescriptionHidden}">
+                                        <controls:LazyContent.Template>
+                                            <DataTemplate>
+                                                <Border Background="Transparent"
+                                                        HorizontalAlignment="Stretch"
+                                                        VerticalAlignment="Stretch"
+                                                        Cursor="Hand"
+                                                        ToolTip="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
+                                                        PreviewMouseLeftButtonDown="MaskedDescription_PreviewMouseLeftButtonDown">
+                                                    <TextBlock Text="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
+                                                               Style="{StaticResource MaskedCellTextStyle}" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:LazyContent.Template>
+                                    </controls:LazyContent>
+                                    <controls:LazyContent Grid.Column="1" IsActive="{Binding CanRevealDescription}">
+                                        <controls:LazyContent.Template>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource RevealToggleButtonStyle}"
+                                                        Click="ToggleDescriptionRevealButton_Click">
+                                                    <Grid>
+                                                    <TextBlock Text="&#xEF22;"
+                                                               Style="{StaticResource RevealGlyphTextStyle}"
+                                                               Visibility="{Binding IsDescriptionHidden, Converter={StaticResource BoolToVis}}" />
+                                                    <TextBlock Text="&#xEF24;"
+                                                               Style="{StaticResource RevealGlyphTextStyle}"
+                                                               Visibility="{Binding IsDescriptionHidden, Converter={StaticResource InverseBoolToVis}}" />
+                                                </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </controls:LazyContent.Template>
+                                    </controls:LazyContent>
+                                </Grid>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <!-- The key a linked file matches by. Editable for authored rows, where it is the
+                         achievement's id; a provider row shows the provider's key read-only. Masked
+                         with the description, since the key is often the spoiler. -->
+                    <DataGridTemplateColumn Header="{DynamicResource LOCPlayAch_Column_ApiName}"
+                                            Width="180"
+                                            MinWidth="80"
+                                            SortMemberPath="ApiNameText"
+                                            helpers:ColumnVisibilityHelper.ColumnKey="EditorApiName"
+                                            IsReadOnly="True"
+                                            helpers:EditorCellRouting.RoutesToSelection="True"
+                                            helpers:ColumnVisibilityHelper.ColumnDisplayName="{DynamicResource LOCPlayAch_Column_ApiName}">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <controls:EditOnClickPresenter VerticalAlignment="Center"
+                                                                   IsEnabled="{Binding CanEditApiName}"
+                                                                   helpers:EditorCellRouting.Field="ApiNameText"
+                                                                   Visibility="{Binding IsDescriptionHidden, Converter={StaticResource InverseBoolToVis}}">
+                                        <controls:EditOnClickPresenter.DisplayTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource GridEditorDisplayBorderStyle}">
+                                                    <Border Style="{StaticResource GridEditorDisplayHostStyle}">
+                                                        <TextBlock Text="{Binding ApiNameText}"
+                                                                   Style="{StaticResource GridEditorDisplayTextStyle}" />
+                                                    </Border>
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.DisplayTemplate>
+                                        <controls:EditOnClickPresenter.EditorTemplate>
+                                            <DataTemplate>
+                                                <TextBox Text="{Binding ApiNameText, Mode=OneWay}"
+                                                         Style="{StaticResource GridEditorTextBoxStyle}"
+                                                         PreviewKeyDown="RoutedCellTextBox_KeyDown"
+                                                         helpers:EditorCellRouting.Field="ApiNameText" />
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.EditorTemplate>
+                                    </controls:EditOnClickPresenter>
+                                    <controls:LazyContent IsActive="{Binding IsDescriptionHidden}">
+                                        <controls:LazyContent.Template>
+                                            <DataTemplate>
+                                                <Border Background="Transparent"
+                                                        HorizontalAlignment="Stretch"
+                                                        VerticalAlignment="Stretch"
+                                                        Cursor="Hand"
+                                                        ToolTip="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
+                                                        PreviewMouseLeftButtonDown="MaskedDescription_PreviewMouseLeftButtonDown">
+                                                    <TextBlock Text="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
+                                                               Style="{StaticResource MaskedCellTextStyle}" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:LazyContent.Template>
+                                    </controls:LazyContent>
                                 </Grid>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
@@ -1020,46 +1399,100 @@
                                                    HorizontalAlignment="Center"
                                                    VerticalAlignment="Center"
                                                    Visibility="{Binding CanEditUnlockTime, Converter={StaticResource InverseBoolToVis}}" />
-                                        <StackPanel Orientation="Horizontal"
-                                                    HorizontalAlignment="Center"
-                                                    VerticalAlignment="Center"
-                                                    Visibility="{Binding CanEditUnlockTime, Converter={StaticResource BoolToVis}}">
-                                            <!-- One way with the pick applied in code, like the
-                                                 rest of the routed cells: a two-way binding here
-                                                 would write on the refresh a recycled container
-                                                 gets, not only on a pick. -->
-                                            <DatePicker SelectedDate="{Binding UnlockDate, Mode=OneWay}"
-                                                        SelectedDateChanged="UnlockDateCell_SelectedDateChanged"
-                                                        Padding="4,2"
-                                                        Margin="0,0,6,0" />
-                                            <TextBox Text="{Binding TimeText, Mode=OneWay}"
-                                                     LostFocus="RoutedCellTextBox_Commit"
-                                                     PreviewKeyDown="RoutedCellTextBox_KeyDown"
-                                                     helpers:EditorCellRouting.Field="TimeText"
-                                                     Width="62"
-                                                     VerticalContentAlignment="Center"
-                                                     HorizontalContentAlignment="Center"
-                                                     Padding="4,0"
-                                                     MaxLength="5">
-                                                <TextBox.Style>
-                                                    <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsValidTime}" Value="False">
-                                                                <Setter Property="BorderBrush" Value="#FFE07070" />
-                                                                <Setter Property="BorderThickness" Value="2" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBox.Style>
-                                            </TextBox>
-                                            <ComboBox ItemsSource="{Binding AvailableTimeModes}"
-                                                      SelectedItem="{Binding SelectedTimeModeText, Mode=OneWay}"
-                                                      SelectionChanged="TimeModeCell_SelectionChanged"
-                                                      Width="74"
-                                                      VerticalContentAlignment="Center"
-                                                      Padding="4,0"
-                                                      Margin="2,0,0,0" />
-                                        </StackPanel>
+                                        <!-- Three plain boxes at rest, laid out exactly like the
+                                             editors, so the press lands on the editor it was
+                                             aimed at once they are swapped in. -->
+                                        <controls:LazyContent IsActive="{Binding CanEditUnlockTime}">
+                                            <controls:LazyContent.Template>
+                                                <DataTemplate>
+                                                    <controls:EditOnClickPresenter HorizontalAlignment="Center"
+                                                                                   VerticalAlignment="Center">
+                                                        <controls:EditOnClickPresenter.DisplayTemplate>
+                                                            <DataTemplate>
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <!-- Text and chevron placed where the DatePicker draws them: text at x=7, a 23px
+                                                                         button on the right. -->
+                                                                    <Border Style="{StaticResource GridInputDisplayBorderStyle}"
+                                                                            Width="118"
+                                                                            Margin="0,0,6,0">
+                                                                        <DockPanel>
+                                                                            <TextBlock DockPanel.Dock="Right"
+                                                                                       Width="23"
+                                                                                       Style="{StaticResource GridInputDisplayChevronStyle}" />
+                                                                            <TextBlock Text="{Binding UnlockDateText}"
+                                                                                       Margin="6,0,0,0"
+                                                                                       Style="{StaticResource GridInputDisplayTextStyle}" />
+                                                                        </DockPanel>
+                                                                    </Border>
+                                                                    <Border Style="{StaticResource GridInputDisplayBorderStyle}"
+                                                                            Width="62"
+                                                                            Cursor="IBeam">
+                                                                        <TextBlock Text="{Binding TimeText}"
+                                                                                   HorizontalAlignment="Center"
+                                                                                   Style="{StaticResource GridInputDisplayTextStyle}" />
+                                                                    </Border>
+                                                                    <!-- The ComboBox's content site starts at x=6 and its chevron sits in 20px, 2px in. -->
+                                                                    <Border Style="{StaticResource GridInputDisplayBorderStyle}"
+                                                                            Width="74"
+                                                                            Margin="2,0,0,0">
+                                                                        <DockPanel>
+                                                                            <TextBlock DockPanel.Dock="Right"
+                                                                                       Width="20"
+                                                                                       Margin="0,0,2,0"
+                                                                                       Style="{StaticResource GridInputDisplayChevronStyle}" />
+                                                                            <TextBlock Text="{Binding SelectedTimeModeText}"
+                                                                                       Margin="5,0,0,0"
+                                                                                       Style="{StaticResource GridInputDisplayTextStyle}" />
+                                                                        </DockPanel>
+                                                                    </Border>
+                                                                </StackPanel>
+                                                            </DataTemplate>
+                                                        </controls:EditOnClickPresenter.DisplayTemplate>
+                                                        <controls:EditOnClickPresenter.EditorTemplate>
+                                                            <DataTemplate>
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <!-- One way with the pick applied in code, like the
+                                                                         rest of the routed cells: a two-way binding here
+                                                                         would write on the refresh a recycled container
+                                                                         gets, not only on a pick. -->
+                                                                    <DatePicker SelectedDate="{Binding UnlockDate, Mode=OneWay}"
+                                                                                SelectedDateChanged="UnlockDateCell_SelectedDateChanged"
+                                                                                Width="118"
+                                                                                Padding="4,2"
+                                                                                Margin="0,0,6,0" />
+                                                                    <TextBox Text="{Binding TimeText, Mode=OneWay}"
+                                                                             PreviewKeyDown="RoutedCellTextBox_KeyDown"
+                                                                             helpers:EditorCellRouting.Field="TimeText"
+                                                                             Width="62"
+                                                                             VerticalContentAlignment="Center"
+                                                                             HorizontalContentAlignment="Center"
+                                                                             Padding="4,0"
+                                                                             MaxLength="5">
+                                                                        <TextBox.Style>
+                                                                            <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding IsValidTime}" Value="False">
+                                                                                        <Setter Property="BorderBrush" Value="{StaticResource PlayAch.Brush.ErrorText}" />
+                                                                                        <Setter Property="BorderThickness" Value="2" />
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </TextBox.Style>
+                                                                    </TextBox>
+                                                                    <ComboBox ItemsSource="{Binding AvailableTimeModes}"
+                                                                              SelectedItem="{Binding SelectedTimeModeText, Mode=OneWay}"
+                                                                              SelectionChanged="TimeModeCell_SelectionChanged"
+                                                                              Width="74"
+                                                                              VerticalContentAlignment="Center"
+                                                                              Padding="4,0"
+                                                                              Margin="2,0,0,0" />
+                                                                </StackPanel>
+                                                            </DataTemplate>
+                                                        </controls:EditOnClickPresenter.EditorTemplate>
+                                                    </controls:EditOnClickPresenter>
+                                                </DataTemplate>
+                                            </controls:LazyContent.Template>
+                                        </controls:LazyContent>
                                     </Grid>
                                 </Grid>
                             </DataTemplate>
@@ -1074,7 +1507,7 @@
                          to the selection the way the pane does. All start hidden; the header's
                          right-click menu is where they are turned on. -->
 
-                    <DataGridTemplateColumn Header="{DynamicResource LOCPlayAch_ManageAchievements_Custom_Hidden}"
+                    <DataGridTemplateColumn Header="{DynamicResource LOCPlayAch_Filter_Hidden}"
                                             Width="64"
                                             MinWidth="52"
                                             IsReadOnly="True"
@@ -1168,20 +1601,51 @@
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
 
-                    <DataGridTemplateColumn Header="{DynamicResource LOCPlayAch_Column_Rarity}"
-                                            Width="150"
-                                            MinWidth="112"
+                    <DataGridTemplateColumn Width="176"
+                                            MinWidth="136"
                                             IsReadOnly="True"
                                             CanUserSort="False"
                                             SortMemberPath="Rarity"
+                                            HeaderStyle="{StaticResource RevealColumnHeaderStyle}"
                                             helpers:ColumnVisibilityHelper.ColumnKey="EditorRarity"
+                                            helpers:ColumnVisibilityHelper.ColumnDisplayName="{DynamicResource LOCPlayAch_Column_Rarity}"
                                             helpers:EditorCellRouting.RoutesToSelection="True">
+                        <DataGridTemplateColumn.Header>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0"
+                                        Width="30"
+                                        Visibility="{Binding Data.CanRevealAnyRarity, Source={StaticResource EditorTabContext}, Converter={StaticResource BoolToVis}}"/>
+                                <TextBlock Grid.Column="1"
+                                           Text="{DynamicResource LOCPlayAch_Column_Rarity}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"/>
+                                <Button Grid.Column="2"
+                                        Style="{StaticResource RevealHeaderToggleButtonStyle}"
+                                        Visibility="{Binding Data.CanRevealAnyRarity, Source={StaticResource EditorTabContext}, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding Data.ToggleAllRaritiesRevealCommand, Source={StaticResource EditorTabContext}}">
+                                    <Grid>
+                                        <TextBlock Text="&#xEF22;"
+                                                   Style="{StaticResource RevealGlyphTextStyle}"
+                                                   Visibility="{Binding Data.AreAllRaritiesRevealed, Source={StaticResource EditorTabContext}, Converter={StaticResource InverseBoolToVis}}"/>
+                                        <TextBlock Text="&#xEF24;"
+                                                   Style="{StaticResource RevealGlyphTextStyle}"
+                                                   Visibility="{Binding Data.AreAllRaritiesRevealed, Source={StaticResource EditorTabContext}, Converter={StaticResource BoolToVis}}"/>
+                                    </Grid>
+                                </Button>
+                            </Grid>
+                        </DataGridTemplateColumn.Header>
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <Grid VerticalAlignment="Center" Margin="4,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Image Grid.Column="0"
@@ -1210,17 +1674,38 @@
                                                         <Setter Property="Visibility" Value="Visible" />
                                                         <Setter Property="Source" Value="{DynamicResource BadgeRarityCommon}" />
                                                     </DataTrigger>
+                                                    <!-- Last, so the masked badge beats the tier triggers above. -->
+                                                    <DataTrigger Binding="{Binding IsRarityHidden}" Value="True">
+                                                        <Setter Property="Source" Value="{DynamicResource BadgeRarityUnknown}" />
+                                                    </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
                                         </Image.Style>
                                     </Image>
-                                    <TextBox Grid.Column="1"
-                                             Text="{Binding RarityInput, Mode=OneWay}"
-                                             Style="{StaticResource GridEditorTextBoxStyle}"
-                                             IsEnabled="{Binding CanEditRarity}"
-                                             LostFocus="RoutedCellTextBox_Commit"
-                                             PreviewKeyDown="RoutedCellTextBox_KeyDown"
-                                             helpers:EditorCellRouting.Field="RarityInput" />
+                                    <controls:EditOnClickPresenter Grid.Column="1"
+                                                                   VerticalAlignment="Center"
+                                                                   IsEnabled="{Binding CanEditRarity}"
+                                                                   Visibility="{Binding IsRarityHidden, Converter={StaticResource InverseBoolToVis}}">
+                                        <controls:EditOnClickPresenter.DisplayTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource GridEditorDisplayBorderStyle}">
+                                                    <Border Style="{StaticResource GridEditorDisplayHostStyle}">
+                                                        <TextBlock Text="{Binding RarityInput}"
+                                                                   Style="{StaticResource GridEditorDisplayTextStyle}"
+                                                                   TextWrapping="NoWrap" />
+                                                    </Border>
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.DisplayTemplate>
+                                        <controls:EditOnClickPresenter.EditorTemplate>
+                                            <DataTemplate>
+                                                <TextBox Text="{Binding RarityInput, Mode=OneWay}"
+                                                         Style="{StaticResource GridEditorTextBoxStyle}"
+                                                         PreviewKeyDown="RoutedCellTextBox_KeyDown"
+                                                         helpers:EditorCellRouting.Field="RarityInput" />
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.EditorTemplate>
+                                    </controls:EditOnClickPresenter>
                                     <!-- The placeholder keys off the bound value rather than the
                                          box by name: an ElementName reference cannot resolve
                                          inside a cell template. -->
@@ -1229,7 +1714,7 @@
                                                IsHitTestVisible="False"
                                                Margin="8,0,0,0"
                                                VerticalAlignment="Center"
-                                               Foreground="{DynamicResource TextBrush}"
+                                               Foreground="{DynamicResource PlayAch.Brush.Text}"
                                                Opacity="0.4">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
@@ -1249,7 +1734,38 @@
                                             Content="&#x25BE;"
                                             Style="{StaticResource DropdownButtonStyle}"
                                             IsEnabled="{Binding CanEditRarity}"
+                                            Visibility="{Binding IsRarityHidden, Converter={StaticResource InverseBoolToVis}}"
                                             Click="RarityMenuButton_Click" />
+                                    <controls:LazyContent Grid.Column="1" Grid.ColumnSpan="2" IsActive="{Binding IsRarityHidden}">
+                                        <controls:LazyContent.Template>
+                                            <DataTemplate>
+                                                <Border Background="Transparent"
+                                                        Cursor="Hand"
+                                                        ToolTip="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
+                                                        PreviewMouseLeftButtonDown="MaskedRarity_PreviewMouseLeftButtonDown">
+                                                    <TextBlock Text="?"
+                                                               Style="{StaticResource MaskedCellTextStyle}"/>
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:LazyContent.Template>
+                                    </controls:LazyContent>
+                                    <controls:LazyContent Grid.Column="3" IsActive="{Binding CanRevealRarity}">
+                                        <controls:LazyContent.Template>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource RevealToggleButtonStyle}"
+                                                        Click="ToggleRarityRevealButton_Click">
+                                                    <Grid>
+                                                        <TextBlock Text="&#xEF22;"
+                                                                   Style="{StaticResource RevealGlyphTextStyle}"
+                                                                   Visibility="{Binding IsRarityHidden, Converter={StaticResource BoolToVis}}"/>
+                                                        <TextBlock Text="&#xEF24;"
+                                                                   Style="{StaticResource RevealGlyphTextStyle}"
+                                                                   Visibility="{Binding IsRarityHidden, Converter={StaticResource InverseBoolToVis}}"/>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </controls:LazyContent.Template>
+                                    </controls:LazyContent>
                                 </Grid>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
@@ -1368,31 +1884,39 @@
                                 <!-- While masked the cell shows the unknown-grade badge instead of
                                      the picker, so the grade cannot be read and the menu cannot be
                                      opened on it by accident. -->
-                                <Border Grid.Column="0"
-                                        Background="Transparent"
-                                        Cursor="Hand"
-                                        ToolTip="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
-                                        Visibility="{Binding IsTrophyHidden, Converter={StaticResource BoolToVis}}"
-                                        PreviewMouseLeftButtonDown="MaskedTrophy_PreviewMouseLeftButtonDown">
-                                    <Image Width="16"
-                                           Height="16"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"
-                                           Source="{DynamicResource TrophyUnknown}"/>
-                                </Border>
-                                <Button Grid.Column="1"
-                                        Style="{StaticResource RevealToggleButtonStyle}"
-                                        Visibility="{Binding CanRevealTrophy, Converter={StaticResource BoolToVis}}"
-                                        Click="ToggleTrophyRevealButton_Click">
-                                    <Grid>
-                                        <TextBlock Text="&#xEF22;"
-                                                   Style="{StaticResource RevealGlyphTextStyle}"
-                                                   Visibility="{Binding IsTrophyHidden, Converter={StaticResource BoolToVis}}"/>
-                                        <TextBlock Text="&#xEF24;"
-                                                   Style="{StaticResource RevealGlyphTextStyle}"
-                                                   Visibility="{Binding IsTrophyHidden, Converter={StaticResource InverseBoolToVis}}"/>
-                                    </Grid>
-                                </Button>
+                                <controls:LazyContent Grid.Column="0" IsActive="{Binding IsTrophyHidden}">
+                                    <controls:LazyContent.Template>
+                                        <DataTemplate>
+                                            <Border Background="Transparent"
+                                                    Cursor="Hand"
+                                                    ToolTip="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
+                                                    PreviewMouseLeftButtonDown="MaskedTrophy_PreviewMouseLeftButtonDown">
+                                                <Image Width="16"
+                                                       Height="16"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center"
+                                                       Source="{DynamicResource TrophyUnknown}"/>
+                                            </Border>
+                                        </DataTemplate>
+                                    </controls:LazyContent.Template>
+                                </controls:LazyContent>
+                                <controls:LazyContent Grid.Column="1" IsActive="{Binding CanRevealTrophy}">
+                                    <controls:LazyContent.Template>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource RevealToggleButtonStyle}"
+                                                    Click="ToggleTrophyRevealButton_Click">
+                                                <Grid>
+                                                    <TextBlock Text="&#xEF22;"
+                                                               Style="{StaticResource RevealGlyphTextStyle}"
+                                                               Visibility="{Binding IsTrophyHidden, Converter={StaticResource BoolToVis}}"/>
+                                                    <TextBlock Text="&#xEF24;"
+                                                               Style="{StaticResource RevealGlyphTextStyle}"
+                                                               Visibility="{Binding IsTrophyHidden, Converter={StaticResource InverseBoolToVis}}"/>
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </controls:LazyContent.Template>
+                                </controls:LazyContent>
                                 </Grid>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
@@ -1443,40 +1967,63 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox Grid.Column="0"
-                                             Text="{Binding PointsText, Mode=OneWay}"
-                                             Style="{StaticResource GridEditorTextBoxStyle}"
-                                             Margin="4,0"
-                                             VerticalAlignment="Center"
-                                             Visibility="{Binding IsPointsHidden, Converter={StaticResource InverseBoolToVis}}"
-                                             Tag="NonNegativeInt"
-                                             PreviewTextInput="NumericTextBox_PreviewTextInput"
-                                             DataObject.Pasting="NumericTextBox_Pasting"
-                                             LostFocus="RoutedCellTextBox_Commit"
-                                             PreviewKeyDown="RoutedCellTextBox_KeyDown"
-                                             helpers:EditorCellRouting.Field="PointsText" />
-                                    <Border Grid.Column="0"
-                                            Background="Transparent"
-                                            Cursor="Hand"
-                                            ToolTip="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
-                                            Visibility="{Binding IsPointsHidden, Converter={StaticResource BoolToVis}}"
-                                            PreviewMouseLeftButtonDown="MaskedPoints_PreviewMouseLeftButtonDown">
-                                        <TextBlock Text="?"
-                                                   Style="{StaticResource MaskedCellTextStyle}"/>
-                                    </Border>
-                                    <Button Grid.Column="1"
-                                            Style="{StaticResource RevealToggleButtonStyle}"
-                                            Visibility="{Binding CanRevealPoints, Converter={StaticResource BoolToVis}}"
-                                            Click="TogglePointsRevealButton_Click">
-                                        <Grid>
-                                            <TextBlock Text="&#xEF22;"
-                                                       Style="{StaticResource RevealGlyphTextStyle}"
-                                                       Visibility="{Binding IsPointsHidden, Converter={StaticResource BoolToVis}}"/>
-                                            <TextBlock Text="&#xEF24;"
-                                                       Style="{StaticResource RevealGlyphTextStyle}"
-                                                       Visibility="{Binding IsPointsHidden, Converter={StaticResource InverseBoolToVis}}"/>
-                                        </Grid>
-                                    </Button>
+                                    <controls:EditOnClickPresenter Grid.Column="0"
+                                                                   Margin="4,0"
+                                                                   VerticalAlignment="Center"
+                                                                   Visibility="{Binding IsPointsHidden, Converter={StaticResource InverseBoolToVis}}">
+                                        <controls:EditOnClickPresenter.DisplayTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource GridEditorDisplayBorderStyle}">
+                                                    <Border Style="{StaticResource GridEditorDisplayHostStyle}">
+                                                        <TextBlock Text="{Binding PointsText}"
+                                                                   Style="{StaticResource GridEditorDisplayTextStyle}"
+                                                                   TextWrapping="NoWrap" />
+                                                    </Border>
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.DisplayTemplate>
+                                        <controls:EditOnClickPresenter.EditorTemplate>
+                                            <DataTemplate>
+                                                <TextBox Text="{Binding PointsText, Mode=OneWay}"
+                                                         Style="{StaticResource GridEditorTextBoxStyle}"
+                                                         Tag="NonNegativeInt"
+                                                         PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                                         DataObject.Pasting="NumericTextBox_Pasting"
+                                                         PreviewKeyDown="RoutedCellTextBox_KeyDown"
+                                                         helpers:EditorCellRouting.Field="PointsText" />
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.EditorTemplate>
+                                    </controls:EditOnClickPresenter>
+                                    <controls:LazyContent Grid.Column="0" IsActive="{Binding IsPointsHidden}">
+                                        <controls:LazyContent.Template>
+                                            <DataTemplate>
+                                                <Border Background="Transparent"
+                                                        Cursor="Hand"
+                                                        ToolTip="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"
+                                                        PreviewMouseLeftButtonDown="MaskedPoints_PreviewMouseLeftButtonDown">
+                                                    <TextBlock Text="?"
+                                                               Style="{StaticResource MaskedCellTextStyle}"/>
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:LazyContent.Template>
+                                    </controls:LazyContent>
+                                    <controls:LazyContent Grid.Column="1" IsActive="{Binding CanRevealPoints}">
+                                        <controls:LazyContent.Template>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource RevealToggleButtonStyle}"
+                                                        Click="TogglePointsRevealButton_Click">
+                                                    <Grid>
+                                                        <TextBlock Text="&#xEF22;"
+                                                                   Style="{StaticResource RevealGlyphTextStyle}"
+                                                                   Visibility="{Binding IsPointsHidden, Converter={StaticResource BoolToVis}}"/>
+                                                        <TextBlock Text="&#xEF24;"
+                                                                   Style="{StaticResource RevealGlyphTextStyle}"
+                                                                   Visibility="{Binding IsPointsHidden, Converter={StaticResource InverseBoolToVis}}"/>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </controls:LazyContent.Template>
+                                    </controls:LazyContent>
                                 </Grid>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
@@ -1499,32 +2046,64 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox Grid.Column="0"
-                                             Text="{Binding ProgressNumText, Mode=OneWay}"
-                                             Style="{StaticResource GridEditorTextBoxStyle}"
-                                             IsEnabled="{Binding CanEditProgress}"
-                                             Tag="NonNegativeInt"
-                                             PreviewTextInput="NumericTextBox_PreviewTextInput"
-                                             DataObject.Pasting="NumericTextBox_Pasting"
-                                             LostFocus="RoutedCellTextBox_Commit"
-                                             PreviewKeyDown="RoutedCellTextBox_KeyDown"
-                                             helpers:EditorCellRouting.Field="ProgressNumText" />
+                                    <controls:EditOnClickPresenter Grid.Column="0"
+                                                                   VerticalAlignment="Center"
+                                                                   IsEnabled="{Binding CanEditProgress}">
+                                        <controls:EditOnClickPresenter.DisplayTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource GridEditorDisplayBorderStyle}">
+                                                    <Border Style="{StaticResource GridEditorDisplayHostStyle}">
+                                                        <TextBlock Text="{Binding ProgressNumText}"
+                                                                   Style="{StaticResource GridEditorDisplayTextStyle}"
+                                                                   TextWrapping="NoWrap" />
+                                                    </Border>
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.DisplayTemplate>
+                                        <controls:EditOnClickPresenter.EditorTemplate>
+                                            <DataTemplate>
+                                                <TextBox Text="{Binding ProgressNumText, Mode=OneWay}"
+                                                         Style="{StaticResource GridEditorTextBoxStyle}"
+                                                         Tag="NonNegativeInt"
+                                                         PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                                         DataObject.Pasting="NumericTextBox_Pasting"
+                                                         PreviewKeyDown="RoutedCellTextBox_KeyDown"
+                                                         helpers:EditorCellRouting.Field="ProgressNumText" />
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.EditorTemplate>
+                                    </controls:EditOnClickPresenter>
                                     <TextBlock Grid.Column="1"
                                                Text="/"
                                                Margin="4,0"
                                                VerticalAlignment="Center"
-                                               Foreground="{DynamicResource TextBrush}"
+                                               Foreground="{DynamicResource PlayAch.Brush.Text}"
                                                Opacity="{StaticResource PlayAch.Opacity.Secondary}" />
-                                    <TextBox Grid.Column="2"
-                                             Text="{Binding ProgressDenomText, Mode=OneWay}"
-                                             Style="{StaticResource GridEditorTextBoxStyle}"
-                                             IsEnabled="{Binding CanEditProgress}"
-                                             Tag="PositiveInt"
-                                             PreviewTextInput="NumericTextBox_PreviewTextInput"
-                                             DataObject.Pasting="NumericTextBox_Pasting"
-                                             LostFocus="RoutedCellTextBox_Commit"
-                                             PreviewKeyDown="RoutedCellTextBox_KeyDown"
-                                             helpers:EditorCellRouting.Field="ProgressDenomText" />
+                                    <controls:EditOnClickPresenter Grid.Column="2"
+                                                                   VerticalAlignment="Center"
+                                                                   IsEnabled="{Binding CanEditProgress}">
+                                        <controls:EditOnClickPresenter.DisplayTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource GridEditorDisplayBorderStyle}">
+                                                    <Border Style="{StaticResource GridEditorDisplayHostStyle}">
+                                                        <TextBlock Text="{Binding ProgressDenomText}"
+                                                                   Style="{StaticResource GridEditorDisplayTextStyle}"
+                                                                   TextWrapping="NoWrap" />
+                                                    </Border>
+                                                </Border>
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.DisplayTemplate>
+                                        <controls:EditOnClickPresenter.EditorTemplate>
+                                            <DataTemplate>
+                                                <TextBox Text="{Binding ProgressDenomText, Mode=OneWay}"
+                                                         Style="{StaticResource GridEditorTextBoxStyle}"
+                                                         Tag="PositiveInt"
+                                                         PreviewTextInput="NumericTextBox_PreviewTextInput"
+                                                         DataObject.Pasting="NumericTextBox_Pasting"
+                                                         PreviewKeyDown="RoutedCellTextBox_KeyDown"
+                                                         helpers:EditorCellRouting.Field="ProgressDenomText" />
+                                            </DataTemplate>
+                                        </controls:EditOnClickPresenter.EditorTemplate>
+                                    </controls:EditOnClickPresenter>
                                 </Grid>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
@@ -1534,7 +2113,7 @@
                          watches the shared category collection and is driven by single fields that
                          cannot stand in for one cell per row. The menu is a superset of it, since
                          clearing the category is offered here too. -->
-                    <DataGridTemplateColumn Header="{DynamicResource LOCPlayAch_Common_Label_Category}"
+                    <DataGridTemplateColumn Header="{DynamicResource LOCPlayAch_Common_Category}"
                                             Width="168"
                                             MinWidth="110"
                                             IsReadOnly="True"
@@ -1557,25 +2136,40 @@
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
 
-                    <DataGridTemplateColumn Header="{DynamicResource LOCPlayAch_Common_Label_Type}"
+                    <DataGridTemplateColumn Header="{DynamicResource LOCPlayAch_Common_Tags}"
                                             Width="144"
                                             MinWidth="100"
                                             IsReadOnly="True"
                                             CanUserSort="False"
-                                            SortMemberPath="CategoryTypeDisplayText"
+                                            SortMemberPath="TagsDisplayText"
                                             helpers:ColumnVisibilityHelper.ColumnKey="EditorType"
                                             helpers:EditorCellRouting.RoutesToSelection="True">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <Button Content="{Binding CategoryTypeDisplayText}"
-                                        ToolTip="{Binding CategoryTypeDisplayText}"
-                                        Style="{StaticResource AchievementSelectorButtonStyle}"
-                                        IsEnabled="{Binding CanEditAssignments}"
-                                        Click="TypeCell_Click"
-                                        MinHeight="22"
-                                        Margin="4,0"
-                                        HorizontalAlignment="Stretch"
-                                        VerticalAlignment="Center" />
+                                <!-- The button fills the cell so tag icons can take the row's
+                                     height; they are drawn over it, inside its padding and clear
+                                     of its arrow, as large as the row's tags fit up to a ceiling. -->
+                                <Grid Margin="4,0">
+                                    <Button Content="{Binding TagsButtonText}"
+                                            ToolTip="{Binding TagsDisplayText}"
+                                            Style="{StaticResource AchievementSelectorButtonStyle}"
+                                            IsEnabled="{Binding CanEditAssignments}"
+                                            Click="TypeCell_Click"
+                                            MinHeight="22"
+                                            HorizontalAlignment="Stretch"
+                                            VerticalAlignment="Stretch" />
+                                    <controls:TagChipsPanel Chips="{Binding TagChips}"
+                                                            Display="Icons, Colors"
+                                                            MaxContentHeight="{Binding TagAreaHeight, RelativeSource={RelativeSource AncestorType={x:Type local:ManageAchievementsEditorTab}}}"
+                                                            Visibility="{Binding HasTagIcons, Converter={StaticResource BoolToVis}}"
+                                                            IsHitTestVisible="False"
+                                                            Margin="11,3,21,3"
+                                                            HorizontalAlignment="Left"
+                                                            VerticalAlignment="Center"
+                                                            TextElement.FontFamily="{DynamicResource PlayAch.FontFamily.Body}"
+                                                            TextElement.FontSize="{DynamicResource PlayAch.FontSize.Body}"
+                                                            TextElement.Foreground="{DynamicResource PlayAch.Brush.Text}" />
+                                </Grid>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
@@ -1628,10 +2222,10 @@
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center"
                                                Opacity="0.8"
-                                               Foreground="{DynamicResource TextBrush}" />
+                                               Foreground="{DynamicResource PlayAch.Brush.Text}" />
                                     <Button Grid.Column="1"
                                             Content="{DynamicResource LOCPlayAch_Common_Edit}"
-                                            IsEnabled="{Binding CanEditAssignments}"
+                                            IsEnabled="{Binding CanEditNote}"
                                             Click="NoteCell_Click"
                                             Padding="8,1"
                                             MinHeight="22"
@@ -1646,7 +2240,7 @@
 
                 <!-- A second Add directly beneath the grid, pinned rather than scrolling away. -->
                 <Button x:Name="AddRowFooterButton"
-                        Grid.Row="2"
+                        Grid.Row="1"
                         Content="&#x2B;"
                         FontSize="16"
                         FontWeight="SemiBold"
@@ -1660,7 +2254,7 @@
                 <!-- Drag chrome the reorder behavior requires: the insert line marks the drop
                      position and the popup shows how many rows are moving. -->
                 <Border x:Name="DropInsertLine"
-                        Grid.Row="1"
+                        Grid.Row="0"
                         Height="2"
                         VerticalAlignment="Top"
                         HorizontalAlignment="Stretch"
@@ -1670,7 +2264,7 @@
                         Panel.ZIndex="10" />
             </Grid>
 
-            <Grid Grid.Column="2">
+            <Grid Grid.Row="1" Grid.Column="2">
             <Border x:Name="DetailsPaneCard"
                     Width="340"
                     Style="{StaticResource CardBorderStyle}"
@@ -1704,8 +2298,8 @@
                         </Button>
 
                         <StackPanel Grid.Column="1">
-                            <TextBlock Text="{DynamicResource LOCPlayAch_ManageAchievements_Custom_Details}"
-                                       Foreground="{DynamicResource TextBrush}"
+                            <TextBlock Text="{DynamicResource LOCPlayAch_Common_Details}"
+                                       Foreground="{DynamicResource PlayAch.Brush.Text}"
                                        FontWeight="SemiBold"
                                        Visibility="{Binding IsBulkEditing, Converter={StaticResource InverseBoolToVis}}" />
 
@@ -1713,11 +2307,11 @@
                                  so and explains what a blank field means. -->
                             <StackPanel Visibility="{Binding IsBulkEditing, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="{Binding BulkEditHeader}"
-                                           Foreground="{DynamicResource TextBrush}"
+                                           Foreground="{DynamicResource PlayAch.Brush.Text}"
                                            FontWeight="SemiBold"
                                            TextWrapping="Wrap" />
                                 <TextBlock Text="{DynamicResource LOCPlayAch_ManageAchievements_Editor_BulkHint}"
-                                           Foreground="{DynamicResource TextBrush}"
+                                           Foreground="{DynamicResource PlayAch.Brush.Text}"
                                            Opacity="0.72"
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />
@@ -1729,7 +2323,7 @@
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <TextBlock Text="{DynamicResource LOCPlayAch_ManageAchievements_Custom_NoSelection}"
-                                   Foreground="{DynamicResource TextBrush}"
+                                   Foreground="{DynamicResource PlayAch.Brush.Text}"
                                    Opacity="0.72"
                                    TextWrapping="Wrap"
                                    Margin="0,10,0,0"
@@ -1740,12 +2334,15 @@
                              icon editors. Wraps rather than clips when the pane is narrow. -->
                         <Border Margin="0,14,0,0"
                                 Padding="0,12,0,0"
-                                BorderBrush="{DynamicResource NormalBorderBrush}"
+                                BorderBrush="{DynamicResource PlayAch.Brush.Border}"
                                 BorderThickness="0,1,0,0"
                                 Visibility="{Binding HasEditTarget, Converter={StaticResource BoolToVis}}">
                             <StackPanel DataContext="{Binding EditTarget}">
                                 <!-- Unlock state and visibility: what the achievement is. -->
+                                <!-- Each glyph and its tick share a panel so the pair wraps as
+                                     one, never leaving a glyph at the end of a line. -->
                                 <WrapPanel Orientation="Horizontal">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,18,2">
                                     <Path Data="{StaticResource GeoCheck}"
                                           Stroke="{DynamicResource PlayAch.Brush.Glyph}"
                                           StrokeThickness="2"
@@ -1765,8 +2362,9 @@
                                               IsChecked="{Binding UnlockedState, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                               IsEnabled="{Binding CanEditUnlocked}"
                                               MinHeight="{StaticResource PlayAch.Size.Control.Height}"
-                                              Margin="0,0,18,2"
                                               VerticalContentAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,18,2">
                                     <Image Width="14"
                                            Height="14"
                                            Stretch="Uniform"
@@ -1774,11 +2372,12 @@
                                            VerticalAlignment="Center"
                                            helpers:AsyncImage.Uri="{Binding DataContext.HiddenCoverIcon, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                            helpers:AsyncImage.DecodePixel="28" />
-                                    <CheckBox Content="{DynamicResource LOCPlayAch_ManageAchievements_Custom_Hidden}"
+                                    <CheckBox Content="{DynamicResource LOCPlayAch_Filter_Hidden}"
                                               IsChecked="{Binding HiddenState, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                               MinHeight="{StaticResource PlayAch.Size.Control.Height}"
-                                              Margin="0,0,18,2"
                                               VerticalContentAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
                                     <TextBlock Text="&#xf003;"
                                                FontFamily="{DynamicResource PlayAch.FontFamily.Icon}"
                                                FontSize="13"
@@ -1789,8 +2388,8 @@
                                               IsChecked="{Binding IsGoalState, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                               IsEnabled="{Binding CanEditGoal}"
                                               MinHeight="{StaticResource PlayAch.Size.Control.Height}"
-                                              Margin="0,0,0,2"
                                               VerticalContentAlignment="Center" />
+                                    </StackPanel>
                                 </WrapPanel>
 
                                 <!-- A capstone carries how much of the game it stands for, so this
@@ -1857,125 +2456,178 @@
 
                         <Border Margin="0,14,0,0"
                                 Padding="0,12,0,0"
-                                BorderBrush="{DynamicResource NormalBorderBrush}"
+                                BorderBrush="{DynamicResource PlayAch.Brush.Border}"
                                 BorderThickness="0,1,0,0"
                                 Visibility="{Binding HasEditTarget, Converter={StaticResource BoolToVis}}">
                             <StackPanel DataContext="{Binding EditTarget}">
                                 <TextBlock Text="{DynamicResource LOCPlayAch_ManageAchievements_Tab_CustomIcons}"
-                                           Foreground="{DynamicResource TextBrush}"
+                                           Foreground="{DynamicResource PlayAch.Brush.Text}"
                                            FontWeight="SemiBold"
                                            Margin="0,0,0,8" />
 
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="24" />
-                                        <ColumnDefinition Width="46" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <Border Grid.Column="0"
-                                            Style="{StaticResource VariantBadgeStyle}"
-                                            ToolTip="{DynamicResource LOCPlayAch_Common_Unlocked}">
-                                        <TextBlock Text="&#x2713;"
-                                                   FontSize="13"
-                                                   FontWeight="Bold"
-                                                   Foreground="{DynamicResource GlyphBrush}"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" />
-                                    </Border>
-
-                                    <Border Grid.Column="1"
-                                            Style="{StaticResource PreviewBorderStyle}"
-                                            Margin="8,0,0,0">
-                                        <Image Width="32"
-                                               Height="32"
-                                               Stretch="Uniform"
-                                               helpers:AsyncImage.Uri="{Binding UnlockedPreviewPath}"
-                                               helpers:AsyncImage.DecodePixel="72" />
-                                    </Border>
-
-                                    <TextBox Grid.Column="2"
-                                             Margin="8,0,0,0"
-                                             Text="{Binding UnlockedIconDisplayText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                             Style="{StaticResource GridEditorTextBoxStyle}"
-                                             KeyDown="EditorTextBox_KeyDown"
-                                             Tag="Unlocked"
-                                             ToolTip="{Binding UnlockedIconPath}"
-                                             AllowDrop="True"
-                                             PreviewDragOver="IconDropTarget_PreviewDragOver"
-                                             PreviewDrop="IconDropTarget_Drop" />
-
-                                    <Button Grid.Column="3"
-                                            Tag="{Binding UnlockedIconDisplayText}"
-                                            CommandParameter="Unlocked"
-                                            Style="{StaticResource IconClearButtonStyle}"
-                                            Focusable="True"
-                                            Click="ClearIconButton_Click" />
-
-                                    <Button Grid.Column="4"
-                                            Content="..."
-                                            Tag="Unlocked"
-                                            ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
-                                            Style="{StaticResource InlineBrowseButtonStyle}"
-                                            Click="BrowseIconButton_Click" />
-                                </Grid>
-
+                                <!-- Unlocked and locked side by side. Each thumbnail is its slot's
+                                     input: drop an image on it, or click it and paste a file, URL or
+                                     image. The tooltip names the source; Clear sits on its corner so
+                                     the slot stays narrow enough for two across the pane. The badge
+                                     and the Paste/Browse stack center on the thumbnail; the Custom/Default caption sits
+                                     in its own row under it. -->
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="24" />
-                                        <ColumnDefinition Width="46" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
 
-                                    <Border Grid.Column="0"
-                                            Style="{StaticResource VariantBadgeStyle}"
-                                            ToolTip="{DynamicResource LOCPlayAch_Common_Locked}">
-                                        <Image Source="{StaticResource BadgeLocked}"
-                                               Width="13"
-                                               Height="13"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               Opacity="0.72" />
-                                    </Border>
+                                    <Grid Grid.Column="0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
 
-                                    <Border Grid.Column="1"
-                                            Style="{StaticResource PreviewBorderStyle}"
-                                            Margin="8,0,0,0">
-                                        <Image Width="32"
-                                               Height="32"
-                                               Stretch="Uniform"
-                                               helpers:AsyncImage.Uri="{Binding LockedPreviewPath}"
-                                               helpers:AsyncImage.DecodePixel="72" />
-                                    </Border>
+                                        <Border Style="{StaticResource VariantBadgeStyle}"
+                                                ToolTip="{DynamicResource LOCPlayAch_Common_Unlocked}">
+                                            <TextBlock Text="&#x2713;"
+                                                       FontSize="13"
+                                                       FontWeight="Bold"
+                                                       Foreground="{DynamicResource PlayAch.Brush.Glyph}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                        </Border>
 
-                                    <TextBox Grid.Column="2"
-                                             Margin="8,0,0,0"
-                                             Text="{Binding LockedIconDisplayText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                             Style="{StaticResource GridEditorTextBoxStyle}"
-                                             KeyDown="EditorTextBox_KeyDown"
-                                             Tag="Locked"
-                                             ToolTip="{Binding LockedIconPath}"
-                                             AllowDrop="True"
-                                             PreviewDragOver="IconDropTarget_PreviewDragOver"
-                                             PreviewDrop="IconDropTarget_Drop" />
+                                        <Grid Grid.Column="1" Margin="8,0,0,0">
+                                            <Border x:Name="UnlockedIconSlot"
+                                                    Style="{StaticResource PreviewBorderStyle}"
+                                                    Tag="Unlocked"
+                                                    ToolTipService.InitialShowDelay="300"
+                                                    helpers:FilePickTarget.IsEnabled="{Binding CanEditIcons}"
+                                                    helpers:FilePickTarget.Picked="IconPickTarget_Picked">
+                                                <!-- A larger preview of the art, sized up front so the tooltip does not grow as it loads. -->
+                                                <Border.ToolTip>
+                                                    <ToolTip>
+                                                        <Image helpers:AsyncImage.Uri="{Binding UnlockedPreviewPath}"
+                                                               helpers:AsyncImage.DecodePixel="160"
+                                                               Width="160"
+                                                               Height="160"
+                                                               Stretch="Uniform" />
+                                                    </ToolTip>
+                                                </Border.ToolTip>
+                                                <Image Width="48"
+                                                       Height="48"
+                                                       Stretch="Uniform"
+                                                       helpers:AsyncImage.Uri="{Binding UnlockedPreviewPath}"
+                                                       helpers:AsyncImage.DecodePixel="96" />
+                                            </Border>
 
-                                    <Button Grid.Column="3"
-                                            Tag="{Binding LockedIconDisplayText}"
-                                            CommandParameter="Locked"
-                                            Style="{StaticResource IconClearButtonStyle}"
-                                            Focusable="True"
-                                            Click="ClearIconButton_Click" />
+                                            <Button CommandParameter="Unlocked"
+                                                    Style="{StaticResource PlayAch.ThumbnailClearButton.Style}"
+                                                    Visibility="{Binding HasUnlockedIconOverride, Converter={StaticResource BoolToVis}}"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Top"
+                                                    Margin="0,-6,-6,0"
+                                                    Focusable="True"
+                                                    Click="ClearIconButton_Click" />
+                                        </Grid>
 
-                                    <Button Grid.Column="4"
-                                            Content="..."
-                                            Tag="Locked"
-                                            ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
-                                            Style="{StaticResource InlineBrowseButtonStyle}"
-                                            Click="BrowseIconButton_Click" />
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                            <Button Content="{DynamicResource LOCPlayAch_Button_Paste}"
+                                                    ContentTemplate="{DynamicResource PlayAch.ButtonContent.Paste}"
+                                                    ToolTip="{DynamicResource LOCPlayAch_Button_Paste}"
+                                                    Style="{StaticResource InlineSlotButtonStyle}"
+                                                    helpers:FilePickTarget.PasteTarget="{Binding ElementName=UnlockedIconSlot}" />
+                                            <Button Content="..."
+                                                    Tag="Unlocked"
+                                                    ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
+                                                    Style="{StaticResource InlineSlotButtonStyle}"
+                                                    Margin="8,4,0,0"
+                                                    Click="BrowseIconButton_Click" />
+                                        </StackPanel>
+
+                                        <TextBlock Grid.Row="1"
+                                                   Grid.Column="1"
+                                                   Margin="8,3,0,0"
+                                                   Style="{StaticResource UnlockedIconSourceCaptionStyle}"
+                                                   Tag="{Binding HasUnlockedIconOverride}" />
+                                    </Grid>
+
+                                    <Grid Grid.Column="1">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+
+                                        <Border Style="{StaticResource VariantBadgeStyle}"
+                                                ToolTip="{DynamicResource LOCPlayAch_Common_Locked}">
+                                            <Image Source="{StaticResource BadgeLocked}"
+                                                   Width="13"
+                                                   Height="13"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   Opacity="0.72" />
+                                        </Border>
+
+                                        <Grid Grid.Column="1" Margin="8,0,0,0">
+                                            <Border x:Name="LockedIconSlot"
+                                                    Style="{StaticResource PreviewBorderStyle}"
+                                                    Tag="Locked"
+                                                    ToolTipService.InitialShowDelay="300"
+                                                    helpers:FilePickTarget.IsEnabled="{Binding CanEditIcons}"
+                                                    helpers:FilePickTarget.Picked="IconPickTarget_Picked">
+                                                <!-- A larger preview of the art, sized up front so the tooltip does not grow as it loads. -->
+                                                <Border.ToolTip>
+                                                    <ToolTip>
+                                                        <Image helpers:AsyncImage.Uri="{Binding LockedPreviewPath}"
+                                                               helpers:AsyncImage.DecodePixel="160"
+                                                               Width="160"
+                                                               Height="160"
+                                                               Stretch="Uniform" />
+                                                    </ToolTip>
+                                                </Border.ToolTip>
+                                                <Image Width="48"
+                                                       Height="48"
+                                                       Stretch="Uniform"
+                                                       helpers:AsyncImage.Uri="{Binding LockedPreviewPath}"
+                                                       helpers:AsyncImage.DecodePixel="96" />
+                                            </Border>
+
+                                            <Button CommandParameter="Locked"
+                                                    Style="{StaticResource PlayAch.ThumbnailClearButton.Style}"
+                                                    Visibility="{Binding HasLockedIconOverride, Converter={StaticResource BoolToVis}}"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Top"
+                                                    Margin="0,-6,-6,0"
+                                                    Focusable="True"
+                                                    Click="ClearIconButton_Click" />
+                                        </Grid>
+
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                            <Button Content="{DynamicResource LOCPlayAch_Button_Paste}"
+                                                    ContentTemplate="{DynamicResource PlayAch.ButtonContent.Paste}"
+                                                    ToolTip="{DynamicResource LOCPlayAch_Button_Paste}"
+                                                    Style="{StaticResource InlineSlotButtonStyle}"
+                                                    helpers:FilePickTarget.PasteTarget="{Binding ElementName=LockedIconSlot}" />
+                                            <Button Content="..."
+                                                    Tag="Locked"
+                                                    ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
+                                                    Style="{StaticResource InlineSlotButtonStyle}"
+                                                    Margin="8,4,0,0"
+                                                    Click="BrowseIconButton_Click" />
+                                        </StackPanel>
+
+                                        <TextBlock Grid.Row="1"
+                                                   Grid.Column="1"
+                                                   Margin="8,3,0,0"
+                                                   Style="{StaticResource IconSourceCaptionStyle}"
+                                                   Tag="{Binding HasLockedIconOverride}" />
+                                    </Grid>
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -2035,7 +2687,7 @@
                                            IsHitTestVisible="False"
                                            Margin="8,0,0,0"
                                            VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextBrush}"
+                                           Foreground="{DynamicResource PlayAch.Brush.Text}"
                                            Opacity="0.4">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
@@ -2161,7 +2813,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
-                                    <TextBlock Text="{DynamicResource LOCPlayAch_ManageAchievements_Custom_ProgressNum}"
+                                    <TextBlock Text="{DynamicResource LOCPlayAch_Progress}"
                                                Style="{StaticResource FieldLabelStyle}" />
                                     <TextBox Text="{Binding ProgressNumText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                              Style="{StaticResource GridEditorTextBoxStyle}"
@@ -2184,23 +2836,78 @@
                                 </StackPanel>
                             </Grid>
 
+                            <!-- The grid's Unlock Time editor, routed through the same handlers: the
+                                 pane's DataContext is the edit target, so they write to it directly,
+                                 a single row or the proxy for a selection. -->
+                            <TextBlock Text="{DynamicResource LOCPlayAch_Common_UnlockTime}"
+                                       Style="{StaticResource FieldLabelStyle}" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox Grid.Column="0"
+                                          IsChecked="{Binding HasUnlockTime, Mode=OneWay}"
+                                          IsEnabled="{Binding Unlocked}"
+                                          VerticalAlignment="Center"
+                                          Click="RoutedCheckBox_Click"
+                                          helpers:EditorCellRouting.Field="HasUnlockTime" />
+                                <DatePicker Grid.Column="1"
+                                            SelectedDate="{Binding UnlockDate, Mode=OneWay}"
+                                            SelectedDateChanged="UnlockDateCell_SelectedDateChanged"
+                                            IsEnabled="{Binding CanEditUnlockTime}"
+                                            Padding="4,2"
+                                            Margin="6,0,6,0" />
+                                <TextBox Grid.Column="2"
+                                         Text="{Binding TimeText, Mode=OneWay}"
+                                         PreviewKeyDown="RoutedCellTextBox_KeyDown"
+                                         helpers:EditorCellRouting.Field="TimeText"
+                                         IsEnabled="{Binding CanEditUnlockTime}"
+                                         Width="58"
+                                         VerticalContentAlignment="Center"
+                                         HorizontalContentAlignment="Center"
+                                         Padding="4,0"
+                                         MaxLength="5">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsValidTime}" Value="False">
+                                                    <Setter Property="BorderBrush" Value="{StaticResource PlayAch.Brush.ErrorText}" />
+                                                    <Setter Property="BorderThickness" Value="2" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
+                                <ComboBox Grid.Column="3"
+                                          ItemsSource="{Binding AvailableTimeModes}"
+                                          SelectedItem="{Binding SelectedTimeModeText, Mode=OneWay}"
+                                          SelectionChanged="TimeModeCell_SelectionChanged"
+                                          IsEnabled="{Binding CanEditUnlockTime}"
+                                          Width="74"
+                                          MinHeight="26"
+                                          VerticalContentAlignment="Center"
+                                          Padding="4,0"
+                                          Margin="2,0,0,0" />
+                            </Grid>
+
                             <!-- Category and type are ApiName-keyed custom data shared with the
                                  Category tab; they persist immediately. A row gets its ApiName and
                                  first save when it is created, so they are live at once. -->
-                            <TextBlock Text="{DynamicResource LOCPlayAch_Common_Label_Category}"
+                            <TextBlock Text="{DynamicResource LOCPlayAch_Common_Category}"
                                        Style="{StaticResource FieldLabelStyle}" />
                             <controls:CategoryPickerBox x:Name="CategoryPicker"
                                                         Categories="{Binding DataContext.AssignableCategoryOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         Placeholder="{DynamicResource LOCPlayAch_ManageAchievements_Category_InputPlaceholder}"
-                                                        AllowCreateNew="True"
-                                                        CreateNewText="{DynamicResource LOCPlayAch_ManageAchievements_Category_NewCategoryEllipsis}"
                                                         IsEnabled="{Binding CanEditAssignments}" />
 
-                            <TextBlock Text="{DynamicResource LOCPlayAch_Common_Label_Type}"
+                            <TextBlock Text="{DynamicResource LOCPlayAch_Common_Tags}"
                                        Style="{StaticResource FieldLabelStyle}" />
                             <Button x:Name="TypeSelectionButton"
                                     Style="{StaticResource AchievementSelectorButtonStyle}"
-                                    Content="{Binding CategoryTypeDisplayText}"
+                                    Content="{Binding TagsDisplayText}"
                                     IsEnabled="{Binding CanEditAssignments}"
                                     Click="TypeSelectionButton_Click"
                                     MinHeight="26"
@@ -2248,18 +2955,18 @@
                                            MaxHeight="52"
                                            VerticalAlignment="Center"
                                            Opacity="0.8"
-                                           Foreground="{DynamicResource TextBrush}" />
+                                           Foreground="{DynamicResource PlayAch.Brush.Text}" />
                                 <Button Grid.Column="1"
                                         Content="{DynamicResource LOCPlayAch_Common_Edit}"
                                         Padding="8,2"
                                         MinHeight="26"
                                         Margin="8,0,0,0"
-                                        IsEnabled="{Binding CanEditAssignments}"
+                                        IsEnabled="{Binding CanEditNote}"
                                         Click="EditNoteButton_Click" />
                             </Grid>
 
                             <TextBlock Text="{Binding ValidationMessage}"
-                                       Foreground="#FFE07070"
+                                       Foreground="{StaticResource PlayAch.Brush.ErrorText}"
                                        TextWrapping="Wrap"
                                        Margin="0,12,0,0"
                                        Visibility="{Binding HasValidationMessage, Converter={StaticResource BoolToVis}}" />
@@ -2273,7 +2980,7 @@
                 <TextBlock Grid.Row="2"
                            DataContext="{Binding EditTarget}"
                            Text="{Binding ApiNameResolved}"
-                           Foreground="{DynamicResource TextBrush}"
+                           Foreground="{DynamicResource PlayAch.Brush.Text}"
                            Opacity="0.58"
                            TextWrapping="Wrap"
                            TextAlignment="Left"
@@ -2305,13 +3012,13 @@
                AllowsTransparency="True"
                StaysOpen="True"
                IsHitTestVisible="False">
-            <Border Background="{StaticResource PlayAch.Brush.DialogBackdrop}"
+            <Border Background="{DynamicResource PlayAch.Brush.PopupSurface}"
                     BorderBrush="{DynamicResource PlayAch.Brush.Accent}"
                     BorderThickness="{StaticResource PlayAch.Thickness.Border}"
                     CornerRadius="10"
                     Padding="8,3">
                 <TextBlock x:Name="DragCountText"
-                           Foreground="White"
+                           Foreground="{DynamicResource PlayAch.Brush.Text}"
                            FontWeight="SemiBold"
                            FontSize="{DynamicResource PlayAch.FontSize.Caption}" />
             </Border>

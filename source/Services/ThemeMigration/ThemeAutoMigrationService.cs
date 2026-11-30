@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -13,6 +14,7 @@ namespace PlayniteAchievements.Services.ThemeMigration
     {
         private readonly ILogger _logger;
         private readonly IPlayniteAPI _playniteApi;
+        private readonly ThemeDiscoveryCache _discoveredThemes;
         private readonly PlayniteAchievementsSettings _settings;
         private readonly Action _saveSettings;
         private readonly Action<string> _notifyThemeAutoMigrated;
@@ -20,12 +22,14 @@ namespace PlayniteAchievements.Services.ThemeMigration
         public ThemeAutoMigrationService(
             ILogger logger,
             IPlayniteAPI playniteApi,
+            ThemeDiscoveryCache discoveredThemes,
             PlayniteAchievementsSettings settings,
             Action saveSettings,
             Action<string> notifyThemeAutoMigrated)
         {
             _logger = logger;
             _playniteApi = playniteApi;
+            _discoveredThemes = discoveredThemes ?? throw new ArgumentNullException(nameof(discoveredThemes));
             _settings = settings;
             _saveSettings = saveSettings;
             _notifyThemeAutoMigrated = notifyThemeAutoMigrated;
@@ -35,7 +39,7 @@ namespace PlayniteAchievements.Services.ThemeMigration
         {
             if (_settings?.Persisted?.EnableAutomaticThemeMigration != true)
             {
-                _logger?.Info("Automatic theme migration is disabled.");
+                ForkLog.Wrap(_logger)?.Info("Automatic theme migration is disabled.");
                 return;
             }
 
@@ -45,12 +49,9 @@ namespace PlayniteAchievements.Services.ThemeMigration
                 {
                     try
                     {
-                        var themesDiscovery = new ThemeDiscoveryService(_logger, _playniteApi);
-                        var themes = themesDiscovery.DiscoverDefaultThemes(_settings?.Persisted?.ThemeMigrationVersionCache);
-                        if (themes.Count == 0)
-                        {
-                            return;
-                        }
+                        // This scan fills the shared discovery result, so the settings and
+                        // first-time setup theme lists open without scanning again.
+                        var themes = await _discoveredThemes.GetThemesAsync();
 
                         var persisted = _settings?.Persisted;
                         var wasCacheEmpty = persisted != null &&
@@ -102,7 +103,8 @@ namespace PlayniteAchievements.Services.ThemeMigration
                         var migrationService = new ThemeMigrationService(
                             _logger,
                             _settings,
-                            _saveSettings);
+                            _saveSettings,
+                            _discoveredThemes);
 
                         var migratedThemes = new List<string>();
 
@@ -110,11 +112,20 @@ namespace PlayniteAchievements.Services.ThemeMigration
                         {
                             try
                             {
-                                var result = await migrationService.MigrateThemeAsync(theme.Path);
-                                if (result.Success)
+                                var result = await migrationService.MigrateThemeAsync(
+                                    theme.Path,
+                                    ThemeMigrationService.IsFullscreenThemePath(theme.Path)
+                                        ? MigrationMode.Limited
+                                        : persisted.ThemeMigrationMode,
+                                    CustomMigrationSelection.FromSettings(persisted));
+                                if (result.Success && result.FilesBackedUp > 0)
                                 {
                                     _logger.Info($"Auto-migrated upgraded theme: {theme.Name}");
                                     migratedThemes.Add(theme.BestDisplayName);
+                                }
+                                else if (result.Success)
+                                {
+                                    _logger.Info($"Upgraded theme needed no changes: {theme.Name}");
                                 }
                                 else
                                 {
@@ -131,20 +142,25 @@ namespace PlayniteAchievements.Services.ThemeMigration
                         {
                             try
                             {
-                                var result = await migrationService.MigrateThemeAsync(theme.Path);
+                                var result = await migrationService.MigrateThemeAsync(
+                                    theme.Path,
+                                    ThemeMigrationService.IsFullscreenThemePath(theme.Path)
+                                        ? MigrationMode.Limited
+                                        : persisted.ThemeMigrationMode,
+                                    CustomMigrationSelection.FromSettings(persisted));
                                 if (result.Success)
                                 {
-                                    _logger.Info($"Auto-migrated first-time theme: {theme.Name}");
+                                    ForkLog.Wrap(_logger).Info($"Auto-migrated first-time theme: {theme.Name}");
                                     migratedThemes.Add(theme.BestDisplayName);
                                 }
                                 else
                                 {
-                                    _logger.Warn($"Failed to auto-migrate first-time theme '{theme.Name}': {result.Message}");
+                                    ForkLog.Wrap(_logger).Warn($"Failed to auto-migrate first-time theme '{theme.Name}': {result.Message}");
                                 }
                             }
                             catch (Exception ex)
                             {
-                                _logger.Error(ex, $"Exception auto-migrating first-time theme: {theme.Name}");
+                                ForkLog.Wrap(_logger).Error(ex, $"Exception auto-migrating first-time theme: {theme.Name}");
                             }
                         }
 

@@ -4,7 +4,7 @@ using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Providers.EmuLibrary;
 using PlayniteAchievements.Providers.Exophase;
 using PlayniteAchievements.Common.Disc;
-using PlayniteAchievements.Providers.RPCS3.Models;
+using PlayniteAchievements.Providers.PlayStationTrophies;
 using PlayniteAchievements.Services;
 using PlayniteAchievements.Services.Achievements;
 using PlayniteAchievements.Services.GameCustomData;
@@ -18,6 +18,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using PlayniteAchievements.Services.Images;
 
 namespace PlayniteAchievements.Providers.RPCS3
 {
@@ -118,105 +119,41 @@ namespace PlayniteAchievements.Providers.RPCS3
 
             var refreshContexts = new Dictionary<string, Rpcs3RefreshContext>(StringComparer.OrdinalIgnoreCase);
 
-            var rarityEnricher = await CreateRarityEnricherAsync(cancel).ConfigureAwait(false);
-
-            RebuildPayload payload;
-            try
-            {
-                payload = await ProviderRefreshExecutor.RunProviderGamesAsync(
-                    gamesToRefresh,
-                    game =>
-                    {
-                        onGameStarting?.Invoke(game);
-                    },
-                    async (game, token) =>
-                    {
-                        var data = await FetchGameDataAsync(game, refreshContexts, rarityEnricher, token).ConfigureAwait(false);
-                        return new ProviderRefreshExecutor.ProviderGameResult
-                        {
-                            Data = data
-                        };
-                    },
-                    onGameCompleted,
-                    isAuthRequiredException: _ => false,
-                    onGameError: (game, ex, consecutiveErrors) =>
-                    {
-                        _logger?.Error(ex, $"[RPCS3] Failed to scan '{game?.Name}'");
-                    },
-                    delayBetweenGamesAsync: null,
-                    delayAfterErrorAsync: null,
-                    cancel).ConfigureAwait(false);
-            }
-            finally
-            {
-                rarityEnricher?.Dispose();
-            }
+            var payload = await ProviderRefreshExecutor.RunProviderGamesAsync(
+                gamesToRefresh,
+                game =>
+                {
+                    onGameStarting?.Invoke(game);
+                },
+                (game, token) => Task.FromResult(new ProviderRefreshExecutor.ProviderGameResult
+                {
+                    Data = FetchGameData(game, refreshContexts, token)
+                }),
+                onGameCompleted,
+                isAuthRequiredException: _ => false,
+                onGameError: (game, ex, consecutiveErrors) =>
+                {
+                    _logger?.Error(ex, $"[RPCS3] Failed to scan '{game?.Name}'");
+                },
+                delayBetweenGamesAsync: null,
+                delayAfterErrorAsync: null,
+                cancel).ConfigureAwait(false);
 
             return payload ?? new RebuildPayload { Summary = new RebuildSummary() };
         }
 
-        private async Task<ExophaseMetadataEnricher> CreateRarityEnricherAsync(CancellationToken cancel)
+        /// <summary>
+        /// CategoryLabel is the set's own title from TROPCONF/TRP, read without XML decoding; when
+        /// the title could not be read it falls back to the NP communication id, which is
+        /// unsearchable. Returns the decoded title, or null when there is none.
+        /// </summary>
+        internal static string ResolveSearchableSetTitle(GameTrophySource source, SourceAchievements sourceAchievements)
         {
-            if (_providerSettings?.UseExophaseForRarity != true)
-            {
-                return null;
-            }
-
-            var enricher = new ExophaseMetadataEnricher(_playniteApi, _logger, _settings, _pluginUserDataPath);
-            await enricher.InitializeAsync(cancel).ConfigureAwait(false);
-            return enricher;
-        }
-
-        private static async Task EnrichRarityAsync(
-            Game game,
-            GameAchievementData data,
-            ExophaseMetadataEnricher rarityEnricher,
-            CancellationToken cancel)
-        {
-            if (rarityEnricher == null || data?.Achievements == null || data.Achievements.Count == 0)
-            {
-                return;
-            }
-
-            await rarityEnricher
-                .EnrichAsync(game, data.Achievements, "ps3", "PSN", cancel, regionHint: ResolveExophaseRegionHint(game))
-                .ConfigureAwait(false);
-        }
-
-        private async Task EnrichSourceRarityAsync(
-            Game game,
-            GameTrophySource source,
-            SourceAchievements sourceAchievements,
-            ExophaseMetadataEnricher rarityEnricher,
-            CancellationToken cancel)
-        {
-            if (rarityEnricher == null ||
-                sourceAchievements?.Achievements == null ||
-                sourceAchievements.Achievements.Count == 0)
-            {
-                return;
-            }
-
-            // CategoryLabel is the set's own title from TROPCONF/TRP; when the title could not
-            // be read it falls back to the NP communication id, which is unsearchable.
-            var searchName = sourceAchievements.CategoryLabel;
-            if (string.IsNullOrWhiteSpace(searchName) ||
-                string.Equals(searchName, source?.NpCommId, StringComparison.OrdinalIgnoreCase))
-            {
-                _logger?.Info($"[RPCS3] '{game?.Name}': no set title for '{source?.NpCommId}'; skipping Exophase rarity for this set.");
-                return;
-            }
-
-            await rarityEnricher
-                .EnrichAsync(
-                    game,
-                    sourceAchievements.Achievements,
-                    "ps3",
-                    "PSN",
-                    cancel,
-                    regionHint: ResolveExophaseRegionHint(game),
-                    searchName: searchName)
-                .ConfigureAwait(false);
+            var label = System.Net.WebUtility.HtmlDecode(sourceAchievements?.CategoryLabel ?? string.Empty).Trim();
+            return string.IsNullOrWhiteSpace(label) ||
+                   string.Equals(label, source?.NpCommId, StringComparison.OrdinalIgnoreCase)
+                ? null
+                : label;
         }
 
         /// <summary>
@@ -271,10 +208,9 @@ namespace PlayniteAchievements.Providers.RPCS3
             }
         }
 
-        private async Task<GameAchievementData> FetchGameDataAsync(
+        private GameAchievementData FetchGameData(
             Game game,
             Dictionary<string, Rpcs3RefreshContext> refreshContexts,
-            ExophaseMetadataEnricher rarityEnricher,
             CancellationToken cancel)
         {
             if (game == null)
@@ -302,15 +238,11 @@ namespace PlayniteAchievements.Providers.RPCS3
 
             var isCollection = sources.Count > 1;
 
-            // Exophase lists each trophy set as its own game and has no pages for multipack
-            // collections, so collections enrich per set using the set's own title. A per-game
-            // slug override names a single page and keeps the merged single-call path.
-            var enrichPerSource = isCollection &&
-                rarityEnricher != null &&
-                !GameCustomDataLookup.TryGetExophaseEnrichmentSlugOverride(game.Id, out _);
-
             var achievements = new List<AchievementDetail>();
             var categoryArt = new List<(string Label, string ArtPath)>();
+            // Each set's own title: Exophase lists every trophy set as its own game and has no page
+            // for a multipack collection, so a collection's metadata is found set by set.
+            var setTitles = new List<string>();
             foreach (var source in sources)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -321,9 +253,14 @@ namespace PlayniteAchievements.Providers.RPCS3
                     return null;
                 }
 
-                if (enrichPerSource)
+                var setTitle = ResolveSearchableSetTitle(source, sourceAchievements);
+                if (setTitle != null)
                 {
-                    await EnrichSourceRarityAsync(game, source, sourceAchievements, rarityEnricher, cancel).ConfigureAwait(false);
+                    setTitles.Add(setTitle);
+                }
+                else if (isCollection)
+                {
+                    _logger?.Info($"[RPCS3] '{game.Name}': no set title for '{source.NpCommId}'; its metadata page cannot be searched.");
                 }
 
                 achievements.AddRange(sourceAchievements.Achievements);
@@ -358,6 +295,7 @@ namespace PlayniteAchievements.Providers.RPCS3
             {
                 ProviderKey = "RPCS3",
                 ProviderGameKey = providerGameKey,
+                RaritySource = RaritySource.Tier,
                 LibrarySourceName = game?.Source?.Name,
                 GameName = game?.Name,
                 PlayniteGameId = game?.Id,
@@ -366,11 +304,12 @@ namespace PlayniteAchievements.Providers.RPCS3
                 LastUpdatedUtc = DateTime.UtcNow
             };
 
-            if (!enrichPerSource)
+            data.MetadataHints = new MetadataHints
             {
-                await EnrichRarityAsync(game, data, rarityEnricher, cancel).ConfigureAwait(false);
-            }
-
+                SearchName = isCollection ? null : setTitles.FirstOrDefault(),
+                SetTitles = isCollection ? setTitles : new List<string>(),
+                RegionHint = ResolveExophaseRegionHint(game)
+            };
             return data;
         }
 
@@ -397,10 +336,10 @@ namespace PlayniteAchievements.Providers.RPCS3
             var gameIdText = game.Id.ToString("D");
             foreach (var entry in entries)
             {
-                var label = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(entry.Label);
+                var label = AchievementCategoryHelper.NormalizeCategoryOrDefault(entry.Label);
                 if (string.Equals(
                     label,
-                    AchievementCategoryTypeHelper.DefaultCategoryLabel,
+                    AchievementCategoryHelper.DefaultCategoryLabel,
                     StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
@@ -514,8 +453,8 @@ namespace PlayniteAchievements.Providers.RPCS3
 
                 try
                 {
-                    var ps3Locale = Rpcs3TrophyParser.MapGlobalLanguageToPs3Locale(_settings?.Persisted?.GlobalLanguage);
-                    var trophies = Rpcs3TrophyParser.ParseTrophyDefinitions(tropconfPath, ps3Locale, _logger);
+                    var ps3Locale = TrophyConfParser.MapGlobalLanguageToTrophyLocale(_settings?.Persisted?.GlobalLanguage);
+                    var trophies = TrophyConfParser.ParseTrophyDefinitions(tropconfPath, ps3Locale, _logger);
 
                     if (File.Exists(tropusrPath))
                     {
@@ -578,8 +517,8 @@ namespace PlayniteAchievements.Providers.RPCS3
 
             try
             {
-                var ps3Locale = Rpcs3TrophyParser.MapGlobalLanguageToPs3Locale(_settings?.Persisted?.GlobalLanguage);
-                var trophies = Rpcs3TrophyParser.ParseTrophyDefinitionsFromTrp(source.TrpPath, ps3Locale, _logger);
+                var ps3Locale = TrophyConfParser.MapGlobalLanguageToTrophyLocale(_settings?.Persisted?.GlobalLanguage);
+                var trophies = TrophyConfParser.ParseTrophyDefinitionsFromTrp(source.TrpPath, ps3Locale, _logger);
 
                 if (trophies.Count == 0)
                 {
@@ -626,7 +565,7 @@ namespace PlayniteAchievements.Providers.RPCS3
 
             try
             {
-                var iconDirectory = Path.Combine(_pluginUserDataPath, "icon_cache", "rpcs3", npCommId);
+                var iconDirectory = Path.Combine(IconCacheLocation.CurrentRootOrDefault(_pluginUserDataPath), "rpcs3", npCommId);
                 if (Directory.Exists(iconDirectory) &&
                     Directory.EnumerateFiles(iconDirectory, "TROP*.PNG").Any())
                 {
@@ -634,7 +573,7 @@ namespace PlayniteAchievements.Providers.RPCS3
                 }
 
                 var trpBytes = File.ReadAllBytes(trpPath);
-                var entries = Rpcs3TrpArchiveReader.ReadEntries(trpBytes, _logger);
+                var entries = TrpArchiveReader.ReadEntries(trpBytes, _logger);
                 if (entries == null)
                 {
                     return null;
@@ -651,7 +590,7 @@ namespace PlayniteAchievements.Providers.RPCS3
                 Directory.CreateDirectory(iconDirectory);
                 foreach (var entry in pngEntries)
                 {
-                    var data = Rpcs3TrpArchiveReader.ExtractEntry(trpBytes, entries, entry.Name);
+                    var data = TrpArchiveReader.ExtractEntry(trpBytes, entries, entry.Name);
                     if (data != null)
                     {
                         File.WriteAllBytes(Path.Combine(iconDirectory, entry.Name.ToUpperInvariant()), data);
@@ -677,7 +616,7 @@ namespace PlayniteAchievements.Providers.RPCS3
         /// trophies carry (see <see cref="BuildAchievementCategory"/>), first group per label.
         /// </summary>
         private static List<(string Label, string ArtPath)> BuildGroupArt(
-            List<Rpcs3Trophy> trophies,
+            List<NpTrophy> trophies,
             string directory,
             GameTrophySource source,
             string sourceTitle,
@@ -693,7 +632,7 @@ namespace PlayniteAchievements.Providers.RPCS3
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var trophy in trophies)
             {
-                if (!string.Equals(MapGroupIdToCategoryType(trophy?.GroupId), "DLC", StringComparison.OrdinalIgnoreCase) ||
+                if (!string.Equals(MapGroupIdToCategoryKind(trophy?.GroupId), "DLC", StringComparison.OrdinalIgnoreCase) ||
                     !int.TryParse(trophy.GroupId.Trim(), out var groupNumber) ||
                     groupNumber <= 0)
                 {
@@ -728,7 +667,7 @@ namespace PlayniteAchievements.Providers.RPCS3
         }
 
         private List<AchievementDetail> ConvertTrophiesToAchievements(
-            List<Rpcs3Trophy> trophies,
+            List<NpTrophy> trophies,
             GameTrophySource source,
             string trophyFolderPath,
             string sourceTitle,
@@ -759,7 +698,7 @@ namespace PlayniteAchievements.Providers.RPCS3
                     Rarity = GetRarityFromTrophyType(normalizedTrophyType),
                     TrophyType = normalizedTrophyType,
                     IsCapstone = normalizedTrophyType == "platinum",
-                    CategoryType = MapGroupIdToCategoryType(trophy.GroupId),
+                    CategoryKind = MapGroupIdToCategoryKind(trophy.GroupId),
                     Category = BuildAchievementCategory(trophy, collectionTitle, isCollection)
                 });
             }
@@ -767,7 +706,7 @@ namespace PlayniteAchievements.Providers.RPCS3
             return achievements;
         }
 
-        private static string BuildAchievementCategory(Rpcs3Trophy trophy, string sourceTitle, bool isCollection)
+        private static string BuildAchievementCategory(NpTrophy trophy, string sourceTitle, bool isCollection)
         {
             if (!isCollection)
             {
@@ -776,9 +715,9 @@ namespace PlayniteAchievements.Providers.RPCS3
 
             var title = CategoryPathHelper.SanitizeSegment(sourceTitle);
             var groupName = CategoryPathHelper.SanitizeSegment(trophy?.GroupName);
-            var categoryType = MapGroupIdToCategoryType(trophy?.GroupId);
+            var categoryKind = MapGroupIdToCategoryKind(trophy?.GroupId);
 
-            if (string.Equals(categoryType, "DLC", StringComparison.OrdinalIgnoreCase) &&
+            if (string.Equals(categoryKind, "DLC", StringComparison.OrdinalIgnoreCase) &&
                 !string.IsNullOrWhiteSpace(groupName))
             {
                 // Nest the group under the containing game so a collection's DLC groups sort with
@@ -1070,7 +1009,7 @@ namespace PlayniteAchievements.Providers.RPCS3
                     continue;
                 }
 
-                var npCommId = Rpcs3TrophyParser.ExtractNpCommId(trpPath, _logger);
+                var npCommId = TrophyConfParser.ExtractNpCommId(trpPath, _logger);
                 if (string.IsNullOrWhiteSpace(npCommId))
                 {
                     try
@@ -1240,7 +1179,7 @@ namespace PlayniteAchievements.Providers.RPCS3
 
                         var trpBytes = disc.ReadAllBytesOrNull(trpImagePath);
                         if (trpBytes == null ||
-                            !Rpcs3TrophyParser.TryReadTrpIdentity(trpBytes, out var npCommId, out var titleName, _logger))
+                            !TrophyConfParser.TryReadTrpIdentity(trpBytes, out var npCommId, out var titleName, _logger))
                         {
                             // The TRP contents could not be read or parsed (e.g. an image
                             // whose file data the filesystem reader cannot surface). A
@@ -1496,7 +1435,7 @@ namespace PlayniteAchievements.Providers.RPCS3
 
             try
             {
-                var cacheDirectory = Path.Combine(_pluginUserDataPath, "icon_cache", "rpcs3", normalizedNpCommId);
+                var cacheDirectory = Path.Combine(IconCacheLocation.CurrentRootOrDefault(_pluginUserDataPath), "rpcs3", normalizedNpCommId);
                 var cachedTrpPath = Path.Combine(cacheDirectory, "TROPHY.TRP");
                 var changed = !File.Exists(cachedTrpPath) || !File.ReadAllBytes(cachedTrpPath).SequenceEqual(trpBytes ?? Array.Empty<byte>());
                 if (changed)
@@ -1728,7 +1667,7 @@ namespace PlayniteAchievements.Providers.RPCS3
         private string ReadParamSfoTitle(string subgameDirectory)
         {
             var paramSfoPath = Path.Combine(subgameDirectory, "PARAM.SFO");
-            return Rpcs3ParamSfoReader.ReadStringValue(paramSfoPath, "TITLE", _logger);
+            return ParamSfoReader.ReadStringValue(paramSfoPath, "TITLE", _logger);
         }
 
         private IReadOnlyList<GamePathCandidate> ResolveGamePathCandidates(Game game)
@@ -2268,7 +2207,7 @@ namespace PlayniteAchievements.Providers.RPCS3
                         continue;
                     }
 
-                    var titleId = Rpcs3ParamSfoReader.ReadStringValue(paramSfoPath, "TITLE_ID", _logger);
+                    var titleId = ParamSfoReader.ReadStringValue(paramSfoPath, "TITLE_ID", _logger);
                     if (Rpcs3SerialNpwrBridge.TryNormalizeSerial(titleId, out var serial) &&
                         seenSerials.Add(serial))
                     {
@@ -2590,7 +2529,7 @@ namespace PlayniteAchievements.Providers.RPCS3
             try
             {
                 var trpBytes = File.ReadAllBytes(trpPath);
-                Rpcs3TrophyParser.TryReadTrpIdentity(trpBytes, out npCommId, out titleName, _logger);
+                TrophyConfParser.TryReadTrpIdentity(trpBytes, out npCommId, out titleName, _logger);
             }
             catch (Exception ex)
             {
@@ -2625,7 +2564,7 @@ namespace PlayniteAchievements.Providers.RPCS3
         {
             // Container-aware extraction first (real binary TRPs), then a raw
             // byte scan for anything the container reader could not handle.
-            var npCommId = Rpcs3TrophyParser.ExtractNpCommId(trpPath, _logger);
+            var npCommId = TrophyConfParser.ExtractNpCommId(trpPath, _logger);
             if (!string.IsNullOrWhiteSpace(npCommId))
             {
                 return npCommId;
@@ -2870,7 +2809,7 @@ namespace PlayniteAchievements.Providers.RPCS3
             }
         }
 
-        private static string MapGroupIdToCategoryType(string groupId)
+        private static string MapGroupIdToCategoryKind(string groupId)
         {
             var normalized = (groupId ?? string.Empty).Trim();
             if (string.IsNullOrWhiteSpace(normalized) ||

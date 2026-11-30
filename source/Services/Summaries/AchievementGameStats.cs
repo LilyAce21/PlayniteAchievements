@@ -38,7 +38,16 @@ namespace PlayniteAchievements.Services.Summaries
         public int PrestigeScoreTotal { get; set; }
         public int Points { get; set; }
 
+        /// <summary>Unlocked <see cref="Points"/> that count toward a platform score: RetroAchievements softcore unlocks are left out.</summary>
+        public int PlatformScorePoints { get; set; }
+
+        /// <summary>Possible <see cref="Points"/>: every achievement, unlocked or not. Softcore marks an unlock, not the achievement, so nothing is left out.</summary>
+        public int PlatformScorePointsTotal { get; set; }
+
         public DateTime? LastUnlockUtc { get; set; }
+
+        /// <summary>Achievements per tag, counted from each achievement's effective tags.</summary>
+        public AchievementTallyBuilder Tags { get; } = new AchievementTallyBuilder();
 
         /// <summary>Unlock counts per local calendar day (keys from Overview.UnlockDayCounts.DayOf).</summary>
         public Dictionary<DateTime, int> UnlockCountsByDate { get; } =
@@ -86,6 +95,8 @@ namespace PlayniteAchievements.Services.Summaries
             target.CollectionScoreTotal = AddClamped(target.CollectionScoreTotal, CollectionScoreTotal);
             target.PrestigeScoreTotal = AddClamped(target.PrestigeScoreTotal, PrestigeScoreTotal);
             target.Points = AddClamped(target.Points, Points);
+            target.PlatformScorePoints = AddClamped(target.PlatformScorePoints, PlatformScorePoints);
+            target.PlatformScorePointsTotal = AddClamped(target.PlatformScorePointsTotal, PlatformScorePointsTotal);
 
             if (LastUnlockUtc.HasValue &&
                 (!target.LastUnlockUtc.HasValue || LastUnlockUtc.Value > target.LastUnlockUtc.Value))
@@ -97,6 +108,8 @@ namespace PlayniteAchievements.Services.Summaries
             {
                 IncrementBy(target.UnlockCountsByDate, kvp.Key, kvp.Value);
             }
+
+            target.Tags.AddAll(Tags.Build());
         }
 
         public void ApplyTo(GameSummaryItem item)
@@ -117,6 +130,8 @@ namespace PlayniteAchievements.Services.Summaries
             item.CollectionScoreTotal = CollectionScoreTotal;
             item.PrestigeScoreTotal = PrestigeScoreTotal;
             item.Points = Points;
+            item.PlatformScorePoints = PlatformScorePoints;
+            item.PlatformScorePointsTotal = PlatformScorePointsTotal;
             item.TotalCommonPossible = TotalCommonPossible;
             item.TotalUncommonPossible = TotalUncommonPossible;
             item.TotalRarePossible = TotalRarePossible;
@@ -129,6 +144,7 @@ namespace PlayniteAchievements.Services.Summaries
             item.TrophyGoldTotal = TrophyGoldTotal;
             item.TrophySilverTotal = TrophySilverTotal;
             item.TrophyBronzeTotal = TrophyBronzeTotal;
+            item.Tallies = Tags.Build();
             item.LastUnlockUtc = LastUnlockUtc;
         }
 

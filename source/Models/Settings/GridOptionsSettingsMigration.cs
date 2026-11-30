@@ -84,6 +84,8 @@ namespace PlayniteAchievements.Models.Settings
                 changed |= SeedSingleGameAppearanceFromOverviewSelectedGame(gridOptions);
                 changed |= SeedDesktopThemeAppearanceFromLegacyDataGrid(gridOptions);
                 changed |= SeedCategoryProgressColumnRightDefault(persisted, gridOptions);
+                changed |= ConvertColorNamesByRarityToNameColor(gridOptions);
+                changed |= MoveTintMissableLocksToStatusColor(persisted, gridOptions);
 
                 return changed
                     ? root.ToString(Formatting.None)
@@ -104,7 +106,7 @@ namespace PlayniteAchievements.Models.Settings
                 gridOptions,
                 nameof(GridOptionsCatalog.Achievement),
                 GridOptionKeys.Achievement.Default,
-                ("AchievementDataGridSortMode", nameof(AchievementGridOptions.SortMode)),
+                ("AchievementDataGridSortMode", GridSortColumns.LegacySortModeName),
                 ("AchievementDataGridSortDescending", nameof(AchievementGridOptions.SortDescending)),
                 ("AchievementDataGridMaxHeight", nameof(AchievementGridOptions.MaxHeight)));
 
@@ -115,7 +117,7 @@ namespace PlayniteAchievements.Models.Settings
                 GridOptionKeys.Achievement.SingleGame,
                 ("SingleGameGridRowHeight", nameof(AchievementGridOptions.RowHeight)),
                 ("SingleGameGridMaxRows", nameof(AchievementGridOptions.MaxRows)),
-                ("SingleGameGridSortMode", nameof(AchievementGridOptions.SortMode)),
+                ("SingleGameGridSortMode", GridSortColumns.LegacySortModeName),
                 ("SingleGameGridSortDescending", nameof(AchievementGridOptions.SortDescending)),
                 ("ViewAchievementsAchievementsUnlockDateMode", nameof(AchievementGridOptions.UnlockDateMode)),
                 ("ShowViewAchievementsAchievementGridControlBar", nameof(AchievementGridOptions.ShowControlBar)));
@@ -146,7 +148,7 @@ namespace PlayniteAchievements.Models.Settings
                 ("OverviewSelectedGameShowRarityGlow", nameof(AchievementGridOptions.ShowRarityGlow)),
                 ("OverviewSelectedGameColorNamesByRarity", nameof(AchievementGridOptions.ColorNamesByRarity)),
                 ("OverviewSelectedGameAchievementsUnlockDateMode", nameof(AchievementGridOptions.UnlockDateMode)),
-                ("OverviewSelectedGameGridSortMode", nameof(AchievementGridOptions.SortMode)),
+                ("OverviewSelectedGameGridSortMode", GridSortColumns.LegacySortModeName),
                 ("OverviewSelectedGameGridSortDescending", nameof(AchievementGridOptions.SortDescending)));
 
             changed |= CopyScalars(
@@ -175,7 +177,7 @@ namespace PlayniteAchievements.Models.Settings
                 (nameof(StartPageRecentUnlocksGridSettings.UseCoverImages), nameof(AchievementGridOptions.UseCoverImages)),
                 (nameof(StartPageRecentUnlocksGridSettings.ShowRarityGlow), nameof(AchievementGridOptions.ShowRarityGlow)),
                 (nameof(StartPageRecentUnlocksGridSettings.ColorNamesByRarity), nameof(AchievementGridOptions.ColorNamesByRarity)),
-                (nameof(StartPageRecentUnlocksGridSettings.SortMode), nameof(AchievementGridOptions.SortMode)),
+                (GridSortColumns.LegacySortModeName, GridSortColumns.LegacySortModeName),
                 (nameof(StartPageRecentUnlocksGridSettings.SortDescending), nameof(AchievementGridOptions.SortDescending)));
 
             changed |= CopyScalars(
@@ -199,7 +201,7 @@ namespace PlayniteAchievements.Models.Settings
                 (nameof(StartPageRecentUnlocksGridSettings.UseCoverImages), nameof(AchievementGridOptions.UseCoverImages)),
                 (nameof(StartPageRecentUnlocksGridSettings.ShowRarityGlow), nameof(AchievementGridOptions.ShowRarityGlow)),
                 (nameof(StartPageRecentUnlocksGridSettings.ColorNamesByRarity), nameof(AchievementGridOptions.ColorNamesByRarity)),
-                (nameof(StartPageRecentUnlocksGridSettings.SortMode), nameof(AchievementGridOptions.SortMode)),
+                (GridSortColumns.LegacySortModeName, GridSortColumns.LegacySortModeName),
                 (nameof(StartPageRecentUnlocksGridSettings.SortDescending), nameof(AchievementGridOptions.SortDescending)));
 
             changed |= CopyScalars(
@@ -249,7 +251,7 @@ namespace PlayniteAchievements.Models.Settings
                 ("ShowOverviewGameMetadataPlaytime", nameof(GameSummaryGridOptions.ShowMetadataPlaytime)),
                 ("ShowOverviewGameMetadataRegion", nameof(GameSummaryGridOptions.ShowMetadataRegion)),
                 ("OverviewGameSummariesLastPlayedDateMode", nameof(GameSummaryGridOptions.LastPlayedDateMode)),
-                ("OverviewGameSummariesGridSortMode", nameof(GameSummaryGridOptions.SortMode)),
+                ("OverviewGameSummariesGridSortMode", GridSortColumns.LegacySortModeName),
                 ("OverviewGameSummariesGridSortDescending", nameof(GameSummaryGridOptions.SortDescending)));
 
             changed |= CopyScalars(
@@ -265,7 +267,7 @@ namespace PlayniteAchievements.Models.Settings
                 (nameof(StartPageGameSummariesGridSettings.ShowMetadataPlatform), nameof(GameSummaryGridOptions.ShowMetadataPlatform)),
                 (nameof(StartPageGameSummariesGridSettings.ShowMetadataPlaytime), nameof(GameSummaryGridOptions.ShowMetadataPlaytime)),
                 (nameof(StartPageGameSummariesGridSettings.ShowMetadataRegion), nameof(GameSummaryGridOptions.ShowMetadataRegion)),
-                (nameof(StartPageGameSummariesGridSettings.SortMode), nameof(GameSummaryGridOptions.SortMode)),
+                (GridSortColumns.LegacySortModeName, GridSortColumns.LegacySortModeName),
                 (nameof(StartPageGameSummariesGridSettings.SortDescending), nameof(GameSummaryGridOptions.SortDescending)));
 
             changed |= CopyScalars(
@@ -346,7 +348,8 @@ namespace PlayniteAchievements.Models.Settings
                 nameof(GridOptionsCatalog.Achievement),
                 GridOptionKeys.Achievement.SingleGame,
                 (nameof(AchievementGridOptions.ShowRarityGlow), nameof(AchievementGridOptions.ShowRarityGlow)),
-                (nameof(AchievementGridOptions.ColorNamesByRarity), nameof(AchievementGridOptions.ColorNamesByRarity)));
+                (nameof(AchievementGridOptions.ColorNamesByRarity), nameof(AchievementGridOptions.ColorNamesByRarity)),
+                (nameof(AchievementGridOptions.NameColor), nameof(AchievementGridOptions.NameColor)));
         }
 
         /// <summary>
@@ -367,8 +370,92 @@ namespace PlayniteAchievements.Models.Settings
                 GridOptionKeys.Achievement.DesktopTheme,
                 (nameof(AchievementGridOptions.ShowRarityGlow), nameof(AchievementGridOptions.ShowRarityGlow)),
                 (nameof(AchievementGridOptions.ColorNamesByRarity), nameof(AchievementGridOptions.ColorNamesByRarity)),
+                (nameof(AchievementGridOptions.NameColor), nameof(AchievementGridOptions.NameColor)),
                 (nameof(AchievementGridOptions.ColorRarityColumnsByRarity), nameof(AchievementGridOptions.ColorRarityColumnsByRarity)),
                 (nameof(AchievementGridOptions.MaxHeight), nameof(AchievementGridOptions.MaxHeight)));
+        }
+
+        /// <summary>
+        /// The achievement grids' name coloring was a ColorNamesByRarity bool; it is now the
+        /// NameColor source. Rewrites the bool on every achievement entry (true to Rarity, false to
+        /// None) and drops it. An entry that already has NameColor keeps it: the bool there was
+        /// copied in from a legacy flat key after the conversion ran. Runs after the legacy copies
+        /// above, so values they bring in are converted in the same pass. Written as integers to
+        /// match how enums are serialized.
+        /// </summary>
+        private static bool ConvertColorNamesByRarityToNameColor(JObject gridOptions)
+        {
+            const string oldName = nameof(AchievementGridOptions.ColorNamesByRarity);
+            const string newName = nameof(AchievementGridOptions.NameColor);
+
+            var changed = false;
+            foreach (var entry in AchievementEntries(gridOptions))
+            {
+                var oldValue = entry[oldName];
+                if (oldValue == null)
+                {
+                    continue;
+                }
+
+                if (entry[newName] == null)
+                {
+                    var byRarity = oldValue.Type == JTokenType.Boolean && oldValue.Value<bool>();
+                    entry[newName] = (int)(byRarity ? AchievementNameColorSource.Rarity : AchievementNameColorSource.None);
+                }
+
+                entry.Remove(oldName);
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        /// <summary>
+        /// The missable lock tint was one global TintMissableLocks bool; it is now each achievement
+        /// grid's StatusColor. Writes the global value into every achievement entry that has no
+        /// StatusColor yet (true to Missable and Unobtainable, false to None) and drops the global
+        /// key. Entries absent from the JSON keep the runtime default, which matches the old
+        /// default of true.
+        /// </summary>
+        private static bool MoveTintMissableLocksToStatusColor(JObject persisted, JObject gridOptions)
+        {
+            const string oldName = "TintMissableLocks";
+            const string newName = nameof(AchievementGridOptions.StatusColor);
+
+            var oldValue = persisted?[oldName];
+            if (oldValue == null)
+            {
+                return false;
+            }
+
+            var tint = oldValue.Type != JTokenType.Boolean || oldValue.Value<bool>();
+            var mode = (int)(tint ? AchievementStatusColorMode.MissableUnobtainable : AchievementStatusColorMode.None);
+            foreach (var entry in AchievementEntries(gridOptions))
+            {
+                if (entry[newName] == null)
+                {
+                    entry[newName] = mode;
+                }
+            }
+
+            persisted.Remove(oldName);
+            return true;
+        }
+
+        private static System.Collections.Generic.IEnumerable<JObject> AchievementEntries(JObject gridOptions)
+        {
+            if (!(gridOptions?[nameof(GridOptionsCatalog.Achievement)] is JObject group))
+            {
+                yield break;
+            }
+
+            foreach (var property in group.Properties())
+            {
+                if (property.Value is JObject entry)
+                {
+                    yield return entry;
+                }
+            }
         }
 
         private static bool SeedStartPageControlBarDefaults(JObject gridOptions)
@@ -556,6 +643,14 @@ namespace PlayniteAchievements.Models.Settings
             string targetName)
         {
             if (source == null || target == null || source[sourceName] == null || target[targetName] != null)
+            {
+                return false;
+            }
+
+            // A record that already holds a column-keyed sort must not take an older enum sort,
+            // which it would read after the column key and so overwrite it.
+            if (string.Equals(targetName, GridSortColumns.LegacySortModeName, StringComparison.Ordinal) &&
+                target[nameof(AchievementGridOptions.SortColumn)] != null)
             {
                 return false;
             }

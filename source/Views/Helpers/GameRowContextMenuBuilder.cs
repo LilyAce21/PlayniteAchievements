@@ -5,7 +5,6 @@ using System.Windows.Input;
 using Playnite.SDK;
 using PlayniteAchievements.Services;
 using PlayniteAchievements.Services.Achievements;
-using PlayniteAchievements.Services.Cache;
 using PlayniteAchievements.Services.Showcase;
 using PlayniteAchievements.ViewModels;
 using PlayniteAchievements.ViewModels.Items;
@@ -20,8 +19,8 @@ namespace PlayniteAchievements.Views.Helpers
     internal static class GameRowContextMenuBuilder
     {
         /// <summary>
-        /// Builds the game-level context menu (Refresh, Open, optional Manage Achievements,
-        /// Clear Data, Exclude from Summaries/Refreshes). The Manage Achievements item is omitted when
+        /// Builds the game-level context menu (Open, View, optional Friends and Captures, Refresh,
+        /// optional Manage, Maintenance). The Manage item is omitted when
         /// <paramref name="openManageAchievements"/> is null (e.g. when already inside that window).
         /// </summary>
         public static ContextMenu BuildGameMenu(
@@ -32,7 +31,6 @@ namespace PlayniteAchievements.Views.Helpers
             Action<Guid> openManageAchievements,
             IPlayniteAPI playniteApi,
             AchievementOverridesService overridesService,
-            ICacheManager cacheManager,
             ILogger logger,
             DependencyObject menuSource,
             bool includeViewCaptures = false)
@@ -43,12 +41,6 @@ namespace PlayniteAchievements.Views.Helpers
             // A row whose game was removed from Playnite (custom data left behind) keeps only the
             // Maintenance actions; refreshing or opening it has nothing to act on.
             var gameInLibrary = !hasPlayniteGameId || GameExists(playniteApi, menuGameId);
-            if (gameInLibrary)
-            {
-                menu.Items.Add(CreateMenuItem(resourceOwner, "LOCPlayAch_Menu_RefreshGame",
-                    () => ExecuteCommand(refreshGameCommand, data)));
-            }
-
             if (hasPlayniteGameId && gameInLibrary)
             {
                 menu.Items.Add(CreateOpenMenu(
@@ -57,27 +49,46 @@ namespace PlayniteAchievements.Views.Helpers
                     () => ExecuteCommand(openGameInLibraryCommand, data),
                     playniteApi,
                     logger));
-
-                if (openManageAchievements != null)
+                menu.Items.Add(CreateMenuItem(resourceOwner, "LOCPlayAch_Common_View",
+                    () => PlayniteAchievementsPlugin.Instance?.OpenViewAchievementsWindow(menuGameId)));
+                if (PlayniteAchievementsPlugin.Instance?.Settings?.Persisted?.EnableFriendsFeatures == true)
                 {
-                    menu.Items.Add(CreateMenuItem(resourceOwner, "LOCPlayAch_Menu_ManageAchievements", () =>
-                    {
-                        if (TryGetGameId(data, out var gameId))
-                        {
-                            openManageAchievements(gameId);
-                        }
-                    }));
+                    menu.Items.Add(CreateMenuItem(resourceOwner, "LOCPlayAch_Settings_Friends",
+                        () => PlayniteAchievementsPlugin.Instance?.OpenViewFriendsAchievementsWindow(menuGameId)));
                 }
 
                 // User-earned scopes only (opted in by the caller); disabled when the game has no
                 // saved captures. Friend game rows never opt in.
                 if (includeViewCaptures && data is GameSummaryItem gameSummary && !(data is FriendGameSummaryItem))
                 {
-                    var captureItem = CreateMenuItem(resourceOwner, "LOCPlayAch_Menu_ViewCaptures",
+                    var captureItem = CreateMenuItem(resourceOwner, "LOCPlayAch_Column_Captures",
                         () => PlayniteAchievementsPlugin.Instance?.OpenCapturesViewer(gameSummary));
                     captureItem.IsEnabled = PlayniteAchievementsPlugin.Instance?.CaptureLibraryService?
                         .GameHasCaptures(gameSummary.GameName) == true;
                     menu.Items.Add(captureItem);
+                }
+            }
+
+            if (gameInLibrary)
+            {
+                var refreshItem = CreateMenuItem(resourceOwner, "LOCPlayAch_Button_Refresh",
+                    () => ExecuteCommand(refreshGameCommand, data));
+                // Greyed out while it cannot run, such as during another refresh.
+                refreshItem.IsEnabled = refreshGameCommand?.CanExecute(data) != false;
+                menu.Items.Add(refreshItem);
+            }
+
+            if (hasPlayniteGameId && gameInLibrary)
+            {
+                if (openManageAchievements != null)
+                {
+                    menu.Items.Add(CreateMenuItem(resourceOwner, "LOCPlayAch_Common_Manage", () =>
+                    {
+                        if (TryGetGameId(data, out var gameId))
+                        {
+                            openManageAchievements(gameId);
+                        }
+                    }));
                 }
 
                 if (!(data is FriendGameSummaryItem) &&
@@ -100,15 +111,12 @@ namespace PlayniteAchievements.Views.Helpers
 
                 menu.Items.Add(CreateMaintenanceMenu(
                     resourceOwner,
+                    menuGameId,
+                    ResolveGameName(data, playniteApi?.Database?.Games?.Get(menuGameId)),
                     excludedFromSummaries,
                     excludedFromRefreshes,
-                    () => ClearGameData(data, playniteApi, overridesService, cacheManager, logger),
                     () => SetExcludedFromSummaries(data, overridesService, excluded: !excludedFromSummaries),
-                    () => SetExcludedFromRefreshes(data, playniteApi, overridesService,
-                        excluded: !excludedFromRefreshes, clearDataWhenExcluding: false, refreshGameCommand: null),
-                    () => SetExcludedFromRefreshes(data, playniteApi, overridesService,
-                        excluded: !excludedFromRefreshes, clearDataWhenExcluding: true,
-                        refreshGameCommand: refreshGameCommand)));
+                    () => SetExcludedFromRefreshes(data, overridesService, excluded: !excludedFromRefreshes)));
             }
 
             // Required rather than optional: a call site that forgets the row would lose the
@@ -118,24 +126,30 @@ namespace PlayniteAchievements.Views.Helpers
         }
 
         /// <summary>
-        /// The Maintenance submenu shared by every game row menu, grouping the destructive and
-        /// rarely-used data actions. Each host supplies its own actions; the grouping, order and
-        /// toggle labels live only here.
+        /// The Maintenance submenu shared by every game row menu: the per-layer clears, then the
+        /// exclusions. The clears run through the plugin, the same as the game menu's.
         /// </summary>
         public static MenuItem CreateMaintenanceMenu(
             FrameworkElement resourceOwner,
+            Guid gameId,
+            string gameName,
             bool excludedFromSummaries,
             bool excludedFromRefreshes,
-            Action clearData,
             Action toggleExcludedFromSummaries,
-            Action toggleExcludedFromRefreshes,
-            Action toggleExcludedFromRefreshesWithData)
+            Action toggleExcludedFromRefreshes)
         {
             var maintenance = new MenuItem
             {
                 Header = ResolveHeader(resourceOwner, "LOCPlayAch_Settings_Maintenance_Title")
             };
-            maintenance.Items.Add(CreateMenuItem(resourceOwner, "LOCPlayAch_Menu_ClearData", clearData));
+            var target = new[] { (Id: gameId, Name: gameName) };
+            foreach (var kind in PlayniteAchievementsPlugin.DataClears)
+            {
+                maintenance.Items.Add(CreateMenuItem(resourceOwner, PlayniteAchievementsPlugin.ClearLabelKey(kind),
+                    () => PlayniteAchievementsPlugin.Instance?.ClearData(kind, target)));
+            }
+
+            maintenance.Items.Add(new Separator());
             maintenance.Items.Add(CreateMenuItem(resourceOwner,
                 excludedFromSummaries
                     ? "LOCPlayAch_Common_Action_IncludeInSummaries"
@@ -146,17 +160,19 @@ namespace PlayniteAchievements.Views.Helpers
                     ? "LOCPlayAch_Menu_IncludeInRefreshes"
                     : "LOCPlayAch_Menu_ExcludeFromRefreshes",
                 toggleExcludedFromRefreshes));
+            var excludedFromMetadata = PlayniteAchievementsPlugin.Instance?.IsGameExcludedFromMetadata(gameId) == true;
             maintenance.Items.Add(CreateMenuItem(resourceOwner,
-                excludedFromRefreshes
-                    ? "LOCPlayAch_Menu_IncludeInRefreshesAndRefresh"
-                    : "LOCPlayAch_Menu_ExcludeFromRefreshesAndClearData",
-                toggleExcludedFromRefreshesWithData));
+                excludedFromMetadata
+                    ? "LOCPlayAch_Menu_IncludeInMetadata"
+                    : "LOCPlayAch_Menu_ExcludeFromMetadata",
+                () => PlayniteAchievementsPlugin.Instance?.SetExcludedFromMetadata(new[] { gameId }, !excludedFromMetadata)));
             return maintenance;
         }
 
         /// <summary>
         /// Builds the "Open" submenu shared by every game row menu: "Game" launches the game through
-        /// Playnite, "Library" runs the caller's existing select-in-library action. "Game" is disabled
+        /// Playnite, "Library" runs the caller's existing select-in-library action, and "Details" opens
+        /// Playnite's edit dialog for the game. "Game" is disabled
         /// when the game is not installed, where IPlayniteAPI.StartGame starts the install flow instead
         /// of launching.
         /// </summary>
@@ -165,16 +181,24 @@ namespace PlayniteAchievements.Views.Helpers
             Guid gameId,
             Action openInLibrary,
             IPlayniteAPI playniteApi,
-            ILogger logger)
+            ILogger logger,
+            Action openInOverview = null)
         {
-            var openMenu = new MenuItem { Header = ResolveHeader(resourceOwner, "LOCOpen") };
+            var openMenu = new MenuItem { Header = ResolveHeader(resourceOwner, "LOCPlayAch_Common_Open") };
 
             var gameItem = CreateMenuItem(resourceOwner, "LOCPlayAch_Column_Game",
                 () => StartGame(playniteApi, gameId, logger));
             gameItem.IsEnabled = IsGameInstalled(playniteApi, gameId);
             openMenu.Items.Add(gameItem);
 
-            openMenu.Items.Add(CreateMenuItem(resourceOwner, "LOCLibrary", () => openInLibrary?.Invoke()));
+            openMenu.Items.Add(CreateMenuItem(resourceOwner, "LOCPlayAch_Common_Library", () => openInLibrary?.Invoke()));
+            openMenu.Items.Add(CreateMenuItem(resourceOwner, "LOCPlayAch_Common_Details",
+                () => OpenGameDetails(playniteApi, gameId, logger)));
+            if (openInOverview != null)
+            {
+                openMenu.Items.Add(CreateMenuItem(resourceOwner, "LOCPlayAch_Common_Overview", openInOverview));
+            }
+
             return openMenu;
         }
 
@@ -252,6 +276,23 @@ namespace PlayniteAchievements.Views.Helpers
             }
         }
 
+        private static void OpenGameDetails(IPlayniteAPI playniteApi, Guid gameId, ILogger logger)
+        {
+            if (gameId == Guid.Empty)
+            {
+                return;
+            }
+
+            try
+            {
+                (playniteApi ?? API.Instance)?.MainView?.OpenEditDialog(gameId);
+            }
+            catch (Exception ex)
+            {
+                logger?.Error(ex, $"Failed to open game details: {gameId}");
+            }
+        }
+
         public static void ExecuteCommand(ICommand command, object parameter)
         {
             if (command != null && command.CanExecute(parameter))
@@ -277,63 +318,6 @@ namespace PlayniteAchievements.Views.Helpers
             }
         }
 
-        private static void ClearGameData(
-            object data,
-            IPlayniteAPI playniteApi,
-            AchievementOverridesService overridesService,
-            ICacheManager cacheManager,
-            ILogger logger)
-        {
-            if (!TryGetGameId(data, out var gameId))
-            {
-                return;
-            }
-
-            var game = playniteApi?.Database?.Games?.Get(gameId);
-            var gameName = ResolveGameName(data, game);
-            var result = playniteApi?.Dialogs?.ShowMessage(
-                string.Format(ResourceProvider.GetString("LOCPlayAch_Menu_ClearData_ConfirmSingle"), gameName),
-                ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                MessageBoxButton.YesNo, MessageBoxImage.Warning) ?? MessageBoxResult.None;
-
-            if (result != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            try
-            {
-                if (overridesService != null)
-                {
-                    overridesService.ClearGameData(gameId, gameName);
-                }
-                else
-                {
-                    cacheManager?.RemoveGameCache(gameId);
-                }
-
-                // A removed game can never refresh again, and its custom achievements would
-                // otherwise keep the row alive.
-                if (game == null)
-                {
-                    PlayniteAchievementsPlugin.Instance?.GameCustomDataStore?.Delete(gameId);
-                }
-
-                playniteApi?.Dialogs?.ShowMessage(
-                    ResourceProvider.GetString("LOCPlayAch_Status_Succeeded"),
-                    ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                logger?.Error(ex, $"Failed to clear data for game '{gameName}' ({gameId}).");
-                playniteApi?.Dialogs?.ShowMessage(
-                    string.Format(ResourceProvider.GetString("LOCPlayAch_Status_Failed"), ex.Message),
-                    ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
         private static void SetExcludedFromSummaries(object data, AchievementOverridesService overridesService, bool excluded)
         {
             if (!TryGetGameId(data, out var gameId))
@@ -344,52 +328,12 @@ namespace PlayniteAchievements.Views.Helpers
             overridesService?.SetExcludedFromSummaries(gameId, excluded);
         }
 
-        private static void SetExcludedFromRefreshes(
-            object data,
-            IPlayniteAPI playniteApi,
-            AchievementOverridesService overridesService,
-            bool excluded,
-            bool clearDataWhenExcluding,
-            ICommand refreshGameCommand)
+        private static void SetExcludedFromRefreshes(object data, AchievementOverridesService overridesService, bool excluded)
         {
-            if (!TryGetGameId(data, out var gameId))
+            if (TryGetGameId(data, out var gameId))
             {
-                return;
+                overridesService?.SetExcludedByUser(gameId, excluded, clearCachedDataWhenExcluding: false);
             }
-
-            if (!excluded)
-            {
-                overridesService?.SetExcludedByUser(gameId, excluded: false, clearCachedDataWhenExcluding: false);
-
-                // "Include in Refreshes and Refresh" re-includes then refreshes the game.
-                if (refreshGameCommand != null)
-                {
-                    ExecuteCommand(refreshGameCommand, data);
-                }
-
-                return;
-            }
-
-            if (clearDataWhenExcluding)
-            {
-                var result = playniteApi?.Dialogs?.ShowMessage(
-                    string.Format(
-                        ResourceProvider.GetString("LOCPlayAch_Menu_Exclude_ConfirmSingle"),
-                        ResolveGameName(data, playniteApi?.Database?.Games?.Get(gameId))),
-                    ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning) ?? MessageBoxResult.None;
-
-                if (result != MessageBoxResult.Yes)
-                {
-                    return;
-                }
-            }
-
-            overridesService?.SetExcludedByUser(
-                gameId,
-                excluded: true,
-                clearCachedDataWhenExcluding: clearDataWhenExcluding);
         }
     }
 }

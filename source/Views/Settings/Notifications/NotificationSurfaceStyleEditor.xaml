@@ -4,6 +4,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:helpers="clr-namespace:PlayniteAchievements.Views.Helpers"
+             xmlns:controls="clr-namespace:PlayniteAchievements.Views.Controls"
              xmlns:vmSettings="clr-namespace:PlayniteAchievements.ViewModels.Settings"
              mc:Ignorable="d"
              d:DesignHeight="700"
@@ -12,26 +13,19 @@
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/SettingsScopedControlStyles.xaml"/>
-                <ResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/CommonResources.xaml"/>
+                <helpers:SharedResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/SettingsScopedControlStyles.xaml"/>
+                <helpers:SharedResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/CommonResources.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- A recessed panel-colored card grouping one logical area of the editor. Sits inside
-                 the host section's raised Surface, so a Panel fill + hairline border reads as a
-                 distinct sub-area without nesting another section card. -->
+            <!-- One logical area of the editor, laid out like a settings section: no fill or border,
+                 headed by an EditorGroupHeaderStyle title and an accent rule. -->
             <Style x:Key="EditorCardStyle" TargetType="Border">
-                <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Panel}"/>
-                <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Border}"/>
-                <Setter Property="BorderThickness" Value="{StaticResource PlayAch.Thickness.Border}"/>
-                <Setter Property="CornerRadius" Value="{StaticResource PlayAch.Radius.Card}"/>
-                <Setter Property="Padding" Value="{StaticResource PlayAch.Thickness.CardPadding}"/>
-                <Setter Property="Margin" Value="{StaticResource PlayAch.Thickness.Bottom.Md}"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Margin" Value="{StaticResource PlayAch.Thickness.Bottom.Xl}"/>
             </Style>
 
-            <!-- Primary label for a group inside a card. -->
-            <Style x:Key="EditorGroupHeaderStyle" TargetType="TextBlock" BasedOn="{StaticResource SubSectionHeaderStyle}">
-                <Setter Property="Margin" Value="0,0,0,8"/>
-            </Style>
+            <!-- Title of an editor area, the same as a settings section header. -->
+            <Style x:Key="EditorGroupHeaderStyle" TargetType="TextBlock" BasedOn="{StaticResource SectionHeaderStyle}"/>
 
             <!-- Secondary label for a nested sub-group within a card (e.g. Font family under
                  Text lines, or Name line offset under Size). -->
@@ -84,22 +78,23 @@
             <StackPanel>
                 <TextBlock Text="{DynamicResource LOCPlayAch_Settings_TabDisplay}"
                            Style="{StaticResource EditorGroupHeaderStyle}"/>
+                <Border Style="{StaticResource SectionAccentRuleStyle}"/>
                 <UniformGrid Columns="2">
                     <CheckBox Content="{DynamicResource LOCPlayAch_Settings_ToastShowHeader}"
                               IsChecked="{Binding Surface.ShowHeader}"/>
-                    <CheckBox Content="{DynamicResource LOCPlayAch_Settings_ToastShowName}"
+                    <CheckBox Content="{DynamicResource LOCPlayAch_Column_AchievementName}"
                               IsChecked="{Binding Surface.ShowName}"/>
-                    <CheckBox Content="{DynamicResource LOCPlayAch_Settings_ToastShowDescription}"
+                    <CheckBox Content="{DynamicResource LOCPlayAch_Common_Description}"
                               IsChecked="{Binding Surface.ShowDescription}"/>
                     <CheckBox Content="{DynamicResource LOCPlayAch_Settings_ToastShowGameName}"
                               IsChecked="{Binding Surface.ShowGameName}"/>
-                    <CheckBox Content="{DynamicResource LOCPlayAch_Common_Label_Category}"
+                    <CheckBox Content="{DynamicResource LOCPlayAch_Common_Category}"
                               IsChecked="{Binding Surface.ShowCategory}"/>
                     <CheckBox Content="{DynamicResource LOCPlayAch_Common_UnlockTime}"
                               IsChecked="{Binding Surface.ShowUnlockTime}"/>
-                    <CheckBox Content="{DynamicResource LOCPlayAch_Column_Icon}"
+                    <CheckBox Content="{DynamicResource LOCPlayAch_Common_Icon}"
                               IsChecked="{Binding Surface.ShowIcon}"/>
-                    <CheckBox Content="{DynamicResource LOCPlayAch_Common_Label_Platform}"
+                    <CheckBox Content="{DynamicResource LOCPlayAch_Common_Platform}"
                               IsEnabled="{Binding IsProviderIconEnabled}"
                               IsChecked="{Binding Surface.ShowProviderIcon}"/>
                 </UniformGrid>
@@ -144,13 +139,90 @@
                                 Margin="8,0,0,0"
                                 VerticalAlignment="Center"/>
                         <Button Grid.Column="4"
-                                Content="{DynamicResource LOCPlayAch_Button_Reset}"
+                                Content="{DynamicResource LOCPlayAch_Common_Reset}"
                                 Click="ResetCountdownColor_Click"
                                 MinWidth="58"
                                 Margin="8,0,0,0"
                                 VerticalAlignment="Center"/>
                     </Grid>
                 </StackPanel>
+
+                <!-- Toast position and motion (toast surface of a scope style only): where the
+                     card sits and how it enters and leaves. Default keeps the global position and
+                     the theme's slide; the hold time stays the global notification duration. A
+                     kind's own style has none, since a stack sits and moves as one. -->
+                <Grid HorizontalAlignment="Left"
+                      Visibility="{Binding ShowMotionOptions, Converter={StaticResource BoolToVis}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" MinWidth="90"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0"
+                               Text="{DynamicResource LOCPlayAch_Settings_Style_Position}"
+                               Style="{StaticResource EditorRowLabelStyle}"
+                               Margin="0,0,8,8"/>
+                    <ComboBox Grid.Row="0" Grid.Column="1"
+                              ItemsSource="{Binding PositionOptions}"
+                              SelectedItem="{Binding SelectedPosition, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                              DisplayMemberPath="Display"
+                              MinWidth="150"
+                              Margin="0,0,16,8"
+                              VerticalAlignment="Center"/>
+
+                    <TextBlock Grid.Row="1" Grid.Column="0"
+                               Text="{DynamicResource LOCPlayAch_Settings_Style_MotionEntrance}"
+                               Style="{StaticResource EditorRowLabelStyle}"
+                               Margin="0,0,8,8"/>
+                    <ComboBox Grid.Row="1" Grid.Column="1"
+                              ItemsSource="{Binding EntranceMotionOptions}"
+                              SelectedItem="{Binding SelectedEntranceMotion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                              DisplayMemberPath="Display"
+                              MinWidth="150"
+                              Margin="0,0,16,8"
+                              VerticalAlignment="Center"/>
+                    <TextBlock Grid.Row="1" Grid.Column="2"
+                               Text="{DynamicResource LOCPlayAch_Settings_Style_MotionExit}"
+                               Style="{StaticResource EditorRowLabelStyle}"
+                               Margin="0,0,8,8"/>
+                    <ComboBox Grid.Row="1" Grid.Column="3"
+                              ItemsSource="{Binding ExitMotionOptions}"
+                              SelectedItem="{Binding SelectedExitMotion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                              DisplayMemberPath="Display"
+                              MinWidth="150"
+                              Margin="0,0,0,8"
+                              VerticalAlignment="Center"/>
+
+                    <TextBlock Grid.Row="2" Grid.Column="0"
+                               Text="{DynamicResource LOCPlayAch_Settings_Style_MotionEasing}"
+                               Style="{StaticResource EditorRowLabelStyle}"
+                               Margin="0,0,8,8"/>
+                    <ComboBox Grid.Row="2" Grid.Column="1"
+                              ItemsSource="{Binding MotionFeelOptions}"
+                              SelectedItem="{Binding SelectedMotionFeel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                              DisplayMemberPath="Display"
+                              MinWidth="150"
+                              Margin="0,0,16,8"
+                              VerticalAlignment="Center"/>
+                    <TextBlock Grid.Row="2" Grid.Column="2"
+                               Text="{DynamicResource LOCPlayAch_Settings_Style_MotionSpeed}"
+                               Style="{StaticResource EditorRowLabelStyle}"
+                               Margin="0,0,8,8"/>
+                    <ComboBox Grid.Row="2" Grid.Column="3"
+                              ItemsSource="{Binding MotionSpeedOptions}"
+                              SelectedItem="{Binding SelectedMotionSpeed, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                              DisplayMemberPath="Display"
+                              MinWidth="150"
+                              Margin="0,0,0,8"
+                              VerticalAlignment="Center"/>
+                </Grid>
 
                 <!-- Frame vignette (frame surface only): the darkening drawn around the
                      screenshot. The dropdown picks the shape; strength scales both layers
@@ -163,6 +235,7 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
@@ -179,20 +252,108 @@
                               MinWidth="190"
                               Margin="0,0,0,8"/>
 
-                    <TextBlock Grid.Row="1" Grid.Column="0"
+                    <!-- The frame background image, picked right under the dropdown while it is
+                         the chosen vignette; stretched over the whole shot. Tag="Background"
+                         resolves to the frame's own slot. -->
+                    <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                                Orientation="Horizontal"
+                                Margin="0,0,0,8"
+                                Visibility="{Binding ShowFrameBackgroundPicker, Converter={StaticResource BoolToVis}}">
+                        <Border x:Name="FrameBackgroundSlot"
+                                Tag="Background"
+                                Style="{DynamicResource PlayAch.FilePickTarget.Style}"
+                                helpers:FilePickTarget.IsEnabled="True"
+                                helpers:FilePickTarget.Picked="ImagePickTarget_Picked"
+                                Width="160"
+                                Height="90"
+                                Background="{DynamicResource PlayAch.Brush.Surface}"
+                                Margin="0,0,8,0">
+                            <Image helpers:AsyncImage.Uri="{Binding BackgroundThumbnailUri}"
+                                   helpers:AsyncImage.DecodePixel="320"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Border>
+                        <Button Tag="Background"
+                                Content="{DynamicResource LOCPlayAch_Common_Clear}"
+                                Click="ImageClear_Click"
+                                VerticalAlignment="Center"/>
+                        <Button Content="{DynamicResource LOCPlayAch_Button_Paste}"
+                                ContentTemplate="{DynamicResource PlayAch.ButtonContent.Paste}"
+                                ToolTip="{DynamicResource LOCPlayAch_Button_Paste}"
+                                helpers:FilePickTarget.PasteTarget="{Binding ElementName=FrameBackgroundSlot}"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"/>
+                        <Button Tag="Background"
+                                Content="..."
+                                ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
+                                Click="ImageBrowse_Click"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"/>
+                    </StackPanel>
+
+                    <TextBlock Grid.Row="2" Grid.Column="0"
                                Text="{DynamicResource LOCPlayAch_Settings_Style_VignetteStrength}"
+                               Visibility="{Binding ShowFrameVignetteStrength, Converter={StaticResource BoolToVis}}"
                                Style="{StaticResource EditorRowLabelStyle}"
                                Margin="0,0,8,0"/>
-                    <Slider Grid.Row="1" Grid.Column="1"
+                    <Slider Grid.Row="2" Grid.Column="1"
+                            Visibility="{Binding ShowFrameVignetteStrength, Converter={StaticResource BoolToVis}}"
                             Minimum="0" Maximum="100"
                             SmallChange="1" LargeChange="10" TickFrequency="1" IsSnapToTickEnabled="True"
                             Value="{Binding FrameVignetteStrengthSlider, Mode=TwoWay}"
                             VerticalAlignment="Center"
                             Margin="0,0,8,0"/>
-                    <TextBox Grid.Row="1" Grid.Column="2"
+                    <TextBox Grid.Row="2" Grid.Column="2"
+                             Visibility="{Binding ShowFrameVignetteStrength, Converter={StaticResource BoolToVis}}"
                              Text="{Binding FrameVignetteStrengthText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                              Width="70"
                              TextAlignment="Right"/>
+                </Grid>
+
+                <!-- Keyframe: the moment of the animated slot images (background and badges)
+                     that screenshots show, in ms. Disabled while none of them is animated; the
+                     notification preview can pause on it, and editing the value pauses it. -->
+                <Grid HorizontalAlignment="Left"
+                      Margin="0,8,0,0"
+                      IsEnabled="{Binding HasAnimatedImages}"
+                      ToolTip="{DynamicResource LOCPlayAch_Settings_Style_ImageKeyframeHint}"
+                      ToolTipService.ShowOnDisabled="True">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" MinWidth="90"/>
+                        <ColumnDefinition Width="160"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="{DynamicResource LOCPlayAch_Settings_Style_ImageKeyframe}"
+                               Style="{StaticResource EditorRowLabelStyle}"
+                               Margin="0,0,8,0"/>
+                    <Slider Grid.Column="1"
+                            Minimum="0"
+                            Maximum="{Binding ImageKeyframeMaxMs}"
+                            SmallChange="10" LargeChange="100"
+                            Value="{Binding ImageKeyframeSlider, Mode=TwoWay}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,8,0"/>
+                    <TextBox Grid.Column="2"
+                             Text="{Binding ImageKeyframeText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                             Width="70"
+                             TextAlignment="Right"/>
+                    <Button Grid.Column="3"
+                            Style="{StaticResource PlayAch.Button.ToolbarIconStyle}"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center"
+                            Click="KeyframePreviewToggle_Click"
+                            ToolTip="{Binding KeyframePreviewToolTip}"
+                            Visibility="{Binding ShowKeyframePreviewToggle, Converter={StaticResource BoolToVis}}">
+                        <controls:GlyphIcon Glyph="{Binding KeyframePreviewGlyph}"
+                                            Size="14"
+                                            FontFamily="{DynamicResource PlayAch.FontFamily.Icon}"
+                                            Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            SnapsToDevicePixels="True"/>
+                    </Button>
                 </Grid>
             </StackPanel>
         </Border>
@@ -202,6 +363,7 @@
             <StackPanel>
                 <TextBlock Text="{DynamicResource LOCPlayAch_Column_Rarity}"
                            Style="{StaticResource EditorGroupHeaderStyle}"/>
+                <Border Style="{StaticResource SectionAccentRuleStyle}"/>
                 <CheckBox Content="{DynamicResource LOCPlayAch_Settings_ToastRarityColoredName}"
                           IsChecked="{Binding Surface.RarityColoredName}"/>
                 <Grid HorizontalAlignment="Left">
@@ -228,7 +390,7 @@
                               Margin="0,0,0,8"/>
 
                     <TextBlock Grid.Row="1" Grid.Column="0"
-                               Text="{DynamicResource LOCPlayAch_Settings_Style_Rarity_PercentLabel}"
+                               Text="{DynamicResource LOCPlayAch_Column_RarityPercent}"
                                Style="{StaticResource EditorRowLabelStyle}"
                                Margin="0,0,8,8"/>
                     <ComboBox Grid.Row="1" Grid.Column="1"
@@ -261,7 +423,7 @@
                                 Orientation="Horizontal">
                         <ComboBox ItemsSource="{Binding RarityFontFamilyOptions}"
                                   SelectedItem="{Binding SelectedRarityFontFamilyOption, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                  helpers:FontPickerBehavior.EnableSearch="True"
+                                  helpers:FontPickerBehavior.PreviewSelectedFont="True"
                                   MinWidth="190"
                                   MaxDropDownHeight="360"
                                   VerticalAlignment="Center"
@@ -304,8 +466,9 @@
              offset. A blank box uses the surface default. -->
         <Border Style="{StaticResource EditorCardStyle}">
             <StackPanel>
-                <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_SizeHeader}"
+                <TextBlock Text="{DynamicResource LOCPlayAch_Common_Size}"
                            Style="{StaticResource EditorGroupHeaderStyle}"/>
+                <Border Style="{StaticResource SectionAccentRuleStyle}"/>
                 <Grid HorizontalAlignment="Left">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" MinWidth="90"/>
@@ -321,7 +484,7 @@
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0"
-                               Text="{DynamicResource LOCPlayAch_Column_Icon}"
+                               Text="{DynamicResource LOCPlayAch_Common_Icon}"
                                Style="{StaticResource EditorRowLabelStyle}"
                                Margin="0,0,8,8"/>
                     <Slider Grid.Row="0" Grid.Column="1"
@@ -353,7 +516,7 @@
                              Margin="0,0,0,8"/>
 
                     <TextBlock Grid.Row="2" Grid.Column="0"
-                               Text="{DynamicResource LOCPlayAch_Settings_Style_Rarity_PercentLabel}"
+                               Text="{DynamicResource LOCPlayAch_Column_RarityPercent}"
                                Style="{StaticResource EditorRowLabelStyle}"
                                Margin="0,0,8,8"/>
                     <Slider Grid.Row="2" Grid.Column="1"
@@ -369,7 +532,7 @@
                              Margin="0,0,0,8"/>
 
                     <TextBlock Grid.Row="3" Grid.Column="0"
-                               Text="{DynamicResource LOCPlayAch_Common_Label_Platform}"
+                               Text="{DynamicResource LOCPlayAch_Common_Platform}"
                                Style="{StaticResource EditorRowLabelStyle}"
                                Margin="0,0,8,8"/>
                     <Slider Grid.Row="3" Grid.Column="1"
@@ -417,7 +580,7 @@
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0"
-                               Text="{DynamicResource LOCPlayAch_Settings_Style_CardWidth}"
+                               Text="{DynamicResource LOCPlayAch_Common_Width}"
                                Style="{StaticResource EditorRowLabelStyle}"
                                Margin="0,0,8,8"/>
                     <Slider Grid.Row="0" Grid.Column="1"
@@ -433,7 +596,7 @@
                              Margin="0,0,0,8"/>
 
                     <TextBlock Grid.Row="1" Grid.Column="0"
-                               Text="{DynamicResource LOCPlayAch_Settings_Style_CardHeight}"
+                               Text="{DynamicResource LOCPlayAch_Common_Height}"
                                Style="{StaticResource EditorRowLabelStyle}"
                                Margin="0,0,8,8"/>
                     <Slider Grid.Row="1" Grid.Column="1"
@@ -479,9 +642,10 @@
                              TextAlignment="Right"/>
                 </Grid>
 
-                <!-- Name-line offset: positive indents the name line (badge included) to the
-                     right; negative pushes the other lines right instead, so the name line never
-                     slides left under the icon. -->
+                <!-- Badge-line offset: positive indents the line carrying the inline badge (the
+                     name line, or the game line when the badge sits there) to the right; negative
+                     pushes the other lines right instead, so the badge line never slides left
+                     under the icon. -->
                 <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_TitleLineOffset}"
                            Style="{StaticResource EditorSubGroupHeaderStyle}"/>
                 <Grid HorizontalAlignment="Left"
@@ -514,6 +678,7 @@
             <StackPanel>
                 <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_TextLines}"
                            Style="{StaticResource EditorGroupHeaderStyle}"/>
+                <Border Style="{StaticResource SectionAccentRuleStyle}"/>
                 <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_TextLinesHint}"
                            Style="{StaticResource MutedTextStyle}"
                            TextWrapping="Wrap"
@@ -527,7 +692,7 @@
                                Style="{StaticResource EditorRowLabelStyle}"/>
                     <ComboBox ItemsSource="{Binding FontFamilyOptions}"
                               SelectedItem="{Binding SelectedFontFamilyOption, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                              helpers:FontPickerBehavior.EnableSearch="True"
+                              helpers:FontPickerBehavior.PreviewSelectedFont="True"
                               MinWidth="260"
                               MaxDropDownHeight="360"
                               VirtualizingPanel.IsVirtualizing="True">
@@ -617,7 +782,7 @@
                                     <DataTemplate>
                                         <ComboBox ItemsSource="{Binding FontFamilyOptions}"
                                                   SelectedItem="{Binding SelectedFontFamilyOption, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                  helpers:FontPickerBehavior.EnableSearch="True"
+                                                  helpers:FontPickerBehavior.PreviewSelectedFont="True"
                                                   MaxDropDownHeight="360"
                                                   VerticalAlignment="Center"
                                                   Margin="4,2"
@@ -819,6 +984,7 @@
             <StackPanel>
                 <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_BadgeImages}"
                            Style="{StaticResource EditorGroupHeaderStyle}"/>
+                <Border Style="{StaticResource SectionAccentRuleStyle}"/>
                 <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_BadgeImagesHint}"
                            Style="{StaticResource MutedTextStyle}"
                            TextWrapping="Wrap"
@@ -827,9 +993,10 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" MinWidth="110"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -845,36 +1012,44 @@
                                Foreground="{DynamicResource PlayAch.Brush.Text}"
                                VerticalAlignment="Center"
                                Margin="0,0,8,6"/>
-                    <Border Grid.Row="0" Grid.Column="1"
+                    <Border x:Name="BadgeCommonSlot"
+                            Grid.Row="0" Grid.Column="1"
+                            Tag="BadgeCommon"
+                            Style="{DynamicResource PlayAch.FilePickTarget.Style}"
+                            helpers:FilePickTarget.IsEnabled="True"
+                            helpers:FilePickTarget.Picked="ImagePickTarget_Picked"
                             Width="48" Height="48"
                             Background="{DynamicResource PlayAch.Brush.Surface}"
-                            BorderBrush="{DynamicResource PlayAch.Brush.Border}"
-                            BorderThickness="1"
                             Margin="0,0,8,6">
-                        <Image helpers:AsyncImage.Uri="{Binding BadgeCommonThumbnailUri}"
-                               helpers:AsyncImage.DecodePixel="48"
-                               Stretch="Uniform"
-                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Grid>
+                            <!-- The generated badge the notification draws until a custom image is set. -->
+                            <Image Source="{Binding BadgeCommonDefaultImage}"
+                                   Stretch="Uniform"
+                                   Margin="4"/>
+                            <Image helpers:AsyncImage.Uri="{Binding BadgeCommonThumbnailUri}"
+                                   helpers:AsyncImage.DecodePixel="48"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Grid>
                     </Border>
-                    <TextBox Grid.Row="0" Grid.Column="2"
-                             Tag="BadgeCommon"
-                             Text="{Binding Surface.BadgeImages.CommonPath, Mode=OneWay}"
-                             IsReadOnly="True"
-                             VerticalAlignment="Center"
-                             Margin="0,0,0,6"
-                             AllowDrop="True"
-                             PreviewDragOver="ImageTextBox_PreviewDragOver"
-                             PreviewDrop="ImageTextBox_PreviewDrop"/>
-                    <Button Grid.Row="0" Grid.Column="3"
+                    <Button Grid.Row="0" Grid.Column="2"
                             Tag="BadgeCommon"
-                            Content="{DynamicResource LOCPlayAch_Button_Clear}"
+                            Content="{DynamicResource LOCPlayAch_Common_Clear}"
                             Click="ImageClear_Click"
-                            Margin="8,0,0,6"
+                            Margin="0,0,0,6"
                             VerticalAlignment="Center"/>
                     <Button Grid.Row="0" Grid.Column="4"
                             Tag="BadgeCommon"
-                            Content="{DynamicResource LOCPlayAch_Button_Browse}"
+                            Content="..."
+                            ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
                             Click="ImageBrowse_Click"
+                            Margin="8,0,0,6"
+                            VerticalAlignment="Center"/>
+                    <Button Grid.Row="0" Grid.Column="3"
+                            Content="{DynamicResource LOCPlayAch_Button_Paste}"
+                            ContentTemplate="{DynamicResource PlayAch.ButtonContent.Paste}"
+                            ToolTip="{DynamicResource LOCPlayAch_Button_Paste}"
+                            helpers:FilePickTarget.PasteTarget="{Binding ElementName=BadgeCommonSlot}"
                             Margin="8,0,0,6"
                             VerticalAlignment="Center"/>
 
@@ -884,36 +1059,44 @@
                                Foreground="{DynamicResource PlayAch.Brush.Text}"
                                VerticalAlignment="Center"
                                Margin="0,0,8,6"/>
-                    <Border Grid.Row="1" Grid.Column="1"
+                    <Border x:Name="BadgeUncommonSlot"
+                            Grid.Row="1" Grid.Column="1"
+                            Tag="BadgeUncommon"
+                            Style="{DynamicResource PlayAch.FilePickTarget.Style}"
+                            helpers:FilePickTarget.IsEnabled="True"
+                            helpers:FilePickTarget.Picked="ImagePickTarget_Picked"
                             Width="48" Height="48"
                             Background="{DynamicResource PlayAch.Brush.Surface}"
-                            BorderBrush="{DynamicResource PlayAch.Brush.Border}"
-                            BorderThickness="1"
                             Margin="0,0,8,6">
-                        <Image helpers:AsyncImage.Uri="{Binding BadgeUncommonThumbnailUri}"
-                               helpers:AsyncImage.DecodePixel="48"
-                               Stretch="Uniform"
-                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Grid>
+                            <!-- The generated badge the notification draws until a custom image is set. -->
+                            <Image Source="{Binding BadgeUncommonDefaultImage}"
+                                   Stretch="Uniform"
+                                   Margin="4"/>
+                            <Image helpers:AsyncImage.Uri="{Binding BadgeUncommonThumbnailUri}"
+                                   helpers:AsyncImage.DecodePixel="48"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Grid>
                     </Border>
-                    <TextBox Grid.Row="1" Grid.Column="2"
-                             Tag="BadgeUncommon"
-                             Text="{Binding Surface.BadgeImages.UncommonPath, Mode=OneWay}"
-                             IsReadOnly="True"
-                             VerticalAlignment="Center"
-                             Margin="0,0,0,6"
-                             AllowDrop="True"
-                             PreviewDragOver="ImageTextBox_PreviewDragOver"
-                             PreviewDrop="ImageTextBox_PreviewDrop"/>
-                    <Button Grid.Row="1" Grid.Column="3"
+                    <Button Grid.Row="1" Grid.Column="2"
                             Tag="BadgeUncommon"
-                            Content="{DynamicResource LOCPlayAch_Button_Clear}"
+                            Content="{DynamicResource LOCPlayAch_Common_Clear}"
                             Click="ImageClear_Click"
-                            Margin="8,0,0,6"
+                            Margin="0,0,0,6"
                             VerticalAlignment="Center"/>
                     <Button Grid.Row="1" Grid.Column="4"
                             Tag="BadgeUncommon"
-                            Content="{DynamicResource LOCPlayAch_Button_Browse}"
+                            Content="..."
+                            ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
                             Click="ImageBrowse_Click"
+                            Margin="8,0,0,6"
+                            VerticalAlignment="Center"/>
+                    <Button Grid.Row="1" Grid.Column="3"
+                            Content="{DynamicResource LOCPlayAch_Button_Paste}"
+                            ContentTemplate="{DynamicResource PlayAch.ButtonContent.Paste}"
+                            ToolTip="{DynamicResource LOCPlayAch_Button_Paste}"
+                            helpers:FilePickTarget.PasteTarget="{Binding ElementName=BadgeUncommonSlot}"
                             Margin="8,0,0,6"
                             VerticalAlignment="Center"/>
 
@@ -923,36 +1106,44 @@
                                Foreground="{DynamicResource PlayAch.Brush.Text}"
                                VerticalAlignment="Center"
                                Margin="0,0,8,6"/>
-                    <Border Grid.Row="2" Grid.Column="1"
+                    <Border x:Name="BadgeRareSlot"
+                            Grid.Row="2" Grid.Column="1"
+                            Tag="BadgeRare"
+                            Style="{DynamicResource PlayAch.FilePickTarget.Style}"
+                            helpers:FilePickTarget.IsEnabled="True"
+                            helpers:FilePickTarget.Picked="ImagePickTarget_Picked"
                             Width="48" Height="48"
                             Background="{DynamicResource PlayAch.Brush.Surface}"
-                            BorderBrush="{DynamicResource PlayAch.Brush.Border}"
-                            BorderThickness="1"
                             Margin="0,0,8,6">
-                        <Image helpers:AsyncImage.Uri="{Binding BadgeRareThumbnailUri}"
-                               helpers:AsyncImage.DecodePixel="48"
-                               Stretch="Uniform"
-                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Grid>
+                            <!-- The generated badge the notification draws until a custom image is set. -->
+                            <Image Source="{Binding BadgeRareDefaultImage}"
+                                   Stretch="Uniform"
+                                   Margin="4"/>
+                            <Image helpers:AsyncImage.Uri="{Binding BadgeRareThumbnailUri}"
+                                   helpers:AsyncImage.DecodePixel="48"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Grid>
                     </Border>
-                    <TextBox Grid.Row="2" Grid.Column="2"
-                             Tag="BadgeRare"
-                             Text="{Binding Surface.BadgeImages.RarePath, Mode=OneWay}"
-                             IsReadOnly="True"
-                             VerticalAlignment="Center"
-                             Margin="0,0,0,6"
-                             AllowDrop="True"
-                             PreviewDragOver="ImageTextBox_PreviewDragOver"
-                             PreviewDrop="ImageTextBox_PreviewDrop"/>
-                    <Button Grid.Row="2" Grid.Column="3"
+                    <Button Grid.Row="2" Grid.Column="2"
                             Tag="BadgeRare"
-                            Content="{DynamicResource LOCPlayAch_Button_Clear}"
+                            Content="{DynamicResource LOCPlayAch_Common_Clear}"
                             Click="ImageClear_Click"
-                            Margin="8,0,0,6"
+                            Margin="0,0,0,6"
                             VerticalAlignment="Center"/>
                     <Button Grid.Row="2" Grid.Column="4"
                             Tag="BadgeRare"
-                            Content="{DynamicResource LOCPlayAch_Button_Browse}"
+                            Content="..."
+                            ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
                             Click="ImageBrowse_Click"
+                            Margin="8,0,0,6"
+                            VerticalAlignment="Center"/>
+                    <Button Grid.Row="2" Grid.Column="3"
+                            Content="{DynamicResource LOCPlayAch_Button_Paste}"
+                            ContentTemplate="{DynamicResource PlayAch.ButtonContent.Paste}"
+                            ToolTip="{DynamicResource LOCPlayAch_Button_Paste}"
+                            helpers:FilePickTarget.PasteTarget="{Binding ElementName=BadgeRareSlot}"
                             Margin="8,0,0,6"
                             VerticalAlignment="Center"/>
 
@@ -962,36 +1153,44 @@
                                Foreground="{DynamicResource PlayAch.Brush.Text}"
                                VerticalAlignment="Center"
                                Margin="0,0,8,6"/>
-                    <Border Grid.Row="3" Grid.Column="1"
+                    <Border x:Name="BadgeUltraRareSlot"
+                            Grid.Row="3" Grid.Column="1"
+                            Tag="BadgeUltraRare"
+                            Style="{DynamicResource PlayAch.FilePickTarget.Style}"
+                            helpers:FilePickTarget.IsEnabled="True"
+                            helpers:FilePickTarget.Picked="ImagePickTarget_Picked"
                             Width="48" Height="48"
                             Background="{DynamicResource PlayAch.Brush.Surface}"
-                            BorderBrush="{DynamicResource PlayAch.Brush.Border}"
-                            BorderThickness="1"
                             Margin="0,0,8,6">
-                        <Image helpers:AsyncImage.Uri="{Binding BadgeUltraRareThumbnailUri}"
-                               helpers:AsyncImage.DecodePixel="48"
-                               Stretch="Uniform"
-                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Grid>
+                            <!-- The generated badge the notification draws until a custom image is set. -->
+                            <Image Source="{Binding BadgeUltraRareDefaultImage}"
+                                   Stretch="Uniform"
+                                   Margin="4"/>
+                            <Image helpers:AsyncImage.Uri="{Binding BadgeUltraRareThumbnailUri}"
+                                   helpers:AsyncImage.DecodePixel="48"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Grid>
                     </Border>
-                    <TextBox Grid.Row="3" Grid.Column="2"
-                             Tag="BadgeUltraRare"
-                             Text="{Binding Surface.BadgeImages.UltraRarePath, Mode=OneWay}"
-                             IsReadOnly="True"
-                             VerticalAlignment="Center"
-                             Margin="0,0,0,6"
-                             AllowDrop="True"
-                             PreviewDragOver="ImageTextBox_PreviewDragOver"
-                             PreviewDrop="ImageTextBox_PreviewDrop"/>
-                    <Button Grid.Row="3" Grid.Column="3"
+                    <Button Grid.Row="3" Grid.Column="2"
                             Tag="BadgeUltraRare"
-                            Content="{DynamicResource LOCPlayAch_Button_Clear}"
+                            Content="{DynamicResource LOCPlayAch_Common_Clear}"
                             Click="ImageClear_Click"
-                            Margin="8,0,0,6"
+                            Margin="0,0,0,6"
                             VerticalAlignment="Center"/>
                     <Button Grid.Row="3" Grid.Column="4"
                             Tag="BadgeUltraRare"
-                            Content="{DynamicResource LOCPlayAch_Button_Browse}"
+                            Content="..."
+                            ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
                             Click="ImageBrowse_Click"
+                            Margin="8,0,0,6"
+                            VerticalAlignment="Center"/>
+                    <Button Grid.Row="3" Grid.Column="3"
+                            Content="{DynamicResource LOCPlayAch_Button_Paste}"
+                            ContentTemplate="{DynamicResource PlayAch.ButtonContent.Paste}"
+                            ToolTip="{DynamicResource LOCPlayAch_Button_Paste}"
+                            helpers:FilePickTarget.PasteTarget="{Binding ElementName=BadgeUltraRareSlot}"
                             Margin="8,0,0,6"
                             VerticalAlignment="Center"/>
 
@@ -1001,108 +1200,176 @@
                                Foreground="{DynamicResource PlayAch.Brush.Text}"
                                VerticalAlignment="Center"
                                Margin="0,0,8,0"/>
-                    <Border Grid.Row="4" Grid.Column="1"
+                    <Border x:Name="BadgeCompletionSlot"
+                            Grid.Row="4" Grid.Column="1"
+                            Tag="BadgeCompletion"
+                            Style="{DynamicResource PlayAch.FilePickTarget.Style}"
+                            helpers:FilePickTarget.IsEnabled="True"
+                            helpers:FilePickTarget.Picked="ImagePickTarget_Picked"
                             Width="48" Height="48"
                             Background="{DynamicResource PlayAch.Brush.Surface}"
-                            BorderBrush="{DynamicResource PlayAch.Brush.Border}"
-                            BorderThickness="1"
                             Margin="0,0,8,0">
-                        <Image helpers:AsyncImage.Uri="{Binding BadgeCompletionThumbnailUri}"
-                               helpers:AsyncImage.DecodePixel="48"
-                               Stretch="Uniform"
-                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Grid>
+                            <!-- The generated badge the notification draws until a custom image is set. -->
+                            <Image Source="{Binding BadgeCompletionDefaultImage}"
+                                   Stretch="Uniform"
+                                   Margin="4"/>
+                            <Image helpers:AsyncImage.Uri="{Binding BadgeCompletionThumbnailUri}"
+                                   helpers:AsyncImage.DecodePixel="48"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Grid>
                     </Border>
-                    <TextBox Grid.Row="4" Grid.Column="2"
-                             Tag="BadgeCompletion"
-                             Text="{Binding Surface.BadgeImages.CompletionPath, Mode=OneWay}"
-                             IsReadOnly="True"
-                             VerticalAlignment="Center"
-                             AllowDrop="True"
-                             PreviewDragOver="ImageTextBox_PreviewDragOver"
-                             PreviewDrop="ImageTextBox_PreviewDrop"/>
-                    <Button Grid.Row="4" Grid.Column="3"
+                    <Button Grid.Row="4" Grid.Column="2"
                             Tag="BadgeCompletion"
-                            Content="{DynamicResource LOCPlayAch_Button_Clear}"
+                            Content="{DynamicResource LOCPlayAch_Common_Clear}"
                             Click="ImageClear_Click"
-                            Margin="8,0,0,0"
+                            Margin="0,0,0,0"
                             VerticalAlignment="Center"/>
                     <Button Grid.Row="4" Grid.Column="4"
                             Tag="BadgeCompletion"
-                            Content="{DynamicResource LOCPlayAch_Button_Browse}"
+                            Content="..."
+                            ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
                             Click="ImageBrowse_Click"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center"/>
+                    <Button Grid.Row="4" Grid.Column="3"
+                            Content="{DynamicResource LOCPlayAch_Button_Paste}"
+                            ContentTemplate="{DynamicResource PlayAch.ButtonContent.Paste}"
+                            ToolTip="{DynamicResource LOCPlayAch_Button_Paste}"
+                            helpers:FilePickTarget.PasteTarget="{Binding ElementName=BadgeCompletionSlot}"
                             Margin="8,0,0,0"
                             VerticalAlignment="Center"/>
                 </Grid>
             </StackPanel>
         </Border>
 
-        <!-- Background image (toast only; frames never get a background). -->
+        <!-- Background image (toast only; the frame picks its background under the Vignette
+             dropdown in the Display card). -->
         <Border Style="{StaticResource EditorCardStyle}"
                 Visibility="{Binding IsToastSurface, Converter={StaticResource BoolToVis}}">
             <StackPanel>
                 <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_BackgroundImage}"
                            Style="{StaticResource EditorGroupHeaderStyle}"/>
-                <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_BackgroundImageHint}"
-                           Style="{StaticResource MutedTextStyle}"
-                           TextWrapping="Wrap"
-                           Margin="0,0,0,6"/>
-                <Grid Margin="0,0,0,6">
+                <Border Style="{StaticResource SectionAccentRuleStyle}"/>
+
+                <!-- Blurred background: a live blur of the game behind the card (Strength) under a
+                     tint of the theme surface (Opacity); replaces the image while on. The preview
+                     has no game behind it, so it shows the card's surface under the tint. -->
+                <CheckBox Content="{DynamicResource LOCPlayAch_Settings_Style_BlurBackground}"
+                          IsChecked="{Binding Surface.BlurBackground}"
+                          Margin="0,0,0,6"/>
+                <Grid HorizontalAlignment="Left"
+                      MinWidth="360"
+                      Margin="0,0,0,6"
+                      Visibility="{Binding Surface.BlurBackground, Converter={StaticResource BoolToVis}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <Border Grid.Column="0"
-                            Width="48"
-                            Height="48"
-                            Background="{DynamicResource PlayAch.Brush.Surface}"
-                            BorderBrush="{DynamicResource PlayAch.Brush.Border}"
-                            BorderThickness="1"
-                            Margin="0,0,8,0">
-                        <Image helpers:AsyncImage.Uri="{Binding BackgroundThumbnailUri}"
-                               helpers:AsyncImage.DecodePixel="48"
-                               Stretch="Uniform"
-                               RenderOptions.BitmapScalingMode="HighQuality"/>
-                    </Border>
-                    <TextBox Grid.Column="1"
-                             Tag="Background"
-                             Text="{Binding Style.ToastBackgroundImagePath, Mode=OneWay}"
-                             IsReadOnly="True"
-                             VerticalAlignment="Center"
-                             AllowDrop="True"
-                             PreviewDragOver="ImageTextBox_PreviewDragOver"
-                             PreviewDrop="ImageTextBox_PreviewDrop"/>
-                    <Button Grid.Column="2"
-                            Tag="Background"
-                            Content="{DynamicResource LOCPlayAch_Button_Clear}"
-                            Click="ImageClear_Click"
-                            Margin="8,0,0,0"
-                            VerticalAlignment="Center"/>
-                    <Button Grid.Column="3"
-                            Tag="Background"
-                            Content="{DynamicResource LOCPlayAch_Button_Browse}"
-                            Click="ImageBrowse_Click"
-                            Margin="8,0,0,0"
-                            VerticalAlignment="Center"/>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Grid.Column="0"
+                               Text="{DynamicResource LOCPlayAch_Settings_Style_VignetteStrength}"
+                               Style="{StaticResource EditorRowLabelStyle}"
+                               Margin="0,0,8,6"/>
+                    <Slider Grid.Row="0" Grid.Column="1"
+                            Minimum="0" Maximum="100"
+                            SmallChange="1" LargeChange="10" TickFrequency="1" IsSnapToTickEnabled="True"
+                            Value="{Binding BlurStrengthSlider, Mode=TwoWay}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,8,6"/>
+                    <TextBox Grid.Row="0" Grid.Column="2"
+                             Text="{Binding BlurStrengthText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                             Width="70"
+                             TextAlignment="Right"
+                             Margin="0,0,0,6"/>
+                    <TextBlock Grid.Row="1" Grid.Column="0"
+                               Text="{DynamicResource LOCPlayAch_Settings_Style_TextShadowOpacity}"
+                               Style="{StaticResource EditorRowLabelStyle}"
+                               Margin="0,0,8,0"/>
+                    <Slider Grid.Row="1" Grid.Column="1"
+                            Minimum="0" Maximum="100"
+                            SmallChange="1" LargeChange="10" TickFrequency="1" IsSnapToTickEnabled="True"
+                            Value="{Binding BlurTintOpacitySlider, Mode=TwoWay}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,8,0"/>
+                    <TextBox Grid.Row="1" Grid.Column="2"
+                             Text="{Binding BlurTintOpacityText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                             Width="70"
+                             TextAlignment="Right"/>
                 </Grid>
-                <!-- Image size + one-click fit so users don't have to guess card dimensions to
-                     match a chosen background (the card crops to its own aspect via UniformToFill). -->
-                <Grid Visibility="{Binding HasBackgroundImage, Converter={StaticResource BoolToVis}}">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0"
-                               Text="{Binding BackgroundImageDimensionsText}"
+
+                <StackPanel Visibility="{Binding ShowBackgroundImagePicker, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_BackgroundImageHint}"
                                Style="{StaticResource MutedTextStyle}"
-                               VerticalAlignment="Center"/>
-                    <Button Grid.Column="2"
-                            Content="{DynamicResource LOCPlayAch_Settings_Style_FitCardToImage}"
-                            Click="FitCardToImage_Click"
-                            VerticalAlignment="Center"/>
-                </Grid>
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,6"/>
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="ToastBackgroundSlot"
+                                Grid.Column="0"
+                                Tag="Background"
+                                Style="{DynamicResource PlayAch.FilePickTarget.Style}"
+                                helpers:FilePickTarget.IsEnabled="True"
+                                helpers:FilePickTarget.Picked="ImagePickTarget_Picked"
+                                Width="192"
+                                Height="108"
+                                Background="{DynamicResource PlayAch.Brush.Surface}"
+                                Margin="0,0,8,0">
+                            <Image helpers:AsyncImage.Uri="{Binding BackgroundThumbnailUri}"
+                                   helpers:AsyncImage.DecodePixel="384"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                        </Border>
+                        <Button Grid.Column="1"
+                                Tag="Background"
+                                Content="{DynamicResource LOCPlayAch_Common_Clear}"
+                                Click="ImageClear_Click"
+                                Margin="0,0,0,0"
+                                VerticalAlignment="Center"/>
+                        <Button Grid.Column="3"
+                                Tag="Background"
+                                Content="..."
+                                ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
+                                Click="ImageBrowse_Click"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"/>
+                        <Button Grid.Column="2"
+                                Content="{DynamicResource LOCPlayAch_Button_Paste}"
+                                ContentTemplate="{DynamicResource PlayAch.ButtonContent.Paste}"
+                                ToolTip="{DynamicResource LOCPlayAch_Button_Paste}"
+                                helpers:FilePickTarget.PasteTarget="{Binding ElementName=ToastBackgroundSlot}"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"/>
+                    </Grid>
+                    <!-- Image size + one-click fit so users don't have to guess card dimensions to
+                         match a chosen background (the card crops to its own aspect via UniformToFill). -->
+                    <Grid Visibility="{Binding HasBackgroundImage, Converter={StaticResource BoolToVis}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding BackgroundImageDimensionsText}"
+                                   Style="{StaticResource MutedTextStyle}"
+                                   VerticalAlignment="Center"/>
+                        <Button Grid.Column="2"
+                                Content="{DynamicResource LOCPlayAch_Settings_Style_FitCardToImage}"
+                                Click="FitCardToImage_Click"
+                                VerticalAlignment="Center"/>
+                    </Grid>
+                </StackPanel>
             </StackPanel>
         </Border>
 
@@ -1113,6 +1380,7 @@
             <StackPanel>
                 <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_HeaderTexts}"
                            Style="{StaticResource EditorGroupHeaderStyle}"/>
+                <Border Style="{StaticResource SectionAccentRuleStyle}"/>
                 <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Style_HeaderTextsHint}"
                            Style="{StaticResource MutedTextStyle}"
                            TextWrapping="Wrap"
@@ -1128,10 +1396,11 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0"
-                               Text="{DynamicResource LOCPlayAch_Settings_Style_HeaderUnlock}"
+                               Text="{DynamicResource LOCPlayAch_Toast_AchievementUnlocked}"
                                Foreground="{DynamicResource PlayAch.Brush.Text}"
                                VerticalAlignment="Center"
                                Margin="0,0,12,6"/>
@@ -1168,14 +1437,27 @@
                              PreviewKeyDown="HeaderTextBox_PreviewKeyDown"
                              Margin="0,0,0,6"/>
 
+                    <!-- The completion title line; {0} is the game's name. -->
                     <TextBlock Grid.Row="3" Grid.Column="0"
+                               Text="{DynamicResource LOCPlayAch_Toast_GameComplete}"
+                               Foreground="{DynamicResource PlayAch.Brush.Text}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,12,6"/>
+                    <TextBox x:Name="CompletionTitleTextBox"
+                             Grid.Row="3" Grid.Column="1"
+                             Text="{Binding CompletionTitleText, Mode=TwoWay, UpdateSourceTrigger=Explicit}"
+                             LostFocus="HeaderTextBox_LostFocus"
+                             PreviewKeyDown="HeaderTextBox_PreviewKeyDown"
+                             Margin="0,0,0,6"/>
+
+                    <TextBlock Grid.Row="4" Grid.Column="0"
                                Text="{DynamicResource LOCPlayAch_Settings_Style_HeaderFriendCompleted}"
                                Foreground="{DynamicResource PlayAch.Brush.Text}"
                                VerticalAlignment="Center"
                                Margin="0,0,12,6"
                                Visibility="{Binding IsToastSurface, Converter={StaticResource BoolToVis}}"/>
                     <TextBox x:Name="FriendCompletionHeaderTextBox"
-                             Grid.Row="3" Grid.Column="1"
+                             Grid.Row="4" Grid.Column="1"
                              Text="{Binding FriendCompletionHeaderText, Mode=TwoWay, UpdateSourceTrigger=Explicit}"
                              LostFocus="HeaderTextBox_LostFocus"
                              PreviewKeyDown="HeaderTextBox_PreviewKeyDown"
@@ -1183,14 +1465,14 @@
                              Visibility="{Binding IsToastSurface, Converter={StaticResource BoolToVis}}"/>
 
                     <!-- Progress notifications are toast-only (never screenshotted). -->
-                    <TextBlock Grid.Row="4" Grid.Column="0"
-                               Text="{DynamicResource LOCPlayAch_Settings_Style_HeaderProgress}"
+                    <TextBlock Grid.Row="5" Grid.Column="0"
+                               Text="{DynamicResource LOCPlayAch_Toast_AchievementProgress}"
                                Foreground="{DynamicResource PlayAch.Brush.Text}"
                                VerticalAlignment="Center"
                                Margin="0,0,12,0"
                                Visibility="{Binding IsToastSurface, Converter={StaticResource BoolToVis}}"/>
                     <TextBox x:Name="ProgressHeaderTextBox"
-                             Grid.Row="4" Grid.Column="1"
+                             Grid.Row="5" Grid.Column="1"
                              Text="{Binding ProgressHeaderText, Mode=TwoWay, UpdateSourceTrigger=Explicit}"
                              LostFocus="HeaderTextBox_LostFocus"
                              PreviewKeyDown="HeaderTextBox_PreviewKeyDown"

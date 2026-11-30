@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -11,16 +12,21 @@ namespace PlayniteAchievements.Services.ThemeMigration
     /// <summary>
     /// Service for discovering themes that need to be migrated from SuccessStory.
     /// </summary>
-    public sealed class ThemeDiscoveryService
+    public sealed partial class ThemeDiscoveryService
     {
         private readonly ILogger _logger;
         private readonly IPlayniteAPI _playniteApi;
         private const string BackupFolderName = "PlayniteAchievements_backup";
         // Must match ThemeMigrationService.PluginExtensionId.
         private const string PluginExtensionId = "PlayniteAchievementsSantodan";
+        private readonly Func<bool> _useForkContentCache;
 
-        public ThemeDiscoveryService(ILogger logger, IPlayniteAPI playniteApi)
+        private static readonly HashSet<string> ScannedExtensions =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".xaml", ".ps1", ".cs" };
+
+        public ThemeDiscoveryService(ILogger logger, IPlayniteAPI playniteApi, Func<bool> useForkContentCache = null)
         {
+            _useForkContentCache = useForkContentCache;
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _playniteApi = playniteApi ?? throw new ArgumentNullException(nameof(playniteApi));
         }
@@ -49,9 +55,13 @@ namespace PlayniteAchievements.Services.ThemeMigration
             public bool HasBackup { get; set; }
             public bool NeedsMigration { get; set; }
             public bool CouldNotScan { get; set; }
+
+            /// <summary>
+            /// True when the theme already targets PlayniteAchievements and uses legacy
+            /// controls or LegacyData bindings that Full or Custom migration can modernize.
+            /// </summary>
+            public bool ModernizeOnly { get; set; }
             public string CurrentThemeVersion { get; set; }
-            public string CachedMigratedThemeVersion { get; set; }
-            public bool UpgradedSinceLastMigration { get; set; }
 
             /// <summary>
             /// Gets the best available name for display purposes.
@@ -75,12 +85,8 @@ namespace PlayniteAchievements.Services.ThemeMigration
         /// Discovers all themes in the Playnite themes directory.
         /// </summary>
         /// <param name="themesRootPath">Root path to the themes directory.</param>
-        /// <param name="themeMigrationVersionCache">
-        /// Optional cache mapping ThemePath -> last migrated theme.yaml Version.
-        /// When provided, discovery will flag themes that have upgraded versions since migration.
-        /// </param>
-        /// <returns>List of discovered themes.</returns>
-        public List<ThemeInfo> DiscoverThemes(string themesRootPath, IReadOnlyDictionary<string, ThemeMigrationCacheEntry> themeMigrationVersionCache = null)
+        /// <returns>List of discovered themes, Desktop themes first.</returns>
+        public List<ThemeInfo> DiscoverThemes(string themesRootPath)
         {
             var themes = new List<ThemeInfo>();
 
@@ -99,9 +105,7 @@ namespace PlayniteAchievements.Services.ThemeMigration
             try
             {
                 // Playnite themes are organized in Desktop and Fullscreen subdirectories
-                var subDirectories = new[] { "Desktop", "Fullscreen" };
-
-                foreach (var subDir in subDirectories)
+                foreach (var subDir in new[] { "Desktop", "Fullscreen" })
                 {
                     var subDirPath = Path.Combine(themesRootPath, subDir);
                     if (!Directory.Exists(subDirPath))
@@ -110,70 +114,11 @@ namespace PlayniteAchievements.Services.ThemeMigration
                         continue;
                     }
 
-                    var themeDirectories = Directory.GetDirectories(subDirPath);
-                    // _logger.Info($"Found {themeDirectories.Length} themes in {subDir}");
-
-                    foreach (var themeDir in themeDirectories)
+                    foreach (var themeDir in Directory.GetDirectories(subDirPath))
                     {
-                        var dirInfo = new DirectoryInfo(themeDir);
-                        // Strip ID suffix from directory name (e.g., "Stellar_ab1234" -> "Stellar")
-                        var cleanDirName = StripThemeIdSuffix(dirInfo.Name);
-                        var themeName = $"{subDir}/{cleanDirName}";
-
-                        // _logger.Debug($"Processing theme: {themeName} at {themeDir}");
-
-                        var backupPath = Path.Combine(themeDir, BackupFolderName);
-                        var hasBackup = Directory.Exists(backupPath);
-                        // _logger.Debug($"Theme has backup: {hasBackup}");
-
-                        // Read theme.yaml version/name first for display/cache metadata.
-                        string currentVersion = null;
-                        ThemeYamlVersionReader.TryReadThemeVersion(themeDir, out currentVersion);
-
-                        string displayName = null;
-                        ThemeYamlVersionReader.TryReadThemeName(themeDir, out displayName);
-
-                        // Check if theme contains legacy references that still need migration.
-                        var (needsMigration, couldNotScan, hasNativePlayniteAchievementsSupport) = CheckIfNeedsMigration(themeDir);
-
-                        // Compare against cached migrated version (optional)
-                        string cachedVersion = null;
-                        bool upgradedSinceLastMigration = false;
-                        if (themeMigrationVersionCache != null &&
-                            themeMigrationVersionCache.TryGetValue(themeDir, out var cached) &&
-                            cached != null &&
-                            !string.IsNullOrWhiteSpace(cached.MigratedThemeVersion) &&
-                            !string.IsNullOrWhiteSpace(currentVersion))
-                        {
-                            cachedVersion = cached.MigratedThemeVersion;
-                            upgradedSinceLastMigration = !string.Equals(cachedVersion, currentVersion, StringComparison.OrdinalIgnoreCase);
-                        }
-
-                        var themeInfo = new ThemeInfo
-                        {
-                            DisplayName = displayName,
-                            ThemeType = subDir,
-                            Name = themeName,
-                            Path = themeDir,
-                            HasBackup = hasBackup,
-                            // Mixed themes exist in the wild: a theme can already reference
-                            // PlayniteAchievementsSantodan in one file and still keep legacy
-                            // SuccessStory/old-PA gates in another. Native support should not
-                            // suppress migration when any migratable reference remains.
-                            NeedsMigration = needsMigration,
-                            CouldNotScan = couldNotScan,
-                            CurrentThemeVersion = currentVersion,
-                            CachedMigratedThemeVersion = cachedVersion,
-                            UpgradedSinceLastMigration = upgradedSinceLastMigration
-                        };
-
-                        themes.Add(themeInfo);
-
-                        // _logger.Info($"Discovered theme: {themeName}, NeedsMigration: {themeInfo.NeedsMigration}, HasBackup: {hasBackup}, CouldNotScan: {couldNotScan}");
+                        themes.Add(CreateThemeInfo(themeDir, subDir));
                     }
                 }
-
-                // _logger.Info($"Discovered {themes.Count} themes, {themes.Count(t => t.NeedsMigration)} need migration.");
             }
             catch (Exception ex)
             {
@@ -181,6 +126,61 @@ namespace PlayniteAchievements.Services.ThemeMigration
             }
 
             return themes;
+        }
+
+        /// <summary>
+        /// Discovers one theme directory, for refreshing a single theme after it changed.
+        /// Returns null when the directory no longer exists.
+        /// </summary>
+        public ThemeInfo DiscoverTheme(string themeDir)
+        {
+            if (string.IsNullOrWhiteSpace(themeDir) || !Directory.Exists(themeDir))
+            {
+                return null;
+            }
+
+            // The parent folder is the theme type: Themes/Desktop/<theme> or Themes/Fullscreen/<theme>.
+            var themeType = Path.GetFileName(Path.GetDirectoryName(themeDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+            return CreateThemeInfo(themeDir, themeType);
+        }
+
+        private ThemeInfo CreateThemeInfo(string themeDir, string themeType)
+        {
+            var dirInfo = new DirectoryInfo(themeDir);
+            // Strip ID suffix from directory name (e.g., "Stellar_ab1234" -> "Stellar")
+            var cleanDirName = StripThemeIdSuffix(dirInfo.Name);
+
+            var hasBackup = Directory.Exists(Path.Combine(themeDir, BackupFolderName));
+
+            ThemeYamlVersionReader.TryReadThemeVersion(themeDir, out var currentVersion);
+            ThemeYamlVersionReader.TryReadThemeName(themeDir, out var displayName);
+
+            // Check if theme contains legacy references that still need migration.
+            var (needsMigration, couldNotScan, hasNativePlayniteAchievementsSupport, hasLegacyPlayniteAchievementsReference) = ScanTheme(themeDir, _logger, _useForkContentCache);
+
+            // A theme that already targets PlayniteAchievements through legacy controls can be modernized.
+            // Fullscreen themes only support Limited migration, which has nothing to change for them.
+            var modernizeOnly = hasNativePlayniteAchievementsSupport && hasLegacyPlayniteAchievementsReference;
+            var isFullscreenTheme = string.Equals(themeType, "Fullscreen", StringComparison.OrdinalIgnoreCase);
+
+            return new ThemeInfo
+            {
+                DisplayName = displayName,
+                ThemeType = themeType,
+                Name = $"{themeType}/{cleanDirName}",
+                Path = themeDir,
+                HasBackup = hasBackup,
+                // Mixed themes exist in the wild: a theme can already reference
+                // PlayniteAchievementsSantodan in one file and still keep legacy
+                // SuccessStory/old-PA gates in another. Native support should not
+                // suppress migration when any migratable reference remains. A theme that
+                // is native and only has legacy controls is offered a modernize-only pass.
+                NeedsMigration = needsMigration ||
+                                 (modernizeOnly && !isFullscreenTheme && !hasBackup),
+                CouldNotScan = couldNotScan,
+                ModernizeOnly = modernizeOnly,
+                CurrentThemeVersion = currentVersion
+            };
         }
 
         /// <summary>
@@ -236,7 +236,7 @@ namespace PlayniteAchievements.Services.ThemeMigration
             }
             catch (Exception ex)
             {
-                _logger.Error(ex, "Failed to get default themes paths.");
+                ForkLog.Wrap(_logger).Error(ex, "Failed to get default themes paths.");
             }
 
             return roots
@@ -250,6 +250,8 @@ namespace PlayniteAchievements.Services.ThemeMigration
             return GetDefaultThemesPaths().FirstOrDefault();
         }
 
+        // The version-cache argument is kept for existing callers; upstream v4.3.1+ no longer
+        // compares discovered themes against it, so it is not used here.
         public List<ThemeInfo> DiscoverDefaultThemes(
             IReadOnlyDictionary<string, ThemeMigrationCacheEntry> themeMigrationVersionCache = null)
         {
@@ -257,7 +259,7 @@ namespace PlayniteAchievements.Services.ThemeMigration
 
             foreach (var themesRootPath in GetDefaultThemesPaths())
             {
-                foreach (var theme in DiscoverThemes(themesRootPath, themeMigrationVersionCache))
+                foreach (var theme in DiscoverThemes(themesRootPath))
                 {
                     if (theme?.Path == null)
                     {
@@ -274,78 +276,74 @@ namespace PlayniteAchievements.Services.ThemeMigration
         }
 
         /// <summary>
-        /// Checks if a theme directory contains migratable legacy references.
+        /// Scans a theme directory for migratable legacy references, native PlayniteAchievements
+        /// support, and legacy PlayniteAchievements controls or bindings.
         /// </summary>
-        private (bool needsMigration, bool couldNotScan, bool hasNativePlayniteAchievementsSupport) CheckIfNeedsMigration(string themePath)
+        internal static (bool needsMigration, bool couldNotScan, bool hasNativePlayniteAchievementsSupport, bool hasLegacyPlayniteAchievementsReference) ScanTheme(string themePath, ILogger logger, Func<bool> useForkContentCache = null)
         {
             int filesRead = 0;
             int filesSkipped = 0;
             bool foundMigratableReference = false;
             bool foundNativePlayniteAchievementsSupport = false;
+            bool foundLegacyPlayniteAchievementsReference = false;
 
             try
             {
                 var dirInfo = new DirectoryInfo(themePath);
 
-                // Search recursively for XAML, PS1, and CS files
+                // One walk of the theme folder for the XAML, PS1 and CS files, outside the backup folder.
                 var filesToCheck = new List<string>();
-
                 try
                 {
-                    filesToCheck.AddRange(dirInfo.GetFiles("*.xaml", SearchOption.AllDirectories).Select(f => f.FullName));
+                    foreach (var file in dirInfo.EnumerateFiles("*", SearchOption.AllDirectories))
+                    {
+                        if (ScannedExtensions.Contains(file.Extension) &&
+                            file.FullName.IndexOf(BackupFolderName, StringComparison.Ordinal) < 0)
+                        {
+                            filesToCheck.Add(file.FullName);
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
-                    _logger.Debug(ex, $"Could not search for XAML files in {themePath}");
+                    logger?.Debug(ex, $"Could not list all files in {themePath}");
                 }
 
-                try
-                {
-                    filesToCheck.AddRange(dirInfo.GetFiles("*.ps1", SearchOption.AllDirectories).Select(f => f.FullName));
-                }
-                catch (Exception ex)
-                {
-                    _logger.Debug(ex, $"Could not search for PS1 files in {themePath}");
-                }
-
-                try
-                {
-                    filesToCheck.AddRange(dirInfo.GetFiles("*.cs", SearchOption.AllDirectories).Select(f => f.FullName));
-                }
-                catch (Exception ex)
-                {
-                    _logger.Debug(ex, $"Could not search for CS files in {themePath}");
-                }
-
-                // Remove duplicates and filter out backup folder
-                filesToCheck = filesToCheck
-                    .Where(f => !f.Contains(BackupFolderName))
-                    .Distinct()
-                    .ToList();
-
-                // _logger.Debug($"Found {filesToCheck.Count} files to check in theme: {themePath}");
-
-                foreach (var file in filesToCheck.Take(100))
+                foreach (var file in filesToCheck)
                 {
                     try
                     {
                         var content = File.ReadAllText(file);
                         filesRead++;
+                        var analysis = AnalyzeThemeContentForCaller(content, useForkContentCache);
 
-                        if (ContainsNativePlayniteAchievementsSupport(content))
+                        // Each flag only ever turns on, so a check already satisfied by an
+                        // earlier file is skipped.
+                        if (!foundNativePlayniteAchievementsSupport && analysis.native)
                         {
                             foundNativePlayniteAchievementsSupport = true;
                         }
 
-                        if (ContainsMigratableReference(content))
+                        if (!foundLegacyPlayniteAchievementsReference &&
+                            ContainsLegacyPlayniteAchievementsReference(content))
+                        {
+                            foundLegacyPlayniteAchievementsReference = true;
+                        }
+
+                        if (!foundMigratableReference && analysis.migratable)
                         {
                             foundMigratableReference = true;
+                        }
+
+                        if (foundNativePlayniteAchievementsSupport && foundLegacyPlayniteAchievementsReference)
+                        {
+                            break;
                         }
                     }
                     catch (Exception ex)
                     {
                         filesSkipped++;
-                        _logger.Debug(ex, $"Could not read file while checking theme: {file}");
+                        logger?.Debug(ex, $"Could not read file while checking theme: {file}");
                     }
                 }
 
@@ -355,17 +353,43 @@ namespace PlayniteAchievements.Services.ThemeMigration
                 // This handles the case where the theme is currently running and files are locked
                 if (filesRead == 0 && filesSkipped > 0)
                 {
-                    _logger.Warn($"Could not read any files in theme (likely currently running): {themePath}");
-                    return (true, true, false); // Conservative: assume it needs migration, mark as could not scan
+                    logger?.Warn($"Could not read any files in theme (likely currently running): {themePath}");
+                    return (true, true, false, false); // Conservative: assume it needs migration, mark as could not scan
                 }
 
-                return (foundMigratableReference, false, foundNativePlayniteAchievementsSupport);
+                return (foundMigratableReference, false, foundNativePlayniteAchievementsSupport, foundLegacyPlayniteAchievementsReference);
             }
             catch (Exception ex)
             {
-                _logger.Error(ex, $"Failed to check if theme needs migration: {themePath}");
-                return (true, true, false); // Conservative: assume it needs migration on error, mark as could not scan
+                logger?.Error(ex, $"Failed to check if theme needs migration: {themePath}");
+                return (true, true, false, false); // Conservative: assume it needs migration on error, mark as could not scan
             }
+        }
+
+        private static bool ContainsLegacyPlayniteAchievementsReference(string content)
+        {
+            if (string.IsNullOrEmpty(content))
+            {
+                return false;
+            }
+
+            foreach (var controlName in ControlMappings.LegacyToModernControlNames.Keys)
+            {
+                if (content.IndexOf($"PlayniteAchievements_{controlName}", StringComparison.Ordinal) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            foreach (var bindingPath in ControlMappings.LegacyToModernBindingPaths.Keys)
+            {
+                if (content.IndexOf($"LegacyData.{bindingPath}", StringComparison.Ordinal) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool ContainsMigratableReference(string content)
@@ -402,6 +426,9 @@ namespace PlayniteAchievements.Services.ThemeMigration
             {
                 return true;
             }
+
+            if (ThemeMigrationService.NeedsPs5TrophyProgressMigration(content)) return true;
+            if (ThemeMigrationService.NeedsPs5RankMigration(content)) return true;
 
             if (content.IndexOf("SuccessStoryFullscreenHelper", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 content.IndexOf("playnite-successstory-plugin", StringComparison.OrdinalIgnoreCase) >= 0 ||

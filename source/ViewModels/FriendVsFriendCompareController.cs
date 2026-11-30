@@ -14,13 +14,14 @@ using ObservableObject = PlayniteAchievements.Common.ObservableObject;
 namespace PlayniteAchievements.ViewModels
 {
     /// <summary>
-    /// Compare-friend selection for the friends surfaces: the dropdown lists the other friends
-    /// with cached rows for the same game, plus the current user when they have cached progress
-    /// for that game, and the chosen side's unlock state is applied onto the selected friend's
-    /// rows. Selection is session-only; the caller clears it whenever the friend (or game) being
-    /// viewed changes.
+    /// Compare-friend selection for the friends surfaces: the dropdown lists the friends the
+    /// caller offers, plus the current user when they have cached progress for a listed game, and
+    /// the chosen side's unlock state is applied onto the selected friend's rows, or onto every
+    /// friend's rows when no friend is selected. The caller clears the selection whenever the friend (or game) being viewed changes,
+    /// and a remembered entry is selected again on each pair it is offered for.
     /// </summary>
-    public sealed class FriendVsFriendCompareController : ObservableObject, IGridCompareSource
+    public sealed class FriendVsFriendCompareController :
+        FriendCompareControllerBase<FriendAchievementDisplayItem>, IGridCompareSource
     {
         // Friend option keys always contain '|' (FriendOverviewProjection.BuildFriendKey) and the
         // all-friends scope key is "All", so this sentinel cannot collide with either.
@@ -28,11 +29,10 @@ namespace PlayniteAchievements.ViewModels
 
         private readonly Func<FriendSummaryItem> _getSelectedFriend;
         private readonly Func<IReadOnlyList<FriendSummaryItem>> _getCandidates;
-        private readonly Func<FriendAchievementDisplayItem, bool> _isRowInScope;
         private readonly Func<IReadOnlyList<FriendIdentity>> _loadCurrentUserIdentities;
+        private readonly Func<FriendSummaryItem, bool> _hasPairData;
+        private readonly Func<string> _scopeProviderKey;
         private readonly ILogger _logger;
-        private readonly List<FriendAchievementDisplayItem> _appliedItems =
-            new List<FriendAchievementDisplayItem>();
 
         private FriendSummaryItem _compareFriend;
         private bool _selfSelected;
@@ -46,45 +46,69 @@ namespace PlayniteAchievements.ViewModels
 
         internal Task SelfIdentityLoadTask { get; private set; }
 
-        /// <param name="getSelectedFriend">The friend whose rows the comparison is applied to.</param>
-        /// <param name="getCandidates">
-        /// The friends offered as comparison targets. Callers exclude the selected friend and any
-        /// friend without cached rows for the game in scope.
+        /// <param name="getSelectedFriend">
+        /// The friend whose rows the comparison is applied to; null applies it to every friend's rows.
         /// </param>
-        /// <param name="isRowInScope">
-        /// Optional filter for callers whose row pool spans more than the game being compared.
-        /// Omit when the pool is already scoped to one game.
+        /// <param name="getCandidates">
+        /// The friends offered as comparison targets: every friend but the selected one, whether
+        /// or not they have data for the game in scope.
         /// </param>
         /// <param name="loadCurrentUserIdentities">
         /// The signed-in account per provider, used to label the current user's side of a self
         /// comparison. Omit to leave the self option out of the dropdown.
         /// </param>
+        /// <param name="hasPairData">
+        /// Whether a candidate has anything for the game being viewed; one without is listed
+        /// dimmed. Omit to list every candidate alike.
+        /// </param>
+        /// <param name="scopeProviderKey">
+        /// The provider whose account names the self entry while no rows are handed over, for a
+        /// caller that draws the comparison itself.
+        /// </param>
         public FriendVsFriendCompareController(
             Func<FriendSummaryItem> getSelectedFriend,
             Func<IReadOnlyList<FriendSummaryItem>> getCandidates,
-            Func<FriendAchievementDisplayItem, bool> isRowInScope = null,
             Func<IReadOnlyList<FriendIdentity>> loadCurrentUserIdentities = null,
-            ILogger logger = null)
+            ILogger logger = null,
+            Func<FriendSummaryItem, bool> hasPairData = null,
+            Func<string> scopeProviderKey = null)
         {
             _getSelectedFriend = getSelectedFriend ?? throw new ArgumentNullException(nameof(getSelectedFriend));
             _getCandidates = getCandidates ?? throw new ArgumentNullException(nameof(getCandidates));
-            _isRowInScope = isRowInScope;
             _loadCurrentUserIdentities = loadCurrentUserIdentities;
+            _hasPairData = hasPairData;
+            _scopeProviderKey = scopeProviderKey;
             _logger = logger;
+            _selfOptionAvailable = loadCurrentUserIdentities != null;
             BeginIdentityLoad();
         }
 
+        // The list does not depend on the game: every candidate is offered, and one with no data
+        // for a row's game reads N/A there. A remembered entry that is no longer a candidate
+        // keeps the dropdown shown and selected, and no comparison is drawn.
         public bool IsCompareAvailable =>
-            _getSelectedFriend() != null && (Candidates.Count > 0 || _selfOptionAvailable);
+            Candidates.Count > 0 || _selfOptionAvailable || RememberedKey != null;
 
         public string CompareSelectionText => _selfSelected
             ? GetSelfLabel()
             : _compareFriend?.DisplayName
+              ?? (RememberedKey != null ? GetDisplayNameForKey(RememberedKey) : null)
               ?? ResourceProvider.GetString("LOCPlayAch_Filter_CompareSelectorPlaceholder");
 
-        public IEnumerable<string> OptionKeys => _selfOptionAvailable
-            ? new[] { SelfOptionKey }.Concat(Candidates.Select(FriendOverviewProjection.GetFriendScopeKey))
-            : Candidates.Select(FriendOverviewProjection.GetFriendScopeKey);
+        public IEnumerable<string> OptionKeys
+        {
+            get
+            {
+                var keys = _selfOptionAvailable
+                    ? new[] { SelfOptionKey }.Concat(Candidates.Select(FriendOverviewProjection.GetFriendScopeKey))
+                    : Candidates.Select(FriendOverviewProjection.GetFriendScopeKey);
+                var remembered = RememberedKey;
+                return remembered != null &&
+                       !(IsSelfKey(remembered) ? _selfOptionAvailable : FindCandidate(remembered) != null)
+                    ? keys.Concat(new[] { remembered })
+                    : keys;
+            }
+        }
 
         // The dropdown reads availability on every control-bar refresh, and building the candidate
         // list walks every friend, so it is cached until Refresh or a row rebuild invalidates it.
@@ -93,6 +117,12 @@ namespace PlayniteAchievements.ViewModels
 
         public bool IsKeySelected(string key)
         {
+            if (!_selfSelected && _compareFriend == null)
+            {
+                // Nothing is applied; the remembered entry still reads as the selection.
+                return IsRememberedKey(key);
+            }
+
             if (IsSelfKey(key))
             {
                 return _selfSelected;
@@ -108,7 +138,9 @@ namespace PlayniteAchievements.ViewModels
                 return GetSelfLabel();
             }
 
-            return FindCandidate(key)?.DisplayName ?? key;
+            return FindCandidate(key)?.DisplayName
+                   ?? (IsRememberedKey(key) ? RememberedName : null)
+                   ?? key;
         }
 
         public bool IsKeyFavorite(string key)
@@ -116,9 +148,66 @@ namespace PlayniteAchievements.ViewModels
             return FindCandidate(key)?.IsFavorite == true;
         }
 
+        public bool IsKeyMuted(string key)
+        {
+            if (_hasPairData == null || IsSelfKey(key))
+            {
+                return false;
+            }
+
+            var candidate = FindCandidate(key);
+            return candidate != null && !_hasPairData(candidate);
+        }
+
         // Single-select semantics over checkable menu items: checking a friend or the self entry
         // replaces any other selection; unchecking the selected entry clears the comparison.
         public void SelectKey(string key, bool isSelected)
+        {
+            SelectKeyCore(key, isSelected);
+            Remember(
+                _selfSelected
+                    ? SelfOptionKey
+                    : _compareFriend != null
+                        ? FriendOverviewProjection.GetFriendScopeKey(_compareFriend)
+                        : null,
+                _selfSelected ? null : _compareFriend?.DisplayName);
+            NotifyCompareStateChanged();
+        }
+
+        private protected override bool TryRestoreRememberedSelection()
+        {
+            var key = RememberedKey;
+            if (key == null || _selfSelected || _compareFriend != null)
+            {
+                return false;
+            }
+
+            if (IsSelfKey(key))
+            {
+                if (!_selfOptionAvailable)
+                {
+                    return false;
+                }
+
+                _selfSelected = true;
+            }
+            else
+            {
+                var candidate = FindCandidate(key);
+                if (candidate == null)
+                {
+                    return false;
+                }
+
+                _compareFriend = candidate;
+            }
+
+            NotifyCompareStateChanged();
+            ApplySelection();
+            return true;
+        }
+
+        private void SelectKeyCore(string key, bool isSelected)
         {
             if (IsSelfKey(key))
             {
@@ -144,10 +233,16 @@ namespace PlayniteAchievements.ViewModels
             Select(null);
         }
 
+        private protected override void DropSelection()
+        {
+            Select(null);
+        }
+
         /// <summary>
         /// (Re)applies the comparison to <paramref name="targetRows"/>, reading the compare
         /// friend's unlock state from <paramref name="rowPool"/>. Achievements the compare friend
-        /// has no row for (or has locked) render as locked. Call after every rebuild of the rows,
+        /// has no row for (or has locked) render as locked, and as N/A when they have nothing for
+        /// the game. Call after every rebuild of the rows,
         /// since the display items are replaced rather than mutated in place.
         /// </summary>
         public void UpdateRows(
@@ -157,8 +252,10 @@ namespace PlayniteAchievements.ViewModels
             _rowPool = rowPool;
             _targetRows = targetRows;
             _candidates = null;
-            UpdateSelfAvailability();
-            ApplySelection();
+            if (!TryRestoreRememberedSelection())
+            {
+                ApplySelection();
+            }
         }
 
         // Re-applies the current selection to the rows last handed to UpdateRows, so picking a
@@ -170,7 +267,7 @@ namespace PlayniteAchievements.ViewModels
             var rowPool = _rowPool;
             var targetRows = _targetRows;
             var selectedFriend = _getSelectedFriend();
-            if (selectedFriend == null || targetRows == null)
+            if (targetRows == null)
             {
                 return;
             }
@@ -181,40 +278,31 @@ namespace PlayniteAchievements.ViewModels
                 return;
             }
 
-            if (_compareFriend == null || rowPool == null)
+            if (_compareFriend == null)
             {
                 return;
             }
 
-            // A friend can carry more than one row per achievement (merged accounts); an unlocked
-            // row wins so the comparison reflects their best state.
-            var compareRows = new Dictionary<string, FriendAchievementDisplayItem>(StringComparer.OrdinalIgnoreCase);
-            foreach (var row in rowPool)
-            {
-                if (row == null ||
-                    string.IsNullOrWhiteSpace(row.ApiName) ||
-                    !FriendOverviewProjection.IsSameFriend(row, _compareFriend) ||
-                    !IsInScope(row))
-                {
-                    continue;
-                }
-
-                if (!compareRows.TryGetValue(row.ApiName, out var existing) ||
-                    (row.Unlocked && !existing.Unlocked))
-                {
-                    compareRows[row.ApiName] = row;
-                }
-            }
+            // The rows can span games, so the game joins the ApiName in the key.
+            var compareFriend = _compareFriend;
+            var compareRows = BuildBestRowsByApiName(
+                rowPool ?? Array.Empty<FriendAchievementDisplayItem>(),
+                row => FriendOverviewProjection.IsSameFriend(row, compareFriend),
+                GetGameAchievementKey);
+            // A game counts as theirs with an unlock in it or known ownership; rows scraped for a
+            // game they may not own list every achievement locked.
+            var compareGames = new HashSet<string>(
+                compareRows.Values.Where(row => row.Unlocked || row.FriendOwnsGame).Select(GetGameKey),
+                StringComparer.OrdinalIgnoreCase);
 
             var compareName = _compareFriend.DisplayName;
             var compareAvatar = _compareFriend.AvatarPath;
-            var ownerName = selectedFriend.DisplayName;
-            var ownerAvatar = selectedFriend.AvatarPath;
             foreach (var item in targetRows)
             {
-                if (item == null ||
-                    !FriendOverviewProjection.IsSameFriend(item, selectedFriend) ||
-                    !IsInScope(item))
+                // A friend is not compared with themself: with no friend selected the compare
+                // friend's own rows are listed too, and stay as they are.
+                if (!IsTargetRow(item, selectedFriend) ||
+                    FriendOverviewProjection.IsSameFriend(item, compareFriend))
                 {
                     continue;
                 }
@@ -222,55 +310,70 @@ namespace PlayniteAchievements.ViewModels
                 FriendAchievementDisplayItem compareRow = null;
                 if (!string.IsNullOrWhiteSpace(item.ApiName))
                 {
-                    compareRows.TryGetValue(item.ApiName, out compareRow);
+                    compareRows.TryGetValue(GetGameAchievementKey(item), out compareRow);
                 }
 
-                // The rows belong to the selected friend, so that friend owns the comparison's own
-                // side rather than the current user.
+                // A game the compare friend has nothing for reads N/A, not Locked.
+                var applicable = compareGames.Contains(GetGameKey(item));
+
+                // The row's own friend owns the comparison's own side rather than the current user.
                 item.ApplyComparison(
                     compareName,
                     compareAvatar ?? compareRow?.FriendAvatarPath,
                     compareRow?.UnlockTimeUtc,
                     compareRow?.Unlocked == true,
-                    ownerName ?? item.FriendName,
-                    ownerAvatar ?? item.FriendAvatarPath);
-                _appliedItems.Add(item);
+                    selectedFriend?.DisplayName ?? item.FriendName,
+                    selectedFriend?.AvatarPath ?? item.FriendAvatarPath,
+                    applicable);
+                AppliedItems.Add(item);
             }
         }
 
-        // The rows belong to the selected friend, so that friend owns the comparison's own side
-        // and the current user is the compare side; the self unlock state rides on the rows
-        // themselves rather than a pool lookup.
+        // The row's own friend owns the comparison's own side and the current user is the compare
+        // side; the self unlock state rides on the rows themselves rather than a pool lookup.
         private void ApplySelfComparison(
             IReadOnlyList<FriendAchievementDisplayItem> targetRows,
             FriendSummaryItem selectedFriend)
         {
             foreach (var item in targetRows)
             {
-                if (item == null ||
-                    !FriendOverviewProjection.IsSameFriend(item, selectedFriend) ||
-                    !IsInScope(item))
+                if (!IsTargetRow(item, selectedFriend))
                 {
                     continue;
                 }
 
                 // The self identity follows each row's provider, so a merged friend spanning
-                // providers compares against the matching account per row.
+                // providers compares against the matching account per row. A game the user has
+                // no cached progress for reads N/A, not Locked.
                 var self = ResolveSelfIdentity(item.ProviderKey);
                 item.ApplyComparison(
                     GetSelfLabel(item.ProviderKey),
                     self?.AvatarPath,
                     item.SelfUnlockTimeUtc,
                     item.UnlockedBySelf,
-                    selectedFriend.DisplayName ?? item.FriendName,
-                    selectedFriend.AvatarPath ?? item.FriendAvatarPath);
-                _appliedItems.Add(item);
+                    selectedFriend?.DisplayName ?? item.FriendName,
+                    selectedFriend?.AvatarPath ?? item.FriendAvatarPath,
+                    item.SelfHasGameData);
+                AppliedItems.Add(item);
             }
         }
 
-        private bool IsInScope(FriendAchievementDisplayItem row)
+        // A row the comparison is drawn on: the selected friend's when there is one.
+        private static bool IsTargetRow(FriendAchievementDisplayItem row, FriendSummaryItem selectedFriend)
         {
-            return _isRowInScope == null || _isRowInScope(row);
+            return row != null &&
+                   (selectedFriend == null || FriendOverviewProjection.IsSameFriend(row, selectedFriend));
+        }
+
+        private static string GetGameKey(FriendAchievementDisplayItem row)
+        {
+            return FriendOverviewProjection.BuildGameUnlockKey(
+                row.ProviderKey, row.ProviderGameKey, row.AppId, row.PlayniteGameId) ?? string.Empty;
+        }
+
+        private static string GetGameAchievementKey(FriendAchievementDisplayItem row)
+        {
+            return GetGameKey(row) + "|ach:" + row.ApiName;
         }
 
         /// <summary>
@@ -280,7 +383,6 @@ namespace PlayniteAchievements.ViewModels
         public void Refresh()
         {
             _candidates = null;
-            UpdateSelfAvailability();
             NotifyCompareStateChanged();
             BeginIdentityLoad();
         }
@@ -327,46 +429,6 @@ namespace PlayniteAchievements.ViewModels
             ApplySelection();
         }
 
-        // The self entry is offered only when the selected friend's in-scope rows belong to a
-        // game the current user has cached progress for, so the comparison never renders a
-        // misleading all-locked column for a game the user simply has not refreshed.
-        private void UpdateSelfAvailability()
-        {
-            var available = ComputeSelfAvailability();
-            if (available == _selfOptionAvailable)
-            {
-                return;
-            }
-
-            _selfOptionAvailable = available;
-            if (!available && _selfSelected)
-            {
-                _selfSelected = false;
-            }
-
-            NotifyCompareStateChanged();
-        }
-
-        private bool ComputeSelfAvailability()
-        {
-            if (_loadCurrentUserIdentities == null)
-            {
-                return false;
-            }
-
-            var targetRows = _targetRows;
-            var selectedFriend = _getSelectedFriend();
-            if (targetRows == null || selectedFriend == null)
-            {
-                return false;
-            }
-
-            return targetRows.Any(row => row != null &&
-                row.SelfHasGameData &&
-                FriendOverviewProjection.IsSameFriend(row, selectedFriend) &&
-                IsInScope(row));
-        }
-
         private void BeginIdentityLoad()
         {
             if (_loadCurrentUserIdentities == null)
@@ -377,21 +439,7 @@ namespace PlayniteAchievements.ViewModels
             var version = Interlocked.Increment(ref _identityLoadVersion);
             SelfIdentityLoadTask = Task.Run(() =>
             {
-                var map = new Dictionary<string, FriendIdentity>(StringComparer.OrdinalIgnoreCase);
-                try
-                {
-                    foreach (var identity in _loadCurrentUserIdentities() ?? new List<FriendIdentity>())
-                    {
-                        if (identity != null && !string.IsNullOrWhiteSpace(identity.ProviderKey))
-                        {
-                            map[identity.ProviderKey] = identity;
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger?.Debug(ex, "Failed to load current user identities for compare.");
-                }
+                var map = LoadIdentitiesByProvider(_loadCurrentUserIdentities, _logger);
 
                 void Apply()
                 {
@@ -401,6 +449,7 @@ namespace PlayniteAchievements.ViewModels
                     }
 
                     _currentUsersByProvider = map;
+                    IdentityVersion++;
                     NotifyCompareStateChanged();
                     if (_selfSelected)
                     {
@@ -426,13 +475,7 @@ namespace PlayniteAchievements.ViewModels
         // "Me" fallback covers providers with no stored account name.
         private string GetSelfLabel(string providerKey = null)
         {
-            var identity = ResolveSelfIdentity(providerKey ?? FirstInScopeProviderKey());
-            if (identity != null && IsRealIdentityName(identity))
-            {
-                return identity.DisplayName.Trim();
-            }
-
-            return ResourceProvider.GetString("LOCPlayAch_Filter_CompareSelfOption");
+            return GetSelfName(ResolveSelfIdentity(providerKey ?? FirstInScopeProviderKey()));
         }
 
         private FriendIdentity ResolveSelfIdentity(string providerKey)
@@ -446,38 +489,33 @@ namespace PlayniteAchievements.ViewModels
             return identity;
         }
 
+        /// <summary>The friend selected to compare with; null when none is or the self entry is.</summary>
+        internal FriendSummaryItem CompareFriend => _compareFriend;
+
+        /// <summary>Whether the current user's own state is selected to compare with.</summary>
+        internal bool IsSelfSelected => _selfSelected;
+
+        /// <summary>Raised by one each time the signed-in accounts finish loading.</summary>
+        internal int IdentityVersion { get; private set; }
+
+        /// <summary>The name the current user's side shows under for a row of <paramref name="providerKey"/>.</summary>
+        internal string SelfLabel(string providerKey) => GetSelfLabel(providerKey);
+
+        /// <summary>The avatar of the current user's account for <paramref name="providerKey"/>.</summary>
+        internal string SelfAvatarPath(string providerKey) => ResolveSelfIdentity(providerKey)?.AvatarPath;
+
         private string FirstInScopeProviderKey()
         {
             var targetRows = _targetRows;
             var selectedFriend = _getSelectedFriend();
-            if (targetRows == null || selectedFriend == null)
+            if (targetRows == null)
             {
-                return null;
+                return _scopeProviderKey?.Invoke();
             }
 
             return targetRows.FirstOrDefault(row => row != null &&
                 !string.IsNullOrWhiteSpace(row.ProviderKey) &&
-                FriendOverviewProjection.IsSameFriend(row, selectedFriend) &&
-                IsInScope(row))?.ProviderKey;
-        }
-
-        // "unmapped" is the store's placeholder for providers with no stored account, and a
-        // display name equal to the external id is a raw account id (e.g. a SteamID64 before the
-        // persona is fetched); neither reads as a username.
-        private static bool IsRealIdentityName(FriendIdentity identity)
-        {
-            var name = identity.DisplayName?.Trim();
-            if (string.IsNullOrEmpty(name))
-            {
-                return false;
-            }
-
-            if (string.Equals(name, "unmapped", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            return !string.Equals(name, identity.ExternalUserId?.Trim(), StringComparison.OrdinalIgnoreCase);
+                IsTargetRow(row, selectedFriend))?.ProviderKey;
         }
 
         private static bool IsSelfKey(string key)
@@ -496,27 +534,6 @@ namespace PlayniteAchievements.ViewModels
                 FriendOverviewProjection.GetFriendScopeKey(friend),
                 key,
                 StringComparison.OrdinalIgnoreCase);
-        }
-
-        private void ClearApplied()
-        {
-            if (_appliedItems.Count == 0)
-            {
-                return;
-            }
-
-            foreach (var item in _appliedItems)
-            {
-                item?.ClearComparison();
-            }
-
-            _appliedItems.Clear();
-        }
-
-        private void NotifyCompareStateChanged()
-        {
-            OnPropertyChanged(nameof(CompareSelectionText));
-            OnPropertyChanged(nameof(IsCompareAvailable));
         }
     }
 }

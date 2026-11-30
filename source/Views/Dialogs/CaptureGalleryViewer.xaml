@@ -15,7 +15,7 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/PlayAchImplicitControlStyles.xaml"/>
-                <ResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/CommonResources.xaml"/>
+                <helpers:SharedResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/CommonResources.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
             <!-- Type selector buttons: each button binds Tag to its VM selection flag; the
@@ -33,7 +33,7 @@
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="{StaticResource PlayAch.Radius.Small}"
+                                    CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                                     SnapsToDevicePixels="True">
                                 <ContentPresenter Margin="{TemplateBinding Padding}"
                                                   HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -121,8 +121,8 @@
                 <Button Grid.Column="2"
                         Margin="14,0,0,0"
                         VerticalAlignment="Center"
-                        Content="&#xE740;"
-                        ToolTip="{DynamicResource LOCPlayAch_Captures_Fullscreen}"
+                        Content="&#xEFD5;"
+                        ToolTip="{DynamicResource LOCPlayAch_Common_Fullscreen}"
                         IsEnabled="{Binding HasCurrent}"
                         Style="{StaticResource PlayAch.Capture.GlyphButtonStyle}"
                         Click="FullscreenButton_Click"/>
@@ -138,7 +138,7 @@
 
                 <Button Grid.Column="0"
                         Margin="0,0,10,0"
-                        Content="&#xE76B;"
+                        Content="&#xEAB5;"
                         Style="{StaticResource PlayAch.Capture.NavButtonStyle}"
                         Visibility="{Binding CanNavigate, Converter={StaticResource BoolToVis}}"
                         Command="{Binding PreviousCommand}"/>
@@ -147,7 +147,7 @@
                         Background="#FF101010"
                         BorderBrush="{DynamicResource PlayAch.Brush.Border}"
                         BorderThickness="{StaticResource PlayAch.Thickness.Border}"
-                        CornerRadius="4"
+                        CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                         ClipToBounds="True">
                     <Grid>
                         <!-- Screenshot. DecodePixel 0 asks AsyncImage to infer the decode size from
@@ -218,7 +218,7 @@
 
                 <Button Grid.Column="2"
                         Margin="10,0,0,0"
-                        Content="&#xE76C;"
+                        Content="&#xEAB8;"
                         Style="{StaticResource PlayAch.Capture.NavButtonStyle}"
                         Visibility="{Binding CanNavigate, Converter={StaticResource BoolToVis}}"
                         Command="{Binding NextCommand}"/>

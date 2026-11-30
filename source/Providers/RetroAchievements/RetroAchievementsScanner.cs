@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using PlayniteAchievements.Common;
 using PlayniteAchievements.Models;
 using PlayniteAchievements.Models.Achievements;
@@ -261,7 +262,7 @@ namespace PlayniteAchievements.Providers.RetroAchievements
 
                     if (!IsStillSelectedProvider(game))
                     {
-                        _logger?.Info($"[RA] Skipping '{game.Name}' because its provider changed before scanning started.");
+                        ForkLog.Wrap(_logger)?.Info($"[RA] Skipping '{game.Name}' because its provider changed before scanning started.");
                         return ProviderRefreshExecutor.ProviderGameResult.Skipped();
                     }
 
@@ -705,7 +706,7 @@ namespace PlayniteAchievements.Providers.RetroAchievements
 
                 if (!IsStillSelectedProvider(game))
                 {
-                    _logger?.Info($"[RA] Stopping platformless name fallback for '{game?.Name}' because its provider changed.");
+                    ForkLog.Wrap(_logger)?.Info($"[RA] Stopping platformless name fallback for '{game?.Name}' because its provider changed.");
                     return null;
                 }
 
@@ -861,24 +862,31 @@ namespace PlayniteAchievements.Providers.RetroAchievements
             return RetroAchievementsSubsetTitleResolver.IsSubsetLikeTitle(title);
         }
 
-        private async Task<List<Models.RaGameListWithTitle>> GetOrFetchGameListAsync(int consoleId, CancellationToken cancel)
+        /// <summary>
+        /// The console's game list, fetched once and kept for the scanner's life. Shared with the
+        /// override search, which can run during a refresh, so the cache is locked.
+        /// </summary>
+        internal async Task<List<Models.RaGameListWithTitle>> GetOrFetchGameListAsync(int consoleId, CancellationToken cancel)
         {
-            if (_gameListCache.TryGetValue(consoleId, out var cached))
+            lock (_gameListCache)
             {
-                return cached;
+                if (_gameListCache.TryGetValue(consoleId, out var cached))
+                {
+                    return cached;
+                }
             }
 
             try
             {
-                // Use the same API call as hash index store to get raw JSON
-                var json = await _api.GetGameListPageAsync(consoleId, offset: 0, count: 99999, cancel).ConfigureAwait(false);
+                var json = await _api.GetGameTitleListAsync(consoleId, cancel).ConfigureAwait(false);
 
                 if (string.IsNullOrWhiteSpace(json))
                 {
                     return new List<Models.RaGameListWithTitle>();
                 }
 
-                // Try to deserialize as array first (API returns array when h=1 is used)
+                // Try to deserialize as array first, then the object form; an
+                // empty array is a console with no games, not a parse failure.
                 List<Models.RaGameListWithTitle> games = null;
                 try
                 {
@@ -920,9 +928,12 @@ namespace PlayniteAchievements.Providers.RetroAchievements
                     return new List<Models.RaGameListWithTitle>();
                 }
 
-                if (games.Count > 0)
+                lock (_gameListCache)
                 {
                     _gameListCache[consoleId] = games;
+                }
+                if (games.Count > 0)
+                {
                     _logger?.Info($"[RA] Cached {games.Count} games for consoleId={consoleId}");
                 }
 

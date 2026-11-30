@@ -2,7 +2,9 @@ using Newtonsoft.Json;
 using Playnite.SDK;
 using PlayniteAchievements.Common;
 using PlayniteAchievements.Models;
+using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Providers;
 using PlayniteAchievements.Services.Achievements;
 using PlayniteAchievements.Services.Images;
 using System;
@@ -10,6 +12,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 
 namespace PlayniteAchievements.Services.GameCustomData
@@ -27,26 +30,13 @@ namespace PlayniteAchievements.Services.GameCustomData
     {
         public GameCustomDataChangedEventArgs(
             Guid playniteGameId,
-            bool affectsSummaryData = true,
-            bool affectsOverrideMirror = true)
+            bool affectsSummaryData = true)
         {
             PlayniteGameId = playniteGameId;
             AffectsSummaryData = affectsSummaryData;
-            AffectsOverrideMirror = affectsOverrideMirror;
         }
 
         public Guid PlayniteGameId { get; }
-
-        /// <summary>
-        /// False when the change cannot have moved the per-achievement override mirror -- the
-        /// filtered ApiNames and the user-editable points and trophy type. A capstone edit is the
-        /// case that matters: it is summary-visible but touches nothing the mirror carries, and
-        /// resyncing it costs a record clone and a write-connection query on the click.
-        ///
-        /// Defaults to true so every existing caller keeps resyncing, and only a writer that
-        /// knows better opts out.
-        /// </summary>
-        public bool AffectsOverrideMirror { get; }
 
         /// <summary>
         /// False when the change only reorders or re-presents achievements the user already had,
@@ -75,14 +65,12 @@ namespace PlayniteAchievements.Services.GameCustomData
             Guid playniteGameId,
             GameCustomDataFile previous,
             GameCustomDataFile persisted,
-            bool affectsSummaryData,
-            bool affectsOverrideMirror)
+            bool affectsSummaryData)
         {
             PlayniteGameId = playniteGameId;
             Previous = previous;
             Persisted = persisted;
             AffectsSummaryData = affectsSummaryData;
-            AffectsOverrideMirror = affectsOverrideMirror;
         }
 
         public Guid PlayniteGameId { get; }
@@ -94,12 +82,10 @@ namespace PlayniteAchievements.Services.GameCustomData
         public GameCustomDataFile Persisted { get; }
 
         /// <summary>
-        /// The flags this write reported. A reversal has to repeat them, or the mirrors that key
-        /// off them resync for the original change and not for the one that undid it.
+        /// The flag this write reported. A reversal has to repeat it, or the subscribers that key
+        /// off it rebuild for the original change and not for the one that undid it.
         /// </summary>
         public bool AffectsSummaryData { get; }
-
-        public bool AffectsOverrideMirror { get; }
     }
 
     /// <summary>
@@ -107,7 +93,6 @@ namespace PlayniteAchievements.Services.GameCustomData
     /// </summary>
     public sealed partial class GameCustomDataStore
     {
-        private const string DatabaseFileName = "game_custom_data.db";
 
         // Portable files are always zip packages under the bare .pa extension (zip inside like
         // Playnite's .pext); the legacy .pa.zip spelling is still accepted on import.
@@ -133,7 +118,8 @@ namespace PlayniteAchievements.Services.GameCustomData
                 [NotificationImageSlot.FrameBadgeUncommon] = "notification_frame_badge_uncommon",
                 [NotificationImageSlot.FrameBadgeRare] = "notification_frame_badge_rare",
                 [NotificationImageSlot.FrameBadgeUltraRare] = "notification_frame_badge_ultrarare",
-                [NotificationImageSlot.FrameBadgeCompletion] = "notification_frame_badge_completion"
+                [NotificationImageSlot.FrameBadgeCompletion] = "notification_frame_badge_completion",
+                [NotificationImageSlot.FrameBackground] = "notification_frame_background"
             };
 
         private readonly ILogger _logger;
@@ -141,19 +127,6 @@ namespace PlayniteAchievements.Services.GameCustomData
         private readonly JsonSerializerSettings _writeSettings = new JsonSerializerSettings
         {
             Formatting = Formatting.Indented,
-            NullValueHandling = NullValueHandling.Ignore,
-            DefaultValueHandling = DefaultValueHandling.Ignore
-        };
-
-        // Compact, for the stored blob. The payload is a SQLite TEXT column that is only ever
-        // round-tripped through JsonConvert -- never diffed as text, hashed, or shown to anyone --
-        // so its indentation was whitespace written on every per-game save and carried into the
-        // WAL. The serialize scales with the game's override count, which is exactly the profile
-        // that made editing a heavily customized game slow. Anything that ever wants to compare
-        // payload text must normalize first.
-        private readonly JsonSerializerSettings _storeWriteSettings = new JsonSerializerSettings
-        {
-            Formatting = Formatting.None,
             NullValueHandling = NullValueHandling.Ignore,
             DefaultValueHandling = DefaultValueHandling.Ignore
         };
@@ -166,6 +139,8 @@ namespace PlayniteAchievements.Services.GameCustomData
         private AchievementDataService _achievementDataService;
         private Func<string, CustomProviderDefinition> _tryGetCustomProvider;
         private Func<CustomProviderDefinition, bool> _importCustomProviderIfMissing;
+        private Func<Guid, IReadOnlyList<PortableGameKey>> _resolveGameKeys;
+        private Cache.AchievementDataFeed _feed;
         private Dictionary<Guid, GameCustomDataFile> _cacheByGameId;
         private HashSet<Guid> _missingGameIds;
 
@@ -181,8 +156,8 @@ namespace PlayniteAchievements.Services.GameCustomData
         public GameCustomDataStore(string pluginUserDataPath, ILogger logger = null)
         {
             _logger = logger;
-            var databasePath = Path.Combine(pluginUserDataPath ?? string.Empty, DatabaseFileName);
-            _repository = new GameCustomDataRepository(databasePath, _storeWriteSettings, logger);
+            var databasePath = Path.Combine(pluginUserDataPath ?? string.Empty, Database.SqlNadoSchemaManager.DatabaseFileName);
+            _repository = new GameCustomDataRepository(databasePath, logger);
         }
 
         public string DatabasePath => _repository.DatabasePath;
@@ -190,6 +165,15 @@ namespace PlayniteAchievements.Services.GameCustomData
         public void AttachManagedCustomIconService(ManagedCustomIconService managedCustomIconService)
         {
             _managedCustomIconService = managedCustomIconService;
+        }
+
+        /// <summary>
+        /// Connects the change feed, raised for a game after its custom layer rows moved and its
+        /// change events ran.
+        /// </summary>
+        internal void AttachChangeFeed(Cache.AchievementDataFeed feed)
+        {
+            _feed = feed;
         }
 
         public void AttachNotificationImageStore(NotificationImageStore notificationImageStore)
@@ -218,6 +202,15 @@ namespace PlayniteAchievements.Services.GameCustomData
         {
             _tryGetCustomProvider = tryGetCustomProvider;
             _importCustomProviderIfMissing = importCustomProviderIfMissing;
+        }
+
+        /// <summary>
+        /// Connects the lookup that names a game in machine-independent terms (provider ids,
+        /// name and platform), so an exported .pa file can be matched to a library game elsewhere.
+        /// </summary>
+        public void AttachGameKeyResolver(Func<Guid, IReadOnlyList<PortableGameKey>> resolveGameKeys)
+        {
+            _resolveGameKeys = resolveGameKeys;
         }
 
         public bool TryLoad(Guid playniteGameId, out GameCustomDataFile data)
@@ -252,6 +245,15 @@ namespace PlayniteAchievements.Services.GameCustomData
             lock (_cacheSync)
             {
                 EnsureCacheCollections();
+
+                // A write that landed while this read ran has already cached its record, which is
+                // newer than what this read returned; keep it rather than caching the older one.
+                if (_cacheByGameId.TryGetValue(playniteGameId, out var written))
+                {
+                    data = written?.Clone();
+                    return data != null;
+                }
+
                 if (found && loaded != null)
                 {
                     _cacheByGameId[playniteGameId] = loaded.Clone();
@@ -286,8 +288,7 @@ namespace PlayniteAchievements.Services.GameCustomData
         public void Update(
             Guid playniteGameId,
             Action<GameCustomDataFile> mutate,
-            bool affectsSummaryData = true,
-            bool affectsOverrideMirror = true)
+            bool affectsSummaryData = true)
         {
             if (playniteGameId == Guid.Empty)
             {
@@ -307,16 +308,272 @@ namespace PlayniteAchievements.Services.GameCustomData
             // the stored shape instead left that only true for a record whose mirrors were
             // already projections of it -- for one carrying a value the record did not, from an
             // older schema or an import, the write read past it and then dropped it.
-            GameCustomDataFile data;
-            GameCustomDataFile previous;
-            using (PerfScope.Start(_logger, "GameCustomData.Update.NormalizePrevious", thresholdMs: 10))
+            var batch = _batch;
+            var batched = batch != null && batch.ThreadId == Environment.CurrentManagedThreadId;
+            if (batched && batch.Holds(playniteGameId))
             {
-                data = GameCustomDataNormalizer.NormalizeInternal(LoadOrDefault(playniteGameId), playniteGameId);
-                previous = data.Clone();
+                batch.Add(playniteGameId, null, null, 0, affectsSummaryData, mutate);
+                return;
             }
 
-            mutate(data);
-            Save(playniteGameId, data, previous, affectsSummaryData, affectsOverrideMirror);
+            GameCustomDataFile data;
+            GameCustomDataFile previous;
+            if (batched)
+            {
+                long version;
+                lock (_writeSync)
+                {
+                    data = LoadNormalizedForWrite(playniteGameId, out previous);
+                    version = WriteVersionOf(playniteGameId);
+                }
+
+                batch.Add(playniteGameId, data, previous, version, affectsSummaryData, mutate);
+                return;
+            }
+
+            // The read, the mutation and the write happen under one lock, so a writer on another
+            // thread - the in-game monitor applies a linked file every few seconds while a game
+            // runs - cannot save a record it read before this one wrote and drop what it changed.
+            // The events run after the lock is released: they are synchronous and some of their
+            // subscribers wait on the UI thread, which may itself be waiting for this lock.
+            SavedRecord saved;
+            lock (_writeSync)
+            {
+                data = LoadNormalizedForWrite(playniteGameId, out previous);
+                mutate(data);
+                saved = SaveLocked(playniteGameId, data);
+            }
+
+            FinishSave(playniteGameId, saved, previous, affectsSummaryData);
+        }
+
+        /// <summary>
+        /// Serializes every read-modify-write of a game's record. Held from the read through the
+        /// repository write and the cache update, never while change events are raised.
+        /// </summary>
+        private readonly object _writeSync = new object();
+
+        /// <summary>Per game, how many writes have landed; lets a batch tell its read went stale. Guarded by <see cref="_writeSync"/>.</summary>
+        private readonly Dictionary<Guid, long> _writeVersions = new Dictionary<Guid, long>();
+
+        private long WriteVersionOf(Guid playniteGameId)
+        {
+            return _writeVersions.TryGetValue(playniteGameId, out var version) ? version : 0;
+        }
+
+        private void BumpWriteVersion(Guid playniteGameId)
+        {
+            _writeVersions[playniteGameId] = WriteVersionOf(playniteGameId) + 1;
+        }
+
+        private GameCustomDataFile LoadNormalizedForWrite(Guid playniteGameId, out GameCustomDataFile previous)
+        {
+            using (PerfScope.Start(_logger, "GameCustomData.Update.NormalizePrevious", thresholdMs: 10))
+            {
+                var data = GameCustomDataNormalizer.NormalizeInternal(LoadOrDefault(playniteGameId), playniteGameId);
+                previous = data.Clone();
+                return data;
+            }
+        }
+
+        private volatile WriteBatch _batch;
+
+        /// <summary>
+        /// Groups the <see cref="Update"/> calls this thread makes until the returned scope is
+        /// disposed: each game's updates apply in turn to one record, and every game is written in
+        /// one transaction when the scope ends, raising its events once and publishing one change
+        /// for all of them. Reads see a game's batched updates only once the scope has ended.
+        /// </summary>
+        /// <remarks>
+        /// For a gesture that writes many games, such as the library editor's edits across games.
+        /// Written one by one, each game paid its own SQLite transaction and its own change, and
+        /// each change re-read every page the editor had loaded. A scope begun inside another is
+        /// part of the outer one.
+        /// </remarks>
+        public IDisposable BeginBatch()
+        {
+            if (_batch != null)
+            {
+                return new BatchScope(null);
+            }
+
+            var batch = new WriteBatch(this, Environment.CurrentManagedThreadId);
+            _batch = batch;
+            return new BatchScope(batch);
+        }
+
+        private sealed class BatchScope : IDisposable
+        {
+            private WriteBatch _batch;
+
+            public BatchScope(WriteBatch batch)
+            {
+                _batch = batch;
+            }
+
+            public void Dispose()
+            {
+                var batch = _batch;
+                _batch = null;
+                batch?.Commit();
+            }
+        }
+
+        private sealed class WriteBatch
+        {
+            private readonly GameCustomDataStore _store;
+            private readonly Dictionary<Guid, PendingWrite> _games = new Dictionary<Guid, PendingWrite>();
+            private readonly List<Guid> _order = new List<Guid>();
+
+            public WriteBatch(GameCustomDataStore store, int threadId)
+            {
+                _store = store;
+                ThreadId = threadId;
+            }
+
+            public int ThreadId { get; }
+
+            public bool Holds(Guid playniteGameId) => _games.ContainsKey(playniteGameId);
+
+            /// <summary>
+            /// Applies an update to the game's pending record: the record as stored for its first
+            /// update, normalized again before each later one, as each update would have read it.
+            /// </summary>
+            public void Add(
+                Guid playniteGameId,
+                GameCustomDataFile normalizedStored,
+                GameCustomDataFile previous,
+                long readVersion,
+                bool affectsSummaryData,
+                Action<GameCustomDataFile> mutate)
+            {
+                if (_games.TryGetValue(playniteGameId, out var pending))
+                {
+                    pending.Data = GameCustomDataNormalizer.NormalizeInternal(pending.Data, playniteGameId);
+                    pending.AffectsSummaryData |= affectsSummaryData;
+                }
+                else
+                {
+                    pending = new PendingWrite
+                    {
+                        Data = normalizedStored,
+                        Previous = previous,
+                        ReadVersion = readVersion,
+                        AffectsSummaryData = affectsSummaryData
+                    };
+                    _games[playniteGameId] = pending;
+                    _order.Add(playniteGameId);
+                }
+
+                pending.Mutations.Add(mutate);
+                mutate(pending.Data);
+            }
+
+            public void Commit()
+            {
+                _store._batch = null;
+                if (_order.Count > 0)
+                {
+                    _store.SaveBatch(_order.Select(id => (id, _games[id])).ToList());
+                }
+            }
+        }
+
+        private sealed class PendingWrite
+        {
+            public GameCustomDataFile Data { get; set; }
+
+            public GameCustomDataFile Previous { get; set; }
+
+            /// <summary>The game's write version when <see cref="Previous"/> was read.</summary>
+            public long ReadVersion { get; set; }
+
+            /// <summary>The updates applied to <see cref="Data"/>, kept to replay on a newer record.</summary>
+            public List<Action<GameCustomDataFile>> Mutations { get; } = new List<Action<GameCustomDataFile>>();
+
+            public bool AffectsSummaryData { get; set; }
+        }
+
+        /// <summary>
+        /// Points a pending write at the record as stored now when another writer saved the game
+        /// after the batch read it: the batch's updates run again on the newer record, so the
+        /// commit keeps that writer's change instead of saving over it.
+        /// </summary>
+        private void RebaseIfStale(Guid playniteGameId, PendingWrite write)
+        {
+            if (WriteVersionOf(playniteGameId) == write.ReadVersion)
+            {
+                return;
+            }
+
+            var data = LoadNormalizedForWrite(playniteGameId, out var previous);
+            for (var index = 0; index < write.Mutations.Count; index++)
+            {
+                if (index > 0)
+                {
+                    data = GameCustomDataNormalizer.NormalizeInternal(data, playniteGameId);
+                }
+
+                write.Mutations[index](data);
+            }
+
+            write.Data = data;
+            write.Previous = previous;
+        }
+
+        private void SaveBatch(IReadOnlyList<(Guid GameId, PendingWrite Write)> writes)
+        {
+            using (var scope = PerfScope.Start(_logger, "GameCustomData.SaveBatch", thresholdMs: 10))
+            {
+                scope?.SetContext("games=" + writes.Count);
+                List<KeyValuePair<Guid, GameCustomDataFile>> normalized;
+                IReadOnlyList<(GameCustomDataFile Persisted, bool Changed)> results;
+                lock (_writeSync)
+                {
+                    foreach (var write in writes)
+                    {
+                        RebaseIfStale(write.GameId, write.Write);
+                    }
+
+                    normalized = writes
+                        .Select(write => new KeyValuePair<Guid, GameCustomDataFile>(
+                            write.GameId,
+                            GameCustomDataNormalizer.NormalizeInternal(write.Write.Data, write.GameId)))
+                        .ToList();
+
+                    using (PerfScope.Start(_logger, "GameCustomData.SaveBatch.Repository", thresholdMs: 10))
+                    {
+                        results = _repository.SaveBatch(normalized);
+                    }
+
+                    for (var index = 0; index < writes.Count; index++)
+                    {
+                        SetCachedEntry(writes[index].GameId, results[index].Persisted);
+                        BumpWriteVersion(writes[index].GameId);
+                    }
+                }
+
+                var changed = new List<Guid>();
+                for (var index = 0; index < writes.Count; index++)
+                {
+                    var gameId = writes[index].GameId;
+                    CompleteSave(
+                        gameId,
+                        normalized[index].Value,
+                        results[index].Persisted,
+                        writes[index].Write.Previous,
+                        writes[index].Write.AffectsSummaryData);
+                    if (results[index].Changed)
+                    {
+                        changed.Add(gameId);
+                    }
+                }
+
+                if (changed.Count > 0)
+                {
+                    _feed?.Publish(Database.AchievementDataChange.ForGames(changed));
+                }
+            }
         }
 
         // Rewrites every ApiName-keyed field after achievement definitions were renamed in place
@@ -375,11 +632,6 @@ namespace PlayniteAchievements.Services.GameCustomData
             changed |= RenameListEntries(data.FilteredAchievementApiNames, renamedApiNames);
             changed |= RenameListEntries(data.SummaryFilteredAchievementApiNames, renamedApiNames);
             changed |= RenameListEntries(data.GoalAchievementApiNames, renamedApiNames);
-            changed |= RenameDictionaryKeys(data.AchievementCategoryOverrides, renamedApiNames);
-            changed |= RenameDictionaryKeys(data.AchievementCategoryTypeOverrides, renamedApiNames);
-            changed |= RenameDictionaryKeys(data.AchievementUnlockedIconOverrides, renamedApiNames);
-            changed |= RenameDictionaryKeys(data.AchievementLockedIconOverrides, renamedApiNames);
-            changed |= RenameDictionaryKeys(data.AchievementNotes, renamedApiNames);
             changed |= RenameDictionaryKeys(data.AchievementOverrides, renamedApiNames);
 
             return changed;
@@ -519,17 +771,59 @@ namespace PlayniteAchievements.Services.GameCustomData
             return changed;
         }
 
+        /// <summary>
+        /// Writes <paramref name="data"/> as the game's whole record. A caller that derives the
+        /// record from the stored one should use <see cref="Update"/> or <see cref="Replace"/>,
+        /// which read and write under one lock.
+        /// </summary>
         public void Save(Guid playniteGameId, GameCustomDataFile data)
         {
-            Save(playniteGameId, data, previousData: null);
+            SavedRecord saved;
+            lock (_writeSync)
+            {
+                saved = SaveLocked(playniteGameId, data);
+            }
+
+            FinishSave(playniteGameId, saved, previousData: null, affectsSummaryData: true);
         }
 
-        private void Save(
-            Guid playniteGameId,
-            GameCustomDataFile data,
-            GameCustomDataFile previousData,
-            bool affectsSummaryData = true,
-            bool affectsOverrideMirror = true)
+        /// <summary>
+        /// Replaces the game's record with what <paramref name="rewrite"/> builds from the stored
+        /// one, read and written under the write lock. Returning null leaves the record as it is.
+        /// </summary>
+        public void Replace(Guid playniteGameId, Func<GameCustomDataFile, GameCustomDataFile> rewrite)
+        {
+            if (rewrite == null)
+            {
+                throw new ArgumentNullException(nameof(rewrite));
+            }
+
+            SavedRecord saved;
+            lock (_writeSync)
+            {
+                var next = rewrite(LoadOrDefault(playniteGameId));
+                if (next == null)
+                {
+                    return;
+                }
+
+                saved = SaveLocked(playniteGameId, next);
+            }
+
+            FinishSave(playniteGameId, saved, previousData: null, affectsSummaryData: true);
+        }
+
+        private sealed class SavedRecord
+        {
+            public GameCustomDataFile Normalized { get; set; }
+
+            public GameCustomDataFile Persisted { get; set; }
+
+            public bool LayerChanged { get; set; }
+        }
+
+        /// <summary>Normalizes and writes one record and caches it. The caller holds <see cref="_writeSync"/>.</summary>
+        private SavedRecord SaveLocked(Guid playniteGameId, GameCustomDataFile data)
         {
             // Names the caller. A bulk rename across 641 rows produced 215 store writes over 42
             // seconds with a 5.8s UI freeze inside it, and the log could not say which path
@@ -545,61 +839,125 @@ namespace PlayniteAchievements.Services.GameCustomData
                 }
 
                 GameCustomDataFile persisted;
+                bool layerChanged;
                 using (PerfScope.Start(_logger, "GameCustomData.Save.Repository", thresholdMs: 10))
                 {
-                    // Normalized immediately above and untouched since, so the repository does
-                    // not repeat it.
-                    persisted = _repository.Save(playniteGameId, normalized, alreadyNormalized: true);
+                    persisted = _repository.Save(playniteGameId, normalized, out layerChanged);
                 }
 
                 SetCachedEntry(playniteGameId, persisted);
-                if (ShouldSyncManagedCustomIconCache(previousData, normalized))
-                {
-                    SyncManagedCustomIconCache(playniteGameId, normalized);
-                }
+                BumpWriteVersion(playniteGameId);
+                return new SavedRecord { Normalized = normalized, Persisted = persisted, LayerChanged = layerChanged };
+            }
+        }
 
-                _notificationImageStore?.PruneGameImages(
-                    playniteGameId,
-                    normalized.NotificationAppearanceOverride?.Style);
-                // Before the change event, so a recorder has the write in hand before the
-                // subscribers that rebuild from it run. In its own guard because this is
-                // bookkeeping: a listener that throws must not fail a write that already landed.
-                try
-                {
-                    CustomDataWritten?.Invoke(
-                        this,
-                        new GameCustomDataWrittenEventArgs(
-                            playniteGameId,
-                            previousData,
-                            persisted,
-                            affectsSummaryData,
-                            affectsOverrideMirror));
-                }
-                catch (Exception ex)
-                {
-                    _logger?.Warn(ex, $"A custom-data write subscriber failed for game {playniteGameId}.");
-                }
+        /// <summary>What follows a write once the lock is released: its files and its events.</summary>
+        private void FinishSave(
+            Guid playniteGameId,
+            SavedRecord saved,
+            GameCustomDataFile previousData,
+            bool affectsSummaryData)
+        {
+            CompleteSave(playniteGameId, saved.Normalized, saved.Persisted, previousData, affectsSummaryData);
+            PublishLayerChanged(playniteGameId, saved.LayerChanged);
+        }
 
-                using (PerfScope.Start(_logger, "GameCustomData.Save.RaiseChanged", thresholdMs: 10))
-                {
-                    RaiseCustomDataChanged(playniteGameId, affectsSummaryData, affectsOverrideMirror);
-                }
+        /// <summary>What follows a game's write after the cache holds it: its files and its events.</summary>
+        private void CompleteSave(
+            Guid playniteGameId,
+            GameCustomDataFile normalized,
+            GameCustomDataFile persisted,
+            GameCustomDataFile previousData,
+            bool affectsSummaryData)
+        {
+            if (ShouldSyncManagedCustomIconCache(previousData, normalized))
+            {
+                SyncManagedCustomIconCache(playniteGameId, normalized);
+            }
+
+            _notificationImageStore?.PruneGameImages(
+                playniteGameId,
+                normalized.NotificationAppearanceOverride?.Style);
+            // Before the change event, so a recorder has the write in hand before the
+            // subscribers that rebuild from it run. In its own guard because this is
+            // bookkeeping: a listener that throws must not fail a write that already landed.
+            try
+            {
+                CustomDataWritten?.Invoke(
+                    this,
+                    new GameCustomDataWrittenEventArgs(
+                        playniteGameId,
+                        previousData,
+                        persisted,
+                        affectsSummaryData));
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, $"A custom-data write subscriber failed for game {playniteGameId}.");
+            }
+
+            using (PerfScope.Start(_logger, "GameCustomData.Save.RaiseChanged", thresholdMs: 10))
+            {
+                RaiseCustomDataChanged(playniteGameId, affectsSummaryData);
+            }
+        }
+
+        // Unchanged rows leave every resolved read as it was.
+        private void PublishLayerChanged(Guid playniteGameId, bool changed)
+        {
+            if (changed && playniteGameId != Guid.Empty)
+            {
+                _feed?.Publish(Database.AchievementDataChange.ForGames(new[] { playniteGameId }));
             }
         }
 
         public void Delete(Guid playniteGameId)
         {
-            _repository.Delete(playniteGameId);
-            lock (_cacheSync)
+            bool layerChanged;
+            lock (_writeSync)
             {
-                EnsureCacheCollections();
-                _cacheByGameId.Remove(playniteGameId);
-                _missingGameIds.Add(playniteGameId);
+                layerChanged = _repository.Delete(playniteGameId);
+                _repository.DeleteCapstoneArtRecords(playniteGameId);
+                lock (_cacheSync)
+                {
+                    EnsureCacheCollections();
+                    _cacheByGameId.Remove(playniteGameId);
+                    _missingGameIds.Add(playniteGameId);
+                }
+
+                BumpWriteVersion(playniteGameId);
             }
 
             _managedCustomIconService?.ClearGameCustomCache(playniteGameId.ToString("D"));
             _notificationImageStore?.DeleteGameImages(playniteGameId);
             RaiseCustomDataChanged(playniteGameId);
+            PublishLayerChanged(playniteGameId, layerChanged);
+        }
+
+        /// <summary>
+        /// Loads every capstone art record. These rows live beside the per-game payload, are not
+        /// cached by this store, and are not part of portable packages.
+        /// </summary>
+        internal IReadOnlyList<CapstoneArtRecordRow> LoadAllCapstoneArtRecords()
+        {
+            return _repository.LoadAllCapstoneArtRecords();
+        }
+
+        /// <summary>
+        /// Upserts one game's capstone art record for <paramref name="apiName"/>, or deletes it
+        /// when <paramref name="record"/> is null. Raises no change event.
+        /// </summary>
+        internal void SetCapstoneArtRecord(Guid playniteGameId, string apiName, CapstoneArtRecordRow record)
+        {
+            _repository.SetCapstoneArtRecord(playniteGameId, apiName, record);
+        }
+
+        /// <summary>
+        /// Upserts every capstone art record in one transaction. Raises no change event.
+        /// </summary>
+        internal void ImportCapstoneArtRecords(IReadOnlyList<CapstoneArtRecordRow> rows)
+        {
+            _repository.ImportCapstoneArtRecords(rows);
         }
 
         /// <summary>
@@ -619,6 +977,22 @@ namespace PlayniteAchievements.Services.GameCustomData
             }
 
             return upgraded;
+        }
+
+        /// <summary>
+        /// Points every stored path under the old icon cache folder at the same file under the new
+        /// one, after the files moved. Raises no change event: the caller reloads every surface
+        /// once the cache root changes.
+        /// </summary>
+        public int RewriteIconCacheRoot(string oldRoot, string newRoot)
+        {
+            var rewritten = _repository.RewriteIconCacheRoot(oldRoot, newRoot);
+            if (rewritten > 0)
+            {
+                InvalidateCache();
+            }
+
+            return rewritten;
         }
 
         /// <summary>
@@ -722,14 +1096,15 @@ namespace PlayniteAchievements.Services.GameCustomData
             }
         }
 
-        public HashSet<Guid> GetExcludedRefreshGameIds(ISet<Guid> fallbackIds = null)
+        public HashSet<Guid> GetExcludedRefreshGameIds()
         {
-            return GetExcludedGameIds(fallbackIds, data => data?.ExcludedFromRefreshes == true);
-        }
-
-        public HashSet<Guid> GetExcludedSummaryGameIds(ISet<Guid> fallbackIds = null)
-        {
-            return GetExcludedGameIds(fallbackIds, data => data?.ExcludedFromSummaries == true);
+            EnsureCacheLoaded();
+            lock (_cacheSync)
+            {
+                return new HashSet<Guid>(_cacheByGameId
+                    .Where(pair => pair.Value?.ExcludedFromRefreshes == true)
+                    .Select(pair => pair.Key));
+            }
         }
 
         public void ExportPortablePackage(Guid playniteGameId, string destinationPath)
@@ -737,6 +1112,7 @@ namespace PlayniteAchievements.Services.GameCustomData
             EnsurePortablePackageExtension(destinationPath);
 
             var portable = LoadNormalizedPortableOrThrow(playniteGameId);
+            ScopePortableForExport(playniteGameId, portable);
             var fileStems = AchievementIconCachePathBuilder.BuildFileStems(
                 EnumeratePortableIconApiNames(portable));
             var categoryFileStems = AchievementIconCachePathBuilder.BuildCategoryFileStems(
@@ -795,13 +1171,32 @@ namespace PlayniteAchievements.Services.GameCustomData
                         throw new InvalidOperationException($"Missing bundled icon file: {pair.Value ?? pair.Key}");
                     }
 
+                    // Stored icons keep their source bytes; anything not portable goes in as PNG.
                     var imageEntry = archive.CreateEntry(pair.Key, CompressionLevel.Optimal);
-                    using (var source = File.OpenRead(pair.Value))
                     using (var destination = imageEntry.Open())
                     {
-                        source.CopyTo(destination);
+                        PackageImageFormat.CopyPortable(pair.Value, destination);
                     }
                 }
+            }
+        }
+
+        /// <summary>
+        /// The game keys a .pa package names (provider identity, name and platform of the game it
+        /// was exported from), without importing anything. Empty for a package written before
+        /// game keys existed or for a custom-achievements package, which has no manifest.
+        /// </summary>
+        public IReadOnlyList<PortableGameKey> ReadPortableGameKeys(string sourcePath)
+        {
+            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath) || !IsPortablePackagePath(sourcePath))
+            {
+                return Array.Empty<PortableGameKey>();
+            }
+
+            using (var archive = ZipFile.OpenRead(sourcePath))
+            {
+                var portable = ReadPortableManifestOrNull(IndexPackageEntries(archive));
+                return portable?.GameKeys?.Where(key => key != null).ToList() ?? (IReadOnlyList<PortableGameKey>)Array.Empty<PortableGameKey>();
             }
         }
 
@@ -864,8 +1259,13 @@ namespace PlayniteAchievements.Services.GameCustomData
                     }
                 }
 
-                _repository.SaveMany(rowsToSave);
+                var changed = _repository.SaveMany(rowsToSave);
                 InvalidateCache();
+                foreach (var gameId in changed)
+                {
+                    PublishLayerChanged(gameId, true);
+                }
+
                 return migration.CleanedJson;
             }
             catch (Exception ex)
@@ -909,7 +1309,33 @@ namespace PlayniteAchievements.Services.GameCustomData
             portable.CustomProvider = string.IsNullOrWhiteSpace(portable.CustomProviderId)
                 ? null
                 : _tryGetCustomProvider?.Invoke(portable.CustomProviderId)?.Clone();
+            if (portable.CustomProvider != null && !IsHttpUrl(portable.CustomProvider.IconSource))
+            {
+                // A local SVG path names the sharer's folders; the icon itself is IconPathData.
+                portable.CustomProvider.IconSource = null;
+            }
+
+            portable.Kind = GameCustomDataPortableFile.GameCustomDataKind;
+            var keys = SafeResolveGameKeys(playniteGameId);
+            portable.GameKeys = keys.Count == 0 ? null : keys;
             return portable;
+        }
+
+        private List<PortableGameKey> SafeResolveGameKeys(Guid playniteGameId)
+        {
+            try
+            {
+                return (_resolveGameKeys?.Invoke(playniteGameId) ?? Array.Empty<PortableGameKey>())
+                    .Where(key => key != null)
+                    .Select(key => key.Clone())
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                // A missing key only costs the workshop its automatic match; the export still works.
+                _logger?.Debug(ex, $"Failed resolving portable game keys for {playniteGameId}.");
+                return new List<PortableGameKey>();
+            }
         }
 
         /// <summary>
@@ -949,38 +1375,16 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             using (var archive = ZipFile.OpenRead(sourcePath))
             {
-                var entriesByName = archive.Entries
-                    .Select(entry => new { Entry = entry, Name = NormalizeArchiveEntryName(entry.FullName) })
-                    .Where(item => item.Entry != null &&
-                                   !string.IsNullOrWhiteSpace(item.Entry.Name) &&
-                                   !string.IsNullOrWhiteSpace(item.Name))
-                    .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(group => group.Key, group => group.First().Entry, StringComparer.OrdinalIgnoreCase);
+                var entriesByName = IndexPackageEntries(archive);
 
-                if (entriesByName.TryGetValue(PortablePackageManifestEntryName, out var manifestEntry))
+                if (entriesByName.ContainsKey(PortablePackageManifestEntryName))
                 {
-                    GameCustomDataPortableFile portable;
-                    using (var reader = new StreamReader(manifestEntry.Open()))
-                    {
-                        portable = JsonConvert.DeserializeObject<GameCustomDataPortableFile>(reader.ReadToEnd());
-                    }
-
-                    RewritePackageImageOverrides(playniteGameId, entriesByName, portable?.AchievementUnlockedIconOverrides, AchievementIconVariant.Unlocked);
-                    RewritePackageImageOverrides(playniteGameId, entriesByName, portable?.AchievementLockedIconOverrides, AchievementIconVariant.Locked);
-                    if (portable != null)
-                    {
-                        // The rewrites above only see the legacy mirror maps. Republish them onto
-                        // the record, which normalization treats as authoritative, so the imported
-                        // icons point at the extracted files rather than the exporter's paths.
-                        SyncPortableOverrideIconsFromLegacyMaps(portable);
-                    }
-
-                    RewritePackageCustomAchievementImages(playniteGameId, entriesByName, portable?.CustomAchievements);
-                    RewritePackageCategoryImageOverrides(playniteGameId, entriesByName, portable?.AchievementCategoryImageOverrides);
-                    RewritePackageNotificationImages(
-                        playniteGameId,
+                    var portable = ReadPortableManifestOrNull(entriesByName);
+                    ScopePortableForGame(portable, LoadAchievementDataOrNull(playniteGameId));
+                    RewritePackageManifestImages(
+                        new ManagedPackageImageSink(this, playniteGameId),
                         entriesByName,
-                        portable?.NotificationAppearanceOverride?.Style);
+                        portable);
 
                     return new PortableGameCustomDataImportResult
                     {
@@ -1001,6 +1405,67 @@ namespace PlayniteAchievements.Services.GameCustomData
 
                 return ImportReplacePortableImageOnlyPackage(playniteGameId, entriesByName);
             }
+        }
+
+        /// <summary>
+        /// The package's file entries keyed by normalized entry name; the first entry wins when
+        /// two normalize to the same name. Folder entries are left out.
+        /// </summary>
+        private static Dictionary<string, ZipArchiveEntry> IndexPackageEntries(ZipArchive archive)
+        {
+            return archive.Entries
+                .Select(entry => new { Entry = entry, Name = NormalizeArchiveEntryName(entry.FullName) })
+                .Where(item => item.Entry != null &&
+                               !string.IsNullOrWhiteSpace(item.Entry.Name) &&
+                               !string.IsNullOrWhiteSpace(item.Name))
+                .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().Entry, StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// The deserialized <see cref="PortablePackageManifestEntryName"/> entry, or null when the
+        /// package has none or it deserializes to nothing.
+        /// </summary>
+        private static GameCustomDataPortableFile ReadPortableManifestOrNull(
+            IReadOnlyDictionary<string, ZipArchiveEntry> entriesByName)
+        {
+            if (!entriesByName.TryGetValue(PortablePackageManifestEntryName, out var manifestEntry))
+            {
+                return null;
+            }
+
+            using (var reader = new StreamReader(manifestEntry.Open()))
+            {
+                return JsonConvert.DeserializeObject<GameCustomDataPortableFile>(reader.ReadToEnd());
+            }
+        }
+
+        /// <summary>
+        /// Points every image a manifest references at the file the sink wrote for its package
+        /// entry: icon overrides, custom achievement icons, category images and notification
+        /// images, in that order. Shared by import and preview so both validate the same way.
+        /// </summary>
+        private void RewritePackageManifestImages(
+            IPackageImageSink sink,
+            IReadOnlyDictionary<string, ZipArchiveEntry> entriesByName,
+            GameCustomDataPortableFile portable)
+        {
+            RewritePackageImageOverrides(sink, entriesByName, portable?.AchievementUnlockedIconOverrides, AchievementIconVariant.Unlocked);
+            RewritePackageImageOverrides(sink, entriesByName, portable?.AchievementLockedIconOverrides, AchievementIconVariant.Locked);
+            if (portable != null)
+            {
+                // The rewrites above only see the legacy mirror maps. Republish them onto
+                // the record, which normalization treats as authoritative, so the imported
+                // icons point at the extracted files rather than the exporter's paths.
+                SyncPortableOverrideIconsFromLegacyMaps(portable);
+            }
+
+            RewritePackageCustomAchievementImages(sink, entriesByName, portable?.CustomAchievements);
+            RewritePackageCategoryImageOverrides(sink, entriesByName, portable?.AchievementCategoryImageOverrides);
+            RewritePackageNotificationImages(
+                sink,
+                entriesByName,
+                portable?.NotificationAppearanceOverride?.Style);
         }
 
         private PortableGameCustomDataImportResult ImportReplacePortableImageOnlyPackage(
@@ -1108,8 +1573,8 @@ namespace PlayniteAchievements.Services.GameCustomData
             }
         }
 
-        private void RewritePackageImageOverrides(
-            Guid playniteGameId,
+        private static void RewritePackageImageOverrides(
+            IPackageImageSink sink,
             IReadOnlyDictionary<string, ZipArchiveEntry> entriesByName,
             Dictionary<string, string> overrides,
             AchievementIconVariant variant)
@@ -1119,9 +1584,8 @@ namespace PlayniteAchievements.Services.GameCustomData
                 return;
             }
 
-            var managedIcons = GetManagedCustomIconServiceOrThrow();
+            sink.EnsureIconTargetAvailable();
             var fileStems = AchievementIconCachePathBuilder.BuildFileStems(overrides.Keys);
-            var gameIdText = playniteGameId.ToString("D");
 
             foreach (var pair in overrides.ToList())
             {
@@ -1150,20 +1614,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                     throw new InvalidOperationException($"Could not determine a managed custom icon path for '{apiName}'.");
                 }
 
-                var targetPath = managedIcons.GetAchievementCustomIconPath(gameIdText, fileStem, variant);
-                var targetDirectory = Path.GetDirectoryName(targetPath);
-                if (!string.IsNullOrWhiteSpace(targetDirectory))
-                {
-                    Directory.CreateDirectory(targetDirectory);
-                }
-
-                using (var source = imageEntry.Open())
-                using (var destination = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.Read))
-                {
-                    source.CopyTo(destination);
-                }
-
-                overrides[apiName] = targetPath;
+                overrides[apiName] = sink.WriteAchievementIcon(imageEntry, fileStem, variant);
             }
         }
 
@@ -1228,8 +1679,8 @@ namespace PlayniteAchievements.Services.GameCustomData
             return relativeEntryName;
         }
 
-        private void RewritePackageCustomAchievementImages(
-            Guid playniteGameId,
+        private static void RewritePackageCustomAchievementImages(
+            IPackageImageSink sink,
             IReadOnlyDictionary<string, ZipArchiveEntry> entriesByName,
             IReadOnlyList<CustomAchievementDefinition> customAchievements)
         {
@@ -1253,14 +1704,14 @@ namespace PlayniteAchievements.Services.GameCustomData
                 }
 
                 definition.UnlockedIconPath = RewritePackageCustomAchievementImage(
-                    playniteGameId,
+                    sink,
                     entriesByName,
                     fileStems,
                     apiName,
                     definition.UnlockedIconPath,
                     AchievementIconVariant.Unlocked);
                 definition.LockedIconPath = RewritePackageCustomAchievementImage(
-                    playniteGameId,
+                    sink,
                     entriesByName,
                     fileStems,
                     apiName,
@@ -1269,8 +1720,8 @@ namespace PlayniteAchievements.Services.GameCustomData
             }
         }
 
-        private string RewritePackageCustomAchievementImage(
-            Guid playniteGameId,
+        private static string RewritePackageCustomAchievementImage(
+            IPackageImageSink sink,
             IReadOnlyDictionary<string, ZipArchiveEntry> entriesByName,
             IReadOnlyDictionary<string, string> fileStems,
             string apiName,
@@ -1294,7 +1745,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                 throw new InvalidOperationException($"Could not determine a managed custom icon path for '{apiName}'.");
             }
 
-            return ImportPackageImageToManagedPath(playniteGameId, imageEntry, fileStem, variant);
+            return sink.WriteCustomAchievementIcon(imageEntry, fileStem, variant);
         }
 
         private void RewritePortableCategoryImagesForPackage(
@@ -1310,7 +1761,7 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             foreach (var pair in overrides.ToList())
             {
-                var category = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(pair.Key);
+                var category = AchievementCategoryHelper.NormalizeCategoryOrDefault(pair.Key);
                 if (string.IsNullOrWhiteSpace(category) || pair.Value == null)
                 {
                     overrides.Remove(pair.Key);
@@ -1362,8 +1813,8 @@ namespace PlayniteAchievements.Services.GameCustomData
             imageSources[relativeEntryName] = bundledSource;
         }
 
-        private void RewritePackageCategoryImageOverrides(
-            Guid playniteGameId,
+        private static void RewritePackageCategoryImageOverrides(
+            IPackageImageSink sink,
             IReadOnlyDictionary<string, ZipArchiveEntry> entriesByName,
             Dictionary<string, CategoryImageOverrideData> overrides)
         {
@@ -1372,13 +1823,12 @@ namespace PlayniteAchievements.Services.GameCustomData
                 return;
             }
 
-            var managedIcons = GetManagedCustomIconServiceOrThrow();
+            sink.EnsureIconTargetAvailable();
             var fileStems = AchievementIconCachePathBuilder.BuildCategoryFileStems(overrides.Keys);
-            var gameIdText = playniteGameId.ToString("D");
 
             foreach (var pair in overrides.ToList())
             {
-                var category = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(pair.Key);
+                var category = AchievementCategoryHelper.NormalizeCategoryOrDefault(pair.Key);
                 if (string.IsNullOrWhiteSpace(category) || pair.Value == null)
                 {
                     overrides.Remove(pair.Key);
@@ -1391,8 +1841,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                 }
 
                 pair.Value.Art = RewritePackageCategoryImageOverride(
-                    managedIcons,
-                    gameIdText,
+                    sink,
                     entriesByName,
                     fileStem,
                     pair.Value.Art);
@@ -1405,8 +1854,7 @@ namespace PlayniteAchievements.Services.GameCustomData
         }
 
         private static string RewritePackageCategoryImageOverride(
-            ManagedCustomIconService managedIcons,
-            string gameIdText,
+            IPackageImageSink sink,
             IReadOnlyDictionary<string, ZipArchiveEntry> entriesByName,
             string fileStem,
             string overrideValue)
@@ -1423,20 +1871,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                 throw new InvalidOperationException($"Package is missing bundled category image entry '{overrideValue}'.");
             }
 
-            var targetPath = managedIcons.GetCategoryCustomImagePath(gameIdText, fileStem);
-            var targetDirectory = Path.GetDirectoryName(targetPath);
-            if (!string.IsNullOrWhiteSpace(targetDirectory))
-            {
-                Directory.CreateDirectory(targetDirectory);
-            }
-
-            using (var source = imageEntry.Open())
-            using (var destination = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.Read))
-            {
-                source.CopyTo(destination);
-            }
-
-            return targetPath;
+            return sink.WriteCategoryImage(imageEntry, fileStem);
         }
 
         private void RewritePortableNotificationImagesForPackage(
@@ -1495,8 +1930,8 @@ namespace PlayniteAchievements.Services.GameCustomData
             }
         }
 
-        private void RewritePackageNotificationImages(
-            Guid playniteGameId,
+        private static void RewritePackageNotificationImages(
+            IPackageImageSink sink,
             IReadOnlyDictionary<string, ZipArchiveEntry> entriesByName,
             NotificationStyleSettings style)
         {
@@ -1518,10 +1953,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                     continue;
                 }
 
-                if (_notificationImageStore == null)
-                {
-                    throw new InvalidOperationException("Notification image store is not available.");
-                }
+                sink.EnsureNotificationTargetAvailable();
 
                 var normalizedEntryName = NormalizePackageImagePathOrThrow(entryPair.Key);
                 var entry = entriesByName[normalizedEntryName];
@@ -1534,55 +1966,7 @@ namespace PlayniteAchievements.Services.GameCustomData
 
                 EnsureBundledImageDecodableOrThrow(entry.FullName);
 
-                var tempDirectory = Path.Combine(
-                    Path.GetTempPath(),
-                    "PlayniteAchievements",
-                    "PortableNotificationImports");
-                Directory.CreateDirectory(tempDirectory);
-                var tempPath = Path.Combine(
-                    tempDirectory,
-                    Guid.NewGuid().ToString("N") + extension);
-                try
-                {
-                    using (var source = entry.Open())
-                    using (var destination = new FileStream(
-                        tempPath,
-                        FileMode.Create,
-                        FileAccess.Write,
-                        FileShare.None))
-                    {
-                        source.CopyTo(destination);
-                    }
-
-                    var managedPath = _notificationImageStore
-                        .MaterializeAsync(
-                            tempPath,
-                            NotificationImageOwner.ForGame(playniteGameId),
-                            slot,
-                            CancellationToken.None)
-                        .GetAwaiter()
-                        .GetResult();
-                    if (string.IsNullOrWhiteSpace(managedPath) || !File.Exists(managedPath))
-                    {
-                        throw new InvalidOperationException(
-                            $"Failed to import packaged notification image '{entry.FullName}'.");
-                    }
-
-                    NotificationImageSlotMap.SetPath(style, slot, managedPath);
-                }
-                finally
-                {
-                    try
-                    {
-                        if (File.Exists(tempPath))
-                        {
-                            File.Delete(tempPath);
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
+                NotificationImageSlotMap.SetPath(style, slot, sink.WriteNotificationImage(entry, slot, extension));
             }
         }
 
@@ -1600,7 +1984,9 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             var managedIcons = GetManagedCustomIconServiceOrThrow();
             var gameIdText = playniteGameId.ToString("D");
-            if (managedIcons.IsManagedCustomIconPath(normalizedValue, gameIdText) && File.Exists(normalizedValue))
+            if ((managedIcons.IsManagedCustomIconPath(normalizedValue, gameIdText) ||
+                 AchievementIconCachePathBuilder.IsMetadataSourceIconPath(normalizedValue, gameIdText)) &&
+                File.Exists(normalizedValue))
             {
                 return normalizedValue;
             }
@@ -1660,6 +2046,71 @@ namespace PlayniteAchievements.Services.GameCustomData
             return bundledSource;
         }
 
+        /// <summary>The game's cached achievements, or null when there are none or no data service is attached.</summary>
+        private GameAchievementData LoadAchievementDataOrNull(Guid playniteGameId)
+        {
+            return _achievementDataService?.GetGameAchievementData(playniteGameId);
+        }
+
+        /// <summary>
+        /// Writes portable keys in place of a scoped provider's per-scope keys
+        /// (<see cref="GameCustomDataPortableScoping.ToPortable"/>). Icons count as the same when
+        /// their files have the same content.
+        /// </summary>
+        private void ScopePortableForExport(Guid playniteGameId, GameCustomDataPortableFile portable)
+        {
+            var data = LoadAchievementDataOrNull(playniteGameId);
+            var scope = AchievementKeyScopes.For(data?.ProviderKey);
+            if (scope == null)
+            {
+                return;
+            }
+
+            var gameIdText = playniteGameId.ToString("D");
+            GameCustomDataPortableScoping.ToPortable(
+                portable,
+                scope,
+                data.Achievements,
+                value => IconContentIdentity(value, gameIdText));
+        }
+
+        /// <summary>
+        /// Spreads a package's portable keys over the target game's scopes
+        /// (<see cref="GameCustomDataPortableScoping.ToGame"/>). A no-op without cached rows or
+        /// for an unscoped provider.
+        /// </summary>
+        private static void ScopePortableForGame(GameCustomDataPortableFile portable, GameAchievementData target)
+        {
+            GameCustomDataPortableScoping.ToGame(
+                portable,
+                AchievementKeyScopes.For(target?.ProviderKey),
+                target?.Achievements);
+        }
+
+        private string IconContentIdentity(string value, string gameIdText)
+        {
+            var path = _managedCustomIconService?.ResolveManagedDisplayPath(value, gameIdText) ?? value;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                {
+                    using (var sha = SHA256.Create())
+                    using (var stream = File.OpenRead(path))
+                    {
+                        return BitConverter.ToString(sha.ComputeHash(stream));
+                    }
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+
+            return value;
+        }
+
         private IReadOnlyList<string> LoadAchievementApiNamesForImageOnlyPackageOrThrow(Guid playniteGameId)
         {
             if (_achievementDataService == null)
@@ -1667,8 +2118,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                 throw new InvalidOperationException("Achievement data service is not available.");
             }
 
-            var apiNames = _achievementDataService
-                .GetGameAchievementData(playniteGameId)?
+            var apiNames = LoadAchievementDataOrNull(playniteGameId)?
                 .Achievements?
                 .Where(achievement => achievement != null && !string.IsNullOrWhiteSpace(achievement.ApiName))
                 .Select(achievement => achievement.ApiName.Trim())
@@ -1760,15 +2210,16 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             normalizedPortable.CustomProviderId = ResolveImportedCustomProviderId(normalizedPortable);
 
-            var current = LoadOrDefault(playniteGameId);
-            var merged = GameCustomDataFile.FromPortable(
-                normalizedPortable,
-                playniteGameId,
-                current.ExcludedFromRefreshes,
-                current.ExcludedFromSummaries);
-            PortablePersonalState.CarryLocal(current, merged);
-
-            Save(playniteGameId, merged);
+            Replace(playniteGameId, current =>
+            {
+                var merged = GameCustomDataFile.FromPortable(
+                    normalizedPortable,
+                    playniteGameId,
+                    current.ExcludedFromRefreshes,
+                    current.ExcludedFromSummaries);
+                PortablePersonalState.CarryLocal(current, merged);
+                return merged;
+            });
             return LoadOrDefault(playniteGameId);
         }
 
@@ -1801,11 +2252,11 @@ namespace PlayniteAchievements.Services.GameCustomData
             }
 
             return !StringMapEquals(
-                       previousData.AchievementUnlockedIconOverrides,
-                       currentData?.AchievementUnlockedIconOverrides) ||
+                       AchievementOverride.Project(previousData.AchievementOverrides, o => o.UnlockedIconPath),
+                       AchievementOverride.Project(currentData?.AchievementOverrides, o => o.UnlockedIconPath)) ||
                    !StringMapEquals(
-                       previousData.AchievementLockedIconOverrides,
-                       currentData?.AchievementLockedIconOverrides) ||
+                       AchievementOverride.Project(previousData.AchievementOverrides, o => o.LockedIconPath),
+                       AchievementOverride.Project(currentData?.AchievementOverrides, o => o.LockedIconPath)) ||
                    !CategoryImageMapEquals(
                        previousData.AchievementCategoryImageOverrides,
                        currentData?.AchievementCategoryImageOverrides);
@@ -1860,7 +2311,7 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             foreach (var pair in left)
             {
-                var key = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(pair.Key);
+                var key = AchievementCategoryHelper.NormalizeCategoryOrDefault(pair.Key);
                 if (string.IsNullOrWhiteSpace(key) ||
                     right == null ||
                     !right.TryGetValue(key, out var rightValue))
@@ -1890,7 +2341,7 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             foreach (var retainedPath in EnumerateManagedCustomIconPaths(
                 gameIdText,
-                data.AchievementUnlockedIconOverrides,
+                AchievementOverride.Project(data.AchievementOverrides, o => o.UnlockedIconPath),
                 fileStems,
                 AchievementIconVariant.Unlocked))
             {
@@ -1899,7 +2350,7 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             foreach (var retainedPath in EnumerateManagedCustomIconPaths(
                 gameIdText,
-                data.AchievementLockedIconOverrides,
+                AchievementOverride.Project(data.AchievementOverrides, o => o.LockedIconPath),
                 fileStems,
                 AchievementIconVariant.Locked))
             {
@@ -2085,7 +2536,7 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             foreach (var pair in overrides)
             {
-                var category = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(pair.Key);
+                var category = AchievementCategoryHelper.NormalizeCategoryOrDefault(pair.Key);
                 if (string.IsNullOrWhiteSpace(category) || pair.Value == null)
                 {
                     continue;
@@ -2140,7 +2591,7 @@ namespace PlayniteAchievements.Services.GameCustomData
             return (portable?.AchievementCategoryImageOverrides?.Keys ?? Enumerable.Empty<string>())
                 .Concat(portable?.AchievementCategoryOrder ?? Enumerable.Empty<string>())
                 .Where(key => !string.IsNullOrWhiteSpace(key))
-                .Select(AchievementCategoryTypeHelper.NormalizeCategoryOrDefault)
+                .Select(AchievementCategoryHelper.NormalizeCategoryOrDefault)
                 .Where(key => !string.IsNullOrWhiteSpace(key))
                 .Distinct(StringComparer.OrdinalIgnoreCase);
         }
@@ -2155,17 +2606,25 @@ namespace PlayniteAchievements.Services.GameCustomData
             throw new InvalidOperationException("Managed custom icon service is not available.");
         }
 
-        private static string BuildPackageImageEntryName(string fileStem, AchievementIconVariant variant)
+        internal static string BuildPackageImageEntryName(string fileStem, AchievementIconVariant variant)
         {
+            var entryStem = PackageEntryStem(fileStem);
             var fileName = variant == AchievementIconVariant.Locked
-                ? fileStem + ".locked.png"
-                : fileStem + ".png";
+                ? entryStem + ".locked.png"
+                : entryStem + ".png";
             return PortablePackageImagesFolderName + "/" + fileName;
         }
 
-        private static string BuildPackageCategoryImageEntryName(string fileStem)
+        internal static string BuildPackageCategoryImageEntryName(string fileStem)
         {
-            return PortablePackageImagesFolderName + "/category_" + fileStem + ".png";
+            return PortablePackageImagesFolderName + "/category_" + PackageEntryStem(fileStem) + ".png";
+        }
+
+        // Readers refuse an entry name containing "..", which an API name or category label can
+        // carry ("Act I...Begin"), so each run of dots becomes one underscore.
+        private static string PackageEntryStem(string fileStem)
+        {
+            return System.Text.RegularExpressions.Regex.Replace(fileStem ?? string.Empty, @"\.{2,}", "_");
         }
 
         private static bool TryParseImageOnlyPackageEntry(
@@ -2279,6 +2738,14 @@ namespace PlayniteAchievements.Services.GameCustomData
                     $"The bundled image '{entryName}' is a WebP, which this system has no decoder for. " +
                     "Install the WebP Image Extension from the Microsoft Store, then import again.");
             }
+
+            if (ImageFormats.IsWebmExtension(ImageFormats.GetExtension(entryName)) &&
+                !WebmCodecProbe.IsSupported)
+            {
+                throw new InvalidOperationException(
+                    $"The bundled image '{entryName}' is a WebM, which this system has no decoder for. " +
+                    "Install the VP9 Video Extensions from the Microsoft Store, then import again.");
+            }
         }
 
         private static bool IsHttpUrl(string value)
@@ -2329,6 +2796,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                 _cacheByGameId = null;
                 _missingGameIds = null;
                 _cacheHoldsEveryStoredRow = false;
+                _cacheGeneration++;
             }
         }
 
@@ -2361,76 +2829,69 @@ namespace PlayniteAchievements.Services.GameCustomData
         /// </remarks>
         private bool _cacheHoldsEveryStoredRow;
 
-        private HashSet<Guid> GetExcludedGameIds(
-            ISet<Guid> fallbackIds,
-            Func<GameCustomDataFile, bool> selector)
-        {
-            if (selector == null)
-            {
-                throw new ArgumentNullException(nameof(selector));
-            }
+        private readonly object _loadSync = new object();
 
-            EnsureCacheLoaded();
+        // Bumped by InvalidateCache, so a full read it overlapped is read again.
+        private int _cacheGeneration;
 
-            lock (_cacheSync)
-            {
-                var result = fallbackIds != null
-                    ? new HashSet<Guid>(fallbackIds)
-                    : new HashSet<Guid>();
-
-                foreach (var pair in _cacheByGameId)
-                {
-                    if (selector(pair.Value))
-                    {
-                        result.Add(pair.Key);
-                    }
-                    else
-                    {
-                        result.Remove(pair.Key);
-                    }
-                }
-
-                return result;
-            }
-        }
+        // Runs between a full read and its install; tests invalidate the cache there.
+        internal Action AfterFullRead { get; set; }
 
         /// <summary>
-        /// Populates the in-memory cache from the repository when it has not been read yet.
+        /// Reads every stored row into the cache unless it holds them all already. One read runs at
+        /// a time, and a caller arriving during it waits for it.
         /// </summary>
         /// <remarks>
-        /// The repository read runs outside the cache lock, because it opens the database. A
-        /// second caller that wins the race re-checks before installing, so the work is repeated
-        /// at worst once and the cache is never replaced after it exists.
-        ///
-        /// This used to warm by calling <see cref="LoadAll"/> and discarding the result, which
-        /// deep-cloned every stored record twice - once into the cache, once into the copy that
-        /// was thrown away.
+        /// The repository read runs outside the cache lock, because it opens the database. Rows a
+        /// single-game read or a write cached meanwhile are at least as new as the read and stay
+        /// over it, and games they found missing stay missing. A read the cache was invalidated
+        /// during is read again.
         /// </remarks>
-        private void EnsureCacheLoaded()
+        public void EnsureCacheLoaded()
         {
-            lock (_cacheSync)
+            lock (_loadSync)
             {
-                if (_cacheByGameId != null && _missingGameIds != null)
+                while (true)
                 {
-                    return;
-                }
-            }
+                    int generation;
+                    lock (_cacheSync)
+                    {
+                        if (_cacheHoldsEveryStoredRow)
+                        {
+                            return;
+                        }
 
-            var rows = _repository.EnumerateAllNormalized().ToList();
-            lock (_cacheSync)
-            {
-                if (_cacheByGameId != null && _missingGameIds != null)
-                {
-                    return;
-                }
+                        generation = _cacheGeneration;
+                    }
 
-                _cacheByGameId = rows
-                    .Where(data => data?.PlayniteGameId != Guid.Empty)
-                    .ToDictionary(
-                        data => data.PlayniteGameId,
-                        data => data);
-                _missingGameIds = new HashSet<Guid>();
-                _cacheHoldsEveryStoredRow = true;
+                    var rows = _repository.EnumerateAllNormalized().ToList();
+                    AfterFullRead?.Invoke();
+                    lock (_cacheSync)
+                    {
+                        if (generation != _cacheGeneration)
+                        {
+                            continue;
+                        }
+
+                        var cache = rows
+                            .Where(data => data?.PlayniteGameId != Guid.Empty)
+                            .ToDictionary(data => data.PlayniteGameId, data => data);
+                        foreach (var cached in _cacheByGameId ?? new Dictionary<Guid, GameCustomDataFile>())
+                        {
+                            cache[cached.Key] = cached.Value;
+                        }
+
+                        foreach (var missing in _missingGameIds ?? new HashSet<Guid>())
+                        {
+                            cache.Remove(missing);
+                        }
+
+                        _cacheByGameId = cache;
+                        _missingGameIds = new HashSet<Guid>();
+                        _cacheHoldsEveryStoredRow = true;
+                        return;
+                    }
+                }
             }
         }
 
@@ -2438,12 +2899,9 @@ namespace PlayniteAchievements.Services.GameCustomData
         /// Raises <see cref="CustomDataChanged"/> without writing, for changes that alter how a
         /// game's stored custom data resolves (such as an edited custom provider definition).
         /// </summary>
-        public void NotifyChanged(
-            Guid playniteGameId,
-            bool affectsSummaryData = true,
-            bool affectsOverrideMirror = true)
+        public void NotifyChanged(Guid playniteGameId, bool affectsSummaryData = true)
         {
-            RaiseCustomDataChanged(playniteGameId, affectsSummaryData, affectsOverrideMirror);
+            RaiseCustomDataChanged(playniteGameId, affectsSummaryData);
         }
 
         /// <summary>
@@ -2497,10 +2955,7 @@ namespace PlayniteAchievements.Services.GameCustomData
             }
         }
 
-        private void RaiseCustomDataChanged(
-            Guid playniteGameId,
-            bool affectsSummaryData = true,
-            bool affectsOverrideMirror = true)
+        private void RaiseCustomDataChanged(Guid playniteGameId, bool affectsSummaryData = true)
         {
             if (playniteGameId == Guid.Empty)
             {
@@ -2509,11 +2964,7 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             CustomDataChanged?.Invoke(
                 this,
-                new GameCustomDataChangedEventArgs(
-                    playniteGameId,
-                    affectsSummaryData,
-                    affectsOverrideMirror));
+                new GameCustomDataChangedEventArgs(playniteGameId, affectsSummaryData));
         }
-
     }
 }

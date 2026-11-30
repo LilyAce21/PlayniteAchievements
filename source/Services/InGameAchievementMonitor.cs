@@ -1,4 +1,7 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
+using System.IO;
+using System.Text;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -21,14 +24,20 @@ using PlayniteAchievements.Services.Hydration;
 using PlayniteAchievements.Services.InGameMonitoring;
 using PlayniteAchievements.Services.Logging;
 using PlayniteAchievements.Services.Refresh;
+using PlayniteAchievements.Services.UI;
 
 namespace PlayniteAchievements.Services
 {
-    internal sealed class InGameAchievementMonitor : IDisposable
+    internal sealed partial class InGameAchievementMonitor : IDisposable
     {
         private const int StartupDelaySeconds = 20;
         private static readonly TimeSpan SchedulerResolution = TimeSpan.FromMilliseconds(100);
-        private static readonly TimeSpan FileDebounce = TimeSpan.FromMilliseconds(150);
+        private static readonly TimeSpan FileDebounce = TimeSpan.FromMilliseconds(40);
+        /// <summary>How often the watched progress files are stat-checked for a change the OS watcher missed.</summary>
+        private static readonly TimeSpan HealthyLocalFileSourceFallbackInterval = TimeSpan.FromHours(6);
+        private static readonly TimeSpan StatProbeInterval = TimeSpan.FromMilliseconds(150);
+        /// <summary>A watcher event newer than this means the stat probe leaves detection to the watcher.</summary>
+        private static readonly TimeSpan StatProbeWatcherGrace = TimeSpan.FromMilliseconds(500);
         private static readonly TimeSpan ConfiguredLogInterval = TimeSpan.FromMinutes(5);
         private static readonly int[] StableReadRetryMilliseconds = { 100, 250, 500, 1000 };
         /// <summary>
@@ -82,11 +91,19 @@ namespace PlayniteAchievements.Services
             public DateTime NextFriendDueUtc;
             public DateTime RecoveryCooldownUtc;
             public bool WaitingForLocalAchievementFile;
+            public readonly SantodanLocalPollingState CustomLocalPolling = new SantodanLocalPollingState();
             public IDataProvider Provider;
             public IInGameProgressSource ProgressSource;
             public InGameProgressRegistration Registration;
             public GameAchievementData CachedSchema;
             public bool QueryInFlight;
+            public DateTime NextStatProbeUtc;
+            public string StatFingerprint;
+            /// <summary>
+            /// Set when the fast source first exhausts its retries this session, so the drop to the
+            /// slow cadence is logged at Info once rather than on every degraded read.
+            /// </summary>
+            public bool DegradedLogged;
             /// <summary>
             /// Counters plus the observed unlock set as of the last logged read, so an unchanged
             /// read can be recognised and dropped. See <see cref="ProgressLogHeartbeat"/>.
@@ -100,8 +117,8 @@ namespace PlayniteAchievements.Services
             public readonly CancellationToken SessionToken;
             public readonly InGameReadSchedule Schedule = new InGameReadSchedule();
             public readonly List<IDisposable> WatchSubscriptions = new List<IDisposable>();
-            public readonly HashSet<string> ToastedUserKeys =
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Includes baseline unlocks as well as notification claims, independently of the cache.
+            public readonly InGameSessionUnlocks ToastedUserKeys = new InGameSessionUnlocks();
             /// <summary>
             /// Progress twin of <see cref="ToastedUserKeys"/>: the highest progress numerator
             /// announced per achievement this session, so the two prongs never announce the same
@@ -129,6 +146,9 @@ namespace PlayniteAchievements.Services
         private Task _loopTask;
         private int _fallbackInFlight;
 
+        /// <summary>Games whose fallback provider refresh is running right now.</summary>
+        private readonly HashSet<Guid> _fallbackRefreshGameIds = new HashSet<Guid>();
+
         public event Action<Guid> ProgressApplied;
 
         /// <summary>
@@ -144,8 +164,33 @@ namespace PlayniteAchievements.Services
         /// </summary>
         public Func<Guid, IReadOnlyList<AchievementUnlockedEventArgs>> TakeCapstoneAnnouncements { get; set; }
 
+        /// <summary>
+        /// The fast source for a game with a linked file. It takes precedence over the provider's
+        /// own source, and serves a game no provider services.
+        /// </summary>
+        internal IInGameProgressSource LinkedFileSource { get; set; }
+
+        /// <summary>Records linked file unlocks on the achievements the user owns; returns the newly unlocked API names.</summary>
+        internal Func<Guid, IReadOnlyList<AchievementProgressObservation>, IReadOnlyList<string>> ApplyUserOwnedObservations { get; set; }
+
+        /// <summary>Cached data plus custom achievement rows, so linked file unlocks of custom rows are seen.</summary>
+        internal Func<Guid, GameAchievementData> LoadGameDataWithCustomAchievements { get; set; }
+
         /// <summary>True while the monitor is tracking a running game.</summary>
         public bool IsMonitoring(Guid gameId) => gameId != Guid.Empty && IsTracked(gameId);
+
+        /// <summary>
+        /// True while the periodic fallback refresh is running for the game. A refresh event
+        /// raised then comes from the poll rather than from a change; a change the poll finds
+        /// is reported through <see cref="ProgressApplied"/>.
+        /// </summary>
+        public bool IsFallbackRefreshing(Guid gameId)
+        {
+            lock (_fallbackRefreshGameIds)
+            {
+                return _fallbackRefreshGameIds.Contains(gameId);
+            }
+        }
 
         public InGameAchievementMonitor(
             IPlayniteAPI api,
@@ -220,6 +265,7 @@ namespace PlayniteAchievements.Services
                     NextFallbackDueUtc = now.AddSeconds(StartupDelaySeconds),
                     NextFriendDueUtc = now.AddSeconds(StartupDelaySeconds).Add(GetFriendInterval())
                 };
+                RememberUserUnlocks(state, _cacheManager?.LoadGameData(game.Id.ToString()));
                 _games[game.Id] = state;
 
             }
@@ -443,6 +489,11 @@ namespace PlayniteAchievements.Services
             }
         }
 
+        private IReadOnlyList<AchievementUnlockedEventArgs> TakeHeldCapstones(Guid gameId)
+        {
+            return TakeCapstoneAnnouncements?.Invoke(gameId) ?? Array.Empty<AchievementUnlockedEventArgs>();
+        }
+
         /// <summary>
         /// Sends the capstone unlocks held for a game, anchored like the unlocks they follow.
         /// </summary>
@@ -451,19 +502,31 @@ namespace PlayniteAchievements.Services
         /// session, or the baseline was still being taken -- the capstone they finished is just as
         /// old, and is dropped rather than announced on its own.
         /// </param>
+        /// <param name="completesGame">
+        /// Whether this batch reached 100%. The last held capstone is then the unlock that finished
+        /// the game (the maintainer orders the whole-game capstone last), so it carries
+        /// <see cref="AchievementUnlockedEventArgs.IsCompletionAchievement"/> in place of the real
+        /// unlock that earned it.
+        /// </param>
+        /// <param name="after">
+        /// The batch's hydrated snapshot, which includes the custom capstone rows, for numbering.
+        /// </param>
         private void AnnounceHeldCapstones(
-            Guid gameId,
+            IReadOnlyList<AchievementUnlockedEventArgs> held,
             bool emitted,
+            bool completesGame,
+            GameAchievementData after,
             DateTime observedUtc,
             InGameUnlockAnchorPolicy anchorPolicy,
             TimeSpan anchorBias)
         {
-            var held = TakeCapstoneAnnouncements?.Invoke(gameId);
             if (!emitted || held == null || held.Count == 0)
             {
                 return;
             }
 
+            var numberByApiName = BuildAchievementNumberMap(after);
+            var completing = completesGame ? held.LastOrDefault(args => args != null) : null;
             foreach (var args in held)
             {
                 if (args == null)
@@ -471,6 +534,13 @@ namespace PlayniteAchievements.Services
                     continue;
                 }
 
+                var apiName = args.ApiName?.Trim();
+                if (!string.IsNullOrWhiteSpace(apiName) && numberByApiName.TryGetValue(apiName, out var number))
+                {
+                    args.AchievementNumber = number;
+                }
+
+                args.IsCompletionAchievement = ReferenceEquals(args, completing);
                 var videoAnchor = InGameUnlockAnchorSelector.Select(
                     anchorPolicy,
                     args.UnlockTimeUtc,
@@ -529,8 +599,98 @@ namespace PlayniteAchievements.Services
             _logger?.Info("[InGameMonitor] Scheduler exited.");
         }
 
+
+        /// <summary>
+        /// Cheap change detection for every watched progress file: a handful of stat calls, no reads.
+        /// A changed timestamp or size queues the same trailing-debounce read a watcher event does, so
+        /// an atomic rename, a coalesced event or a synced folder cannot delay an unlock, and the full
+        /// provider read only ever runs when something actually changed.
+        /// </summary>
+        private void ProbeWatchedFiles()
+        {
+            List<KeyValuePair<GamePollState, IReadOnlyList<string>>> due = null;
+            lock (_stateLock)
+            {
+                var now = CaptureTimelineClock.UtcNow;
+                foreach (var state in _games.Values)
+                {
+                    if (state.ProgressSource == null ||
+                        state.Registration == null ||
+                        state.Registration.IsRemote ||
+                        state.Registration.WatchTargets == null ||
+                        state.Registration.WatchTargets.Count == 0 ||
+                        state.NextStatProbeUtc > now)
+                    {
+                        continue;
+                    }
+
+                    state.NextStatProbeUtc = now.Add(StatProbeInterval);
+                    due = due ?? new List<KeyValuePair<GamePollState, IReadOnlyList<string>>>();
+                    due.Add(new KeyValuePair<GamePollState, IReadOnlyList<string>>(state, state.Registration.WatchTargets));
+                }
+            }
+
+            if (due == null)
+            {
+                return;
+            }
+
+            foreach (var pair in due)
+            {
+                var fingerprint = BuildStatFingerprint(pair.Value);
+                lock (_stateLock)
+                {
+                    var state = pair.Key;
+                    if (!_games.TryGetValue(state.Game.Id, out var tracked) || !ReferenceEquals(state, tracked))
+                    {
+                        continue;
+                    }
+
+                    var previous = state.StatFingerprint;
+                    state.StatFingerprint = fingerprint;
+                    if (previous == null || string.Equals(previous, fingerprint, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    var now = CaptureTimelineClock.UtcNow;
+                    if (state.Schedule.LastFileEventUtc != default &&
+                        now - state.Schedule.LastFileEventUtc < StatProbeWatcherGrace)
+                    {
+                        continue;
+                    }
+
+                    state.Schedule.SignalFile(now, false, FileDebounce);
+                    _logger?.Debug($"[InGameMonitor] Stat probe saw a change for {state.Game.Name}; read queued.");
+                }
+            }
+        }
+
+        private static string BuildStatFingerprint(IReadOnlyList<string> paths)
+        {
+            var builder = new StringBuilder();
+            foreach (var path in paths)
+            {
+                try
+                {
+                    var info = new FileInfo(path);
+                    if (info.Exists)
+                    {
+                        builder.Append(path).Append('|').Append(info.Length).Append('|')
+                            .Append(info.LastWriteTimeUtc.Ticks).Append(';');
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            return builder.ToString();
+        }
+
         private Task RunTickAsync(CancellationToken token)
         {
+            ProbeWatchedFiles();
             List<IGrouping<IInGameProgressSource, GamePollState>> sourceGroups;
             List<GamePollState> fallbackStates;
             List<GamePollState> friendStates;
@@ -548,6 +708,9 @@ namespace PlayniteAchievements.Services
                 {
                     state.QueryInFlight = true;
                     state.Schedule.BeginRead(now);
+                    // The read about to run covers whatever changed so far; let the stat probe re-baseline
+                    // instead of queueing a second, redundant read for the same change.
+                    state.StatFingerprint = null;
                 }
 
                 sourceGroups = dueSources
@@ -743,6 +906,12 @@ namespace PlayniteAchievements.Services
             InGameProgressQueryResult query,
             long elapsedMilliseconds)
         {
+            if (LinkedFileSource != null && ReferenceEquals(state.ProgressSource, LinkedFileSource))
+            {
+                ApplyLinkedFileResult(state, query, elapsedMilliseconds);
+                return;
+            }
+
             var before = _cacheManager?.LoadGameData(state.Game.Id.ToString());
             var write = _progressWriter?.ApplyInGameProgress(
                 state.Game.Id.ToString(),
@@ -755,6 +924,85 @@ namespace PlayniteAchievements.Services
             }
 
             var after = _cacheManager?.LoadGameData(state.Game.Id.ToString()) ?? before;
+            CompleteProgressApply(state, query, write, before, after, elapsedMilliseconds, beforeFullyUnlocked: null);
+        }
+
+        /// <summary>
+        /// Applies a linked file read. Linked-definition rows go to the cache and the manual link,
+        /// so the next refresh keeps them; a platform's rows go to the cache, which keeps a recorded
+        /// unlock through refreshes; custom rows go to their definitions, which the cache never
+        /// holds. The snapshots include the custom rows so their unlocks are announced.
+        /// </summary>
+        private void ApplyLinkedFileResult(
+            GamePollState state,
+            InGameProgressQueryResult query,
+            long elapsedMilliseconds)
+        {
+            var gameId = state.Game.Id;
+            Func<Guid, GameAchievementData> load = LoadGameDataWithCustomAchievements ??
+                (id => _cacheManager?.LoadGameData(id.ToString()));
+            var before = load(gameId);
+            // Read now: announcing hydrates the snapshots from the store, which by then holds the
+            // custom rows this read unlocked.
+            var beforeFullyUnlocked = before?.IsFullyUnlocked == true;
+
+            var observations = query.Achievements ?? Array.Empty<AchievementProgressObservation>();
+            var newlyUnlocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var changed = false;
+            var linkedDefinitionRows = observations
+                .Where(observation => !CustomAchievementProjectionService.IsCustomApiName(observation?.ApiName))
+                .ToList();
+            // The rows are written under the provider the cache holds them for, which need not be
+            // one that services the game right now.
+            var cachedProviderKey = _cacheManager?.LoadGameData(gameId.ToString())?.ProviderKey;
+            if (string.IsNullOrWhiteSpace(cachedProviderKey))
+            {
+                cachedProviderKey = state.Provider?.ProviderKey;
+            }
+
+            if (linkedDefinitionRows.Count > 0 && !string.IsNullOrWhiteSpace(cachedProviderKey) && _progressWriter != null)
+            {
+                var cacheWrite = _progressWriter.ApplyInGameProgress(
+                    gameId.ToString(),
+                    cachedProviderKey,
+                    linkedDefinitionRows);
+                if (cacheWrite?.Success == true)
+                {
+                    changed |= cacheWrite.Changed;
+                    newlyUnlocked.UnionWith(cacheWrite.NewlyUnlockedKeys ?? Array.Empty<string>());
+                }
+                else
+                {
+                    _logger?.Debug($"[InGameMonitor] Linked file cache write skipped for {state.Game.Name}: {cacheWrite?.ErrorCode}.");
+                }
+            }
+
+            var owned = ApplyUserOwnedObservations?.Invoke(gameId, observations) ?? Array.Empty<string>();
+            if (owned.Count > 0)
+            {
+                changed = true;
+                newlyUnlocked.UnionWith(owned);
+            }
+
+            var write = new InGameProgressWriteResult
+            {
+                Success = true,
+                Changed = changed,
+                NewlyUnlockedKeys = newlyUnlocked.ToList()
+            };
+            var after = load(gameId) ?? before;
+            CompleteProgressApply(state, query, write, before, after, elapsedMilliseconds, beforeFullyUnlocked);
+        }
+
+        private void CompleteProgressApply(
+            GamePollState state,
+            InGameProgressQueryResult query,
+            InGameProgressWriteResult write,
+            GameAchievementData before,
+            GameAchievementData after,
+            long elapsedMilliseconds,
+            bool? beforeFullyUnlocked)
+        {
             bool primed;
             DateTime sessionStartUtc;
             DateTime observedUtc;
@@ -808,10 +1056,20 @@ namespace PlayniteAchievements.Services
                 after,
                 write.NewlyUnlockedKeys,
                 state.Provider?.ProviderKey);
-            AchievementUnlockedEventArgs completion = null;
+            lock (_stateLock)
+            {
+                emittableKeys = emittableKeys.Where(key => !state.ToastedUserKeys.Contains(key)).ToList();
+            }
+            // Only a read that ran maintenance can own a held capstone. An unchanged write means the
+            // refresh prong recorded these unlocks first, and the capstone it held is that prong's
+            // to send after the unlock it claims; draining it here would drop it.
+            var held = write.Changed
+                ? TakeHeldCapstones(state.Game.Id)
+                : Array.Empty<AchievementUnlockedEventArgs>();
+            var emission = (Reaches100Percent: false, Completion: (AchievementUnlockedEventArgs)null);
             if (emittableKeys.Count > 0)
             {
-                completion = EmitUserUnlocks(
+                emission = EmitUserUnlocks(
                     state,
                     before,
                     after,
@@ -819,14 +1077,31 @@ namespace PlayniteAchievements.Services
                     elapsedMilliseconds,
                     observedUtc,
                     anchorPolicy,
-                    anchorBias);
+                    anchorBias,
+                    held,
+                    beforeFullyUnlocked);
             }
 
-            AnnounceHeldCapstones(state.Game.Id, emittableKeys.Count > 0, observedUtc, anchorPolicy, anchorBias);
-
-            if (completion != null)
+            // Silent baseline observations must also be remembered: a later refresh may relock
+            // the cache, but restoring those unlocks must not turn backlog into notifications.
+            lock (_stateLock)
             {
-                _notifyUnlocked?.Invoke(completion);
+                state.ToastedUserKeys.Remember(query.Achievements
+                    .Where(a => a?.Unlocked == true).Select(a => a.ApiName));
+            }
+
+            AnnounceHeldCapstones(
+                held,
+                emittableKeys.Count > 0,
+                emission.Reaches100Percent,
+                after,
+                observedUtc,
+                anchorPolicy,
+                anchorBias);
+
+            if (emission.Completion != null)
+            {
+                _notifyUnlocked?.Invoke(emission.Completion);
             }
 
             var progressed = EmitProgressAdvances(state, before, after, primed, observedUtc);
@@ -990,6 +1265,7 @@ namespace PlayniteAchievements.Services
 
         private void ScheduleSourceFailure(GamePollState state, string reason)
         {
+            var firstDegrade = false;
             lock (_stateLock)
             {
                 if (!_games.TryGetValue(state.Game.Id, out var tracked) ||
@@ -1002,6 +1278,19 @@ namespace PlayniteAchievements.Services
                     CaptureTimelineClock.UtcNow,
                     StableReadRetryMilliseconds,
                     GetPollInterval());
+                if (state.Schedule.Degraded && !state.DegradedLogged)
+                {
+                    state.DegradedLogged = true;
+                    firstDegrade = true;
+                }
+            }
+
+            if (firstDegrade)
+            {
+                _logger?.Info(
+                    $"[InGameMonitor] Fast progress reads for {state.Game?.Name} keep failing ({reason ?? "unknown"}); " +
+                    $"reading every {GetPollInterval().TotalSeconds:0} s instead.");
+                return;
             }
 
             _logger?.Debug(
@@ -1010,28 +1299,54 @@ namespace PlayniteAchievements.Services
 
         private bool ConfigureState(GamePollState state, bool preservePrimeWhenEquivalent)
         {
+            using var pollingStage = PollingDebugLog.Stage("monitor.configure");
             if (state?.Game == null)
             {
                 return false;
             }
 
             var provider = TryResolveProvider(state.Game);
-            if (provider == null)
+            var cached = _cacheManager?.LoadGameData(state.Game.Id.ToString());
+
+            // A linked file serves the game whether or not a provider does.
+            InGameProgressRegistration linkedRegistration = null;
+            if (LinkedFileSource != null)
+            {
+                try
+                {
+                    linkedRegistration = LinkedFileSource.TryRegister(state.Game, cached);
+                    if (!(linkedRegistration?.WatchTargets?.Count > 0))
+                    {
+                        linkedRegistration = null;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Debug(ex, $"[InGameMonitor] Linked file registration failed for {state.Game.Name}.");
+                    linkedRegistration = null;
+                }
+            }
+
+            if (provider == null && linkedRegistration == null)
             {
                 return false;
             }
 
             // A reconfigure can move a tracked game onto an exempt provider; returning false
             // stops it there.
-            if (IsPollingExempt(provider))
+            if (linkedRegistration == null && IsPollingExempt(provider))
             {
                 return false;
             }
 
-            var cached = _cacheManager?.LoadGameData(state.Game.Id.ToString());
             IInGameProgressSource progressSource = null;
             InGameProgressRegistration registration = null;
-            if (_progressWriter != null &&
+            if (linkedRegistration != null)
+            {
+                progressSource = LinkedFileSource;
+                registration = linkedRegistration;
+            }
+            else if (_progressWriter != null &&
                 provider is IInGameProgressSource candidate &&
                 cached?.Achievements?.Count > 0 &&
                 string.Equals(cached.ProviderKey, provider.ProviderKey, StringComparison.OrdinalIgnoreCase))
@@ -1056,10 +1371,11 @@ namespace PlayniteAchievements.Services
             var previousTargets = NormalizeTargets(state.Registration?.WatchTargets);
             var waitingForLocalAchievementFile =
                 provider is LocalSavesProvider localProvider &&
+                !(state.Provider == null && localProvider.HasSantodanKnownAchievementFile(state.Game, cached, state.SessionStartUtc)) &&
                 !localProvider.RefreshMissingAchievementFileDiscovery(state.Game, out _);
             var equivalent =
                 preservePrimeWhenEquivalent &&
-                string.Equals(state.Provider?.ProviderKey, provider.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(state.Provider?.ProviderKey, provider?.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
                 ReferenceEquals(state.ProgressSource, progressSource) &&
                 previousTargets.SequenceEqual(nextTargets, StringComparer.OrdinalIgnoreCase) &&
                 state.Registration?.IsRemote == registration?.IsRemote &&
@@ -1159,8 +1475,9 @@ namespace PlayniteAchievements.Services
 
             if (shouldLogConfigured)
             {
-                _logger?.Debug(
-                    $"[InGameMonitor] Configured game={state.Game.Name}, provider={provider.ProviderKey}, " +
+                var providerKeyForLog = provider?.ProviderKey ?? "none";
+                ForkLog.Wrap(_logger)?.Debug(
+                    $"[InGameMonitor] Configured game={state.Game.Name}, provider={providerKeyForLog}, " +
                     $"prongs={DescribeProngs(state)}, " +
                     $"targets={nextTargets.Count}.");
             }
@@ -1245,11 +1562,25 @@ namespace PlayniteAchievements.Services
                 {
                     token.ThrowIfCancellationRequested();
                     var batch = providerGroup.ToList();
+                    using var pollingDiagnostics = PollingDebugLog.BeginPoll(string.Join(",", batch.Select(state => state.Game.Id)));
+                    // Fork hook: null leaves the upstream batch completely unchanged.
+                    var customPolling = PrepareSantodanLocalPolling(batch);
+                    if (customPolling != null)
+                    {
+                        batch = customPolling.Games;
+                        if (batch.Count == 0) continue;
+                    }
+                    using var customPollingScope = SantodanPollingScope.Enter(customPolling != null);
                     var beforeByGame = batch.ToDictionary(
                         state => state.Game.Id,
                         state => _cacheManager?.LoadGameData(state.Game.Id.ToString()));
                     var gameIds = batch.Select(state => state.Game.Id).ToList();
                     var timer = Stopwatch.StartNew();
+                    lock (_fallbackRefreshGameIds)
+                    {
+                        _fallbackRefreshGameIds.UnionWith(gameIds);
+                    }
+
                     var localProvider = batch[0].Provider as LocalSavesProvider;
                     if (localProvider != null)
                     {
@@ -1258,10 +1589,12 @@ namespace PlayniteAchievements.Services
                             if (localProvider.RefreshMissingAchievementFileDiscovery(state.Game, out var discoveredPath))
                             {
                                 state.WaitingForLocalAchievementFile = false;
-                                _logger?.Info($"[InGameMonitor] Detected Local achievement file for '{state.Game.Name}': {discoveredPath}");
+                                ForkLog.Wrap(_logger)?.Info($"[InGameMonitor] Detected Local achievement file for '{state.Game.Name}': {discoveredPath}");
                             }
                         }
                     }
+                    try
+                    {
                     using (RealtimePollingLogScope.Enter())
                     using (localProvider?.BeginRealtimeLogThrottle())
                     {
@@ -1288,6 +1621,15 @@ namespace PlayniteAchievements.Services
                                 ErrorLogMessage = "[InGameMonitor] Provider fallback refresh failed."
                             }).ConfigureAwait(false);
                     }
+                    }
+                    finally
+                    {
+                        lock (_fallbackRefreshGameIds)
+                        {
+                            _fallbackRefreshGameIds.ExceptWith(gameIds);
+                        }
+                    }
+
                     timer.Stop();
 
                     foreach (var state in batch)
@@ -1299,9 +1641,19 @@ namespace PlayniteAchievements.Services
 
                         var before = beforeByGame[state.Game.Id];
                         var after = _cacheManager?.LoadGameData(state.Game.Id.ToString());
+                        CompleteSantodanLocalPolling(customPolling, state, before, after);
+                        PollingDebugLog.Write("game=" + state.Game.Id + " unlockedBefore=" +
+                            (before?.Achievements?.Count(item => item?.Unlocked == true) ?? 0) + " unlockedAfter=" +
+                            (after?.Achievements?.Count(item => item?.Unlocked == true) ?? 0));
                         // Read the baseline flag before MarkPrimed below sets it.
                         var primed = state.Schedule.ShouldEmitUnlocks();
-                        var keys = _differ.DiffUserUnlocks(before, after)
+                        var unlocked = _differ.DiffUserUnlocks(before, after).ToList();
+                        if (unlocked.Count > 0)
+                        {
+                            ProgressApplied?.Invoke(state.Game.Id);
+                        }
+
+                        var keys = unlocked
                             .Where(achievement =>
                                 achievement != null &&
                                 !string.IsNullOrWhiteSpace(achievement.ApiName) &&
@@ -1317,13 +1669,17 @@ namespace PlayniteAchievements.Services
 
                         lock (_stateLock)
                         {
+                            keys = keys.Where(key => !state.ToastedUserKeys.Contains(key)).ToList();
                             state.CachedSchema = after;
                             state.Schedule.MarkPrimed();
                         }
 
                         var observedUtc = CaptureTimelineClock.UtcNow;
-                        var completion = keys.Count == 0
-                            ? null
+                        // The refresh above already brought the capstone up to date; its unlock
+                        // was held so it lands after the achievement that earned it.
+                        var held = TakeHeldCapstones(state.Game.Id);
+                        var emission = keys.Count == 0
+                            ? (Reaches100Percent: false, Completion: (AchievementUnlockedEventArgs)null)
                             : EmitUserUnlocks(
                                 state,
                                 before,
@@ -1336,20 +1692,22 @@ namespace PlayniteAchievements.Services
                                 // bias apply here too. With no fast source to register, this
                                 // resolves to ProviderReported.
                                 InGameUnlockAnchorSelector.ResolvePolicy(state.Registration),
-                                state.Registration?.UnlockAnchorBias ?? TimeSpan.Zero);
+                                state.Registration?.UnlockAnchorBias ?? TimeSpan.Zero,
+                                held);
 
-                        // The refresh above already brought the capstone up to date; its unlock
-                        // was held so it lands here, after the achievement that earned it.
+                        RememberUserUnlocks(state, after);
                         AnnounceHeldCapstones(
-                            state.Game.Id,
+                            held,
                             keys.Count > 0,
+                            emission.Reaches100Percent,
+                            after,
                             observedUtc,
                             InGameUnlockAnchorSelector.ResolvePolicy(state.Registration),
                             state.Registration?.UnlockAnchorBias ?? TimeSpan.Zero);
 
-                        if (completion != null)
+                        if (emission.Completion != null)
                         {
-                            _notifyUnlocked?.Invoke(completion);
+                            _notifyUnlocked?.Invoke(emission.Completion);
                         }
 
                         EmitProgressAdvances(state, before, after, primed, observedUtc);
@@ -1437,7 +1795,21 @@ namespace PlayniteAchievements.Services
             }
         }
 
-        private AchievementUnlockedEventArgs EmitUserUnlocks(
+        private void RememberUserUnlocks(GamePollState state, GameAchievementData data)
+        {
+            lock (_stateLock)
+            {
+                state.ToastedUserKeys.Remember(data?.Achievements?
+                    .Where(a => a?.Unlocked == true).Select(a => a.ApiName));
+            }
+        }
+
+        /// <returns>
+        /// Whether the batch reached 100%, and the standalone completion notification to send
+        /// after any held capstones, null when the batch did not reach 100% or
+        /// <see cref="CompletionNotificationPolicy"/> leaves the completion to the capstone.
+        /// </returns>
+        private (bool Reaches100Percent, AchievementUnlockedEventArgs Completion) EmitUserUnlocks(
             GamePollState state,
             GameAchievementData before,
             GameAchievementData after,
@@ -1445,8 +1817,11 @@ namespace PlayniteAchievements.Services
             long elapsedMs,
             DateTime observedUtc,
             InGameUnlockAnchorPolicy anchorPolicy,
-            TimeSpan anchorBias)
+            TimeSpan anchorBias,
+            IReadOnlyList<AchievementUnlockedEventArgs> held,
+            bool? beforeFullyUnlocked = null)
         {
+            var heldCapstoneCompletes = held?.Count > 0;
             var game = state.Game;
             // Both snapshots take the custom-data overlay. A manual capstone lives in the custom
             // data store rather than the cache row, so an unhydrated snapshot would drop the
@@ -1489,14 +1864,19 @@ namespace PlayniteAchievements.Services
             // with at least one new unlock in hand. Deliberately not IsCompleted: a capstone
             // unlock marks the game completed library-wide, but the standalone completion
             // notification is reserved for true 100% (the capstone's own toast, flagged
-            // IsCapstone, is the capstone notification).
-            var reaches100Percent = unlocks.Count > 0 && before?.IsFullyUnlocked != true && after?.IsFullyUnlocked == true;
+            // IsCapstone, is the capstone notification). Gated on the claimed unlocks rather than
+            // the shown ones: a notification filter hiding the final unlock does not undo the 100%.
+            var wasFullyUnlocked = beforeFullyUnlocked ?? (before?.IsFullyUnlocked == true);
+            var reaches100Percent = claimed.Count > 0 && !wasFullyUnlocked && after?.IsFullyUnlocked == true;
 
             // The single unlock that finished the game: the capstone when it lands in the
             // 100%-reaching batch, otherwise the last achievement to unlock. Null when this batch
             // does not reach 100% — so a regular unlock landing after the game was already
-            // complete is never flagged as the completion.
-            var completingApiName = reaches100Percent ? ResolveCompletingApiName(unlocks) : null;
+            // complete is never flagged as the completion. A held auto capstone is the unlock that
+            // actually finished the game, so it takes the flag instead (AnnounceHeldCapstones).
+            var completingApiName = reaches100Percent && !heldCapstoneCompletes
+                ? ResolveCompletingApiName(unlocks)
+                : null;
 
             var numberByApiName = BuildAchievementNumberMap(after);
             foreach (var achievement in unlocks)
@@ -1517,10 +1897,29 @@ namespace PlayniteAchievements.Services
             // The completion time is the triggering achievement's unlock time — the latest in the
             // completing batch. Null when the provider supplies no timestamps, so the completion
             // toast shows no datetime exactly when its unlocks don't.
-            var completionTimeUtc = unlocks.Select(a => a?.UnlockTimeUtc).Max();
-            return reaches100Percent
+            var completionTimeUtc = claimed.Select(a => a?.UnlockTimeUtc).Max();
+            if (!reaches100Percent)
+            {
+                return (false, null);
+            }
+
+            // The unlock that reached 100%: the last held capstone (AnnounceHeldCapstones flags the
+            // same one), else the one flagged above. The snapshot is hydrated, so held auto
+            // capstones are found among its rows with their category kind.
+            var finishingApiName = heldCapstoneCompletes
+                ? held.LastOrDefault(args => args != null)?.ApiName
+                : completingApiName;
+            var finishing = string.IsNullOrWhiteSpace(finishingApiName)
+                ? null
+                : after?.Achievements?.FirstOrDefault(a =>
+                    string.Equals(a?.ApiName, finishingApiName, StringComparison.OrdinalIgnoreCase));
+            var sendsStandalone = CompletionNotificationPolicy.SendsStandalone(
+                _settings?.Persisted?.SkipCompletionNotificationAfterCapstone == true,
+                finishing?.IsCapstone == true,
+                finishing?.CategoryKind);
+            return (true, sendsStandalone
                 ? CreateUserCompletionEventArgs(game, after, completionTimeUtc, observedUtc, anchorPolicy, anchorBias)
-                : null;
+                : null);
         }
 
         /// <summary>
@@ -1774,7 +2173,15 @@ namespace PlayniteAchievements.Services
             // The completion time is the triggering achievement's unlock time — the latest in the
             // completing batch — and null when the provider supplies no timestamps.
             var completionTimeUtc = fresh.Select(row => row?.UnlockTimeUtc).Max();
-            return (fresh.Count, reaches100Percent ? CreateFriendCompletionEventArgs(state.Game, target, rows, completionTimeUtc) : null);
+            var finishing = completingFriendApiName == null
+                ? null
+                : fresh.FirstOrDefault(row =>
+                    string.Equals(row?.ApiName, completingFriendApiName, StringComparison.OrdinalIgnoreCase));
+            var sendsStandalone = reaches100Percent && CompletionNotificationPolicy.SendsStandalone(
+                _settings?.Persisted?.SkipCompletionNotificationAfterCapstone == true,
+                finishing?.IsCapstone == true,
+                finishing?.CategoryKind);
+            return (fresh.Count, sendsStandalone ? CreateFriendCompletionEventArgs(state.Game, target, rows, completionTimeUtc) : null);
         }
 
         private HashSet<string> GetToastedFriendSet(GamePollState state, FriendPollTarget target)
@@ -1792,9 +2199,7 @@ namespace PlayniteAchievements.Services
         private bool ShouldPollGame(Game game, bool logReason)
         {
             var persisted = _settings?.Persisted;
-            var customNotificationsEnabled =
-                ProviderRegistry.Settings<LocalSettings>()?.EnableActiveGameMonitoring == true;
-            if (persisted?.EnableInGamePolling != true && !customNotificationsEnabled)
+            if (persisted?.EnableInGamePolling != true)
             {
                 if (logReason) _logger?.Debug("[InGameMonitor] Disabled in settings.");
                 return false;
@@ -1826,25 +2231,37 @@ namespace PlayniteAchievements.Services
 
         private TimeSpan GetPollInterval()
         {
-            var customSettings = ProviderRegistry.Settings<LocalSettings>();
-            if (customSettings?.EnableActiveGameMonitoring == true)
-            {
-                var seconds = Math.Max(
-                    LocalSettings.MinActiveGameMonitoringIntervalSeconds,
-                    Math.Min(
-                        LocalSettings.MaxActiveGameMonitoringIntervalSeconds,
-                        customSettings.ActiveGameMonitoringIntervalSeconds));
-                return TimeSpan.FromSeconds(seconds);
-            }
-
+            // One interval for every game: the "Fallback Interval" in the main monitoring settings.
             return TimeSpan.FromSeconds(Math.Max(10, _settings?.Persisted?.InGamePollIntervalSeconds ?? 15));
         }
 
         private TimeSpan GetFallbackInterval(GamePollState state)
         {
-            return state?.WaitingForLocalAchievementFile == true
+            var interval = state?.WaitingForLocalAchievementFile == true
                 ? GetMissingAchievementFilePollInterval()
                 : GetPollInterval();
+
+            // A Local game whose progress file is being tracked reads that file the moment it changes
+            // (file watcher plus a 150 ms stat check). The full provider refresh adds nothing for it, so
+            // it only runs again if the file source stops working or the file has not appeared yet.
+            if (IsHealthyLocalFileSource(state))
+            {
+                return HealthyLocalFileSourceFallbackInterval;
+            }
+
+            return interval;
+        }
+
+        private static bool IsHealthyLocalFileSource(GamePollState state)
+        {
+            return state != null &&
+                   state.ProgressSource != null &&
+                   state.Registration != null &&
+                   !state.Registration.IsRemote &&
+                   string.Equals(state.Registration.ProviderKey, "Local", StringComparison.OrdinalIgnoreCase) &&
+                   state.Schedule.Primed &&
+                   !state.Schedule.Degraded &&
+                   state.WaitingForLocalAchievementFile != true;
         }
 
         private static TimeSpan GetMissingAchievementFilePollInterval()
@@ -1871,6 +2288,12 @@ namespace PlayniteAchievements.Services
         /// toasts reflect the same categories and capstone state the user sees elsewhere. The
         /// SQLite cache stores raw provider data; these overrides live in the custom data store.
         /// </summary>
+        private static GameCustomDataFile LoadGameCustomData(Guid gameId)
+        {
+            var store = PlayniteAchievementsPlugin.Instance?.GameCustomDataStore;
+            return gameId != Guid.Empty && store != null && store.TryLoad(gameId, out var data) ? data : null;
+        }
+
         private void HydrateForToast(GameAchievementData data)
         {
             if (data == null || _api == null)
@@ -1915,16 +2338,15 @@ namespace PlayniteAchievements.Services
                 string preferredApiName = null;
                 if (gameId == Guid.Empty)
                 {
-                    var recent = (_cacheManager as ICacheReadOptimizations)?
-                        .LoadCachedSummaryDataFast(1)?.RecentUnlocks;
-                    var mostRecent = recent != null && recent.Count > 0 ? recent[0] : null;
-                    if (mostRecent?.PlayniteGameId == null || mostRecent.PlayniteGameId == Guid.Empty)
+                    var mostRecent = (_cacheManager as ICacheReadOptimizations)?.Reads?.Rows(
+                        Database.AchievementQuery.CurrentUser.WithSummaryRules().WhereUnlockTimeKnown()
+                            .OrderBy(Database.AchievementSort.UnlockTime, descending: true).Page(1))?.FirstOrDefault();
+                    if (!Guid.TryParse(mostRecent?.PlayniteGameId, out gameId) || gameId == Guid.Empty)
                     {
                         _logger?.Debug("[InGameMonitor] Test notification skipped: no recent unlock in the library.");
                         return;
                     }
 
-                    gameId = mostRecent.PlayniteGameId.Value;
                     preferredApiName = mostRecent.ApiName;
                 }
 
@@ -2005,13 +2427,6 @@ namespace PlayniteAchievements.Services
                 .OrderByDescending(a => a.UnlockTimeUtc.Value)
                 .FirstOrDefault();
             return newestByTime ?? unlocked.LastOrDefault();
-        }
-
-        private static bool IsHardcoreCategory(string categoryType)
-        {
-            return AchievementCategoryTypeHelper
-                .ParseValues(categoryType)
-                .Contains(AchievementCategoryTypeHelper.HardcoreCategoryType);
         }
 
         /// <summary>
@@ -2119,7 +2534,7 @@ namespace PlayniteAchievements.Services
                 TrophyType = achievement?.TrophyType,
                 IsCapstone = achievement?.IsCapstone == true,
                 IsHidden = achievement?.Hidden == true,
-                IsHardcore = IsHardcoreCategory(achievement?.CategoryType),
+                IsHardcore = AchievementTagHelper.IsHardcore(achievement?.Tags),
                 Points = achievement?.Points,
                 ScaledPoints = achievement?.ScaledPoints,
                 UnlockTimeUtc = reportedUtc,
@@ -2129,7 +2544,9 @@ namespace PlayniteAchievements.Services
                 UnlockedCount = data?.UnlockedCount ?? 0,
                 TotalCount = data?.AchievementCount ?? 0,
                 AchievementNumber = achievementNumber,
-                IsCompletionAchievement = isCompletionAchievement
+                IsCompletionAchievement = isCompletionAchievement,
+                ProgressNum = achievement?.ProgressNum,
+                ProgressDenom = achievement?.ProgressDenom
             };
         }
 
@@ -2147,7 +2564,17 @@ namespace PlayniteAchievements.Services
             bool primed,
             DateTime observedUtc)
         {
-            if (!primed || _settings?.Persisted?.EnableProgressToasts != true)
+            if (!primed || _settings?.Persisted == null)
+            {
+                return 0;
+            }
+
+            // The game's own behavior when it has one, else its provider's and the globals.
+            var effective = ProviderNotificationPolicy.Resolve(
+                _settings.Persisted,
+                after?.ProviderKey,
+                LoadGameCustomData(state.Game?.Id ?? after?.PlayniteGameId ?? Guid.Empty));
+            if (!effective.ProgressToasts)
             {
                 return 0;
             }
@@ -2177,8 +2604,20 @@ namespace PlayniteAchievements.Services
                         continue;
                     }
 
-                    if (state.NotifiedProgressByKey.TryGetValue(key, out var announced) &&
-                        announced >= advance.Current)
+                    var hasAnnounced = state.NotifiedProgressByKey.TryGetValue(key, out var announced);
+                    if (hasAnnounced && announced >= advance.Current)
+                    {
+                        continue;
+                    }
+
+                    // Only an advance that passes another interval step is announced, measured
+                    // from the later of the previous snapshot and the last announcement.
+                    var baseline = Math.Max(advance.Previous ?? 0, hasAnnounced ? announced : 0);
+                    if (!ProviderNotificationPolicy.CrossesProgressInterval(
+                            baseline,
+                            advance.Current,
+                            advance.Denominator,
+                            effective.ProgressToastIntervalPercent))
                     {
                         continue;
                     }
@@ -2235,7 +2674,7 @@ namespace PlayniteAchievements.Services
                 RarityTier = achievement?.Rarity.ToString(),
                 TrophyType = achievement?.TrophyType,
                 IsHidden = achievement?.Hidden == true,
-                IsHardcore = IsHardcoreCategory(achievement?.CategoryType),
+                IsHardcore = AchievementTagHelper.IsHardcore(achievement?.Tags),
                 Points = achievement?.Points,
                 ScaledPoints = achievement?.ScaledPoints,
                 ObservedUtc = observedUtc,
@@ -2303,7 +2742,7 @@ namespace PlayniteAchievements.Services
                 TrophyType = row?.TrophyType,
                 IsCapstone = row?.IsCapstone == true,
                 IsHidden = row?.Hidden == true,
-                IsHardcore = IsHardcoreCategory(row?.CategoryType),
+                IsHardcore = AchievementTagHelper.IsHardcore(row?.Tags),
                 Points = row?.Points,
                 ScaledPoints = row?.ScaledPoints,
                 UnlockTimeUtc = row?.UnlockTimeUtc,

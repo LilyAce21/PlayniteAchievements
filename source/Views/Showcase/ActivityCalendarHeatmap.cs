@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using PlayniteAchievements.Common;
 using PlayniteAchievements.ViewModels.Showcase.Widgets;
 
 namespace PlayniteAchievements.Views.Showcase
@@ -85,6 +86,60 @@ namespace PlayniteAchievements.Views.Showcase
             get => (bool)GetValue(ShowMonthLabelsProperty);
             set => SetValue(ShowMonthLabelsProperty, value);
         }
+
+        /// <summary>The color the intensity ramp is built from; null uses the theme accent.</summary>
+        public static readonly DependencyProperty CellColorProperty =
+            DependencyProperty.Register(
+                nameof(CellColor),
+                typeof(Brush),
+                typeof(ActivityCalendarHeatmap),
+                new FrameworkPropertyMetadata(
+                    null,
+                    FrameworkPropertyMetadataOptions.AffectsRender,
+                    (d, __) => ((ActivityCalendarHeatmap)d)._intensityBrushes = null));
+
+        public Brush CellColor
+        {
+            get => (Brush)GetValue(CellColorProperty);
+            set => SetValue(CellColorProperty, value);
+        }
+
+        /// <summary>
+        /// When set, clicking a day with unlocks raises <see cref="DayClickedEvent"/> for the host
+        /// to act on instead of opening the day popup.
+        /// </summary>
+        public static readonly DependencyProperty SelectsDaysProperty =
+            DependencyProperty.Register(
+                nameof(SelectsDays),
+                typeof(bool),
+                typeof(ActivityCalendarHeatmap),
+                new PropertyMetadata(false));
+
+        public bool SelectsDays
+        {
+            get => (bool)GetValue(SelectsDaysProperty);
+            set => SetValue(SelectsDaysProperty, value);
+        }
+
+        /// <summary>The day drawn as selected, outlined in the accent color.</summary>
+        public static readonly DependencyProperty HighlightedDayProperty =
+            DependencyProperty.Register(
+                nameof(HighlightedDay),
+                typeof(DateTime?),
+                typeof(ActivityCalendarHeatmap),
+                new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        public DateTime? HighlightedDay
+        {
+            get => (DateTime?)GetValue(HighlightedDayProperty);
+            set => SetValue(HighlightedDayProperty, value);
+        }
+
+        public static readonly RoutedEvent DayClickedEvent = EventManager.RegisterRoutedEvent(
+            "DayClicked",
+            RoutingStrategy.Bubble,
+            typeof(PlayniteAchievements.Views.Controls.ChartClickEventHandler),
+            typeof(ActivityCalendarHeatmap));
 
         public ActivityCalendarHeatmap()
         {
@@ -191,62 +246,144 @@ namespace PlayniteAchievements.Views.Showcase
             var intensityBrushes = _intensityBrushes;
             var typeface = _typeface;
             var pixelsPerDip = _pixelsPerDip;
+            var highlightedDay = HighlightedDay?.Date;
+            var highlightedRect = Rect.Empty;
 
-            for (var weekIndex = 0; weekIndex < weeks.Count; weekIndex++)
+            // Every cell of one intensity goes into one geometry, so a multi-year calendar is
+            // five draw calls rather than one per day.
+            var geometries = new StreamGeometry[5];
+            var contexts = new StreamGeometryContext[5];
+            try
             {
-                var week = weeks[weekIndex];
-                if (week == null)
+                if (ShowMonthLabels)
                 {
-                    continue;
-                }
-
-                var x = weekIndex * cellBox;
-                if (ShowMonthLabels && !string.IsNullOrEmpty(week.MonthLabel))
-                {
-                    var label = new FormattedText(
-                        week.MonthLabel,
-                        CultureInfo.CurrentCulture,
-                        FlowDirection.LeftToRight,
-                        typeface,
-                        metrics.LabelFontSize,
-                        text,
-                        pixelsPerDip);
                     drawingContext.PushOpacity(0.7);
-                    drawingContext.DrawText(label, new Point(x + CellMargin, 1));
-                    drawingContext.Pop();
                 }
 
-                var days = week.Days;
-                if (days == null)
+                for (var weekIndex = 0; weekIndex < weeks.Count; weekIndex++)
                 {
-                    continue;
-                }
-
-                for (var dayIndex = 0; dayIndex < days.Count && dayIndex < 7; dayIndex++)
-                {
-                    var day = days[dayIndex];
-                    if (day == null || day.Intensity < 0)
+                    var week = weeks[weekIndex];
+                    if (week == null)
                     {
                         continue;
                     }
 
-                    var rect = new Rect(
-                        x + CellMargin,
-                        top + dayIndex * cellBox + CellMargin,
-                        cell,
-                        cell);
-                    var brush = day.Intensity == 0
-                        ? empty
-                        : intensityBrushes[Math.Min(day.Intensity, 4) - 1];
-                    drawingContext.DrawRoundedRectangle(brush, null, rect, CellCornerRadius, CellCornerRadius);
+                    var x = weekIndex * cellBox;
+                    if (ShowMonthLabels && !string.IsNullOrEmpty(week.MonthLabel))
+                    {
+                        drawingContext.DrawText(
+                            MonthLabelText(week.MonthLabel, typeface, metrics.LabelFontSize, text, pixelsPerDip),
+                            new Point(x + CellMargin, 1));
+                    }
+
+                    var days = week.Days;
+                    if (days == null)
+                    {
+                        continue;
+                    }
+
+                    for (var dayIndex = 0; dayIndex < days.Count && dayIndex < 7; dayIndex++)
+                    {
+                        var day = days[dayIndex];
+                        if (day == null || day.Intensity < 0)
+                        {
+                            continue;
+                        }
+
+                        var rect = new Rect(
+                            x + CellMargin,
+                            top + dayIndex * cellBox + CellMargin,
+                            cell,
+                            cell);
+                        var level = Math.Min(day.Intensity, 4);
+                        if (contexts[level] == null)
+                        {
+                            geometries[level] = new StreamGeometry();
+                            contexts[level] = geometries[level].Open();
+                        }
+
+                        AddRoundedRect(contexts[level], rect, CellCornerRadius);
+                        if (highlightedDay.HasValue && day.IsDay && day.Date.Date == highlightedDay.Value)
+                        {
+                            highlightedRect = rect;
+                        }
+                    }
+                }
+
+                if (ShowMonthLabels)
+                {
+                    drawingContext.Pop();
                 }
             }
+            finally
+            {
+                foreach (var context in contexts)
+                {
+                    context?.Close();
+                }
+            }
+
+            for (var level = 0; level < geometries.Length; level++)
+            {
+                if (geometries[level] == null)
+                {
+                    continue;
+                }
+
+                geometries[level].Freeze();
+                drawingContext.DrawGeometry(level == 0 ? empty : intensityBrushes[level - 1], null, geometries[level]);
+            }
+
+            // Drawn last so no neighbouring cell paints over the outline.
+            if (!highlightedRect.IsEmpty)
+            {
+                drawingContext.DrawRoundedRectangle(null, _selectedPen, highlightedRect, CellCornerRadius, CellCornerRadius);
+            }
+        }
+
+        // Shaping a label is the costly part of drawing one, and the same few month names repeat
+        // across a long calendar, so each is shaped once per size and theme.
+        private readonly Dictionary<(string Text, double Size), FormattedText> _monthLabels =
+            new Dictionary<(string Text, double Size), FormattedText>();
+
+        private FormattedText MonthLabelText(string label, Typeface typeface, double size, Brush brush, double pixelsPerDip)
+        {
+            if (!_monthLabels.TryGetValue((label, size), out var text))
+            {
+                text = new FormattedText(
+                    label,
+                    FormattingCulture.Current,
+                    FlowDirection.LeftToRight,
+                    typeface,
+                    size,
+                    brush,
+                    pixelsPerDip);
+                _monthLabels[(label, size)] = text;
+            }
+
+            return text;
+        }
+
+        private static void AddRoundedRect(StreamGeometryContext context, Rect rect, double radius)
+        {
+            var r = Math.Min(radius, Math.Min(rect.Width, rect.Height) / 2);
+            var corner = new Size(r, r);
+            context.BeginFigure(new Point(rect.Left + r, rect.Top), isFilled: true, isClosed: true);
+            context.LineTo(new Point(rect.Right - r, rect.Top), isStroked: false, isSmoothJoin: false);
+            context.ArcTo(new Point(rect.Right, rect.Top + r), corner, 0, false, SweepDirection.Clockwise, false, false);
+            context.LineTo(new Point(rect.Right, rect.Bottom - r), isStroked: false, isSmoothJoin: false);
+            context.ArcTo(new Point(rect.Right - r, rect.Bottom), corner, 0, false, SweepDirection.Clockwise, false, false);
+            context.LineTo(new Point(rect.Left + r, rect.Bottom), isStroked: false, isSmoothJoin: false);
+            context.ArcTo(new Point(rect.Left, rect.Bottom - r), corner, 0, false, SweepDirection.Clockwise, false, false);
+            context.LineTo(new Point(rect.Left, rect.Top + r), isStroked: false, isSmoothJoin: false);
+            context.ArcTo(new Point(rect.Left + r, rect.Top), corner, 0, false, SweepDirection.Clockwise, false, false);
         }
 
         private Brush _emptyBrush;
         private Brush _textBrush;
         private Brush[] _intensityBrushes;
         private Pen _hoverPen;
+        private Pen _selectedPen;
         private Typeface _typeface;
         private double _pixelsPerDip;
 
@@ -261,17 +398,24 @@ namespace PlayniteAchievements.Views.Showcase
                 return;
             }
 
-            var accent = TryFindResource("PlayAch.Brush.Accent") as Brush ?? Brushes.SteelBlue;
-            _emptyBrush = TryFindResource("PlayAch.Brush.Overlay.Tint.08") as Brush ??
-                new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+            _monthLabels.Clear();
+            _emptyBrush = ResolveEmptyBrush(this);
             _textBrush = TryFindResource("PlayAch.Brush.Text") as Brush ?? Brushes.Gray;
-            _intensityBrushes = BuildIntensityBrushes(accent);
+            _intensityBrushes = BuildIntensityBrushes(this, CellColor);
             // The text brush contrasts both the empty tint and every accent intensity, so the
             // outline stays visible on any cell in either theme.
             _hoverPen = new Pen(_textBrush, 1);
             if (_hoverPen.CanFreeze)
             {
                 _hoverPen.Freeze();
+            }
+
+            // The selected day: the hover outline at twice the weight. Guarded the same way, since
+            // a theme brush can leave the pen unfreezable.
+            _selectedPen = new Pen(_textBrush, 2);
+            if (_selectedPen.CanFreeze)
+            {
+                _selectedPen.Freeze();
             }
 
             var fontFamily = TextElement.GetFontFamily(this) ?? new FontFamily("Segoe UI");
@@ -461,6 +605,16 @@ namespace PlayniteAchievements.Views.Showcase
             }
 
             e.Handled = true;
+            if (SelectsDays)
+            {
+                CloseToolTip();
+                RaiseEvent(new PlayniteAchievements.Views.Controls.ChartClickEventArgs(DayClickedEvent, this)
+                {
+                    Day = day.Date
+                });
+                return;
+            }
+
             if (pressClosedPopup)
             {
                 // The press that started this click closed the popup on this same cell, so the
@@ -615,8 +769,20 @@ namespace PlayniteAchievements.Views.Showcase
             }
         }
 
-        private static Brush[] BuildIntensityBrushes(Brush accent)
+        /// <summary>The level-0 (no unlocks) cell brush from the theme.</summary>
+        internal static Brush ResolveEmptyBrush(FrameworkElement owner)
         {
+            return owner.TryFindResource("PlayAch.Brush.Overlay.Tint.08") as Brush ??
+                new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+        }
+
+        /// <summary>
+        /// The level 1-4 cell brushes: <paramref name="cellColor"/>, or the theme accent when it
+        /// is null, at the ramp's opacities. Shared with the legend so both draw the same colors.
+        /// </summary>
+        internal static Brush[] BuildIntensityBrushes(FrameworkElement owner, Brush cellColor)
+        {
+            var accent = cellColor ?? owner.TryFindResource("PlayAch.Brush.Accent") as Brush ?? Brushes.SteelBlue;
             var brushes = new Brush[IntensityOpacity.Length];
             var solid = accent as SolidColorBrush;
             for (var index = 0; index < IntensityOpacity.Length; index++)
@@ -739,12 +905,88 @@ namespace PlayniteAchievements.Views.Showcase
             {
                 yield return new FormattedText(
                     labels[index] ?? string.Empty,
-                    CultureInfo.CurrentCulture,
+                    FormattingCulture.Current,
                     FlowDirection.LeftToRight,
                     typeface,
                     metrics.LabelFontSize,
                     textBrush,
                     pixelsPerDip);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The Less-to-More legend's five swatches, drawn from the heatmap's own brushes so a custom
+    /// cell color and an appearance change recolor both alike.
+    /// </summary>
+    public sealed class ActivityCalendarLegendSwatches : FrameworkElement
+    {
+        private const double SwatchSize = 10;
+        private const double SwatchMargin = 1;
+        private const double SwatchCornerRadius = 2;
+
+        public static readonly DependencyProperty CellColorProperty =
+            DependencyProperty.Register(
+                nameof(CellColor),
+                typeof(Brush),
+                typeof(ActivityCalendarLegendSwatches),
+                new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        /// <summary>Matches <see cref="ActivityCalendarHeatmap.CellColor"/>; null uses the theme accent.</summary>
+        public Brush CellColor
+        {
+            get => (Brush)GetValue(CellColorProperty);
+            set => SetValue(CellColorProperty, value);
+        }
+
+        private bool _appearanceHooked;
+
+        public ActivityCalendarLegendSwatches()
+        {
+            // Same guard as the heatmap: Loaded can re-fire without an intervening Unloaded.
+            Loaded += (_, __) =>
+            {
+                if (!_appearanceHooked)
+                {
+                    _appearanceHooked = true;
+                    PlayniteAchievements.Models.Achievements.RarityAppearanceHelper
+                        .AppearanceChanged += OnAppearanceChanged;
+                }
+            };
+            Unloaded += (_, __) =>
+            {
+                if (_appearanceHooked)
+                {
+                    _appearanceHooked = false;
+                    PlayniteAchievements.Models.Achievements.RarityAppearanceHelper
+                        .AppearanceChanged -= OnAppearanceChanged;
+                }
+            };
+        }
+
+        private void OnAppearanceChanged(object sender, EventArgs e) => InvalidateVisual();
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var box = SwatchSize + (2 * SwatchMargin);
+            return new Size(5 * box, box);
+        }
+
+        protected override void OnRender(DrawingContext drawingContext)
+        {
+            var intensityBrushes = ActivityCalendarHeatmap.BuildIntensityBrushes(this, CellColor);
+            var box = SwatchSize + (2 * SwatchMargin);
+            for (var level = 0; level <= intensityBrushes.Length; level++)
+            {
+                var brush = level == 0
+                    ? ActivityCalendarHeatmap.ResolveEmptyBrush(this)
+                    : intensityBrushes[level - 1];
+                drawingContext.DrawRoundedRectangle(
+                    brush,
+                    null,
+                    new Rect((level * box) + SwatchMargin, SwatchMargin, SwatchSize, SwatchSize),
+                    SwatchCornerRadius,
+                    SwatchCornerRadius);
             }
         }
     }

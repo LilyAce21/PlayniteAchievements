@@ -1,6 +1,8 @@
+﻿using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
 using System.Threading;
@@ -18,6 +20,8 @@ using PlayniteAchievements.Models.Achievements.Scoring;
 using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Providers;
 using PlayniteAchievements.Services.Achievements;
+using PlayniteAchievements.Services.Cache;
+using PlayniteAchievements.Services.Database;
 using PlayniteAchievements.Services.Friends;
 using PlayniteAchievements.Services.GameCustomData;
 using PlayniteAchievements.Services.Library;
@@ -26,6 +30,7 @@ using PlayniteAchievements.Services;
 using PlayniteAchievements.Services.Refresh;
 using PlayniteAchievements.Services.Search;
 using PlayniteAchievements.ViewModels.Items;
+using PlayniteAchievements.ViewModels.Showcase.Widgets;
 using PlayniteAchievements.Views;
 using PlayniteAchievements.Views.Helpers;
 using Playnite.SDK;
@@ -35,7 +40,7 @@ using RelayCommand = PlayniteAchievements.Common.RelayCommand;
 
 namespace PlayniteAchievements.ViewModels
 {
-    public class OverviewViewModel : ObservableObject, IDisposable, IOverviewRefreshHeaderViewModel, Common.IRetentionProbe
+    public partial class OverviewViewModel : ObservableObject, IDisposable, IOverviewRefreshHeaderViewModel, Common.IRetentionProbe
     {
         /// <summary>
         /// Returns true if unplayed games are included during refreshes.
@@ -119,7 +124,6 @@ namespace PlayniteAchievements.ViewModels
         private readonly RefreshRuntime _refreshService;
         private readonly Action _persistSettingsForUi;
         private readonly AchievementDataService _achievementDataService;
-        private readonly LibraryProjectionService _libraryProjectionService;
         private readonly GameCustomDataStore _gameCustomDataStore;
         private readonly AchievementSelectionPipeline _selectedGamePipeline;
         private readonly RefreshEntryPoint _refreshCoordinator;
@@ -130,6 +134,8 @@ namespace PlayniteAchievements.ViewModels
         private readonly Services.Captures.CaptureLibraryService _captureLibrary;
 
         private readonly OverviewDataBuilder _dataBuilder;
+        private readonly ICacheReadOptimizations _cacheReads;
+        private readonly IReadScheduler _scheduler;
 
         private readonly SemaphoreSlim _refreshLock = new SemaphoreSlim(1, 1);
         private CancellationTokenSource _refreshCts;
@@ -146,9 +152,9 @@ namespace PlayniteAchievements.ViewModels
         private static readonly TimeSpan SharedPublishMinInterval = TimeSpan.FromSeconds(2);
 
         // Single-game changes (an in-game unlock, a row edit) should surface promptly; a bulk
-        // refresh saving game after game must not drive a whole-library recompute per save.
-        private static readonly TimeSpan InteractiveDeltaBatchInterval = TimeSpan.FromMilliseconds(300);
-        private static readonly TimeSpan BulkDeltaBatchInterval = TimeSpan.FromMilliseconds(2500);
+        // refresh saving game after game must not drive a whole-library reload per save.
+        private static readonly TimeSpan InteractiveReloadInterval = TimeSpan.FromMilliseconds(300);
+        private static readonly TimeSpan BulkReloadInterval = TimeSpan.FromMilliseconds(2500);
         private readonly Func<Services.Widgets.WidgetDataCoordinator> _widgetCoordinatorAccessor;
         private Services.Widgets.WidgetDataCoordinator _sharedSnapshotTarget;
         private DateTime _lastSharedPublishUtc;
@@ -158,32 +164,41 @@ namespace PlayniteAchievements.ViewModels
         public event EventHandler SnapshotChanged;
         private bool _hasAppliedSnapshot;
 
+        // Set on activation: the Compare dropdown's friend list is read once the first snapshot
+        // has landed, so it does not hold the read connection while the window opens.
+        private bool _compareFriendsStale;
+
         private readonly RefreshHeaderProgressTracker _progressTracker;
-        private const int ContextualPieSeriesCount = 5;
-        private System.Windows.Threading.DispatcherTimer _refreshDebounceTimer;
-        private System.Windows.Threading.DispatcherTimer _deltaBatchTimer;
-        private bool _isApplyingTimelineRange;
-        private System.Windows.Threading.DispatcherTimer _timelinePersistTimer;
+        private System.Windows.Threading.DispatcherTimer _reloadTimer;
         private bool _selectedGameLoadInProgress;
         private bool _selectedGameContentReady;
         private CancellationTokenSource _selectedGameLoadCts;
-        private readonly object _deltaSync = new object();
-        private readonly HashSet<string> _pendingDeltaKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private bool _pendingFullResetFromDelta;
 
-        private List<AchievementDisplayItem> _filteredRecentAchievements = new List<AchievementDisplayItem>();
+        // The Achievements grid: the rows in view, read through the query its filters, search,
+        // sort and cap describe.
+        private PagedRows<AchievementDisplayItem> _recent;
+        private string _recentKey;
+        private bool _recentDataChanged;
+
+        // The summary rows of every listed game, for the Achievements grid while no game filter
+        // narrows the Games grid; read again with each snapshot (the hidden games may change).
+        private AchievementQuery _everyGameQuery;
+        private int? _recentCap;
+        private bool _recentDecorationPending;
+
+        // The games of the unlocks the Achievements grid's filters keep, for the Games grid.
+        private LiveQuery<HashSet<Guid>> _matchingGames;
+
         private List<AchievementDisplayItem> _filteredSelectedGameAchievements = new List<AchievementDisplayItem>();
-        private List<AchievementDisplayItem> _filteredSidebarAllAchievements = new List<AchievementDisplayItem>();
-        private List<AchievementDisplayItem> _allAchievements = new List<AchievementDisplayItem>();
+        private PagedRows<AchievementDisplayItem> _sidebarAll;
+        private string _sidebarAllKey;
+        private int? _sidebarAllCap;
+        private bool _sidebarAllDecorationPending;
+        private readonly List<AchievementDisplayItem> _sidebarAllPlaceholders =
+            PlaceholderRows.Create(() => new AchievementDisplayItem { IsPlaceholder = true });
         private List<AchievementDisplayItem> _selectedGameDefaultOrderedAchievements = new List<AchievementDisplayItem>();
-        private readonly SearchTextIndex<AchievementDisplayItem> _globalAchievementSearchIndex =
-            new SearchTextIndex<AchievementDisplayItem>(item =>
-                SearchTextBuilder.ForAchievementWithGame(item?.GameName, item?.DisplayName, item?.Description));
         private readonly SearchTextIndex<GameSummaryItem> _gameSummarySearchIndex =
             new SearchTextIndex<GameSummaryItem>(item => SearchTextBuilder.ForGameSummary(item?.GameName));
-        private readonly SearchTextIndex<AchievementDisplayItem> _recentAchievementSearchIndex =
-            new SearchTextIndex<AchievementDisplayItem>(item =>
-                SearchTextBuilder.ForRecentAchievement(item?.GameName, item?.Name));
         // Selected-game achievements grid: search box, Unlocked/Locked/Hidden toggles,
         // Type/Category filters, and the filter predicate all live in the shared adapter.
         private readonly AchievementGridControlBarAdapter _selectedGameControlBar = new AchievementGridControlBarAdapter();
@@ -216,12 +231,14 @@ namespace PlayniteAchievements.ViewModels
         // friend's unlock state. Selection clears whenever the selected game changes.
         public FriendCompareController FriendCompare { get; }
 
+        /// <summary>Compare for the achievements grid shown while no game is selected.</summary>
+        public LibraryFriendCompareController RecentFriendCompare { get; }
+
 
         internal OverviewViewModel(
             RefreshRuntime refreshRuntime,
             Action persistSettingsForUi,
             AchievementDataService achievementDataService,
-            LibraryProjectionService libraryProjectionService,
             GameCustomDataStore gameCustomDataStore,
             RefreshEntryPoint refreshEntryPoint,
             IPlayniteAPI playniteApi,
@@ -234,10 +251,10 @@ namespace PlayniteAchievements.ViewModels
             _widgetCoordinatorAccessor = widgetCoordinatorAccessor;
             FriendCompare = new FriendCompareController(friendCache, settings, logger);
             _selectedGameControlBar.AttachFriendCompare(FriendCompare);
+            RecentFriendCompare = new LibraryFriendCompareController(friendCache, settings, logger);
             _refreshService = refreshRuntime ?? throw new ArgumentNullException(nameof(refreshRuntime));
             _persistSettingsForUi = persistSettingsForUi ?? throw new ArgumentNullException(nameof(persistSettingsForUi));
             _achievementDataService = achievementDataService ?? throw new ArgumentNullException(nameof(achievementDataService));
-            _libraryProjectionService = libraryProjectionService;
             _gameCustomDataStore = gameCustomDataStore;
             _refreshCoordinator = refreshEntryPoint ?? throw new ArgumentNullException(nameof(refreshEntryPoint));
             _playniteApi = playniteApi;
@@ -256,35 +273,36 @@ namespace PlayniteAchievements.ViewModels
                 _refreshService.Providers,
                 _playniteApi,
                 _logger,
-                () => friendCache?.LoadCurrentUserIdentities());
+                // A method group, not a lambda: the builder lives on in the kept snapshot's pool
+                // reader, and a lambda here could share a closure that holds this view model.
+                friendCache == null ? null : new Func<List<Models.Friends.FriendIdentity>>(friendCache.LoadCurrentUserIdentities));
             _selectedGamePipeline = new AchievementSelectionPipeline(_achievementDataService, _settings);
+            _cacheReads = _achievementDataService.CacheReads;
+            _scheduler = new DispatcherReadScheduler(
+                Application.Current?.Dispatcher ?? System.Windows.Threading.Dispatcher.CurrentDispatcher);
 
-            // Initialize debounce timer
-            _refreshDebounceTimer = new System.Windows.Threading.DispatcherTimer
+            _reloadTimer = new System.Windows.Threading.DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(150)
+                Interval = InteractiveReloadInterval
             };
-            _refreshDebounceTimer.Tick += OnRefreshDebounceTimerTick;
+            _reloadTimer.Tick += OnReloadTimerTick;
 
             _progressTracker = new RefreshHeaderProgressTracker(_refreshService, _logger);
             _progressTracker.PropertyChanged += OnProgressTrackerChanged;
 
-            _deltaBatchTimer = new System.Windows.Threading.DispatcherTimer
-            {
-                Interval = InteractiveDeltaBatchInterval
-            };
-            _deltaBatchTimer.Tick += OnDeltaBatchTimerTick;
-
             // Initialize collections
-            AllAchievements = new BulkObservableCollection<AchievementDisplayItem>();
-            GameSummaries = new BulkObservableCollection<GameSummaryItem>();
-            RecentAchievements = new BulkObservableCollection<AchievementDisplayItem>();
-            SidebarAllAchievements = new BulkObservableCollection<AchievementDisplayItem>();
+            // Skeleton rows until the first snapshot lands (SyncGameSummariesDisplay keeps them).
+            var gameSummaries = new BulkObservableCollection<GameSummaryItem>();
+            gameSummaries.ReplaceAll(PlaceholderRows.Create(() => new GameSummaryItem { IsPlaceholder = true }));
+            GameSummaries = gameSummaries;
             SelectedGameAchievements = new BulkObservableCollection<AchievementDisplayItem>();
             SelectedGameAllAchievements = new BulkObservableCollection<AchievementDisplayItem>();
             CompletenessFilterOptions = new ObservableCollection<string>();
 
             LoadPersistedOverviewFilters();
+            // Like every other filter, the Progress dropdown starts with nothing picked, which
+            // keeps every game.
+            RestoreGameSummariesBarState();
 
             // Initialize refresh mode options from service (exclude LibrarySelected - context menu only)
             RefreshModes = new ObservableCollection<RefreshMode>(
@@ -297,30 +315,27 @@ namespace PlayniteAchievements.ViewModels
                 _selectedRefreshMode = configuredDefault.GetKey();
             }
 
-            GlobalTimeline = new TimelineViewModel();
-            SelectedGameTimeline = new TimelineViewModel();
-            InitializeTimelineRangePersistence();
-
-            GamesPieChart = new PieChartViewModel
-            {
-                AlwaysShowSmallSliceIcons = true
-            };
-            RarityPieChart = new PieChartViewModel
-            {
-                MinimumSeriesCount = ContextualPieSeriesCount
-            };
-            ProviderPieChart = new PieChartViewModel();
-            TrophyPieChart = new PieChartViewModel
-            {
-                MinimumSeriesCount = ContextualPieSeriesCount
-            };
-            ApplyOverviewPieSmallSliceMode();
-            ApplyOverviewPieIncludeLocked();
-
-            // Set defaults: Unlocked Only, sorted by Unlock Date
-            _showUnlockedOnly = true;
-            _sortIndex = 2; // Unlock Date
             InitializeGridControlBars();
+            Services.Showcase.ShowcaseControlBarStateStore.Instance.PersistUnlockToggles(
+                _selectedGameControlBar,
+                GridOptionKeys.Achievement.OverviewSelectedGame);
+            // The achievements grid and the selected game's grid share one Compare pick: each
+            // saves it to the same entry and hands it to the other.
+            var stateStore = Services.Showcase.ShowcaseControlBarStateStore.Instance;
+            FriendCompare.PersistSelection(
+                stateStore.LoadCompareSelection(GridOptionKeys.Achievement.OverviewSelectedGame),
+                state =>
+                {
+                    stateStore.SaveCompareSelection(GridOptionKeys.Achievement.OverviewSelectedGame, state);
+                    RecentFriendCompare.AdoptSelection(state);
+                });
+            RecentFriendCompare.PersistSelection(
+                stateStore.LoadCompareSelection(GridOptionKeys.Achievement.OverviewRecent),
+                state =>
+                {
+                    stateStore.SaveCompareSelection(GridOptionKeys.Achievement.OverviewRecent, state);
+                    FriendCompare.AdoptSelection(state);
+                });
             _selectedGameControlBar.FilterChanged += OnSelectedGameControlBarFilterChanged;
             _allAchievementsControlBar.FilterChanged += OnAllAchievementsControlBarFilterChanged;
 
@@ -359,9 +374,11 @@ namespace PlayniteAchievements.ViewModels
             ClearGameSelectionCommand = new RelayCommand(_ => ClearGameSelection());
             NavigateToGameCommand = new RelayCommand(param => NavigateToGame(param as GameSummaryItem));
 
-            // Subscribe to progress events
-            _refreshService.CacheDeltaUpdated += OnCacheDeltaUpdated;
-            _refreshService.CacheInvalidated += OnCacheInvalidated;
+            if (_cacheReads?.Feed != null)
+            {
+                _cacheReads.Feed.AchievementDataChanged += OnAchievementDataChanged;
+            }
+
             _captureLibrary = PlayniteAchievementsPlugin.Instance?.CaptureLibraryService;
             if (_captureLibrary != null)
             {
@@ -399,43 +416,17 @@ namespace PlayniteAchievements.ViewModels
 
             return string.Format(
                 System.Globalization.CultureInfo.InvariantCulture,
-                "rows={0}ach/{1}games/{2}recent selPipeline={3}games/{4}rows " +
-                "searchIdx={5}/{6}/{7} selRows={8}/{9} display={10}ach/{11}games",
-                _allAchievements?.Count ?? 0,
+                "rows={0}games selPipeline={1}games/{2}rows searchIdx={3} selRows={4}/{5} " +
+                "display={6}games recent={7}loaded/{8}",
                 _allGameSummaries?.Count ?? 0,
-                _allRecentAchievements?.Count ?? 0,
                 pipelineGames,
                 pipelineRows,
-                _globalAchievementSearchIndex.Count,
                 _gameSummarySearchIndex.Count,
-                _recentAchievementSearchIndex.Count,
                 _allSelectedGameAchievements?.Count ?? 0,
                 _filteredSelectedGameAchievements?.Count ?? 0,
-                AllAchievements?.Count ?? 0,
-                GameSummaries?.Count ?? 0);
-        }
-
-        private void InitializeTimelineRangePersistence()
-        {
-            ApplySavedTimelineWindow();
-            if (GlobalTimeline != null)
-            {
-                GlobalTimeline.PropertyChanged += Timeline_PropertyChanged;
-            }
-
-            if (SelectedGameTimeline != null)
-            {
-                SelectedGameTimeline.PropertyChanged += Timeline_PropertyChanged;
-            }
-
-            // A window that ends at "today" moves at local midnight; the counts do not.
-            LocalDayRollover.Subscribe(OnLocalDayChanged);
-        }
-
-        private void OnLocalDayChanged(object sender, DateTime today)
-        {
-            GlobalTimeline?.UpdateTimelineData();
-            SelectedGameTimeline?.UpdateTimelineData();
+                GameSummaries?.Count ?? 0,
+                _recent?.LoadedItems.Cast<object>().Count() ?? 0,
+                _recent?.Count ?? 0);
         }
 
         private void InitializeGridControlBars()
@@ -449,6 +440,10 @@ namespace PlayniteAchievements.ViewModels
                     value => LeftSearchText = value,
                     L("LOCPlayAch_Filter_Games"),
                     ClearLeftSearch)
+                {
+                    Id = ShowcaseControlBarItems.Search,
+                    LabelKey = "LOCPlayAch_Filter_Games"
+                }
             };
             GameSummariesControlBar.Items.Add(new GridProviderPlatformFilter(
                 this,
@@ -457,6 +452,8 @@ namespace PlayniteAchievements.ViewModels
                 () => ProviderFilterGroups,
                 CollapseUnselectedProviderFilters)
             {
+                Id = ShowcaseControlBarItems.Platform,
+                LabelKey = "LOCPlayAch_Common_Platform",
                 Width = 170
             });
             GameSummariesControlBar.Items.Add(new GridMultiSelectFilter(
@@ -465,8 +462,11 @@ namespace PlayniteAchievements.ViewModels
                 () => SelectedCompletenessFilterText,
                 () => CompletenessFilterOptions,
                 IsCompletenessFilterSelected,
-                SetCompletenessFilterSelected)
+                SetCompletenessFilterSelected,
+                ProgressFilterChoices.Label)
             {
+                Id = ShowcaseControlBarItems.Progress,
+                LabelKey = "LOCPlayAch_Progress",
                 Width = 170
             });
             GameSummariesControlBar.Items.Add(new GridMultiSelectFilter(
@@ -477,6 +477,8 @@ namespace PlayniteAchievements.ViewModels
                 IsPlayStatusFilterSelected,
                 SetPlayStatusFilterSelected)
             {
+                Id = ShowcaseControlBarItems.Activity,
+                LabelKey = "LOCPlayAch_Filter_ActivitySelectorPlaceholder",
                 Width = 170
             });
 
@@ -489,133 +491,72 @@ namespace PlayniteAchievements.ViewModels
                     value => RightSearchText = value,
                     L("LOCPlayAch_Filter_Achievements"),
                     ClearRightSearch)
+                {
+                    Id = ShowcaseControlBarItems.Search,
+                    LabelKey = "LOCPlayAch_Filter_Achievements"
+                }
             };
+            // Compare: any friend, whose unlock state is drawn on the rows of the games they
+            // have unlocks in.
+            var recentCompareFilter = new GridMultiSelectFilter(
+                this,
+                null,
+                () => RecentFriendCompare.CompareSelectionText,
+                () => RecentFriendCompare.OptionKeys,
+                RecentFriendCompare.IsKeySelected,
+                RecentFriendCompare.SelectKey,
+                RecentFriendCompare.GetDisplayNameForKey,
+                () => RecentFriendCompare.IsCompareAvailable,
+                RecentFriendCompare.IsKeyFavorite)
+            {
+                Id = ShowcaseControlBarItems.Compare,
+                LabelKey = "LOCPlayAch_Filter_CompareSelectorPlaceholder",
+                Width = 140,
+                ToolTip = L("LOCPlayAch_Filter_CompareSelectorPlaceholder"),
+                StaysOnBar = true
+            };
+            RecentFriendCompare.PropertyChanged += (_, __) => recentCompareFilter.Refresh();
+            RecentAchievementsControlBar.Items.Add(recentCompareFilter);
+            // The unlock date range; a timeline column or calendar day in the mini-showcase sets
+            // it too, and the timeline and calendar mark whatever it holds.
+            RecentAchievementsControlBar.Items.Add(new GridDateRangeFilter(
+                this,
+                nameof(UnlockSpanFilter),
+                () => UnlockRangeFrom,
+                () => UnlockRangeTo,
+                SetUnlockRange,
+                L("LOCPlayAch_Filter_AllTime"))
+            {
+                Id = ShowcaseControlBarItems.UnlockDate,
+                LabelKey = "LOCPlayAch_Common_Unlocked",
+                AutoHideWhenUnavailable = false,
+                Width = 190
+            });
+            // Rarity (the tiers and Capstone) and trophy type, the widget bars' own filters; a
+            // rarity or trophy pie slice in the mini-showcase toggles them too. The trophy filter
+            // hides while no unlock has a trophy type.
+            _tierFilters = new RarityTrophyControlBarFilters(ScheduleAchievementFilterApply);
+            RecentAchievementsControlBar.Items.Add(_tierFilters.RarityItem);
+            RecentAchievementsControlBar.Items.Add(_tierFilters.TrophyItem);
+            // Achievement tags; a tag pie slice in the mini-showcase toggles them too. The grid
+            // lists every game here, so it offers the global tags; a selected game's grid has its
+            // own Tags filter with that game's tags.
+            RecentAchievementsControlBar.Items.Add(new GridMultiSelectFilter(
+                this,
+                nameof(SelectedTagFilterText),
+                () => SelectedTagFilterText,
+                () => TagFilterOptions,
+                IsTagFilterSelected,
+                SetTagFilterSelected,
+                key => Services.Achievements.AchievementTagRegistry.GetName(key))
+            {
+                Id = ShowcaseControlBarItems.Tag,
+                LabelKey = "LOCPlayAch_Common_Tags",
+                Width = 130,
+                IconKeyOf = key => TagControlBarFilter.IconKey(key, null)
+            });
 
             // The selected-game control bar is built and owned by _selectedGameControlBar.
-        }
-
-        private void Timeline_PropertyChanged(object sender, PropertyChangedEventArgs e)
-        {
-            if (_isApplyingTimelineRange || !(sender is TimelineViewModel timeline))
-            {
-                return;
-            }
-
-            var isWindow = e?.PropertyName == nameof(TimelineViewModel.Window);
-            var isGranularity = e?.PropertyName == nameof(TimelineViewModel.Granularity);
-            if (!isWindow && !isGranularity)
-            {
-                return;
-            }
-
-            try
-            {
-                _isApplyingTimelineRange = true;
-                // The global and selected-game charts share one window and one granularity.
-                foreach (var other in new[] { GlobalTimeline, SelectedGameTimeline })
-                {
-                    if (other == null || ReferenceEquals(other, timeline))
-                    {
-                        continue;
-                    }
-
-                    if (isWindow)
-                    {
-                        other.Window = timeline.Window;
-                    }
-                    else
-                    {
-                        other.Granularity = timeline.Granularity;
-                    }
-                }
-
-                var persisted = _settings?.Persisted;
-                if (persisted == null)
-                {
-                    return;
-                }
-
-                var changed = false;
-                if (isWindow && !Equals(persisted.OverviewTimeWindow, timeline.Window))
-                {
-                    persisted.OverviewTimeWindow = timeline.Window;
-                    changed = true;
-                }
-
-                if (isGranularity && persisted.OverviewTimelineGranularity != timeline.Granularity)
-                {
-                    persisted.OverviewTimelineGranularity = timeline.Granularity;
-                    changed = true;
-                }
-
-                if (changed)
-                {
-                    SchedulePersistTimelineSettings();
-                }
-            }
-            finally
-            {
-                _isApplyingTimelineRange = false;
-            }
-        }
-
-        // A full settings write per chip click is what makes the strip feel laggy (it serializes the
-        // whole tree and notifies every listener), so a burst of clicks collapses into one write.
-        private void SchedulePersistTimelineSettings()
-        {
-            if (_timelinePersistTimer == null)
-            {
-                _timelinePersistTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background)
-                {
-                    Interval = TimeSpan.FromMilliseconds(600)
-                };
-                _timelinePersistTimer.Tick += (_, __) => FlushTimelineSettingsPersist();
-            }
-
-            _timelinePersistTimer.Stop();
-            _timelinePersistTimer.Start();
-        }
-
-        private void FlushTimelineSettingsPersist()
-        {
-            if (_timelinePersistTimer == null || !_timelinePersistTimer.IsEnabled)
-            {
-                return;
-            }
-
-            _timelinePersistTimer.Stop();
-            _persistSettingsForUi?.Invoke();
-        }
-
-        private void ApplySavedTimelineWindow()
-        {
-            var window = _settings?.Persisted?.OverviewTimeWindow ?? TimeWindow.FromPreset(TimelineRange.OneYear);
-            var granularity = _settings?.Persisted?.OverviewTimelineGranularity ?? TimelineGranularity.Auto;
-            try
-            {
-                _isApplyingTimelineRange = true;
-                foreach (var timeline in new[] { GlobalTimeline, SelectedGameTimeline })
-                {
-                    if (timeline == null)
-                    {
-                        continue;
-                    }
-
-                    if (!Equals(timeline.Window, window))
-                    {
-                        timeline.Window = window;
-                    }
-
-                    if (timeline.Granularity != granularity)
-                    {
-                        timeline.Granularity = granularity;
-                    }
-                }
-            }
-            finally
-            {
-                _isApplyingTimelineRange = false;
-            }
         }
 
         private void CloseOverviewWindow()
@@ -786,12 +727,17 @@ namespace PlayniteAchievements.ViewModels
 
         #region Collections
 
-        public ObservableCollection<AchievementDisplayItem> AllAchievements { get; }
-
         // Overview tab collections
         public ObservableCollection<GameSummaryItem> GameSummaries { get; }
-        public ObservableCollection<AchievementDisplayItem> RecentAchievements { get; }
-        public ObservableCollection<AchievementDisplayItem> SidebarAllAchievements { get; }
+
+        /// <summary>The Achievements grid's rows, loaded as the grid shows them; null until the first summary.</summary>
+        // Skeleton rows while the grid has no read yet (a game filter waits for the snapshot).
+        public System.Collections.IList RecentAchievements => (System.Collections.IList)_recent ?? _recentPlaceholders;
+
+        private readonly List<AchievementDisplayItem> _recentPlaceholders =
+            PlaceholderRows.Create(() => new AchievementDisplayItem { IsPlaceholder = true });
+        /// <summary>The All Achievements tab's rows (every achievement, locked or not), loaded as the grid shows them.</summary>
+        public System.Collections.IList SidebarAllAchievements => (System.Collections.IList)_sidebarAll ?? _sidebarAllPlaceholders;
         public GridControlBarViewModel GameSummariesControlBar { get; private set; }
         public GridControlBarViewModel RecentAchievementsControlBar { get; private set; }
         public GridControlBarViewModel AllAchievementsControlBar => _allAchievementsControlBar.ControlBar;
@@ -800,7 +746,6 @@ namespace PlayniteAchievements.ViewModels
         private List<GameSummaryItem> _allGameSummaries = new List<GameSummaryItem>();
         private List<GameSummaryItem> _filteredGameSummaries = new List<GameSummaryItem>();
 
-        private List<AchievementDisplayItem> _allRecentAchievements = new List<AchievementDisplayItem>();
         private List<AchievementDisplayItem> _allSelectedGameAchievements = new List<AchievementDisplayItem>();
         private bool _selectedGameReloadRequested;
 
@@ -940,10 +885,8 @@ namespace PlayniteAchievements.ViewModels
         {
             PersistOverviewFilterSelections();
             OnPropertyChanged(nameof(SelectedProviderFilterText));
-            UpdateOverviewPieChartSelectionStates();
-            System.Windows.Application.Current?.Dispatcher?.BeginInvoke(
-                new Action(() => ApplyLeftFilters()),
-                System.Windows.Threading.DispatcherPriority.ContextIdle);
+            // The shared pass merges a burst (clearing several groups raises once per group).
+            ScheduleFilterApply();
         }
 
         public void ClearProviderFilters()
@@ -975,36 +918,6 @@ namespace PlayniteAchievements.ViewModels
             }
         }
 
-        /// <summary>
-        /// Toggles all platforms for a provider when its pie slice is clicked.
-        /// </summary>
-        /// <param name="sliceLabel">The display label from the clicked slice</param>
-        public void ToggleProviderFilterFromPieChart(string sliceLabel)
-        {
-            if (string.IsNullOrWhiteSpace(sliceLabel))
-            {
-                return;
-            }
-
-            // Check if "Locked" was clicked
-            if (string.Equals(sliceLabel, L("LOCPlayAch_Common_Locked"), StringComparison.OrdinalIgnoreCase))
-            {
-                ClearProviderFilters();
-                return;
-            }
-
-            // Get the provider key from the pie chart's label mapping
-            var providerKey = ProviderPieChart.GetProviderKeyFromLabel(sliceLabel);
-            if (string.IsNullOrWhiteSpace(providerKey))
-            {
-                return;
-            }
-
-            var group = ProviderFilterGroups?.FirstOrDefault(
-                g => string.Equals(g.ProviderKey, providerKey, StringComparison.OrdinalIgnoreCase));
-            group?.ToggleAll();
-        }
-
         private ObservableCollection<string> _completenessFilterOptions;
         public ObservableCollection<string> CompletenessFilterOptions
         {
@@ -1012,10 +925,17 @@ namespace PlayniteAchievements.ViewModels
             private set => SetValue(ref _completenessFilterOptions, value);
         }
 
-        public string SelectedCompletenessFilterText => GetSelectedFilterText(
-            _selectedCompletenessFilters,
-            CompletenessFilterOptions,
-            L("LOCPlayAch_Progress"));
+        public string SelectedCompletenessFilterText
+        {
+            get
+            {
+                var picked = (CompletenessFilterOptions ?? new ObservableCollection<string>())
+                    .Where(_selectedCompletenessFilters.Contains)
+                    .Select(ProgressFilterChoices.Label)
+                    .ToList();
+                return picked.Count == 0 ? L("LOCPlayAch_Progress") : string.Join(", ", picked);
+            }
+        }
 
         public bool IsCompletenessFilterSelected(string value)
         {
@@ -1031,11 +951,9 @@ namespace PlayniteAchievements.ViewModels
 
             PersistOverviewFilterSelections();
             OnPropertyChanged(nameof(SelectedCompletenessFilterText));
-            UpdateOverviewPieChartSelectionStates();
+            SaveGameSummariesBarState();
             // Defer filter application to avoid interfering with menu click handling.
-            System.Windows.Application.Current?.Dispatcher?.BeginInvoke(
-                new Action(() => { ApplyLeftFilters(); UpdateAggregatePieCharts(); }),
-                System.Windows.Threading.DispatcherPriority.ContextIdle);
+            ScheduleFilterApply();
         }
 
         private ObservableCollection<string> _playStatusFilterOptions;
@@ -1064,64 +982,85 @@ namespace PlayniteAchievements.ViewModels
 
             PersistOverviewFilterSelections();
             OnPropertyChanged(nameof(SelectedPlayStatusFilterText));
+            SaveGameSummariesBarState();
             // Defer filter application to avoid interfering with menu click handling.
-            System.Windows.Application.Current?.Dispatcher?.BeginInvoke(
-                new Action(() => { ApplyLeftFilters(); UpdateAggregatePieCharts(); }),
-                System.Windows.Threading.DispatcherPriority.ContextIdle);
+            ScheduleFilterApply();
         }
 
-        /// <summary>
-        /// Toggles progress filters when a games pie slice is clicked.
-        /// The two-slice games pie maps Incomplete to both non-complete progress buckets.
-        /// </summary>
-        /// <param name="completenessLabel">The progress label from the clicked slice.</param>
-        public void ToggleCompletenessFilterFromPieChart(string completenessLabel)
+        /// <summary>Applies a Completions pie slice click to the Progress filter: it toggles that slice's choice.</summary>
+        /// <param name="key">The slice's <see cref="ProgressFilterChoices"/> key.</param>
+        public void ToggleCompletenessFilterFromPieChart(string key)
         {
-            if (string.IsNullOrWhiteSpace(completenessLabel))
+            if (string.IsNullOrWhiteSpace(key) || !CompletenessFilterOptions.Contains(key))
             {
                 return;
             }
 
-            var completeOption = L("LOCPlayAch_Filter_Complete");
-            var inProgressOption = L("LOCPlayAch_Filter_InProgress");
-            var noProgressOption = L("LOCPlayAch_Filter_NoProgress");
-            var incompleteSliceLabel = L("LOCPlayAch_Overview_Incomplete");
-            var targetFilters = new List<string>();
-
-            if (string.Equals(completenessLabel, completeOption, StringComparison.OrdinalIgnoreCase))
+            if (!_selectedCompletenessFilters.Remove(key))
             {
-                targetFilters.Add(completeOption);
-            }
-            else if (string.Equals(completenessLabel, incompleteSliceLabel, StringComparison.OrdinalIgnoreCase))
-            {
-                targetFilters.Add(inProgressOption);
-                targetFilters.Add(noProgressOption);
-            }
-            else
-            {
-                return;
-            }
-
-            var shouldSelect = targetFilters.Any(filter => !_selectedCompletenessFilters.Contains(filter));
-            foreach (var filter in targetFilters)
-            {
-                if (shouldSelect)
-                {
-                    _selectedCompletenessFilters.Add(filter);
-                }
-                else
-                {
-                    _selectedCompletenessFilters.Remove(filter);
-                }
+                _selectedCompletenessFilters.Add(key);
             }
 
             PersistOverviewFilterSelections();
             OnPropertyChanged(nameof(SelectedCompletenessFilterText));
-            UpdateOverviewPieChartSelectionStates();
-            System.Windows.Application.Current?.Dispatcher?.BeginInvoke(
-                new Action(() => { ApplyLeftFilters(); UpdateAggregatePieCharts(); }),
-                System.Windows.Threading.DispatcherPriority.ContextIdle);
+            SaveGameSummariesBarState();
+            ScheduleFilterApply();
         }
+
+        // The Activity choices in bar order; the saved picks are positions in this list, so they
+        // survive a change of Playnite language.
+        private static IList<string> PlayStatusChoices() => new[]
+        {
+            L("LOCPlayAch_Filter_Played"),
+            L("LOCPlayAch_Filter_Unplayed")
+        };
+
+        /// <summary>
+        /// Restores the game grid's saved Progress and Activity picks, the only bar choices kept
+        /// across sessions so far.
+        /// </summary>
+        private void RestoreGameSummariesBarState()
+        {
+            var state = GridControlBarSurfaceState.Deserialize(
+                Services.Showcase.ShowcaseControlBarStateStore.Instance.LoadSurface(GridOptionKeys.GameSummaries.Overview));
+            if (state == null)
+            {
+                return;
+            }
+
+            if (state.ProgressKeys != null)
+            {
+                _selectedCompletenessFilters.Clear();
+                foreach (var key in state.ProgressKeys)
+                {
+                    _selectedCompletenessFilters.Add(key);
+                }
+            }
+
+            _selectedPlayStatusFilters.Clear();
+            foreach (var choice in GridControlBarSurfaceState.RestoreActivity(state, PlayStatusChoices()))
+            {
+                _selectedPlayStatusFilters.Add(choice);
+            }
+        }
+
+        private void SaveGameSummariesBarState()
+        {
+            var state = GridControlBarSurfaceState.Capture(
+                _selectedCompletenessFilters.Count > 0 ? _selectedCompletenessFilters : null,
+                PlayStatusChoices(),
+                _selectedPlayStatusFilters);
+            Services.Showcase.ShowcaseControlBarStateStore.Instance.SaveSurface(
+                GridOptionKeys.GameSummaries.Overview,
+                GridControlBarSurfaceState.Serialize(state));
+        }
+
+        // The games the Progress filter keeps, or null when it keeps every game.
+        private Func<GameSummaryItem, bool> CompletenessMatcher() =>
+            ProgressFilterChoices.Matcher(
+                _selectedCompletenessFilters,
+                CompletenessFilterOptions,
+                ProgressFilterChoices.CurrentOrder());
 
         public ObservableCollection<RefreshMode> RefreshModes { get; }
 
@@ -1150,11 +1089,11 @@ namespace PlayniteAchievements.ViewModels
             SelectedRefreshMode,
             RefreshModeType.Custom.GetKey(),
             StringComparison.Ordinal)
-            ? ResourceProvider.GetString("LOCPlayAch_Button_Configure")
+            ? ResourceProvider.GetString("LOCPlayAch_Common_Configure")
             : ResourceProvider.GetString("LOCPlayAch_Button_Refresh");
 
         public string RefreshOrCancelButtonText => IsRefreshing
-            ? ResourceProvider.GetString("LOCPlayAch_Button_Cancel")
+            ? ResourceProvider.GetString("LOCPlayAch_Common_Cancel")
             : RefreshActionButtonText;
 
         public string RefreshOrCancelButtonGlyph => IsRefreshing
@@ -1171,45 +1110,47 @@ namespace PlayniteAchievements.ViewModels
 
         public bool ShowRarityGlowSelectedGame => _settings?.Persisted?.OverviewSelectedGameShowRarityGlow ?? true;
 
-        public bool ColorNamesByRarityRecentAchievements => _settings?.Persisted?.OverviewRecentAchievementsColorNamesByRarity ?? false;
-
-        public bool ColorNamesByRaritySelectedGame => _settings?.Persisted?.OverviewSelectedGameColorNamesByRarity ?? false;
-
         public bool ColorRarityColumnsByRarityRecentAchievements => _settings?.Persisted?.OverviewRecentAchievementsColorRarityColumnsByRarity ?? false;
 
         public bool ColorRarityColumnsByRaritySelectedGame => _settings?.Persisted?.OverviewSelectedGameColorRarityColumnsByRarity ?? false;
 
-        public bool ShowOverviewCollectionScoreCard => _settings?.Persisted?.ShowOverviewCollectionScoreCard ?? true;
+        public bool ShowOverviewScoreCard1 => _settings?.Persisted?.ShowOverviewScoreCard1 ?? true;
 
-        public bool ShowOverviewPrestigeScoreCard => _settings?.Persisted?.ShowOverviewPrestigeScoreCard ?? true;
+        public bool ShowOverviewScoreCard2 => _settings?.Persisted?.ShowOverviewScoreCard2 ?? true;
 
-        public bool ShowOverviewScoreCards => _hasAppliedSnapshot && (ShowOverviewCollectionScoreCard || ShowOverviewPrestigeScoreCard);
+        public ScoreCardBadgePosition ScoreCard1BadgePosition =>
+            ShowcaseWidgetOptions.GetScoreCardBadgePosition(_settings?.Persisted?.OverviewScoreCard1);
 
-        public bool ShowOverviewScoreCardDivider => _hasAppliedSnapshot && ShowOverviewCollectionScoreCard && ShowOverviewPrestigeScoreCard;
+        public ScoreCardBadgePosition ScoreCard2BadgePosition =>
+            ShowcaseWidgetOptions.GetScoreCardBadgePosition(_settings?.Persisted?.OverviewScoreCard2);
 
-        public ScoreCardViewModel CollectionScoreCard { get; } = new ScoreCardViewModel(ScoreCardType.Collection);
+        public bool ShowOverviewScoreCards => ShowOverviewScoreCard1 || ShowOverviewScoreCard2;
 
-        public ScoreCardViewModel PrestigeScoreCard { get; } = new ScoreCardViewModel(ScoreCardType.Prestige);
+        public bool ShowOverviewScoreCardDivider => ShowOverviewScoreCard1 && ShowOverviewScoreCard2;
 
-        public bool ShowOverviewPieCharts =>
-            ShowOverviewGamesPieChart ||
-            ShowOverviewProviderPieChart ||
-            ShowOverviewRarityPieChart ||
-            ShowOverviewTrophyPieChart;
+        /// <summary>True until the first snapshot lands; the score cards show skeleton blocks meanwhile.</summary>
+        public bool IsSnapshotPending => !_hasAppliedSnapshot;
 
-        public bool ShowOverviewGamesPieChart => _settings?.Persisted?.ShowOverviewGamesPieChart ?? true;
+        /// <summary>The header's first score card; its options follow <see cref="PersistedSettings.OverviewScoreCard1"/>.</summary>
+        public ScoreCardViewModel ScoreCard1 { get; } = new ScoreCardViewModel(ScoreCardType.Collection);
 
-        public bool ShowOverviewProviderPieChart => _settings?.Persisted?.ShowOverviewProviderPieChart ?? true;
+        /// <summary>The header's second score card; its options follow <see cref="PersistedSettings.OverviewScoreCard2"/>.</summary>
+        public ScoreCardViewModel ScoreCard2 { get; } = new ScoreCardViewModel(ScoreCardType.Prestige);
 
-        public bool ShowOverviewRarityPieChart => _settings?.Persisted?.ShowOverviewRarityPieChart ?? true;
+        // The header cards' filters, edited from each card's settings; a change reapplies both.
+        private ScoreCardFilter _scoreCard1Filter;
+        private ScoreCardFilter _scoreCard2Filter;
 
-        public bool ShowOverviewTrophyPieChart => _settings?.Persisted?.ShowOverviewTrophyPieChart ?? true;
+        private ScoreCardFilter ScoreCard1Filter => _scoreCard1Filter ?? (_scoreCard1Filter = new ScoreCardFilter(ApplyScoreCards));
 
-        public bool ShowOverviewPiePercentages => _settings?.Persisted?.ShowOverviewPiePercentages ?? true;
-
-        public bool ShowOverviewBarCharts => _settings?.Persisted?.ShowOverviewBarCharts ?? true;
+        private ScoreCardFilter ScoreCard2Filter => _scoreCard2Filter ?? (_scoreCard2Filter = new ScoreCardFilter(ApplyScoreCards));
 
         public bool EnableFriendsFeatures => _settings?.Persisted?.EnableFriendsFeatures ?? true;
+
+        /// <summary>The Year in Review button: around the turn of the year, unless turned off in its window.</summary>
+        public bool ShowYearReviewButton =>
+            Services.YearReview.YearReviewAvailability.IsSeason(DateTime.Today)
+            && (_settings?.Persisted?.ShowYearReviewInOverview ?? true);
 
         public bool ShowOverviewGameMetadataPlatform => _settings?.Persisted?.ShowOverviewGameMetadataPlatform ?? true;
 
@@ -1373,10 +1314,7 @@ namespace PlayniteAchievements.ViewModels
 
         private void SetDisplayedSelectedGame(GameSummaryItem value)
         {
-            if (SetValueAndReturn(ref _displayedSelectedGame, value, nameof(DisplayedSelectedGame)))
-            {
-                OnPropertyChanged(nameof(TimelineSectionTitle));
-            }
+            SetValueAndReturn(ref _displayedSelectedGame, value, nameof(DisplayedSelectedGame));
         }
 
         private GameSummaryItem _selectedGame;
@@ -1385,6 +1323,13 @@ namespace PlayniteAchievements.ViewModels
             get => _selectedGame;
             set
             {
+                if (value?.IsPlaceholder == true)
+                {
+                    // A skeleton row is not a game.
+                    OnPropertyChanged(nameof(SelectedGame));
+                    return;
+                }
+
                 var previousGameId = _selectedGame?.PlayniteGameId;
                 var newGameId = value?.PlayniteGameId;
                 var keepDisplayedContent = newGameId.HasValue && IsSelectedGameContentReady;
@@ -1421,9 +1366,10 @@ namespace PlayniteAchievements.ViewModels
                     if (previousGameId != newGameId)
                     {
                         ResetSelectedGameSortToDefault();
+                        InvalidateLinkedSnapshots();
                     }
 
-                    _selectedGameControlBar.ResetFilters();
+                    _selectedGameControlBar.ResetSelections();
                     RefreshSelectedGameHeaderCounts();
                     (RefreshCommand as AsyncCommand)?.RaiseCanExecuteChanged();
                     (RefreshOrCancelCommand as RelayCommand)?.RaiseCanExecuteChanged();
@@ -1435,7 +1381,6 @@ namespace PlayniteAchievements.ViewModels
 
                     _selectedGameLoadInProgress = newGameId.HasValue;
                     NotifySelectedGameViewStateChanged();
-                    OnPropertyChanged(nameof(TimelineSectionTitle));
                     CancelSelectedGameLoad();
                     _selectedGameLoadCts = new CancellationTokenSource();
 
@@ -1531,43 +1476,6 @@ namespace PlayniteAchievements.ViewModels
 
         #region Timeline Properties
 
-        public TimelineViewModel GlobalTimeline { get; private set; }
-        public TimelineViewModel SelectedGameTimeline { get; private set; }
-        public string TimelineSectionTitle
-        {
-            get
-            {
-                var title = L("LOCPlayAch_Section_Timeline");
-                var selectedGameName = IsSelectedGameContentReady ? DisplayedSelectedGame?.GameName : null;
-                return string.IsNullOrWhiteSpace(selectedGameName)
-                    ? title
-                    : $"{title} ({selectedGameName})";
-            }
-        }
-
-        public PieChartViewModel GamesPieChart { get; private set; }
-        public PieChartViewModel RarityPieChart { get; private set; }
-        public PieChartViewModel ProviderPieChart { get; private set; }
-        public PieChartViewModel TrophyPieChart { get; private set; }
-
-        private string _rarityPieChartTitle;
-        public string RarityPieChartTitle
-        {
-            get => string.IsNullOrWhiteSpace(_rarityPieChartTitle)
-                ? L("LOCPlayAch_Overview_RarityPieChart")
-                : _rarityPieChartTitle;
-            private set => SetValue(ref _rarityPieChartTitle, value);
-        }
-
-        private string _trophyPieChartTitle;
-        public string TrophyPieChartTitle
-        {
-            get => string.IsNullOrWhiteSpace(_trophyPieChartTitle)
-                ? L("LOCPlayAch_Overview_TrophyPieChart")
-                : _trophyPieChartTitle;
-            private set => SetValue(ref _trophyPieChartTitle, value);
-        }
-
         // Rarity percentage properties for distribution bars
         public double CommonPercentage => TotalUnlockedOverview > 0
             ? (double)TotalCommon / TotalUnlockedOverview * 100 : 0;
@@ -1615,81 +1523,6 @@ namespace PlayniteAchievements.ViewModels
 
         #endregion
 
-        #region Filter Properties
-
-        private string _searchText = string.Empty;
-        public string SearchText
-        {
-            get => _searchText;
-            set
-            {
-                if (SetValueAndReturn(ref _searchText, value ?? string.Empty))
-                {
-                    RefreshFilter();
-                }
-            }
-        }
-
-        private bool _showUnlockedOnly;
-        public bool ShowUnlockedOnly
-        {
-            get => _showUnlockedOnly;
-            set
-            {
-                if (SetValueAndReturn(ref _showUnlockedOnly, value))
-                {
-                    if (value) _showLockedOnly = false;
-                    OnPropertyChanged(nameof(ShowLockedOnly));
-                    RefreshFilter();
-                }
-            }
-        }
-
-        private bool _showLockedOnly;
-        public bool ShowLockedOnly
-        {
-            get => _showLockedOnly;
-            set
-            {
-                if (SetValueAndReturn(ref _showLockedOnly, value))
-                {
-                    if (value) _showUnlockedOnly = false;
-                    OnPropertyChanged(nameof(ShowUnlockedOnly));
-                    RefreshFilter();
-                }
-            }
-        }
-
-        private int _sortIndex = 2; // Default to Unlock Date
-        public int SortIndex
-        {
-            get => _sortIndex;
-            set
-            {
-                if (SetValueAndReturn(ref _sortIndex, value))
-                {
-                    RefreshFilter();
-                }
-            }
-        }
-
-        #endregion
-
-        #region Status Properties
-
-        private string _statusText;
-        public string StatusText
-        {
-            get => _statusText;
-            set => SetValue(ref _statusText, value);
-        }
-
-        private int _totalCount;
-        private int _unlockedCount;
-        private int _gamesCount;
-
-        #endregion
-
         #region Commands
 
         public ICommand RefreshViewCommand { get; }
@@ -1702,7 +1535,9 @@ namespace PlayniteAchievements.ViewModels
         public ICommand RefreshSingleGameCommand { get; }
         public ICommand CloseViewCommand { get; }
         public string CloseViewToolTip =>
-            _launchContext == OverviewLaunchContext.Sidebar ? "Back to Library" : "Close";
+            ResourceProvider.GetString(_launchContext == OverviewLaunchContext.Sidebar
+                ? "LOCPlayAch_Common_BackToLibrary"
+                : "LOCPlayAch_Common_Close");
         public ICommand ClearGameSelectionCommand { get; }
         public ICommand NavigateToGameCommand { get; }
 
@@ -1716,12 +1551,7 @@ namespace PlayniteAchievements.ViewModels
             if (!isActive)
             {
                 DetachSharedSnapshotPublisher();
-                _deltaBatchTimer?.Stop();
-                lock (_deltaSync)
-                {
-                    _pendingDeltaKeys.Clear();
-                    _pendingFullResetFromDelta = false;
-                }
+                _reloadTimer?.Stop();
                 _progressTracker.NotifyDeactivated();
                 CancelPendingRefresh();
             }
@@ -1729,8 +1559,20 @@ namespace PlayniteAchievements.ViewModels
             {
                 AttachSharedSnapshotPublisher();
                 _progressTracker.SyncToCurrentState();
-                // Refresh data when overview becomes active to ensure cached changes are visible
-                _ = RefreshViewAsync();
+                _compareFriendsStale = true;
+                // Shown again with no change while hidden: the rows it kept are current.
+                if (_latestSnapshot != null && ReferenceEquals(_sharedSnapshotTarget?.CurrentSnapshot(), _latestSnapshot))
+                {
+                    RefreshCompareFriendsWhenIdle();
+                    return;
+                }
+
+                // The snapshot read goes first on the read connection: the games grid, score
+                // cards and widgets wait for it. The Achievements grid's read queues behind it.
+                // A snapshot kept from an earlier open is used while no change has made it stale.
+                // Shown again after a change, the rows it kept are read again with the snapshot.
+                _ = RefreshViewAsync(opening: _latestSnapshot == null);
+                ApplyRightFilters();
             }
         }
 
@@ -1793,7 +1635,29 @@ namespace PlayniteAchievements.ViewModels
             target.Publish(snapshot);
         }
 
-        public async Task RefreshViewAsync()
+        public Task RefreshViewAsync() => RefreshViewAsync(opening: false);
+
+        /// <summary>
+        /// Re-reads after a settings save only when the shown snapshot is no longer the current
+        /// one. Most saves are view state (a Showcase page, a column ratio, a window position),
+        /// and a change to the data or to a setting the snapshot reads marks it stale.
+        /// </summary>
+        public Task RefreshAfterSettingsSavedAsync()
+        {
+            var shown = _latestSnapshot;
+            if (shown != null && ReferenceEquals(_sharedSnapshotTarget?.CurrentSnapshot(), shown))
+            {
+                return Task.CompletedTask;
+            }
+
+            return RefreshViewAsync(opening: false);
+        }
+
+        /// <param name="opening">
+        /// The window just opened: a kept snapshot no change has made stale is used, and the
+        /// grids' reads started at open are current, so the snapshot landing does not repeat them.
+        /// </param>
+        private async Task RefreshViewAsync(bool opening)
         {
             if (!_isActive)
             {
@@ -1808,9 +1672,7 @@ namespace PlayniteAchievements.ViewModels
                 _logger?.Debug("[Overview] RefreshViewAsync requested by: " + DescribeRefreshCaller());
             }
 
-            // Ensure the UI gets a chance to paint before we begin heavy work.
-            await Task.Yield();
-
+            // The build starts now, off the UI thread, ahead of whatever UI work follows the call.
             var version = Interlocked.Increment(ref _refreshVersion);
 
             var newCts = new CancellationTokenSource();
@@ -1822,35 +1684,18 @@ namespace PlayniteAchievements.ViewModels
 
             try
             {
-                StatusText = ResourceProvider.GetString("LOCPlayAch_Status_LoadingAchievements");
-
                 await _refreshLock.WaitAsync(cancel).ConfigureAwait(false);
                 try
                 {
                     // Spoiler reveals only affect the per-game grids (a separate per-game
                     // path); the overview snapshot carries no per-achievement display items,
                     // so it builds without reveal state.
-                    OverviewDataSnapshot snapshot;
-                    snapshot = await Task.Run(
-                        () => _libraryProjectionService != null
-                            ? _libraryProjectionService.GetOverviewSnapshot(
-                                _settings,
-                                GetRevealedKeysSnapshotIfNeeded(),
-                                cancel)
-                            : _dataBuilder.Build(_settings, cancel),
-                        cancel).ConfigureAwait(false);
+                    var shared = opening ? _sharedSnapshotTarget : null;
+                    var snapshot = await Task.Run(() => shared?.CurrentSnapshot() ?? _dataBuilder.Build(_settings, cancel), cancel).ConfigureAwait(false);
 
-                    // Still off the UI thread: precompute the search-text maps so ApplySnapshot
-                    // only performs a cheap swap instead of tokenizing every item on the UI thread.
-                    Dictionary<AchievementDisplayItem, string> globalEntries;
-                    Dictionary<GameSummaryItem, string> gameEntries;
-                    Dictionary<AchievementDisplayItem, string> recentEntries;
-                    using (PerfScope.Start(_logger, "Overview.BuildSearchEntries", thresholdMs: 15))
-                    {
-                        globalEntries = _globalAchievementSearchIndex.BuildEntries(snapshot?.Achievements);
-                        gameEntries = _gameSummarySearchIndex.BuildEntries(snapshot?.GameSummaries);
-                        recentEntries = _recentAchievementSearchIndex.BuildEntries(snapshot?.RecentAchievements);
-                    }
+                    // Still off the UI thread: precompute the search-text map so ApplySnapshot
+                    // only performs a cheap swap instead of tokenizing every game on the UI thread.
+                    var gameEntries = _gameSummarySearchIndex.BuildEntries(snapshot?.GameSummaries);
 
                     System.Windows.Application.Current?.Dispatcher?.InvokeIfNeeded(() =>
                     {
@@ -1866,7 +1711,7 @@ namespace PlayniteAchievements.ViewModels
 
                         using (PerfScope.Start(_logger, "Overview.ApplySnapshot", thresholdMs: 15))
                         {
-                            ApplySnapshot(snapshot, globalEntries, gameEntries, recentEntries);
+                            ApplySnapshot(snapshot, gameEntries, readsCurrent: opening);
                         }
                     });
                 }
@@ -1882,7 +1727,6 @@ namespace PlayniteAchievements.ViewModels
             catch (Exception ex)
             {
                 _logger?.Error(ex, "Failed to refresh overview achievements");
-                StatusText = string.Format(ResourceProvider.GetString("LOCPlayAch_Error_RefreshFailed"), ex.Message);
             }
         }
 
@@ -1913,11 +1757,6 @@ namespace PlayniteAchievements.ViewModels
             {
                 _ = ExecuteRefreshAsync();
             }
-        }
-
-        public void ClearSearch()
-        {
-            SearchText = string.Empty;
         }
 
         public void ClearLeftSearch()
@@ -1962,7 +1801,6 @@ namespace PlayniteAchievements.ViewModels
             catch (Exception ex)
             {
                 _logger?.Error(ex, $"{SelectedRefreshMode} refresh failed");
-                StatusText = string.Format(ResourceProvider.GetString("LOCPlayAch_Error_RefreshFailed"), ex.Message);
             }
             finally
             {
@@ -2006,7 +1844,6 @@ namespace PlayniteAchievements.ViewModels
                 }
                 else
                 {
-                    StatusText = ResourceProvider.GetString("LOCPlayAch_Overview_NoGameSelected");
                     return null;
                 }
             }
@@ -2062,7 +1899,6 @@ namespace PlayniteAchievements.ViewModels
             catch (Exception ex)
             {
                 _logger?.Error(ex, $"Single game refresh failed for game ID {gameId}");
-                StatusText = string.Format(ResourceProvider.GetString("LOCPlayAch_Error_RefreshFailed"), ex.Message);
             }
             finally
             {
@@ -2151,9 +1987,8 @@ namespace PlayniteAchievements.ViewModels
 
         private void ApplySnapshot(
             OverviewDataSnapshot snapshot,
-            Dictionary<AchievementDisplayItem, string> globalSearchEntries = null,
             Dictionary<GameSummaryItem, string> gameSummarySearchEntries = null,
-            Dictionary<AchievementDisplayItem, string> recentSearchEntries = null)
+            bool readsCurrent = false)
         {
             if (_disposed)
             {
@@ -2176,34 +2011,12 @@ namespace PlayniteAchievements.ViewModels
 
             _selectedGamePipeline.InvalidateAll();
 
-            // Canaries on the OUTGOING full row sets. A full rebuild replaces every row at once,
-            // unlike the per-game delta swap, so retention here is invisible to the delta
-            // canaries. A live count that grows per refresh means the previous library-wide set
-            // (and the grid containers and bindings attached to it) is still rooted.
-            //
-            // The list objects, not a sampled row: the previous form took _allAchievements
-            // .FirstOrDefault(), and Track ignores null, so on the summary-only path -- where
-            // _allAchievements is empty -- this canary reported nothing at all. It stayed silent
-            // through a reported session that grew the managed heap from 122 MB to 912 MB, which
-            // is the one thing it existed to catch. Tracking the container also answers the
-            // sharper question: if the outgoing list is still rooted, so is every row in it.
-            Common.LeakWatch.Track("Row.replacedFullSet", _allAchievements);
+            // A canary on the OUTGOING game rows: a live count that grows per refresh means the
+            // previous set (and the grid containers and bindings attached to it) is still rooted.
             Common.LeakWatch.Track("Row.replacedGameSummarySet", _allGameSummaries);
-            Common.LeakWatch.Track("Row.replacedRecentSet", _allRecentAchievements);
 
             _latestSnapshot = snapshot;
-            _allAchievements = snapshot.Achievements ?? new List<AchievementDisplayItem>();
-            if (globalSearchEntries != null)
-            {
-                _globalAchievementSearchIndex.LoadEntries(globalSearchEntries);
-            }
-            else
-            {
-                _globalAchievementSearchIndex.Rebuild(_allAchievements);
-            }
-
-            CollectionHelper.Replace(AllAchievements, _allAchievements);
-
+            _everyGameQuery = null;
             _allGameSummaries = snapshot.GameSummaries ?? new List<GameSummaryItem>();
             Services.Captures.CapturePresenceMarker.MarkSummaries(_allGameSummaries, _captureLibrary);
             if (gameSummarySearchEntries != null)
@@ -2215,9 +2028,11 @@ namespace PlayniteAchievements.ViewModels
                 _gameSummarySearchIndex.Rebuild(_allGameSummaries);
             }
 
-            SetRecentAchievementsSource(
-                snapshot.RecentAchievements,
-                recentSearchEntries);
+            // The trophy options show while some game has trophies.
+            if (_tierFilters.UpdateGames(_allGameSummaries))
+            {
+                RecentAchievementsControlBar?.Refresh();
+            }
 
             UpdateProviderFilterOptions(_allGameSummaries);
             UpdateCompletenessFilterOptions();
@@ -2226,30 +2041,42 @@ namespace PlayniteAchievements.ViewModels
             // Initialize filtered lists
             _filteredSelectedGameAchievements = new List<AchievementDisplayItem>();
 
-            ApplyOverviewSummaryCore(snapshot, updateProviderFilterOptions: false);
+            ApplyOverviewSummaryCore(snapshot);
 
-            RefreshFilter();
-            ApplyLeftFilters();
-            using (PerfScope.Start(_logger, "Overview.UpdateAggregatePieCharts", thresholdMs: 15))
+            // The data changed, so the games the achievement filters keep and the grid's rows
+            // are read again; at open they were read alongside this snapshot.
+            if (!readsCurrent)
             {
-                UpdateAggregatePieCharts();
+                _matchingGames?.SetQuery(_matchingGames.Query);
+                _recentDataChanged = true;
             }
-
-            // Finalize the right panel through its filter/sort pipeline. Copying the snapshot's
-            // recent list directly here bypasses the persisted Custom (Manual) ordering.
-            ApplyRightFilters();
+            ApplyLeftFilters();
 
             // A full snapshot replaces every game's rows, so the selected game's own rows are
-            // stale too. This used to happen by accident: the selection restore in
-            // ApplyLeftFilters re-assigned a freshly built GameSummaryItem, and the setter read
-            // the new instance as a selection change and reloaded. The setter now adopts a
-            // same-game instance without reloading, so the reload this path genuinely needs is
-            // asked for explicitly, through the same flag the per-game delta path uses.
+            // stale too. The selection restore in ApplyLeftFilters adopts a same-game instance
+            // without reloading, so the reload is asked for explicitly.
             _selectedGameReloadRequested = SelectedGame?.PlayniteGameId != null;
             _ = ReloadSelectedGameIfRequestedAsync();
 
             RefreshSelectedGameHeaderCounts();
-            UpdateFilteredStatus();
+            RefreshCompareFriendsWhenIdle();
+        }
+
+        private void RefreshCompareFriendsWhenIdle()
+        {
+            if (!_compareFriendsStale)
+            {
+                return;
+            }
+
+            _compareFriendsStale = false;
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_disposed && _isActive)
+                {
+                    RecentFriendCompare.Refresh();
+                }
+            }), System.Windows.Threading.DispatcherPriority.ContextIdle);
         }
 
         private bool IsTransientRebuildSnapshot(OverviewDataSnapshot snapshot)
@@ -2261,136 +2088,6 @@ namespace PlayniteAchievements.ViewModels
 
             var currentCount = _allGameSummaries?.Count ?? 0;
             return currentCount > 0 && snapshot.GameSummaries.Count < currentCount;
-        }
-
-        private void SetRecentAchievementsSource(
-            List<AchievementDisplayItem> recentAchievements,
-            Dictionary<AchievementDisplayItem, string> recentSearchEntries = null)
-        {
-            _allRecentAchievements = recentAchievements ?? new List<AchievementDisplayItem>();
-            Services.Captures.CapturePresenceMarker.MarkAchievements(_allRecentAchievements, _captureLibrary);
-            _filteredRecentAchievements = new List<AchievementDisplayItem>(_allRecentAchievements);
-            if (recentSearchEntries != null)
-            {
-                _recentAchievementSearchIndex.LoadEntries(recentSearchEntries);
-            }
-            else
-            {
-                _recentAchievementSearchIndex.Rebuild(_allRecentAchievements);
-            }
-        }
-
-        private bool ApplyFragmentDelta(string key, OverviewGameFragment fragment)
-        {
-            Guid gameId;
-            if (!Guid.TryParse(key, out gameId))
-            {
-                if (fragment?.PlayniteGameId.HasValue == true)
-                {
-                    gameId = fragment.PlayniteGameId.Value;
-                }
-                else
-                {
-                    _logger?.Warn($"Incremental overview delta ignored because key is not a valid game id: {key}");
-                    return false;
-                }
-            }
-
-            if (fragment == null)
-            {
-                if (_refreshService.IsRebuilding &&
-                    _allGameSummaries.Any(g => g?.PlayniteGameId == gameId))
-                {
-                    return true;
-                }
-
-                RemoveGameAchievementRows(gameId);
-                RemoveGameRows(_allGameSummaries, gameId, _gameSummarySearchIndex);
-                RemoveGameRows(_allRecentAchievements, gameId, _recentAchievementSearchIndex);
-                _selectedGamePipeline.Invalidate(gameId);
-
-                if (SelectedGame?.PlayniteGameId == gameId)
-                {
-                    SelectedGame = null;
-                }
-
-                return true;
-            }
-
-            // Canaries on the rows this delta discards. Nothing should reference them once the
-            // swap completes, so a rising live count localizes retention to whoever still holds
-            // replaced rows (grid, chart, projection) rather than to a growing cache.
-            //
-            // Every discarded row, not the first one: a single sample answers "did this row
-            // survive", which reports nothing when the set is empty and says nothing about rate.
-            // LeakWatch caps each kind at 256 entries and drops collected ones first, so a set
-            // that is being released stays near zero live while one that is leaking saturates --
-            // and the denominator is a true creation count, so the rate stays readable.
-            Common.LeakWatch.TrackAll(
-                "Row.discardedAchievement",
-                _allAchievements.Where(a => a?.PlayniteGameId == gameId));
-            Common.LeakWatch.TrackAll(
-                "Row.discardedGameSummary",
-                _allGameSummaries.Where(g => g?.PlayniteGameId == gameId));
-
-            RemoveGameAchievementRows(gameId);
-            RemoveGameRows(_allGameSummaries, gameId, _gameSummarySearchIndex);
-            RemoveGameRows(_allRecentAchievements, gameId, _recentAchievementSearchIndex);
-            _selectedGamePipeline.Invalidate(gameId);
-
-            // The delta replaces the library rows but not the selected game's, which are their own
-            // instances built by the pipeline. The reload updates those rows in place -- icons,
-            // category labels, the category filter and grouping, and everything else a
-            // customization moves -- so one path covers every facet. Reloading only when an icon
-            // patch failed left a category created or renamed in the Manage window missing from
-            // this pane for as long as the game stayed selected.
-            if (SelectedGame?.PlayniteGameId == gameId)
-            {
-                _selectedGameReloadRequested = true;
-            }
-
-            if (fragment.Achievements != null && fragment.Achievements.Count > 0)
-            {
-                _allAchievements.AddRange(fragment.Achievements);
-                _filteredGlobalAchievementCount += CountFilteredRows(fragment.Achievements);
-            }
-
-            if (fragment.GameSummary != null)
-            {
-                _allGameSummaries.Add(fragment.GameSummary);
-            }
-
-            if (fragment.RecentAchievements != null && fragment.RecentAchievements.Count > 0)
-            {
-                _allRecentAchievements.AddRange(fragment.RecentAchievements);
-            }
-
-            // Only the rows just swapped in need stamping: they are freshly built, so their
-            // session-only HasCaptures defaults to false, while every other row in the library
-            // still carries the mark it was given. Re-stamping all three library lists per delta
-            // instead copied them and re-ran the capture scan over the whole library for one
-            // changed game. _allSelectedGameAchievements is not stamped here because
-            // LoadSelectedGameAchievementsAsync marks its own rows, and a custom-data edit cannot
-            // move a capture.
-            if (fragment.GameSummary != null)
-            {
-                Services.Captures.CapturePresenceMarker.MarkSummaries(
-                    new[] { fragment.GameSummary }, _captureLibrary);
-            }
-
-            if (fragment.Achievements != null && fragment.Achievements.Count > 0)
-            {
-                Services.Captures.CapturePresenceMarker.MarkAchievements(
-                    fragment.Achievements, _captureLibrary);
-            }
-
-            if (fragment.RecentAchievements != null && fragment.RecentAchievements.Count > 0)
-            {
-                Services.Captures.CapturePresenceMarker.MarkAchievements(
-                    fragment.RecentAchievements, _captureLibrary);
-            }
-
-            return true;
         }
 
         private static HashSet<string> ReadIconOverrideKeys(Guid gameId)
@@ -2409,60 +2106,6 @@ namespace PlayniteAchievements.ViewModels
             }
 
             return keys;
-        }
-
-        private OverviewDataSnapshot BuildSnapshotFromSourceLists()
-        {
-            var snapshot = new OverviewDataSnapshot
-            {
-                Achievements = _allAchievements ?? new List<AchievementDisplayItem>(),
-                GameSummaries = _allGameSummaries ?? new List<GameSummaryItem>(),
-                RecentAchievements = _allRecentAchievements ?? new List<AchievementDisplayItem>(),
-                GlobalUnlockCountsByDate = new Dictionary<DateTime, int>(),
-                UnlockCountsByDateByGame = new Dictionary<Guid, Dictionary<DateTime, int>>(),
-                UnlockedByProvider = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase),
-                // Deltas never touch identities; carry the last full build's forward so
-                // profile consumers of a delta-built snapshot keep the resolved user.
-                CurrentUserIdentities = _latestSnapshot?.CurrentUserIdentities
-                    ?? new List<Models.Friends.FriendIdentity>(),
-                // Same for the Unlock Next pool: a delta rebuilds from the unlocked source lists,
-                // which never held the locked candidates, so carrying the last full build's pool
-                // forward keeps the mosaic populated between full rebuilds.
-                UnlockNextCandidates = _latestSnapshot?.UnlockNextCandidates
-                    ?? new List<AchievementDisplayItem>(),
-                UnlockNextPoolBuilt = _latestSnapshot?.UnlockNextPoolBuilt ?? false,
-                // The pinned-locked rows a delta keeps are the last full build's, so the pins it
-                // accounted for are too.
-                AchievementPinKeysAtBuild = _latestSnapshot?.AchievementPinKeysAtBuild
-                    ?? new HashSet<string>(StringComparer.Ordinal)
-            };
-
-            for (var i = 0; i < snapshot.RecentAchievements.Count; i++)
-            {
-                var item = snapshot.RecentAchievements[i];
-                if (item == null)
-                {
-                    continue;
-                }
-
-                if (!item.UnlockTimeUtc.HasValue)
-                {
-                    continue;
-                }
-
-                Services.Overview.UnlockDayCounts.Add(
-                    snapshot.GlobalUnlockCountsByDate,
-                    snapshot.UnlockCountsByDateByGame,
-                    item.PlayniteGameId,
-                    item.UnlockTimeUtc.Value);
-            }
-
-            Common.LeakWatch.Track("OverviewSnapshot.delta", snapshot);
-            snapshot.TotalByProvider = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            snapshot.ApplyGameSummaryTotals(snapshot.GameSummaries, AddClamped);
-            ApplyScoreSnapshotFromValues(snapshot, snapshot.CollectorScore, snapshot.PrestigeScore);
-
-            return snapshot;
         }
 
         private static void ApplyScoreSnapshotFromValues(
@@ -2500,12 +2143,7 @@ namespace PlayniteAchievements.ViewModels
             return snapshot.DisplayLevel > 0 ? snapshot.DisplayLevel : snapshot.Level;
         }
 
-        private void ApplyOverviewSummaryFromSnapshot(OverviewDataSnapshot snapshot)
-        {
-            ApplyOverviewSummaryCore(snapshot, updateProviderFilterOptions: true);
-        }
-
-        private void ApplyOverviewSummaryCore(OverviewDataSnapshot snapshot, bool updateProviderFilterOptions)
+        private void ApplyOverviewSummaryCore(OverviewDataSnapshot snapshot)
         {
             if (snapshot == null)
             {
@@ -2514,15 +2152,6 @@ namespace PlayniteAchievements.ViewModels
 
             NormalizeScoreSnapshot(snapshot);
             _latestSnapshot = snapshot;
-            if (updateProviderFilterOptions)
-            {
-                UpdateProviderFilterOptions(snapshot.GameSummaries ?? new List<GameSummaryItem>());
-                UpdateCompletenessFilterOptions();
-            }
-
-            _totalCount = snapshot.TotalAchievements;
-            _unlockedCount = snapshot.TotalUnlocked;
-            _gamesCount = snapshot.TotalGames;
 
             TotalGameSummaries = snapshot.TotalGames;
             TotalAchievementsOverview = snapshot.TotalAchievements;
@@ -2549,27 +2178,8 @@ namespace PlayniteAchievements.ViewModels
             OnPropertyChanged(nameof(RarePercentage));
             OnPropertyChanged(nameof(UltraRarePercentage));
 
-            IDictionary<DateTime, int> selectedTimelineCounts = null;
-            IDictionary<DateTime, int> timelineCountsToShow = snapshot.GlobalUnlockCountsByDate;
-
-            if (SelectedGame?.PlayniteGameId.HasValue == true)
-            {
-                if (snapshot.UnlockCountsByDateByGame != null &&
-                    snapshot.UnlockCountsByDateByGame.TryGetValue(SelectedGame.PlayniteGameId.Value, out var selectedCounts))
-                {
-                    selectedTimelineCounts = selectedCounts;
-                }
-                else
-                {
-                    selectedTimelineCounts = new Dictionary<DateTime, int>();
-                }
-
-                timelineCountsToShow = selectedTimelineCounts;
-            }
-
-            GlobalTimeline.SetCounts(timelineCountsToShow);
-            SelectedGameTimeline.SetCounts(selectedTimelineCounts);
             SnapshotChanged?.Invoke(this, EventArgs.Empty);
+            InvalidateLinkedSnapshots();
             PublishSharedSnapshot(snapshot);
         }
 
@@ -2581,25 +2191,42 @@ namespace PlayniteAchievements.ViewModels
             }
 
             _hasAppliedSnapshot = true;
-            OnPropertyChanged(nameof(ShowOverviewScoreCards));
-            OnPropertyChanged(nameof(ShowOverviewScoreCardDivider));
+            OnPropertyChanged(nameof(IsSnapshotPending));
         }
 
         private void ApplyScoreCards()
         {
             var useUniformRarityBadges = UseUniformRarityBadges;
-            CollectionScoreCard.Apply(
-                CollectorScore,
-                CollectorLevel,
-                CollectorLevelProgress,
-                CollectorRank,
-                useUniformRarityBadges);
-            PrestigeScoreCard.Apply(
-                PrestigeScore,
-                PrestigeLevel,
-                PrestigeLevelProgress,
-                PrestigeRank,
-                useUniformRarityBadges);
+            var snapshot = _latestSnapshot ?? new OverviewDataSnapshot
+            {
+                CollectorScore = CollectorScore,
+                PrestigeScore = PrestigeScore
+            };
+            ApplyScoreCard(ScoreCard1, ScoreCard1Filter, _settings?.Persisted?.OverviewScoreCard1, snapshot, useUniformRarityBadges);
+            ApplyScoreCard(ScoreCard2, ScoreCard2Filter, _settings?.Persisted?.OverviewScoreCard2, snapshot, useUniformRarityBadges);
+        }
+
+        // As the Scores widget applies its card: a points card narrows to the games its filters
+        // keep, which also give it rarity badges and one game's art when its options ask.
+        private static void ApplyScoreCard(
+            ScoreCardViewModel card,
+            ScoreCardFilter filter,
+            ShowcaseWidgetInstanceSettings options,
+            OverviewDataSnapshot snapshot,
+            bool useUniformRarityBadges)
+        {
+            if (options == null)
+            {
+                return;
+            }
+
+            var type = ShowcaseWidgetOptions.GetScoreCardType(options);
+            var narrowed = filter.Apply(snapshot, type, options, out var keptGames, out _);
+            card.SetUseCustomColors(ShowcaseWidgetOptions.GetScoreCardUseCustomColors(options));
+            card.SetShowTotal(ShowcaseWidgetOptions.GetScoreCardShowTotal(options));
+            card.ApplyFor(type, narrowed, useUniformRarityBadges);
+            card.SetRarityBadges(ScoreCardFilter.RarityBadgesFor(options, keptGames));
+            card.SetGameArt(ScoreCardFilter.GameArtFor(options, keptGames));
         }
 
         private void NormalizeScoreSnapshot(OverviewDataSnapshot snapshot)
@@ -2628,21 +2255,13 @@ namespace PlayniteAchievements.ViewModels
             snapshot.PrestigeLevel = PrestigeLevel;
             snapshot.PrestigeLevelProgress = PrestigeLevelProgress;
             snapshot.PrestigeRank = PrestigeRank;
-        }
 
-        private static int AddClamped(int current, int value)
-        {
-            if (value <= 0)
+            // The platform scores ride along so the header's platform cards hold their value too.
+            var previous = _latestSnapshot;
+            if (previous != null)
             {
-                return current;
+                snapshot.ApplyPlatformScores(previous.PointsTotals);
             }
-
-            if (current > int.MaxValue - value)
-            {
-                return int.MaxValue;
-            }
-
-            return current + value;
         }
 
         /// <summary>
@@ -2782,18 +2401,17 @@ namespace PlayniteAchievements.ViewModels
             }
 
             OnPropertyChanged(nameof(SelectedProviderFilterText));
-            UpdateOverviewPieChartSelectionStates();
         }
 
+        // The Progress choices follow the Achievement styles; picks a style no longer offers are
+        // kept, unused, so turning it back on restores them.
         private void UpdateCompletenessFilterOptions()
         {
-            var options = new List<string>
-            {
-                L("LOCPlayAch_Filter_Complete"),
-                L("LOCPlayAch_Filter_InProgress"),
-                L("LOCPlayAch_Filter_NoProgress")
-            };
-
+            // Only the finishes some game shows, so a choice never empties the grid.
+            var options = ProgressFilterChoices.Keys(
+                ProgressFilterChoices.CurrentOrder(),
+                includeNoProgress: true,
+                _allGameSummaries);
             if (CompletenessFilterOptions == null)
             {
                 CompletenessFilterOptions = new ObservableCollection<string>(options);
@@ -2803,13 +2421,7 @@ namespace PlayniteAchievements.ViewModels
                 CollectionHelper.SynchronizeCollection(CompletenessFilterOptions, options);
             }
 
-            if (PruneFilterSelections(_selectedCompletenessFilters, CompletenessFilterOptions))
-            {
-                ApplyLeftFilters();
-            }
-
             OnPropertyChanged(nameof(SelectedCompletenessFilterText));
-            UpdateOverviewPieChartSelectionStates();
         }
 
         private void UpdatePlayStatusFilterOptions()
@@ -2865,8 +2477,8 @@ namespace PlayniteAchievements.ViewModels
                     ResolveCompletenessFilterToken,
                     _selectedCompletenessFilters))
             {
-                _selectedCompletenessFilters.Add(L("LOCPlayAch_Filter_Complete"));
-                _selectedCompletenessFilters.Add(L("LOCPlayAch_Filter_InProgress"));
+                _selectedCompletenessFilters.Add(ProgressFilterChoices.Completed);
+                _selectedCompletenessFilters.Add(ProgressFilterChoices.InProgress);
             }
 
             _selectedPlayStatusFilters.Clear();
@@ -3001,12 +2613,12 @@ namespace PlayniteAchievements.ViewModels
             switch ((token ?? string.Empty).Trim().ToLowerInvariant())
             {
                 case "complete":
-                    return L("LOCPlayAch_Filter_Complete");
+                    return ProgressFilterChoices.Completed;
                 case "incomplete":
                 case "inprogress":
-                    return L("LOCPlayAch_Filter_InProgress");
+                    return ProgressFilterChoices.InProgress;
                 case "noprogress":
-                    return L("LOCPlayAch_Filter_NoProgress");
+                    return ProgressFilterChoices.NoProgress;
                 default:
                     return token;
             }
@@ -3027,6 +2639,10 @@ namespace PlayniteAchievements.ViewModels
 
         private string GetCompletenessFilterToken(string value)
         {
+            if (string.Equals(value, ProgressFilterChoices.Completed, StringComparison.OrdinalIgnoreCase)) return "complete";
+            if (string.Equals(value, ProgressFilterChoices.InProgress, StringComparison.OrdinalIgnoreCase)) return "inprogress";
+            if (string.Equals(value, ProgressFilterChoices.NoProgress, StringComparison.OrdinalIgnoreCase)) return "noprogress";
+
             if (string.Equals(value, L("LOCPlayAch_Filter_Complete"), StringComparison.OrdinalIgnoreCase))
             {
                 return "complete";
@@ -3108,18 +2724,12 @@ namespace PlayniteAchievements.ViewModels
                 OnPropertyChanged(nameof(UseCoverImagesRecentAchievements));
                 OnPropertyChanged(nameof(ShowRarityGlowRecentAchievements));
                 OnPropertyChanged(nameof(ShowRarityGlowSelectedGame));
-                OnPropertyChanged(nameof(ColorNamesByRarityRecentAchievements));
-                OnPropertyChanged(nameof(ColorNamesByRaritySelectedGame));
                 OnPropertyChanged(nameof(ColorRarityColumnsByRarityRecentAchievements));
                 OnPropertyChanged(nameof(ColorRarityColumnsByRaritySelectedGame));
                 OnPropertyChanged(nameof(IncludeUnplayedGames));
                 RaiseOverviewScoreCardVisibilityChanged();
-                ApplyOverviewPieSmallSliceMode();
-                ApplyOverviewPieIncludeLocked();
-                RaiseOverviewPieChartVisibilityChanged();
-                OnPropertyChanged(nameof(ShowOverviewPiePercentages));
-                OnPropertyChanged(nameof(ShowOverviewBarCharts));
                 OnPropertyChanged(nameof(EnableFriendsFeatures));
+                OnPropertyChanged(nameof(ShowYearReviewButton));
                 OnPropertyChanged(nameof(ShowOverviewGameMetadataPlatform));
                 OnPropertyChanged(nameof(ShowOverviewGameMetadataPlaytime));
                 OnPropertyChanged(nameof(ShowOverviewGameMetadataRegion));
@@ -3140,10 +2750,18 @@ namespace PlayniteAchievements.ViewModels
                 OnPropertyChanged(nameof(OverviewSelectedGameGridRowHeight));
                 OnPropertyChanged(nameof(UseUniformRarityBadges));
                 ApplyScoreCards();
-                ApplySavedTimelineWindow();
                 _ = RefreshViewAsync();
+                UpdateCompletenessFilterOptions();
                 ApplyLeftFilters();
-                UpdateAggregatePieCharts();
+                return;
+            }
+
+            if (propertyName == nameof(PersistedSettings.ProgressDetails))
+            {
+                // The Progress choices and each finished game's badge follow the Achievement
+                // styles; re-filtering also hands the linked widgets fresh snapshots.
+                UpdateCompletenessFilterOptions();
+                ApplyLeftFilters();
                 return;
             }
 
@@ -3163,14 +2781,6 @@ namespace PlayniteAchievements.ViewModels
             {
                 OnPropertyChanged(nameof(ShowRarityGlowSelectedGame));
             }
-            else if (propertyName == nameof(PersistedSettings.OverviewRecentAchievementsColorNamesByRarity))
-            {
-                OnPropertyChanged(nameof(ColorNamesByRarityRecentAchievements));
-            }
-            else if (propertyName == nameof(PersistedSettings.OverviewSelectedGameColorNamesByRarity))
-            {
-                OnPropertyChanged(nameof(ColorNamesByRaritySelectedGame));
-            }
             else if (propertyName == nameof(PersistedSettings.OverviewRecentAchievementsColorRarityColumnsByRarity))
             {
                 OnPropertyChanged(nameof(ColorRarityColumnsByRarityRecentAchievements));
@@ -3183,30 +2793,25 @@ namespace PlayniteAchievements.ViewModels
             {
                 OnPropertyChanged(nameof(IncludeUnplayedGames));
             }
-            else if (propertyName == nameof(PersistedSettings.ShowOverviewCollectionScoreCard)
-                || propertyName == nameof(PersistedSettings.ShowOverviewPrestigeScoreCard))
+            else if (propertyName == nameof(PersistedSettings.ShowOverviewScoreCard1)
+                || propertyName == nameof(PersistedSettings.ShowOverviewScoreCard2))
             {
                 RaiseOverviewScoreCardVisibilityChanged();
             }
-            else if (propertyName == nameof(PersistedSettings.ShowOverviewPieCharts)
-                || propertyName == nameof(PersistedSettings.ShowOverviewGamesPieChart)
-                || propertyName == nameof(PersistedSettings.ShowOverviewProviderPieChart)
-                || propertyName == nameof(PersistedSettings.ShowOverviewRarityPieChart)
-                || propertyName == nameof(PersistedSettings.ShowOverviewTrophyPieChart))
+            else if (propertyName == nameof(PersistedSettings.OverviewScoreCard1)
+                || propertyName == nameof(PersistedSettings.OverviewScoreCard2))
             {
-                RaiseOverviewPieChartVisibilityChanged();
-            }
-            else if (propertyName == nameof(PersistedSettings.ShowOverviewPiePercentages))
-            {
-                OnPropertyChanged(nameof(ShowOverviewPiePercentages));
-            }
-            else if (propertyName == nameof(PersistedSettings.ShowOverviewBarCharts))
-            {
-                OnPropertyChanged(nameof(ShowOverviewBarCharts));
+                OnPropertyChanged(nameof(ScoreCard1BadgePosition));
+                OnPropertyChanged(nameof(ScoreCard2BadgePosition));
+                ApplyScoreCards();
             }
             else if (propertyName == nameof(PersistedSettings.EnableFriendsFeatures))
             {
                 OnPropertyChanged(nameof(EnableFriendsFeatures));
+            }
+            else if (propertyName == nameof(PersistedSettings.ShowYearReviewInOverview))
+            {
+                OnPropertyChanged(nameof(ShowYearReviewButton));
             }
             else if (propertyName == nameof(PersistedSettings.ShowOverviewGameMetadataPlatform))
             {
@@ -3286,7 +2891,7 @@ namespace PlayniteAchievements.ViewModels
             }
             else if (propertyName == nameof(PersistedSettings.OverviewRecentAchievementsGridMaxRows))
             {
-                SyncRecentAchievementsDisplay();
+                UpdateRecentQuery();
             }
             else if (propertyName == nameof(PersistedSettings.OverviewSelectedGameGridMaxRows))
             {
@@ -3299,29 +2904,17 @@ namespace PlayniteAchievements.ViewModels
                     item?.RefreshProviderAppearance();
                 }
 
-                UpdateAggregatePieCharts();
+                ScoreCard1.RefreshProviderAppearance();
+                ScoreCard2.RefreshProviderAppearance();
+
+                // The mini-showcase's pies and timeline draw in platform colors.
+                InvalidateLinkedSnapshots(rebuild: true);
             }
             else if (RarityAppearanceHelper.IsAppearanceSettingPropertyName(propertyName))
             {
                 OnPropertyChanged(nameof(UseUniformRarityBadges));
                 ApplyScoreCards();
-                UpdateAggregatePieCharts();
-            }
-            else if (propertyName == nameof(PersistedSettings.OverviewPieSmallSliceMode))
-            {
-                ApplyOverviewPieSmallSliceMode();
-                UpdateAggregatePieCharts();
-            }
-            else if (propertyName == nameof(PersistedSettings.OverviewPieIncludeLocked) ||
-                propertyName == nameof(PersistedSettings.ShowOverviewPiePercentages))
-            {
-                ApplyOverviewPieIncludeLocked();
-                UpdateAggregatePieCharts();
-            }
-            else if (propertyName == nameof(PersistedSettings.OverviewTimeWindow) ||
-                propertyName == nameof(PersistedSettings.OverviewTimelineGranularity))
-            {
-                ApplySavedTimelineWindow();
+                InvalidateLinkedSnapshots(rebuild: true);
             }
             else if (propertyName == nameof(PersistedSettings.DefaultAchievementSortMode))
             {
@@ -3395,6 +2988,15 @@ namespace PlayniteAchievements.ViewModels
                     ApplyRightFilters();
                 }
             }
+            else if (AchievementSortHelper.IsConfiguredDefaultSortPropertyName(
+                propertyName,
+                AchievementSortSurface.OverviewRecentAchievements))
+            {
+                if (!IsGameSelected && string.IsNullOrEmpty(_recentSortPath))
+                {
+                    ApplyRightFilters();
+                }
+            }
             else if (AchievementDisplayItem.IsAppearanceSettingPropertyName(propertyName))
             {
                 _ = RefreshViewAsync();
@@ -3403,19 +3005,10 @@ namespace PlayniteAchievements.ViewModels
 
         private void RaiseOverviewScoreCardVisibilityChanged()
         {
-            OnPropertyChanged(nameof(ShowOverviewCollectionScoreCard));
-            OnPropertyChanged(nameof(ShowOverviewPrestigeScoreCard));
+            OnPropertyChanged(nameof(ShowOverviewScoreCard1));
+            OnPropertyChanged(nameof(ShowOverviewScoreCard2));
             OnPropertyChanged(nameof(ShowOverviewScoreCards));
             OnPropertyChanged(nameof(ShowOverviewScoreCardDivider));
-        }
-
-        private void RaiseOverviewPieChartVisibilityChanged()
-        {
-            OnPropertyChanged(nameof(ShowOverviewPieCharts));
-            OnPropertyChanged(nameof(ShowOverviewGamesPieChart));
-            OnPropertyChanged(nameof(ShowOverviewProviderPieChart));
-            OnPropertyChanged(nameof(ShowOverviewRarityPieChart));
-            OnPropertyChanged(nameof(ShowOverviewTrophyPieChart));
         }
 
         private void RevealAchievement(AchievementDisplayItem item)
@@ -3428,8 +3021,6 @@ namespace PlayniteAchievements.ViewModels
             var key = AchievementDisplayItem.MakeRevealKey(item.PlayniteGameId, item.ApiName, item.GameName);
 
             item.ToggleReveal();
-            _globalAchievementSearchIndex.Invalidate(item);
-            _recentAchievementSearchIndex.Invalidate(item);
 
             lock (_revealedKeys)
             {
@@ -3444,14 +3035,16 @@ namespace PlayniteAchievements.ViewModels
             }
         }
 
-        private void OnCacheDeltaUpdated(object sender, CacheDeltaEventArgs e)
+        // A change of the data the summary reads: the projection's copy is stale too, even for a
+        // write that raised no cache event of its own (an override or a capture).
+        private void OnAchievementDataChanged(object sender, AchievementDataChange e)
         {
-            if (!_isActive || e == null)
+            if (!_isActive || _disposed || e == null || !e.Touches(AchievementQuery.CurrentUser))
             {
                 return;
             }
 
-            QueueOverviewDelta(e.IsFullReset, e.Key);
+            QueueReload();
         }
 
         private void OnCustomDataChanged(object sender, GameCustomDataChangedEventArgs e)
@@ -3462,94 +3055,22 @@ namespace PlayniteAchievements.ViewModels
             }
 
             // A reorder-only change (goals) is already applied to the rows in place by
-            // ReapplyGoalOrder. Queuing a delta would rebuild the selected game and re-run the
-            // control bar, discarding the filters the user currently has applied.
+            // ReapplyGoalOrder.
             if (!e.AffectsSummaryData)
             {
                 return;
             }
 
-            QueueOverviewDelta(isFullReset: false, key: e.PlayniteGameId.ToString("D"));
+            QueueReload();
         }
 
-        private void QueueOverviewDelta(bool isFullReset, string key)
+        /// <summary>
+        /// Reloads the summary off the UI thread at the end of a window, which then reads the
+        /// grids' rows again. A bulk refresh saves game after game, so the window widens while one
+        /// runs; a repeat inside a window does not push it out.
+        /// </summary>
+        private void QueueReload()
         {
-            System.Windows.Application.Current?.Dispatcher?.InvokeIfNeeded(() =>
-            {
-                bool addedWork;
-                lock (_deltaSync)
-                {
-                    if (isFullReset)
-                    {
-                        _pendingFullResetFromDelta = true;
-                        _pendingDeltaKeys.Clear();
-                        addedWork = true;
-                    }
-                    else if (!string.IsNullOrWhiteSpace(key))
-                    {
-                        // Add reports whether this key was not already queued.
-                        addedWork = _pendingDeltaKeys.Add(key.Trim());
-                    }
-                    else
-                    {
-                        addedWork = false;
-                    }
-                }
-
-                // Each tick recomputes library-wide state (sorts, snapshot rollups, charts,
-                // filters), so its cost is independent of how many games changed. A bulk
-                // refresh saves games steadily, which at the interactive interval produces
-                // dozens of whole-library passes per run; widening the window while a run is
-                // active collapses those into a handful without changing the end state, since
-                // the run's final invalidation queues one last pass.
-                var interval = _refreshService.IsRebuilding
-                    ? BulkDeltaBatchInterval
-                    : InteractiveDeltaBatchInterval;
-
-                // A repeat signal for a game already queued must not push the deadline out.
-                // One edit reaches here more than once -- the store's synchronous
-                // CustomDataChanged, then the editor's own scoped cache invalidation behind its
-                // 250ms debounce -- and restarting the timer each time turned a single edit into
-                // two whole-library ticks (measured at 363ms and 334ms on a 500-game library,
-                // for keys=1 both times). The tick rebuilds each key's fragment from the store
-                // when it runs, so a later signal naming the same game is already covered by the
-                // pass that is scheduled. Draining and queuing both happen on this thread, so a
-                // signal that arrives after a drain still opens a new window rather than being
-                // lost.
-                if (!addedWork && _deltaBatchTimer.IsEnabled && _deltaBatchTimer.Interval == interval)
-                {
-                    return;
-                }
-
-                _deltaBatchTimer.Interval = interval;
-                _deltaBatchTimer.Stop();
-                _deltaBatchTimer.Start();
-            });
-        }
-
-        private void OnCacheInvalidated(object sender, CacheInvalidatedEventArgs e)
-        {
-            if (!_isActive || _disposed || _refreshService.IsRebuilding)
-            {
-                return;
-            }
-
-            // Scoped invalidations (a poller tick names exactly one game) route through the
-            // existing per-game fragment path instead of the full projection + search index
-            // rebuild; only unscoped invalidations pay for the full refresh.
-            if (e != null && !e.IsFull)
-            {
-                foreach (var gameId in e.ChangedGameIds)
-                {
-                    if (gameId != Guid.Empty)
-                    {
-                        QueueOverviewDelta(isFullReset: false, key: gameId.ToString("D"));
-                    }
-                }
-
-                return;
-            }
-
             System.Windows.Application.Current?.Dispatcher?.InvokeIfNeeded(() =>
             {
                 if (!_isActive || _disposed)
@@ -3557,212 +3078,16 @@ namespace PlayniteAchievements.ViewModels
                     return;
                 }
 
-                _refreshDebounceTimer.Stop();
-                _refreshDebounceTimer.Start();
+                var interval = _refreshService.IsRebuilding ? BulkReloadInterval : InteractiveReloadInterval;
+                if (_reloadTimer.IsEnabled && _reloadTimer.Interval == interval)
+                {
+                    return;
+                }
+
+                _reloadTimer.Interval = interval;
+                _reloadTimer.Stop();
+                _reloadTimer.Start();
             });
-        }
-
-        private async void OnDeltaBatchTimerTick(object sender, EventArgs e)
-        {
-            _deltaBatchTimer.Stop();
-            try
-            {
-                await ApplyPendingDeltasAsync();
-            }
-            catch (Exception ex)
-            {
-                _logger?.Error(ex, "Failed applying incremental cache deltas.");
-            }
-        }
-
-        private async Task ApplyPendingDeltasAsync()
-        {
-            bool fullReset;
-            List<string> keys;
-            lock (_deltaSync)
-            {
-                fullReset = _pendingFullResetFromDelta;
-                keys = _pendingDeltaKeys.ToList();
-                _pendingDeltaKeys.Clear();
-
-                if (fullReset)
-                {
-                    _pendingFullResetFromDelta = false;
-                }
-            }
-
-            if (fullReset)
-            {
-                await RefreshViewAsync();
-                return;
-            }
-
-            if (keys.Count == 0)
-            {
-                return;
-            }
-
-            // Diagnostics for the per-edit hitch. This tick is queued by every custom-data edit
-            // and runs 300ms later, and most of what follows the fragment build is sized to the
-            // whole library rather than to the games that actually changed -- so the context
-            // below deliberately carries both numbers. Nothing here was instrumented, which is
-            // why a ~1s hitch could not be seen in a log at all.
-            using (var tickScope = Common.PerfScope.Start(_logger, "Overview.DeltaTick", thresholdMs: 10))
-            {
-                tickScope?.SetContext(
-                    "keys=" + keys.Count +
-                    " games=" + (_allGameSummaries?.Count ?? 0) +
-                    " recent=" + (_allRecentAchievements?.Count ?? 0) +
-                    " ach=" + (_allAchievements?.Count ?? 0));
-
-                await ApplyPendingDeltasCoreAsync(keys).ConfigureAwait(true);
-            }
-        }
-
-        private async Task ApplyPendingDeltasCoreAsync(List<string> keys)
-        {
-            var revealedCopy = GetRevealedKeysSnapshotIfNeeded();
-
-            var fragments = await Task.Run(() =>
-            {
-                var dict = new Dictionary<string, OverviewGameFragment>(StringComparer.OrdinalIgnoreCase);
-                for (var i = 0; i < keys.Count; i++)
-                {
-                    var key = keys[i];
-                    if (string.IsNullOrWhiteSpace(key))
-                    {
-                        continue;
-                    }
-
-                    var gameData = Guid.TryParse(key, out var parsedGameId)
-                        ? _achievementDataService.GetGameAchievementDataForOverview(parsedGameId)
-                        : _achievementDataService.GetVisibleGameAchievementData(key);
-
-                    // The other big per-refresh allocation: one full per-game payload read from
-                    // the cache per delta key. Only the bounded in-memory game cache should keep
-                    // these alive after the fragment is built.
-                    Common.LeakWatch.Track("OverviewGameData", gameData);
-                    // Fragments carry the game's achievement rows (unlocked + pinned): the
-                    // delta swap removes the game's old rows from _allAchievements, so a
-                    // fragment without rows would silently drop the refreshed game from the
-                    // all-achievements surfaces until the next full rebuild.
-                    dict[key] = gameData == null
-                        ? null
-                        : _dataBuilder.BuildGameFragment(
-                            _settings,
-                            revealedCopy,
-                            gameData,
-                            includeAchievementItems: true);
-                }
-
-                return dict;
-            }).ConfigureAwait(true);
-
-            if (!_isActive || _disposed)
-            {
-                return;
-            }
-
-            var requiresFallbackRefresh = false;
-            using (var scope = Common.PerfScope.Start(_logger, "Overview.DeltaTick.ApplyFragments", thresholdMs: 5))
-            {
-                scope?.SetContext("keys=" + keys.Count);
-                foreach (var key in keys)
-                {
-                    if (!ApplyFragmentDelta(key, fragments.TryGetValue(key, out var fragment) ? fragment : null))
-                    {
-                        requiresFallbackRefresh = true;
-                        break;
-                    }
-                }
-            }
-
-            if (requiresFallbackRefresh)
-            {
-                // The full refresh re-assigns SelectedGame, which rebuilds the selected game's rows
-                // on its own, so the request raised above is already answered.
-                _selectedGameReloadRequested = false;
-                await RefreshViewAsync();
-                return;
-            }
-
-            // Whole-library sorts, run per delta tick regardless of how many games changed.
-            using (var scope = Common.PerfScope.Start(_logger, "Overview.DeltaTick.Sort", thresholdMs: 5))
-            {
-                scope?.SetContext(
-                    "games=" + (_allGameSummaries?.Count ?? 0) +
-                    " recent=" + (_allRecentAchievements?.Count ?? 0));
-
-                if (string.IsNullOrEmpty(_overviewSortPath))
-                {
-                    GameSummariesSortHelper.SortByConfiguredDefault(_allGameSummaries, _settings?.Persisted);
-                }
-
-                if (string.IsNullOrEmpty(_recentSortPath))
-                {
-                    _allRecentAchievements = AchievementSortHelper.CreateDefaultSortedList(
-                        _allRecentAchievements,
-                        AchievementSortScope.RecentAchievements);
-                }
-            }
-
-            // No capture re-stamp here. ApplyFragmentDelta now marks the rows it swapped in, which
-            // are the only ones whose session-only HasCaptures was reset; doing it library-wide
-            // per tick copied all three lists and re-ran the capture scan over every game.
-
-            // No search-index rebuild here. ApplyFragmentDelta already dropped the entries for
-            // the rows it replaced, and the index fills lazily for the new ones, so rebuilding
-            // all three indexes would re-normalize the entire library on every delta batch.
-
-            // Rebuilds the whole-library snapshot -- including the global unlock-count map and one
-            // sub-dictionary per game -- then re-runs every filter and chart over it.
-            using (Common.PerfScope.Start(_logger, "Overview.DeltaTick.Snapshot", thresholdMs: 5))
-            {
-                var snapshot = BuildSnapshotFromSourceLists();
-                ApplyOverviewSummaryFromSnapshot(snapshot);
-            }
-
-            using (Common.PerfScope.Start(_logger, "Overview.DeltaTick.Filters", thresholdMs: 5))
-            {
-                // No RefreshFilter here. ApplyFragmentDelta has already adjusted
-                // _filteredGlobalAchievementCount by the changed game's contribution, which is
-                // the only thing the status line reads of that set; running the full pass
-                // re-filtered and re-sorted every achievement in the library and raised a
-                // collection Reset, per edit. Every user-driven filter and sort change still
-                // calls RefreshFilter, which rebuilds the collection and re-seeds the count.
-                ApplyLeftFilters();
-            }
-
-            using (Common.PerfScope.Start(_logger, "Overview.DeltaTick.Charts", thresholdMs: 5))
-            {
-                UpdateAggregatePieCharts();
-            }
-
-            using (var scope = Common.PerfScope.Start(_logger, "Overview.DeltaTick.RightFilters", thresholdMs: 5))
-            {
-                // With a game selected the right pane shows only that game's rows, so a delta
-                // that never touched it cannot change what the pane holds -- and re-running the
-                // control bar, the sort and the row limit for it was pure cost. With no game
-                // selected the pane shows the library's recent achievements, which the delta did
-                // move, so it still runs.
-                var selectedGameId = SelectedGame?.PlayniteGameId;
-                var selectedGameChanged = !IsGameSelected ||
-                    !selectedGameId.HasValue ||
-                    keys.Contains(selectedGameId.Value.ToString("D"), StringComparer.OrdinalIgnoreCase);
-
-                scope?.SetContext("applied=" + selectedGameChanged);
-                if (selectedGameChanged)
-                {
-                    ApplyRightFilters();
-                }
-
-                UpdateFilteredStatus();
-            }
-
-            using (Common.PerfScope.Start(_logger, "Overview.DeltaTick.SelectedGame", thresholdMs: 5))
-            {
-                await ReloadSelectedGameIfRequestedAsync();
-            }
         }
 
         /// <summary>
@@ -3802,7 +3127,7 @@ namespace PlayniteAchievements.ViewModels
             Services.Captures.CapturePresenceMarker.MarkSummaries(
                 _allGameSummaries, _captureLibrary, gameFolderFilter);
             Services.Captures.CapturePresenceMarker.MarkAchievements(
-                _allRecentAchievements, _captureLibrary, gameFolderFilter);
+                LoadedRecentRows(), _captureLibrary, gameFolderFilter);
             Services.Captures.CapturePresenceMarker.MarkAchievements(
                 _allSelectedGameAchievements, _captureLibrary, gameFolderFilter);
         }
@@ -3817,214 +3142,17 @@ namespace PlayniteAchievements.ViewModels
             RemarkCapturePresence(e?.FolderName);
         }
 
-        // Drops a game's rows and their search-index entries together. The index is keyed by row
-        // instance, so an entry left behind would both root a replaced row and answer for a row
-        // that is no longer in the list. Replacement rows are not indexed here: the index fills
-        // lazily on first lookup, which is what makes a per-delta whole-library rebuild
-        // unnecessary.
-        // One pass, not two: RemoveAll calls its predicate exactly once per element, so the
-        // index entry can be dropped there rather than in a separate walk beforehand. A delta
-        // does this for three library lists per changed game.
-        private static void RemoveGameRows(
-            List<AchievementDisplayItem> rows,
-            Guid gameId,
-            SearchTextIndex<AchievementDisplayItem> index)
+        private async void OnReloadTimerTick(object sender, EventArgs e)
         {
-            rows?.RemoveAll(row =>
-            {
-                if (row?.PlayniteGameId != gameId)
-                {
-                    return false;
-                }
-
-                index?.Invalidate(row);
-                return true;
-            });
-        }
-
-        private static void RemoveGameRows(
-            List<GameSummaryItem> rows,
-            Guid gameId,
-            SearchTextIndex<GameSummaryItem> index)
-        {
-            rows?.RemoveAll(row =>
-            {
-                if (row?.PlayniteGameId != gameId)
-                {
-                    return false;
-                }
-
-                index?.Invalidate(row);
-                return true;
-            });
-        }
-
-        private async void OnRefreshDebounceTimerTick(object sender, EventArgs e)
-        {
-            _refreshDebounceTimer.Stop();
+            _reloadTimer.Stop();
             try
             {
                 await RefreshViewAsync();
             }
             catch (Exception ex)
             {
-                _logger?.Error(ex, "Failed to auto-refresh overview on cache change");
+                _logger?.Error(ex, "Failed to reload the overview after a data change");
             }
-        }
-
-        private bool FilterAchievement(AchievementDisplayItem item, SearchQuery searchQuery)
-        {
-            if (item == null) return false;
-
-            // Search filter
-            if (searchQuery.HasValue && !_globalAchievementSearchIndex.Matches(item, searchQuery))
-            {
-                return false;
-            }
-
-            // Unlocked/Locked filters
-            if (ShowUnlockedOnly && !item.Unlocked) return false;
-            if (ShowLockedOnly && item.Unlocked) return false;
-
-            return true;
-        }
-
-        public void RefreshFilter()
-        {
-            var source = _allAchievements ?? new List<AchievementDisplayItem>();
-            var searchQuery = SearchQuery.From(SearchText);
-            var filtered = ApplySort(source.Where(item => FilterAchievement(item, searchQuery))).ToList();
-            CollectionHelper.Replace(AllAchievements, filtered);
-            _filteredGlobalAchievementCount = filtered.Count;
-            UpdateFilteredStatus();
-        }
-
-        /// <summary>
-        /// Size of the filtered global achievement set, which is all the status line reads of it.
-        /// </summary>
-        /// <remarks>
-        /// Maintained across delta ticks instead of recomputed. <see cref="RefreshFilter"/> re-ran
-        /// the filter predicate over every achievement in the library, re-sorted the result and
-        /// raised a collection Reset -- per edit, for one changed game -- and the only thing that
-        /// came of it was this number: <see cref="AllAchievements"/> is not bound by any view.
-        /// (OverviewControl binds SelectedGameAllAchievements; the AllAchievements binding in
-        /// ViewAchievementsControl belongs to ViewAchievementsViewModel.) So a delta adjusts the
-        /// count by the one game's contribution and leaves the collection to the next full
-        /// RefreshFilter, which every user-driven filter and sort change still runs.
-        /// </remarks>
-        private int _filteredGlobalAchievementCount;
-
-        /// <summary>
-        /// Drops a game's achievement rows and their search-index entries, and subtracts what
-        /// they contributed to <see cref="_filteredGlobalAchievementCount"/> — all in the single
-        /// pass <see cref="RemoveGameRows"/> was already making. The filter predicate runs only
-        /// on that game's rows.
-        /// </summary>
-        private void RemoveGameAchievementRows(Guid gameId)
-        {
-            if (_allAchievements == null || _allAchievements.Count == 0)
-            {
-                return;
-            }
-
-            var searchQuery = SearchQuery.From(SearchText);
-            var removedFiltered = 0;
-            _allAchievements.RemoveAll(row =>
-            {
-                if (row?.PlayniteGameId != gameId)
-                {
-                    return false;
-                }
-
-                if (FilterAchievement(row, searchQuery))
-                {
-                    removedFiltered++;
-                }
-
-                _globalAchievementSearchIndex?.Invalidate(row);
-                return true;
-            });
-
-            _filteredGlobalAchievementCount = Math.Max(0, _filteredGlobalAchievementCount - removedFiltered);
-        }
-
-        private int CountFilteredRows(IReadOnlyList<AchievementDisplayItem> rows)
-        {
-            if (rows == null || rows.Count == 0)
-            {
-                return 0;
-            }
-
-            var searchQuery = SearchQuery.From(SearchText);
-            var count = 0;
-            for (var i = 0; i < rows.Count; i++)
-            {
-                var row = rows[i];
-                if (row != null && FilterAchievement(row, searchQuery))
-                {
-                    count++;
-                }
-            }
-
-            return count;
-        }
-
-        private IEnumerable<AchievementDisplayItem> ApplySort(IEnumerable<AchievementDisplayItem> items)
-        {
-            switch (SortIndex)
-            {
-                case 0: // Game Name
-                    return items.OrderBy(a => a.SortingName).ThenBy(a => a.DisplayName);
-                case 1: // Achievement Name
-                    return items.OrderBy(a => a.DisplayName);
-                case 2: // Unlock Date (most recent first)
-                    return items.OrderByDescending(a => a.UnlockTimeUtc ?? DateTime.MinValue);
-                case 3: // Rarity (rarest first)
-                    return items.OrderBy(a => a.RaritySortValue).ThenByDescending(a => a.Points);
-                default:
-                    return items;
-            }
-        }
-
-        private void UpdateStats()
-        {
-            var source = _allAchievements ?? new List<AchievementDisplayItem>();
-            _totalCount = source.Count;
-            _unlockedCount = source.Count(a => a.Unlocked);
-            _gamesCount = source.Select(a => a.GameName).Distinct().Count();
-
-            UpdateFilteredStatus();
-        }
-
-        private void UpdateFilteredStatus()
-        {
-            if (_totalCount == 0)
-            {
-                StatusText = ResourceProvider.GetString("LOCPlayAch_Status_NoAchievementsCached");
-            }
-            else if (HasMaterializedGlobalAchievementItems() &&
-                     _filteredGlobalAchievementCount < _totalCount)
-            {
-                StatusText = string.Format(
-                    ResourceProvider.GetString("LOCPlayAch_Status_FilteredCounts"),
-                    _filteredGlobalAchievementCount.ToString("N0", FormattingCulture.Current),
-                    _totalCount.ToString("N0", FormattingCulture.Current),
-                    _unlockedCount.ToString("N0", FormattingCulture.Current),
-                    _gamesCount.ToString("N0", FormattingCulture.Current));
-            }
-            else
-            {
-                StatusText = string.Format(
-                    ResourceProvider.GetString("LOCPlayAch_Status_TotalCounts"),
-                    _totalCount.ToString("N0", FormattingCulture.Current),
-                    _unlockedCount.ToString("N0", FormattingCulture.Current),
-                    _gamesCount.ToString("N0", FormattingCulture.Current));
-            }
-        }
-
-        private bool HasMaterializedGlobalAchievementItems()
-        {
-            return (_allAchievements?.Count ?? 0) > 0 || _filteredGlobalAchievementCount > 0;
         }
 
         private void RecalculateOverviewStats()
@@ -4096,6 +3224,12 @@ namespace PlayniteAchievements.ViewModels
 
         private void SyncGameSummariesDisplay()
         {
+            // The skeleton rows stay until the first snapshot lists the games.
+            if (_latestSnapshot == null)
+            {
+                return;
+            }
+
             var displayItems = DisplayGridRowLimitHelper.Limit(
                 _filteredGameSummaries,
                 _settings?.Persisted?.OverviewGameSummariesGridMaxRows);
@@ -4106,13 +3240,280 @@ namespace PlayniteAchievements.ViewModels
             CollectionHelper.Replace(GameSummaries, displayItems);
         }
 
-        private void SyncRecentAchievementsDisplay()
+        /// <summary>
+        /// The Achievements grid's filters as a read: the unlocks they keep, under the summary
+        /// rules, of <paramref name="source"/>'s rows.
+        /// </summary>
+        private AchievementQuery AchievementFilterQuery(AchievementQuery source = null)
         {
-            var displayItems = DisplayGridRowLimitHelper.Limit(
-                _filteredRecentAchievements,
-                _settings?.Persisted?.OverviewRecentAchievementsGridMaxRows);
+            var query = _tierFilters.ApplyTo((source ?? AchievementQuery.CurrentUser.WithSummaryRules()).WhereUnlocked(true));
+            if (UnlockSpanFilter.HasValue)
+            {
+                query = query.WhereUnlockedBetween(_unlockRangeFrom, _unlockRangeTo);
+            }
 
-            CollectionHelper.Replace(RecentAchievements, displayItems);
+            return _selectedTagFilters.Count > 0 ? query.WhereClassification(_selectedTagFilters.ToList()) : query;
+        }
+
+        /// <summary>
+        /// Points the Achievements grid at the unlocks its filters keep, of the games the Games
+        /// grid lists, matching its search, in the column or configured order, up to the row cap.
+        /// A query that is unchanged is left alone. With no game filter on, the games listed are
+        /// every summary game, so the grid reads at open without waiting for the snapshot.
+        /// </summary>
+        private void UpdateRecentQuery()
+        {
+            if (_cacheReads == null || _disposed)
+            {
+                return;
+            }
+
+            AchievementQuery query;
+            if (ListsEveryGame())
+            {
+                query = AchievementFilterQuery(_everyGameQuery ??= _achievementDataService.SummaryQuery());
+            }
+            else if (_latestSnapshot == null)
+            {
+                return;
+            }
+            else
+            {
+                query = AchievementFilterQuery().ForGames(_filteredGameSummaries
+                    .Where(game => game?.PlayniteGameId != null)
+                    .Select(game => game.PlayniteGameId.Value));
+            }
+
+            if (SearchQuery.From(RightSearchText).HasValue)
+            {
+                query = query.WhereSearch(RightSearchText);
+            }
+
+            query = ApplyRecentSort(query);
+            var key = AchievementQuerySql.KeyOf(query);
+            var dataChanged = _recentDataChanged;
+            _recentDataChanged = false;
+            var cap = PersistedSettings.NormalizeGridMaxRows(_settings?.Persisted?.OverviewRecentAchievementsGridMaxRows);
+            if (_recent == null || cap != _recentCap)
+            {
+                _recent?.Dispose();
+                _recentCap = cap;
+                _recentKey = key;
+                _recent = new PagedRows<AchievementDisplayItem>(
+                    null,
+                    query,
+                    read => _cacheReads.Reads.SortedKeys(read),
+                    LoadRecentRows,
+                    () => new AchievementDisplayItem { IsPlaceholder = true },
+                    _scheduler,
+                    cap ?? 0,
+                    onError: ex => _logger?.Error(ex, "Failed to load the overview's achievement rows."),
+                    update: (kept, fresh) => kept.RefreshFrom(fresh),
+                    pendingRows: PlaceholderRows.Count);
+                _recent.CollectionChanged += OnRecentRowsChanged;
+                _recent.PropertyChanged += OnRecentRowsChanged;
+                OnPropertyChanged(nameof(RecentAchievements));
+                return;
+            }
+
+            if (!string.Equals(key, _recentKey, StringComparison.Ordinal))
+            {
+                _recentKey = key;
+                _recent.SetQuery(query);
+            }
+            else if (dataChanged)
+            {
+                _recent.Refresh();
+            }
+        }
+
+        /// <summary>
+        /// The All Achievements tab as a read: every achievement of every game (locked ones too),
+        /// narrowed by the tab's own bar (search, Unlocked/Locked, Rarity/Trophy) and the Overview's
+        /// Platform filter, ordered by the tab's column sort or the configured default.
+        /// </summary>
+        private void UpdateSidebarAllQuery()
+        {
+            if (_cacheReads == null || _disposed)
+            {
+                return;
+            }
+
+            var bar = _allAchievementsControlBar;
+            var query = bar.TierFilters.ApplyTo(_achievementDataService.SummaryQuery());
+
+            if (bar.ShowUnlocked != bar.ShowLocked)
+            {
+                query = query.WhereUnlocked(bar.ShowUnlocked);
+            }
+            else if (!bar.ShowUnlocked)
+            {
+                query = query.ForGames(Array.Empty<Guid>());
+            }
+
+            if (SearchQuery.From(bar.SearchText).HasValue)
+            {
+                query = query.WhereSearch(bar.SearchText);
+            }
+
+            IEnumerable<GameSummaryItem> platformProbe = _allGameSummaries ?? new List<GameSummaryItem>();
+            var platformGames = OverviewGameSummaryFilters.ApplyProviderPlatformFilter(platformProbe, ProviderFilterGroups);
+            if (!ReferenceEquals(platformGames, platformProbe))
+            {
+                query = query.ForGames(platformGames
+                    .Where(game => game?.PlayniteGameId != null)
+                    .Select(game => game.PlayniteGameId.Value));
+            }
+
+            query = ApplySidebarAllSort(query);
+            var key = AchievementQuerySql.KeyOf(query);
+            var cap = PersistedSettings.NormalizeGridMaxRows(_settings?.Persisted?.OverviewRecentAchievementsGridMaxRows);
+            if (_sidebarAll == null || cap != _sidebarAllCap)
+            {
+                _sidebarAll?.Dispose();
+                _sidebarAllCap = cap;
+                _sidebarAllKey = key;
+                _sidebarAll = new PagedRows<AchievementDisplayItem>(
+                    null,
+                    query,
+                    read => _cacheReads.Reads.SortedKeys(read),
+                    LoadRecentRows,
+                    () => new AchievementDisplayItem { IsPlaceholder = true },
+                    _scheduler,
+                    cap ?? 0,
+                    onError: ex => _logger?.Error(ex, "Failed to load the All Achievements rows."),
+                    update: (kept, fresh) => kept.RefreshFrom(fresh),
+                    pendingRows: PlaceholderRows.Count);
+                _sidebarAll.CollectionChanged += OnSidebarAllRowsChanged;
+                _sidebarAll.PropertyChanged += OnSidebarAllRowsChanged;
+                OnPropertyChanged(nameof(SidebarAllAchievements));
+                return;
+            }
+
+            if (!string.Equals(key, _sidebarAllKey, StringComparison.Ordinal))
+            {
+                _sidebarAllKey = key;
+                _sidebarAll.SetQuery(query);
+            }
+            else
+            {
+                _sidebarAll.Refresh();
+            }
+        }
+
+        // The column sort, else the configured default, else newest first.
+        private AchievementQuery ApplySidebarAllSort(AchievementQuery query)
+        {
+            if (!string.IsNullOrEmpty(_sidebarAllSortPath) && AchievementQuery.SortOfColumn(_sidebarAllSortPath) is AchievementSort column)
+            {
+                return query.OrderBy(column, _sidebarAllSortDirection == ListSortDirection.Descending);
+            }
+
+            var configured = AchievementSortHelper.GetConfiguredDefaultSort(
+                _settings?.Persisted,
+                AchievementSortSurface.AchievementDataGrid);
+            return !configured.PreservesSourceOrder && AchievementQuery.SortOfColumn(configured.SortMemberPath) is AchievementSort configuredSort
+                ? query.OrderBy(configuredSort, configured.Direction == ListSortDirection.Descending)
+                : query.OrderBy(AchievementSort.UnlockTime, descending: true);
+        }
+
+        private void OnSidebarAllRowsChanged(object sender, EventArgs e)
+        {
+            if (_sidebarAllDecorationPending)
+            {
+                return;
+            }
+
+            _sidebarAllDecorationPending = true;
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() =>
+            {
+                _sidebarAllDecorationPending = false;
+                if (_disposed || !ReferenceEquals(sender, _sidebarAll))
+                {
+                    return;
+                }
+
+                var loaded = _sidebarAll.LoadedItems.Cast<AchievementDisplayItem>().ToList();
+                Services.Captures.CapturePresenceMarker.MarkAchievements(loaded, _captureLibrary);
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        // The column sort, else the configured default, else newest first.
+        private AchievementQuery ApplyRecentSort(AchievementQuery query)
+        {
+            if (!string.IsNullOrEmpty(_recentSortPath) && AchievementQuery.SortOfColumn(_recentSortPath) is AchievementSort column)
+            {
+                return query.OrderBy(column, _recentSortDirection == ListSortDirection.Descending);
+            }
+
+            var configured = AchievementSortHelper.GetConfiguredDefaultSort(
+                _settings?.Persisted,
+                AchievementSortSurface.OverviewRecentAchievements);
+            return !configured.PreservesSourceOrder && AchievementQuery.SortOfColumn(configured.SortMemberPath) is AchievementSort configuredSort
+                ? query.OrderBy(configuredSort, configured.Direction == ListSortDirection.Descending)
+                : query.OrderBy(AchievementSort.UnlockTime, descending: true);
+        }
+
+        // Off the UI thread.
+        private IReadOnlyList<AchievementDisplayItem> LoadRecentRows(AchievementQuery query, IReadOnlyList<AchievementQuerySql.RowKey> keys)
+        {
+            using (PerfScope.Start(_logger, "Overview.LoadRows", thresholdMs: 25, context: "rows=" + keys.Count))
+            {
+                return _dataBuilder.LoadRows(_settings, query, keys);
+            }
+        }
+
+        private List<AchievementDisplayItem> LoadedRecentRows() =>
+            _recent?.LoadedItems.Cast<AchievementDisplayItem>().ToList() ?? new List<AchievementDisplayItem>();
+
+        // Rows arrive a page at a time, filled in place (an Item[] change) or added; the loaded
+        // ones take the capture marks and the compare pick once per batch of changes.
+        private void OnRecentRowsChanged(object sender, EventArgs e)
+        {
+            if (_recentDecorationPending)
+            {
+                return;
+            }
+
+            _recentDecorationPending = true;
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() =>
+            {
+                _recentDecorationPending = false;
+                if (_disposed || !ReferenceEquals(sender, _recent))
+                {
+                    return;
+                }
+
+                var loaded = LoadedRecentRows();
+                Services.Captures.CapturePresenceMarker.MarkAchievements(loaded, _captureLibrary);
+                RecentFriendCompare.SetTargetItems(loaded);
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        private void DisposeReads()
+        {
+            if (_recent != null)
+            {
+                _recent.CollectionChanged -= OnRecentRowsChanged;
+                _recent.PropertyChanged -= OnRecentRowsChanged;
+                _recent.Dispose();
+                _recent = null;
+                _recentKey = null;
+                OnPropertyChanged(nameof(RecentAchievements));
+            }
+
+            if (_sidebarAll != null)
+            {
+                _sidebarAll.CollectionChanged -= OnSidebarAllRowsChanged;
+                _sidebarAll.PropertyChanged -= OnSidebarAllRowsChanged;
+                _sidebarAll.Dispose();
+                _sidebarAll = null;
+                _sidebarAllKey = null;
+                OnPropertyChanged(nameof(SidebarAllAchievements));
+            }
+
+            _matchingGames?.Dispose();
+            _matchingGames = null;
         }
 
         /// <summary>
@@ -4148,26 +3549,9 @@ namespace PlayniteAchievements.ViewModels
                 return false;
             }
 
-            if (!string.IsNullOrEmpty(_selectedGameSortPath))
-            {
-                // Re-runs the active column sort and re-partitions goals, then syncs.
-                SortSelectedGameAchievements(_selectedGameSortPath, _selectedGameSortDirection);
-                return true;
-            }
-
-            // No column sort, so re-run exactly what the load path does: restore the natural order
-            // as the base (the configured sort may preserve source order), apply the configured
-            // default sort, then pin goals. Partitioning alone is stable, so without this a
-            // removed goal would stay stranded at the top.
-            RestoreSelectedGameNaturalOrder();
-            AchievementSortHelper.ApplyConfiguredDefaultSort(
-                _filteredSelectedGameAchievements,
-                _settings?.Persisted,
-                AchievementSortSurface.OverviewSelectedGame,
-                AchievementSortScope.GameAchievements,
-                stableOrder: AchievementSortHelper.CreateStableOrderMap(_filteredSelectedGameAchievements));
-            AchievementSortHelper.ApplyGoalsFirst(_allSelectedGameAchievements);
-            AchievementSortHelper.ApplyGoalsFirst(_filteredSelectedGameAchievements);
+            // Re-run the full ordering from the natural order rather than re-partitioning in
+            // place: partitioning alone is stable, so a removed goal would stay stranded at the top.
+            OrderSelectedGameAchievements(useSourceOrder: false);
             SyncSelectedGameAchievementsDisplay();
             return true;
         }
@@ -4237,30 +3621,18 @@ namespace PlayniteAchievements.ViewModels
 
         private void ApplyLeftFilters()
         {
+            using (PerfScope.Start(_logger, "Overview.ApplyLeftFilters", thresholdMs: 10))
+            {
+                ApplyLeftFiltersCore();
+            }
+        }
+
+        private void ApplyLeftFiltersCore()
+        {
             // Preserve selection across filter updates
             Guid? selectedGameId = SelectedGame?.PlayniteGameId;
 
-            var filtered = _allGameSummaries.AsEnumerable();
-            var searchQuery = SearchQuery.From(LeftSearchText);
-
-            // Search filter
-            if (searchQuery.HasValue)
-            {
-                filtered = filtered.Where(g => _gameSummarySearchIndex.Matches(g, searchQuery));
-            }
-
-            // Provider + platform filter
-            filtered = OverviewGameSummaryFilters.ApplyProviderPlatformFilter(filtered, ProviderFilterGroups);
-
-            filtered = OverviewGameSummaryFilters.ApplyActivityAndProgressFilters(
-                filtered,
-                _selectedPlayStatusFilters,
-                _selectedCompletenessFilters,
-                L("LOCPlayAch_Filter_Played"),
-                L("LOCPlayAch_Filter_Unplayed"),
-                L("LOCPlayAch_Filter_Complete"),
-                L("LOCPlayAch_Filter_InProgress"),
-                L("LOCPlayAch_Filter_NoProgress"));
+            var filtered = ApplyAchievementFiltersToGames(ApplyGameFilters(_allGameSummaries));
 
             _filteredGameSummaries = filtered.ToList();
             if (!string.IsNullOrEmpty(_overviewSortPath))
@@ -4288,336 +3660,47 @@ namespace PlayniteAchievements.ViewModels
                     SelectedGame = restored;
                 }
             }
-        }
 
-        private void UpdateOverviewPieChartSelectionStates()
-        {
-            ProviderPieChart?.SetSelectedLabels(
-                (ProviderFilterGroups ?? Enumerable.Empty<ProviderFilterGroup>())
-                    .Where(group => group.HasAnySelected)
-                    .Select(group => group.DisplayName)
-                    .Where(label => !string.IsNullOrWhiteSpace(label)));
-            GamesPieChart?.SetSelectedLabels(GetGamesPieChartSelectedLabels());
-        }
-
-        private IEnumerable<string> GetGamesPieChartSelectedLabels()
-        {
-            var visibleLabels = new HashSet<string>(
-                (GamesPieChart?.LegendItems ?? Enumerable.Empty<LegendItem>())
-                    .Select(item => item?.Label)
-                    .Where(label => !string.IsNullOrWhiteSpace(label)),
-                StringComparer.OrdinalIgnoreCase);
-            if (visibleLabels.Count <= 1 || _selectedCompletenessFilters.Count == 0)
+            // The Achievements grid shows the achievements of the games listed here, so it follows.
+            if (!IsGameSelected)
             {
-                return Enumerable.Empty<string>();
-            }
-
-            var labels = new List<string>();
-            var completeLabel = L("LOCPlayAch_Filter_Complete");
-            if (_selectedCompletenessFilters.Contains(completeLabel))
-            {
-                labels.Add(completeLabel);
-            }
-
-            if (_selectedCompletenessFilters.Contains(L("LOCPlayAch_Filter_InProgress")) ||
-                _selectedCompletenessFilters.Contains(L("LOCPlayAch_Filter_NoProgress")))
-            {
-                labels.Add(L("LOCPlayAch_Overview_Incomplete"));
-            }
-
-            var selectedVisibleLabels = labels
-                .Where(label => visibleLabels.Contains(label))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            return selectedVisibleLabels.Count == 1
-                ? selectedVisibleLabels
-                : Enumerable.Empty<string>();
-        }
-
-        private void ApplyOverviewPieSmallSliceMode()
-        {
-            var mode = _settings?.Persisted?.OverviewPieSmallSliceMode ?? OverviewPieSmallSliceMode.Round;
-            GamesPieChart.SmallSliceMode = mode;
-            ProviderPieChart.SmallSliceMode = mode;
-            RarityPieChart.SmallSliceMode = mode;
-            TrophyPieChart.SmallSliceMode = mode;
-        }
-
-        // The completions pie never hides its trailing slice, so it keeps the requested
-        // percentage regardless; the other three follow the setting.
-        private void ApplyOverviewPieIncludeLocked()
-        {
-            var includeLocked = _settings?.Persisted?.OverviewPieIncludeLocked ?? true;
-            var showPercentages = _settings?.Persisted?.ShowOverviewPiePercentages ?? true;
-            GamesPieChart.ShowCenterPercentageRequested = showPercentages;
-            ProviderPieChart.ShowCenterPercentageRequested = showPercentages;
-            RarityPieChart.ShowCenterPercentageRequested = showPercentages;
-            TrophyPieChart.ShowCenterPercentageRequested = showPercentages;
-            ProviderPieChart.IncludeLocked = includeLocked;
-            RarityPieChart.IncludeLocked = includeLocked;
-            TrophyPieChart.IncludeLocked = includeLocked;
-        }
-
-        private void UpdateAggregatePieCharts()
-        {
-            var snapshot = BuildPieChartSnapshotFromCurrentState();
-            var gamesPieSnapshot = BuildPieChartSnapshotFromCurrentState(useCompletedGamesPieProgressScope: true);
-
-            var completedLabel = ResourceProvider.GetString("LOCPlayAch_Filter_Complete");
-            var incompleteLabel = ResourceProvider.GetString("LOCPlayAch_Overview_Incomplete");
-            var lockedLabel = ResourceProvider.GetString("LOCPlayAch_Common_Locked");
-            var commonLabel = ResourceProvider.GetString("LOCPlayAch_Rarity_Common");
-            var uncommonLabel = ResourceProvider.GetString("LOCPlayAch_Rarity_Uncommon");
-            var rareLabel = ResourceProvider.GetString("LOCPlayAch_Rarity_Rare");
-            var ultraRareLabel = ResourceProvider.GetString("LOCPlayAch_Rarity_UltraRare");
-            var trophyPlatinumLabel = ResourceProvider.GetString("LOCPlayAch_Trophy_Platinum");
-            var trophyGoldLabel = ResourceProvider.GetString("LOCPlayAch_Trophy_Gold");
-            var trophySilverLabel = ResourceProvider.GetString("LOCPlayAch_Trophy_Silver");
-            var trophyBronzeLabel = ResourceProvider.GetString("LOCPlayAch_Trophy_Bronze");
-
-            // Finishes, not finished games: a game with several capstones offers several, so the
-            // pie partitions every finish the library holds rather than every game.
-            GamesPieChart?.SetGameData(
-                gamesPieSnapshot.PossibleCompletions,
-                gamesPieSnapshot.Completions,
-                completedLabel,
-                incompleteLabel);
-
-            var providerLookup = BuildProviderLookup(snapshot.UnlockedByProvider.Keys);
-            var providerDisplayNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var providerKey in snapshot.UnlockedByProvider.Keys)
-            {
-                providerDisplayNames[providerKey] = GetProviderFilterDisplayName(providerKey);
-            }
-            ProviderPieChart?.SetProviderData(
-                snapshot.UnlockedByProvider,
-                snapshot.TotalByProvider,
-                snapshot.TotalLocked,
-                lockedLabel,
-                providerLookup,
-                providerDisplayNames);
-
-            UpdateOverviewPieChartSelectionStates();
-            if (SelectedGame?.PlayniteGameId.HasValue == true && _selectedGameLoadInProgress)
-            {
-                return;
-            }
-
-            UpdateContextualPieCharts(
-                snapshot,
-                commonLabel,
-                uncommonLabel,
-                rareLabel,
-                ultraRareLabel,
-                trophyPlatinumLabel,
-                trophyGoldLabel,
-                trophySilverLabel,
-                trophyBronzeLabel,
-                lockedLabel);
-        }
-
-        private OverviewDataSnapshot BuildPieChartSnapshotFromCurrentState(bool useCompletedGamesPieProgressScope = false)
-        {
-            var gamesList = (useCompletedGamesPieProgressScope
-                ? GetCompletedGamesPieChartGames()
-                : GetPieChartGames()).ToList();
-            var snapshot = new OverviewDataSnapshot
-            {
-                Achievements = new List<AchievementDisplayItem>(),
-                GameSummaries = gamesList,
-                UnlockedByProvider = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase),
-                TotalByProvider = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
-            };
-
-            // No score accumulation: the pies do not read CollectorScore or PrestigeScore, and
-            // passing no adder leaves both at zero, which is what this builder always produced.
-            snapshot.ApplyGameSummaryTotals(gamesList, addClamped: null);
-
-            return snapshot;
-        }
-
-        private IEnumerable<GameSummaryItem> GetPieChartGames()
-        {
-            var filteredGames = (_allGameSummaries ?? new List<GameSummaryItem>()).Where(game => game != null);
-            return OverviewGameSummaryFilters.ApplyActivityAndProgressFilters(
-                filteredGames,
-                _selectedPlayStatusFilters,
-                _selectedCompletenessFilters,
-                L("LOCPlayAch_Filter_Played"),
-                L("LOCPlayAch_Filter_Unplayed"),
-                L("LOCPlayAch_Filter_Complete"),
-                L("LOCPlayAch_Filter_InProgress"),
-                L("LOCPlayAch_Filter_NoProgress"));
-        }
-
-        private IEnumerable<GameSummaryItem> GetCompletedGamesPieChartGames()
-        {
-            var filteredGames = (_allGameSummaries ?? new List<GameSummaryItem>()).Where(game => game != null);
-            return OverviewGameSummaryFilters.ApplyActivityAndProgressFilters(
-                filteredGames,
-                _selectedPlayStatusFilters,
-                GetCompletedGamesPieProgressFilters(),
-                L("LOCPlayAch_Filter_Played"),
-                L("LOCPlayAch_Filter_Unplayed"),
-                L("LOCPlayAch_Filter_Complete"),
-                L("LOCPlayAch_Filter_InProgress"),
-                L("LOCPlayAch_Filter_NoProgress"));
-        }
-
-        private ISet<string> GetCompletedGamesPieProgressFilters()
-        {
-            if (_selectedCompletenessFilters == null || _selectedCompletenessFilters.Count == 0)
-            {
-                return null;
-            }
-
-            var noProgressLabel = L("LOCPlayAch_Filter_NoProgress");
-            if (_selectedCompletenessFilters.Contains(noProgressLabel))
-            {
-                return null;
-            }
-
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                L("LOCPlayAch_Filter_Complete"),
-                L("LOCPlayAch_Filter_InProgress")
-            };
-        }
-
-        /// <param name="displayProviderKeys">
-        /// Provider keys present in the data being charted. Custom-only games display as keys no
-        /// registered provider owns (Custom and Custom:&lt;id&gt;), so they resolve here by key rather
-        /// than through the provider list.
-        /// </param>
-        private Dictionary<string, (string iconKey, string colorHex)> BuildProviderLookup(
-            IEnumerable<string> displayProviderKeys = null)
-        {
-            var providerLookup = new Dictionary<string, (string iconKey, string colorHex)>(StringComparer.OrdinalIgnoreCase);
-            var keys = _refreshService.Providers
-                .Select(provider => provider?.ProviderKey)
-                .Concat(displayProviderKeys ?? Enumerable.Empty<string>())
-                .Where(key => !string.IsNullOrWhiteSpace(key));
-            foreach (var providerKey in keys)
-            {
-                if (providerLookup.ContainsKey(providerKey))
+                using (PerfScope.Start(_logger, "Overview.ApplyLeftFilters.Achievements", thresholdMs: 10))
                 {
-                    continue;
-                }
-
-                if (ProviderRegistry.TryResolveProviderVisuals(
-                    providerKey,
-                    out var iconKey,
-                    out var colorHex))
-                {
-                    providerLookup[providerKey] = (iconKey, colorHex);
+                    ApplyRightFilters();
                 }
             }
-            return providerLookup;
+
+            InvalidateLinkedSnapshots();
         }
 
-        private void UpdateContextualPieCharts(
-            OverviewDataSnapshot snapshot,
-            string commonLabel = null,
-            string uncommonLabel = null,
-            string rareLabel = null,
-            string ultraRareLabel = null,
-            string trophyPlatinumLabel = null,
-            string trophyGoldLabel = null,
-            string trophySilverLabel = null,
-            string trophyBronzeLabel = null,
-            string lockedLabel = null)
+        // The Games grid's own filters: search, platform, play status and completeness. Each one
+        // passes its input through untouched while it is off.
+        private IEnumerable<GameSummaryItem> ApplyGameFilters(IEnumerable<GameSummaryItem> games)
         {
-            commonLabel ??= L("LOCPlayAch_Rarity_Common");
-            uncommonLabel ??= L("LOCPlayAch_Rarity_Uncommon");
-            rareLabel ??= L("LOCPlayAch_Rarity_Rare");
-            ultraRareLabel ??= L("LOCPlayAch_Rarity_UltraRare");
-            trophyPlatinumLabel ??= L("LOCPlayAch_Trophy_Platinum");
-            trophyGoldLabel ??= L("LOCPlayAch_Trophy_Gold");
-            trophySilverLabel ??= L("LOCPlayAch_Trophy_Silver");
-            trophyBronzeLabel ??= L("LOCPlayAch_Trophy_Bronze");
-            lockedLabel ??= L("LOCPlayAch_Common_Locked");
-
-            var selectedGame = ResolveSelectedGameForChartContext(snapshot);
-            var useSelectedRarity = selectedGame?.HasRarityPieChartData == true;
-            var useSelectedTrophy = selectedGame?.HasTrophyPieChartData == true;
-
-            if (useSelectedRarity)
+            var filtered = games;
+            var searchQuery = SearchQuery.From(LeftSearchText);
+            if (searchQuery.HasValue)
             {
-                RarityPieChart.SetRarityData(
-                    selectedGame.CommonCount,
-                    selectedGame.UncommonCount,
-                    selectedGame.RareCount,
-                    selectedGame.UltraRareCount,
-                    GetSelectedGameLockedAchievementCount(selectedGame),
-                    selectedGame.TotalCommonPossible,
-                    selectedGame.TotalUncommonPossible,
-                    selectedGame.TotalRarePossible,
-                    selectedGame.TotalUltraRarePossible,
-                    commonLabel,
-                    uncommonLabel,
-                    rareLabel,
-                    ultraRareLabel,
-                    lockedLabel);
-            }
-            else
-            {
-                RarityPieChart.SetRarityData(
-                    snapshot?.TotalCommon ?? 0,
-                    snapshot?.TotalUncommon ?? 0,
-                    snapshot?.TotalRare ?? 0,
-                    snapshot?.TotalUltraRare ?? 0,
-                    snapshot?.TotalLocked ?? 0,
-                    snapshot?.TotalCommonPossible ?? 0,
-                    snapshot?.TotalUncommonPossible ?? 0,
-                    snapshot?.TotalRarePossible ?? 0,
-                    snapshot?.TotalUltraRarePossible ?? 0,
-                    commonLabel,
-                    uncommonLabel,
-                    rareLabel,
-                    ultraRareLabel,
-                    lockedLabel);
+                filtered = filtered.Where(g => _gameSummarySearchIndex.Matches(g, searchQuery));
             }
 
-            if (useSelectedTrophy)
-            {
-                TrophyPieChart.SetTrophyData(
-                    selectedGame.TrophyPlatinumCount,
-                    selectedGame.TrophyGoldCount,
-                    selectedGame.TrophySilverCount,
-                    selectedGame.TrophyBronzeCount,
-                    selectedGame.TrophyPlatinumTotal,
-                    selectedGame.TrophyGoldTotal,
-                    selectedGame.TrophySilverTotal,
-                    selectedGame.TrophyBronzeTotal,
-                    trophyPlatinumLabel,
-                    trophyGoldLabel,
-                    trophySilverLabel,
-                    trophyBronzeLabel,
-                    lockedLabel);
-            }
-            else
-            {
-                TrophyPieChart.SetTrophyData(
-                    snapshot?.TotalPlatinum ?? 0,
-                    snapshot?.TotalGold ?? 0,
-                    snapshot?.TotalSilver ?? 0,
-                    snapshot?.TotalBronze ?? 0,
-                    snapshot?.TotalPlatinumPossible ?? 0,
-                    snapshot?.TotalGoldPossible ?? 0,
-                    snapshot?.TotalSilverPossible ?? 0,
-                    snapshot?.TotalBronzePossible ?? 0,
-                    trophyPlatinumLabel,
-                    trophyGoldLabel,
-                    trophySilverLabel,
-                    trophyBronzeLabel,
-                    lockedLabel);
-            }
+            filtered = OverviewGameSummaryFilters.ApplyProviderPlatformFilter(filtered, ProviderFilterGroups);
+            filtered = OverviewGameSummaryFilters.ApplyActivityAndProgressFilters(
+                filtered,
+                _selectedPlayStatusFilters,
+                null,
+                L("LOCPlayAch_Filter_Played"),
+                L("LOCPlayAch_Filter_Unplayed"));
+            var matchesProgress = CompletenessMatcher();
+            return matchesProgress != null ? filtered.Where(matchesProgress) : filtered;
+        }
 
-            var rarityTitle = L("LOCPlayAch_Overview_RarityPieChart");
-            var trophyTitle = L("LOCPlayAch_Overview_TrophyPieChart");
-            RarityPieChartTitle = BuildContextualPieChartTitle(rarityTitle, useSelectedRarity ? selectedGame?.GameName : null);
-            TrophyPieChartTitle = BuildContextualPieChartTitle(trophyTitle, useSelectedTrophy ? selectedGame?.GameName : null);
+        // True while no game filter is on, so the Games grid lists every game. The achievement
+        // filters narrow the Achievements grid's rows themselves.
+        private bool ListsEveryGame()
+        {
+            var probe = Array.Empty<GameSummaryItem>();
+            return ReferenceEquals(ApplyGameFilters(probe), probe);
         }
 
         private GameSummaryItem ResolveSelectedGameForChartContext(OverviewDataSnapshot snapshot)
@@ -4630,23 +3713,6 @@ namespace PlayniteAchievements.ViewModels
             var selectedGameId = SelectedGame.PlayniteGameId.Value;
             return snapshot?.GameSummaries?.FirstOrDefault(game => game?.PlayniteGameId == selectedGameId)
                 ?? SelectedGame;
-        }
-
-        private static int GetSelectedGameLockedAchievementCount(GameSummaryItem game)
-        {
-            if (game == null)
-            {
-                return 0;
-            }
-
-            return Math.Max(0, game.TotalAchievements - game.UnlockedAchievements);
-        }
-
-        private static string BuildContextualPieChartTitle(string baseTitle, string gameName)
-        {
-            return string.IsNullOrWhiteSpace(gameName)
-                ? baseTitle
-                : $"{baseTitle} ({gameName})";
         }
 
         private void UpdateSelectedGameAchievementFilterOptions(IEnumerable<AchievementDisplayItem> source)
@@ -4721,13 +3787,11 @@ namespace PlayniteAchievements.ViewModels
         {
             return OverviewGameSummaryFilters.BuildProviderFilterText(
                 ProviderFilterGroups,
-                L("LOCPlayAch_Common_Label_Platform"));
+                L("LOCPlayAch_Common_Platform"));
         }
 
         private void ApplyRightFilters(bool skipDefaultSort = false)
         {
-            var searchQuery = SearchQuery.From(RightSearchText);
-
             // Contextually filter based on IsGameSelected
             if (IsGameSelected)
             {
@@ -4737,88 +3801,19 @@ namespace PlayniteAchievements.ViewModels
                     .Apply(_allSelectedGameAchievements)
                     .ToList();
 
-                if (!string.IsNullOrEmpty(_selectedGameSortPath))
-                {
-                    SortSelectedGameAchievements(_selectedGameSortPath, _selectedGameSortDirection);
-                }
-                else if (DefaultAchievementSortMode == CompactListSortMode.DisplayOrder ||
+                OrderSelectedGameAchievements(useSourceOrder: skipDefaultSort ||
+                    DefaultAchievementSortMode == CompactListSortMode.DisplayOrder ||
                     (DefaultAchievementSortMode == CompactListSortMode.Custom &&
-                     _settings?.Persisted?.SidebarSelectedGameCustomSortUsesSourceOrder == true))
-                {
-                    SyncSelectedGameAchievementsDisplay();
-                }
-                else if (!skipDefaultSort)
-                {
-                    AchievementSortHelper.ApplyConfiguredDefaultSort(
-                        _filteredSelectedGameAchievements,
-                        _settings?.Persisted,
-                        AchievementSortSurface.OverviewSelectedGame,
-                        AchievementSortScope.GameAchievements,
-                        stableOrder: AchievementSortHelper.CreateStableOrderMap(_filteredSelectedGameAchievements));
-
-                    AchievementSortHelper.ApplyGoalsFirst(_filteredSelectedGameAchievements);
-                    SyncSelectedGameAchievementsDisplay();
-                }
-                else
-                {
-                    SyncSelectedGameAchievementsDisplay();
-                }
+                     _settings?.Persisted?.SidebarSelectedGameCustomSortUsesSourceOrder == true));
+                SyncSelectedGameAchievementsDisplay();
             }
             else if (IsAllAchievementsTabSelected)
             {
-                _allAchievementsControlBar.UpdateOptions(_allAchievements);
-                _filteredSidebarAllAchievements = _allAchievementsControlBar
-                    .Apply(_allAchievements)
-                    .ToList();
-
-                if (!string.IsNullOrEmpty(_sidebarAllSortPath))
-                {
-                    SortSidebarAllAchievements(_sidebarAllSortPath, _sidebarAllSortDirection);
-                }
-                else if (DefaultAchievementSortMode == CompactListSortMode.DisplayOrder ||
-                    (DefaultAchievementSortMode == CompactListSortMode.Custom &&
-                     _settings?.Persisted?.SidebarAllAchievementsCustomSortUsesSourceOrder == true))
-                {
-                    CollectionHelper.Replace(SidebarAllAchievements, _filteredSidebarAllAchievements);
-                }
-                else
-                {
-                    AchievementSortHelper.ApplyConfiguredDefaultSort(
-                        _filteredSidebarAllAchievements,
-                        _settings?.Persisted,
-                        AchievementSortSurface.AchievementDataGrid,
-                        AchievementSortScope.GameAchievements,
-                        stableOrder: AchievementSortHelper.CreateStableOrderMap(_filteredSidebarAllAchievements));
-                    CollectionHelper.Replace(SidebarAllAchievements, _filteredSidebarAllAchievements);
-                }
+                UpdateSidebarAllQuery();
             }
             else
             {
-                _filteredRecentAchievements = OverviewAchievementFilters.FilterRecentAchievements(
-                    _allRecentAchievements,
-                    string.Empty);
-
-                if (searchQuery.HasValue)
-                {
-                    _filteredRecentAchievements = _filteredRecentAchievements
-                        .Where(item => _recentAchievementSearchIndex.Matches(item, searchQuery))
-                        .ToList();
-                }
-
-                if (!string.IsNullOrEmpty(_recentSortPath))
-                {
-                    SortRecentAchievements(_recentSortPath, _recentSortDirection);
-                }
-                else if (DefaultAchievementSortMode == CompactListSortMode.DisplayOrder ||
-                    (DefaultAchievementSortMode == CompactListSortMode.Custom &&
-                     _settings?.Persisted?.RecentAchievementsCustomSortUsesSourceOrder == true))
-                {
-                    SyncRecentAchievementsDisplay();
-                }
-                else
-                {
-                    SyncRecentAchievementsDisplay();
-                }
+                UpdateRecentQuery();
             }
 
             RefreshSelectedGameHeaderCounts();
@@ -4910,16 +3905,6 @@ namespace PlayniteAchievements.ViewModels
 
         private void ResetRecentSortToDefault()
         {
-            _recentSecondarySorts.Clear();
-            var useManualSourceOrder =
-                DefaultAchievementSortMode == CompactListSortMode.Custom &&
-                _settings?.Persisted?.RecentAchievementsCustomSortUsesSourceOrder == true;
-            if (!useManualSourceOrder)
-            {
-                _allRecentAchievements = AchievementSortHelper.CreateDefaultSortedList(
-                    _allRecentAchievements,
-                    AchievementSortScope.RecentAchievements);
-            }
             _recentSortPath = null;
             _recentSortDirection = AchievementSortHelper.GetConfiguredDefaultSort(
                 _settings?.Persisted,
@@ -5047,11 +4032,10 @@ namespace PlayniteAchievements.ViewModels
                 return;
             }
 
-            _logger?.Debug(
+            ForkLog.Wrap(_logger)?.Debug(
                 $"[OverviewSort] context={context} mode={persisted.DefaultAchievementSortMode} " +
                 $"recentPath='{_recentSortPath ?? "<source>"}' recentSource={persisted.RecentAchievementsCustomSortUsesSourceOrder} " +
-                $"selectedPath='{_selectedGameSortPath ?? "<source>"}' selectedSource={persisted.SidebarSelectedGameCustomSortUsesSourceOrder} " +
-                $"displaySelectedMode={persisted.OverviewSelectedGameGridSortMode}");
+                $"selectedPath='{_selectedGameSortPath ?? "<source>"}' selectedSource={persisted.SidebarSelectedGameCustomSortUsesSourceOrder}");
         }
 
         public void ApplyDefaultSidebarAllSort()
@@ -5118,14 +4102,6 @@ namespace PlayniteAchievements.ViewModels
             // Fire visibility notifications after the current selection load has settled so the
             // selected-game grid is not realized with empty rows during game-to-game switches.
             NotifySelectedGameViewStateChanged();
-            OnPropertyChanged(nameof(TimelineSectionTitle));
-
-            if (!loadApplied)
-            {
-                return;
-            }
-
-            UpdateContextualPieCharts(BuildPieChartSnapshotFromCurrentState());
         }
 
         private async Task<bool> LoadSelectedGameAchievementsAsync(
@@ -5154,9 +4130,9 @@ namespace PlayniteAchievements.ViewModels
                 UpdateSelectedGameAchievementFilterOptions(null);
                 SelectedGameHasCustomAchievementOrder = false;
                 SyncSelectedGameAchievementsDisplay();
-                // Restore global timeline to show all games
-                GlobalTimeline.SetCounts(_latestSnapshot?.GlobalUnlockCountsByDate);
-                RefreshSelectedGameHeaderCounts();
+
+                // Back to the library's achievements, which may have moved while a game was shown.
+                ApplyRightFilters();
                 return true;
             }
 
@@ -5212,10 +4188,6 @@ namespace PlayniteAchievements.ViewModels
                         LogManualSortState("SelectedGameLoaded");
                     }
                     ApplyRightFilters();
-
-                    var selectedTimelineCounts = GetSelectedGameTimelineCounts(gameId);
-                    GlobalTimeline.SetCounts(selectedTimelineCounts);
-                    SelectedGameTimeline.SetCounts(selectedTimelineCounts);
                 }
 
                 return true;
@@ -5310,17 +4282,6 @@ namespace PlayniteAchievements.ViewModels
 
                 return new HashSet<string>(_revealedKeys, StringComparer.OrdinalIgnoreCase);
             }
-        }
-
-        private IDictionary<DateTime, int> GetSelectedGameTimelineCounts(Guid gameId)
-        {
-            if (_latestSnapshot?.UnlockCountsByDateByGame != null &&
-                _latestSnapshot.UnlockCountsByDateByGame.TryGetValue(gameId, out var counts))
-            {
-                return counts;
-            }
-
-            return new Dictionary<DateTime, int>();
         }
 
         private void CancelSelectedGameLoad()
@@ -5437,52 +4398,21 @@ namespace PlayniteAchievements.ViewModels
             }
         }
 
+        // A column with no query order is ignored. Single-column sort only.
         private void SortRecentAchievements(
             string sortMemberPath,
             ListSortDirection direction,
             bool persistState = false,
             bool isAdditive = false)
         {
-            if (isAdditive && !string.IsNullOrWhiteSpace(_recentSortPath))
-            {
-                UpdateSecondarySorts(
-                    _recentSecondarySorts,
-                    _recentSortPath,
-                    sortMemberPath,
-                    direction,
-                    isAdditive: true);
-                sortMemberPath = _recentSortPath;
-                direction = _recentSortDirection;
-            }
-            else if (persistState)
-            {
-                _recentSecondarySorts.Clear();
-            }
-
-            var recentSortDirection = (ListSortDirection?)_recentSortDirection;
-            if (!AchievementSortHelper.TrySortItems(
-                    _filteredRecentAchievements,
-                    sortMemberPath,
-                    direction,
-                    AchievementSortScope.RecentAchievements,
-                    ref _recentSortPath,
-                    ref recentSortDirection))
+            if (AchievementQuery.SortOfColumn(sortMemberPath) == null)
             {
                 return;
             }
 
-            if (recentSortDirection.HasValue)
-            {
-                _recentSortDirection = recentSortDirection.Value;
-            }
+            _recentSortPath = sortMemberPath;
+            _recentSortDirection = direction;
 
-            ApplySecondarySorts(
-                _filteredRecentAchievements,
-                _recentSecondarySorts,
-                AchievementSortScope.RecentAchievements,
-                _recentSortPath,
-                _recentSortDirection);
-            SyncRecentAchievementsDisplay();
             if (persistState &&
                 DefaultAchievementSortMode == CompactListSortMode.Custom &&
                 _settings?.Persisted != null)
@@ -5490,60 +4420,27 @@ namespace PlayniteAchievements.ViewModels
                 _settings.Persisted.RecentAchievementsCustomSortPath = _recentSortPath;
                 _settings.Persisted.RecentAchievementsCustomSortDescending =
                     _recentSortDirection == ListSortDirection.Descending;
-                _settings.Persisted.RecentAchievementsCustomSecondarySorts =
-                    SerializeSecondarySorts(_recentSecondarySorts);
                 _settings.Persisted.RecentAchievementsCustomSortUsesSourceOrder = false;
                 SaveSortSettingsWithoutRefreshingViews();
             }
+
+            UpdateRecentQuery();
         }
 
+        // Single-column sort (the query layer takes one order). A column with no query order is ignored.
         private void SortSidebarAllAchievements(
             string sortMemberPath,
             ListSortDirection direction,
             bool persistState = false,
             bool isAdditive = false)
         {
-            if (isAdditive && !string.IsNullOrWhiteSpace(_sidebarAllSortPath))
-            {
-                UpdateSecondarySorts(
-                    _sidebarAllSecondarySorts,
-                    _sidebarAllSortPath,
-                    sortMemberPath,
-                    direction,
-                    isAdditive: true);
-                sortMemberPath = _sidebarAllSortPath;
-                direction = _sidebarAllSortDirection;
-            }
-            else if (persistState)
-            {
-                _sidebarAllSecondarySorts.Clear();
-            }
-
-            var allSortDirection = (ListSortDirection?)_sidebarAllSortDirection;
-            if (!AchievementSortHelper.TrySortItems(
-                    _filteredSidebarAllAchievements,
-                    sortMemberPath,
-                    direction,
-                    AchievementSortScope.GameAchievements,
-                    ref _sidebarAllSortPath,
-                    ref allSortDirection,
-                    AchievementSortHelper.CreateStableOrderMap(_filteredSidebarAllAchievements)))
+            if (AchievementQuery.SortOfColumn(sortMemberPath) == null)
             {
                 return;
             }
 
-            if (allSortDirection.HasValue)
-            {
-                _sidebarAllSortDirection = allSortDirection.Value;
-            }
-
-            ApplySecondarySorts(
-                _filteredSidebarAllAchievements,
-                _sidebarAllSecondarySorts,
-                AchievementSortScope.GameAchievements,
-                _sidebarAllSortPath,
-                _sidebarAllSortDirection);
-            CollectionHelper.Replace(SidebarAllAchievements, _filteredSidebarAllAchievements);
+            _sidebarAllSortPath = sortMemberPath;
+            _sidebarAllSortDirection = direction;
 
             var persisted = _settings?.Persisted;
             if (persistState && persisted != null)
@@ -5551,12 +4448,11 @@ namespace PlayniteAchievements.ViewModels
                 persisted.SidebarAllAchievementsCustomSortPath = _sidebarAllSortPath;
                 persisted.SidebarAllAchievementsCustomSortDescending =
                     _sidebarAllSortDirection == ListSortDirection.Descending;
-                persisted.SidebarAllAchievementsCustomSecondarySorts =
-                    SerializeSecondarySorts(_sidebarAllSecondarySorts);
                 persisted.SidebarAllAchievementsCustomSortUsesSourceOrder = false;
                 SaveSortSettingsWithoutRefreshingViews();
             }
 
+            UpdateSidebarAllQuery();
             OnPropertyChanged(nameof(SidebarAllSortPath));
             OnPropertyChanged(nameof(SidebarAllSortDirection));
         }
@@ -5567,14 +4463,16 @@ namespace PlayniteAchievements.ViewModels
             bool persistState = false,
             bool isAdditive = false)
         {
+            if (string.IsNullOrWhiteSpace(sortMemberPath) ||
+                AchievementSortHelper.GetComparison(sortMemberPath, direction, AchievementSortScope.GameAchievements) == null)
+            {
+                return;
+            }
+
             if (isAdditive && !string.IsNullOrWhiteSpace(_selectedGameSortPath))
             {
-                UpdateSecondarySorts(
-                    _selectedGameSecondarySorts,
-                    _selectedGameSortPath,
-                    sortMemberPath,
-                    direction,
-                    isAdditive: true);
+                UpdateSecondarySorts(_selectedGameSecondarySorts, _selectedGameSortPath,
+                    sortMemberPath, direction, isAdditive: true);
                 sortMemberPath = _selectedGameSortPath;
                 direction = _selectedGameSortDirection;
             }
@@ -5583,59 +4481,12 @@ namespace PlayniteAchievements.ViewModels
                 _selectedGameSecondarySorts.Clear();
             }
 
-            var existingAllOrder = _allSelectedGameAchievements
-                .Select((item, index) => new { item, index })
-                .ToDictionary(x => x.item, x => x.index);
-
-            var selectedSortDirection = (ListSortDirection?)_selectedGameSortDirection;
-            if (!AchievementSortHelper.TrySortItems(
-                    _allSelectedGameAchievements,
-                    sortMemberPath,
-                    direction,
-                    AchievementSortScope.GameAchievements,
-                    ref _selectedGameSortPath,
-                    ref selectedSortDirection,
-                    existingAllOrder))
-            {
-                return;
-            }
-
-            if (selectedSortDirection.HasValue)
-            {
-                _selectedGameSortDirection = selectedSortDirection.Value;
-            }
-
-            var sortedAllOrder = _allSelectedGameAchievements
-                .Select((item, index) => new { item, index })
-                .ToDictionary(x => x.item, x => x.index);
-
-            selectedSortDirection = _selectedGameSortDirection;
-            AchievementSortHelper.TrySortItems(
-                _filteredSelectedGameAchievements,
-                sortMemberPath,
-                direction,
-                AchievementSortScope.GameAchievements,
-                ref _selectedGameSortPath,
-                ref selectedSortDirection,
-                sortedAllOrder);
-
-            AchievementSortHelper.ApplyGoalsFirst(_allSelectedGameAchievements);
-            AchievementSortHelper.ApplyGoalsFirst(_filteredSelectedGameAchievements);
-            ApplySecondarySorts(
-                _allSelectedGameAchievements,
-                _selectedGameSecondarySorts,
-                AchievementSortScope.GameAchievements,
-                _selectedGameSortPath,
-                _selectedGameSortDirection);
-            ApplySecondarySorts(
-                _filteredSelectedGameAchievements,
-                _selectedGameSecondarySorts,
-                AchievementSortScope.GameAchievements,
-                _selectedGameSortPath,
-                _selectedGameSortDirection);
+            _selectedGameSortPath = sortMemberPath;
+            _selectedGameSortDirection = direction;
+            OrderSelectedGameAchievements(useSourceOrder: false);
             SyncSelectedGameAchievementsDisplay();
-            if (persistState &&
-                DefaultAchievementSortMode == CompactListSortMode.Custom &&
+
+            if (persistState && DefaultAchievementSortMode == CompactListSortMode.Custom &&
                 _settings?.Persisted != null)
             {
                 _settings.Persisted.SidebarSelectedGameCustomSortPath = _selectedGameSortPath;
@@ -5645,6 +4496,28 @@ namespace PlayniteAchievements.ViewModels
                     SerializeSecondarySorts(_selectedGameSecondarySorts);
                 _settings.Persisted.SidebarSelectedGameCustomSortUsesSourceOrder = false;
                 SaveSortSettingsWithoutRefreshingViews();
+            }
+        }
+
+        /// <summary>
+        /// Re-orders the selected game's live lists from the natural-order snapshot through the
+        /// shared grid ordering: the active column sort, otherwise the configured default sort
+        /// unless <paramref name="useSourceOrder"/>, then goals first.
+        /// </summary>
+        private void OrderSelectedGameAchievements(bool useSourceOrder)
+        {
+            RestoreSelectedGameNaturalOrder();
+            foreach (var items in new[] { _allSelectedGameAchievements, _filteredSelectedGameAchievements })
+            {
+                AchievementSortHelper.OrderGameAchievementItems(
+                    items,
+                    _selectedGameSortPath,
+                    SelectedGameSortDirection,
+                    useSourceOrder,
+                    _settings?.Persisted,
+                    AchievementSortSurface.OverviewSelectedGame);
+                ApplySecondarySorts(items, _selectedGameSecondarySorts,
+                    AchievementSortScope.GameAchievements, _selectedGameSortPath, _selectedGameSortDirection);
             }
         }
 
@@ -5735,7 +4608,7 @@ namespace PlayniteAchievements.ViewModels
             }
             catch (Exception ex)
             {
-                _logger?.Warn(ex, "Failed to persist overview sort settings.");
+                ForkLog.Wrap(_logger)?.Warn(ex, "Failed to persist overview sort settings.");
             }
         }
 
@@ -5802,18 +4675,16 @@ namespace PlayniteAchievements.ViewModels
             _selectedGameControlBar.FilterChanged -= OnSelectedGameControlBarFilterChanged;
             _allAchievementsControlBar.FilterChanged -= OnAllAchievementsControlBarFilterChanged;
             CancelSelectedGameLoad();
-            _refreshDebounceTimer?.Stop();
-            _deltaBatchTimer?.Stop();
+            _reloadTimer?.Stop();
             CancelPendingRefresh();
             if (_progressTracker != null)
             {
                 _progressTracker.PropertyChanged -= OnProgressTrackerChanged;
                 _progressTracker.Dispose();
             }
-            if (_refreshService != null)
+            if (_cacheReads?.Feed != null)
             {
-                _refreshService.CacheDeltaUpdated -= OnCacheDeltaUpdated;
-                _refreshService.CacheInvalidated -= OnCacheInvalidated;
+                _cacheReads.Feed.AchievementDataChanged -= OnAchievementDataChanged;
             }
             if (_captureLibrary != null)
             {
@@ -5823,17 +4694,6 @@ namespace PlayniteAchievements.ViewModels
             {
                 _gameCustomDataStore.CustomDataChanged -= OnCustomDataChanged;
             }
-            LocalDayRollover.Unsubscribe(OnLocalDayChanged);
-            // The last click in a burst must not be lost when the window closes inside the debounce.
-            FlushTimelineSettingsPersist();
-            if (GlobalTimeline != null)
-            {
-                GlobalTimeline.PropertyChanged -= Timeline_PropertyChanged;
-            }
-            if (SelectedGameTimeline != null)
-            {
-                SelectedGameTimeline.PropertyChanged -= Timeline_PropertyChanged;
-            }
             if (_settings != null)
             {
                 _settings.PropertyChanged -= OnSettingsChanged;
@@ -5842,22 +4702,10 @@ namespace PlayniteAchievements.ViewModels
                     _settings.Persisted.PropertyChanged -= OnPersistedSettingsChanged;
                 }
             }
-            if (_refreshDebounceTimer != null)
+            if (_reloadTimer != null)
             {
-                _refreshDebounceTimer.Tick -= OnRefreshDebounceTimerTick;
+                _reloadTimer.Tick -= OnReloadTimerTick;
             }
-            if (_deltaBatchTimer != null)
-            {
-                _deltaBatchTimer.Tick -= OnDeltaBatchTimerTick;
-            }
-
-            // Each chart view model is subscribed to the process-lifetime appearance event, so
-            // without this every overview open strands four of them (and their series data)
-            // for the rest of the session.
-            GamesPieChart?.Dispose();
-            RarityPieChart?.Dispose();
-            ProviderPieChart?.Dispose();
-            TrophyPieChart?.Dispose();
 
             ReleaseRetainedData();
         }
@@ -5873,27 +4721,21 @@ namespace PlayniteAchievements.ViewModels
         // view model dies. An in-place Clear() would gut that shared snapshot.
         private void ReleaseRetainedData()
         {
-            AllAchievements.Clear();
-            _filteredGlobalAchievementCount = 0;
+            DisposeReads();
             GameSummaries.Clear();
-            RecentAchievements.Clear();
             SelectedGameAchievements.Clear();
             SelectedGameAllAchievements.Clear();
 
-            _allAchievements = new List<AchievementDisplayItem>();
             _allGameSummaries = new List<GameSummaryItem>();
-            _allRecentAchievements = new List<AchievementDisplayItem>();
             _allSelectedGameAchievements = new List<AchievementDisplayItem>();
             _filteredGameSummaries = new List<GameSummaryItem>();
-            _filteredRecentAchievements = new List<AchievementDisplayItem>();
             _filteredSelectedGameAchievements = new List<AchievementDisplayItem>();
             _selectedGameDefaultOrderedAchievements = new List<AchievementDisplayItem>();
 
             _latestSnapshot = null;
+            RecentFriendCompare.Release();
 
-            _globalAchievementSearchIndex.Clear();
             _gameSummarySearchIndex.Clear();
-            _recentAchievementSearchIndex.Clear();
         }
     }
 }

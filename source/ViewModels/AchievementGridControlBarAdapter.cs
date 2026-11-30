@@ -4,14 +4,39 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using Playnite.SDK;
 using PlayniteAchievements.Common;
+using PlayniteAchievements.Models;
 using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Services;
 using PlayniteAchievements.Services.Achievements;
+using PlayniteAchievements.Services.Database;
 using PlayniteAchievements.Services.Search;
 using PlayniteAchievements.ViewModels.Items;
 
 namespace PlayniteAchievements.ViewModels
 {
+    /// <summary>What the rows a control bar filters contain, for the options it offers.</summary>
+    internal sealed class AchievementBarOptions
+    {
+        public static readonly AchievementBarOptions None = new AchievementBarOptions();
+
+        public bool HasUnlocked { get; set; }
+
+        public bool HasLocked { get; set; }
+
+        public bool HasHiddenLocked { get; set; }
+
+        public bool HasTrophies { get; set; }
+
+        /// <summary>The one game every row belongs to; null for rows spanning games.</summary>
+        public Guid? GameId { get; set; }
+
+        /// <summary>The stored tag texts present on the rows.</summary>
+        public IReadOnlyList<string> Tags { get; set; }
+
+        /// <summary>The category labels in filter order.</summary>
+        public IReadOnlyList<string> CategoryLabels { get; set; }
+    }
+
     public sealed class AchievementGridControlBarAdapter : PlayniteAchievements.Common.ObservableObject
     {
         private readonly SearchTextIndex<AchievementDisplayItem> _searchIndex =
@@ -20,7 +45,7 @@ namespace PlayniteAchievements.ViewModels
         private readonly HashSet<string> _selectedCategoryTypeFilters =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _selectedCategoryLabelFilters =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            new HashSet<string>(CategoryPathHelper.LabelComparer);
         private string _searchText = string.Empty;
         private bool _showUnlocked = true;
         private bool _showLocked = true;
@@ -28,19 +53,29 @@ namespace PlayniteAchievements.ViewModels
         private bool _hasUnlocked;
         private bool _hasLocked;
         private bool _hasHiddenLocked;
+        private Action<string> _saveUnlockToggles;
         private IGridCompareSource _friendCompare;
         private GridMultiSelectFilter _friendCompareFilter;
+        private readonly RarityTrophyControlBarFilters _tierFilters;
 
         public AchievementGridControlBarAdapter()
         {
             CategoryTypeFilterOptions = new ObservableCollection<string>();
             CategoryLabelFilterOptions = new ObservableCollection<string>();
+            _tierFilters = new RarityTrophyControlBarFilters(RaiseFilterChanged);
             ControlBar = CreateControlBar();
         }
 
         public event EventHandler FilterChanged;
 
         public GridControlBarViewModel ControlBar { get; }
+
+        /// <summary>
+        /// The bar's Rarity (the tiers and Capstone) and Trophy filters, the widget bars' own.
+        /// Trophy is offered only while some row of the last <see cref="UpdateOptions"/> has a
+        /// trophy type.
+        /// </summary>
+        public RarityTrophyControlBarFilters TierFilters => _tierFilters;
 
         /// <summary>
         /// Wires a compare source into the bar's pre-built Compare dropdown (the item just ahead
@@ -90,6 +125,7 @@ namespace PlayniteAchievements.ViewModels
 
                 _showUnlocked = value;
                 OnPropertyChanged(nameof(ShowUnlocked));
+                SaveUnlockToggles();
                 RaiseFilterChanged();
             }
         }
@@ -106,6 +142,7 @@ namespace PlayniteAchievements.ViewModels
 
                 _showLocked = value;
                 OnPropertyChanged(nameof(ShowLocked));
+                SaveUnlockToggles();
                 RaiseFilterChanged();
             }
         }
@@ -122,8 +159,43 @@ namespace PlayniteAchievements.ViewModels
 
                 _showHidden = value;
                 OnPropertyChanged(nameof(ShowHidden));
+                SaveUnlockToggles();
                 RaiseFilterChanged();
             }
+        }
+
+        // A toggle filters rows only while its button is offered, so a value left off on one
+        // grid does not empty a grid that has no button to turn it back on.
+        private bool UnlockStateTogglesOffered => _hasUnlocked && _hasLocked;
+
+        private bool EffectiveShowUnlocked => _showUnlocked || !UnlockStateTogglesOffered;
+
+        private bool EffectiveShowLocked => _showLocked || !UnlockStateTogglesOffered;
+
+        private bool EffectiveShowHidden => _showHidden || !_hasHiddenLocked;
+
+        /// <summary>
+        /// Restores the Unlocked, Locked and Hidden toggles from <paramref name="saved"/> (a
+        /// <see cref="GridControlBarSurfaceState"/> string, or null) and hands <paramref name="save"/>
+        /// the new state on every later change made through the bar; a null state means every
+        /// toggle is on. Applies silently; the host runs its filter pipeline afterwards.
+        /// </summary>
+        public void PersistUnlockToggles(string saved, Action<string> save)
+        {
+            _saveUnlockToggles = save;
+            var state = GridControlBarSurfaceState.Deserialize(saved);
+            _showUnlocked = state?.ShowUnlocked != false;
+            _showLocked = state?.ShowLocked != false;
+            _showHidden = state?.ShowHidden != false;
+            OnPropertyChanged(nameof(ShowUnlocked));
+            OnPropertyChanged(nameof(ShowLocked));
+            OnPropertyChanged(nameof(ShowHidden));
+        }
+
+        private void SaveUnlockToggles()
+        {
+            _saveUnlockToggles?.Invoke(GridControlBarSurfaceState.Serialize(
+                GridControlBarSurfaceState.CaptureUnlockToggles(_showUnlocked, _showLocked, _showHidden)));
         }
 
         public ObservableCollection<string> CategoryTypeFilterOptions { get; }
@@ -131,16 +203,23 @@ namespace PlayniteAchievements.ViewModels
         public string SelectedCategoryTypeFilterText => GetSelectedFilterText(
             _selectedCategoryTypeFilters,
             CategoryTypeFilterOptions,
-            L("LOCPlayAch_Common_Label_Type"),
-            AchievementCategoryTypeHelper.ToCategoryTypeDisplayText);
+            L("LOCPlayAch_Common_Tags"),
+            GetTypeDisplayName);
+
+        // The game every listed row belongs to, so a game's own tags show their names; null for a
+        // list spanning games, where only global tags resolve.
+        private Guid? _optionsGameId;
+
+        private string GetTypeDisplayName(string key) =>
+            AchievementClassificationFilter.GetDisplayName(key, _optionsGameId);
 
         public ObservableCollection<string> CategoryLabelFilterOptions { get; }
 
         public string SelectedCategoryLabelFilterText => GetSelectedFilterText(
             _selectedCategoryLabelFilters,
             CategoryLabelFilterOptions,
-            L("LOCPlayAch_Common_Label_Category"),
-            AchievementCategoryTypeHelper.ToCategoryLabelDisplayText);
+            L("LOCPlayAch_Common_Category"),
+            AchievementCategoryHelper.ToCategoryLabelDisplayText);
 
         public IReadOnlyList<AchievementDisplayItem> Apply(IEnumerable<AchievementDisplayItem> source)
         {
@@ -159,36 +238,37 @@ namespace PlayniteAchievements.ViewModels
                 _searchIndex.Rebuild(items);
             }
 
-            if (!ShowHidden)
+            if (!EffectiveShowHidden)
             {
                 filtered = filtered.Where(item => !(item.Hidden && !item.Unlocked));
             }
 
-            filtered = filtered.Where(item => item.Unlocked ? ShowUnlocked : ShowLocked);
+            var showUnlocked = EffectiveShowUnlocked;
+            var showLocked = EffectiveShowLocked;
+            filtered = filtered.Where(item => item.Unlocked ? showUnlocked : showLocked);
 
             if (_selectedCategoryTypeFilters.Count > 0)
             {
-                var selectedTypeSet = new HashSet<string>(
-                    _selectedCategoryTypeFilters
-                        .Select(AchievementCategoryTypeHelper.NormalizeOrDefault)
-                        .Where(value => !string.IsNullOrWhiteSpace(value)),
-                    StringComparer.OrdinalIgnoreCase);
-                filtered = filtered.Where(item =>
-                    AchievementCategoryTypeHelper.ParseValues(
-                            AchievementCategoryTypeHelper.NormalizeOrDefault(item.CategoryType))
-                        .Any(selectedTypeSet.Contains));
+                var selectedTypes = _selectedCategoryTypeFilters.ToList();
+                filtered = filtered.Where(item => selectedTypes.Any(key =>
+                    AchievementClassificationFilter.Matches(item.CategoryKind, item.Tags, key)));
             }
 
             if (_selectedCategoryLabelFilters.Count > 0)
             {
                 var selectedCategorySet = new HashSet<string>(
                     _selectedCategoryLabelFilters
-                        .Select(AchievementCategoryTypeHelper.NormalizeCategoryOrDefault)
+                        .Select(AchievementCategoryHelper.NormalizeCategoryOrDefault)
                         .Where(value => !string.IsNullOrWhiteSpace(value)),
-                    StringComparer.OrdinalIgnoreCase);
+                    CategoryPathHelper.LabelComparer);
                 filtered = filtered.Where(item =>
                     selectedCategorySet.Contains(
-                        AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(item.CategoryLabel)));
+                        AchievementCategoryHelper.NormalizeCategoryOrDefault(item.CategoryLabel)));
+            }
+
+            if (_tierFilters.HasSelection)
+            {
+                filtered = filtered.Where(_tierFilters.Matches);
             }
 
             if (searchQuery.HasValue)
@@ -204,37 +284,38 @@ namespace PlayniteAchievements.ViewModels
             var sourceItems = (source ?? Enumerable.Empty<AchievementDisplayItem>())
                 .Where(item => item != null)
                 .ToList();
-            var typeValues = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            _hasUnlocked = sourceItems.Any(item => item.Unlocked);
-            _hasLocked = sourceItems.Any(item => !item.Unlocked);
-            _hasHiddenLocked = sourceItems.Any(item => item.Hidden && !item.Unlocked);
-
-            if (sourceItems.Count > 0)
+            var gameIds = sourceItems.Select(item => item.PlayniteGameId).Distinct().ToList();
+            UpdateOptions(new AchievementBarOptions
             {
-                foreach (var item in sourceItems)
-                {
-                    var parsedTypes = AchievementCategoryTypeHelper.ParseValues(
-                        AchievementCategoryTypeHelper.NormalizeOrDefault(item.CategoryType));
-                    foreach (var parsedType in parsedTypes)
-                    {
-                        if (!string.IsNullOrWhiteSpace(parsedType))
-                        {
-                            typeValues.Add(parsedType);
-                        }
-                    }
-                }
-            }
+                HasUnlocked = sourceItems.Any(item => item.Unlocked),
+                HasLocked = sourceItems.Any(item => !item.Unlocked),
+                HasHiddenLocked = sourceItems.Any(item => item.Hidden && !item.Unlocked),
+                HasTrophies = sourceItems.Any(row => !string.IsNullOrWhiteSpace(row.TrophyType)),
+                GameId = gameIds.Count == 1 ? gameIds[0] : null,
+                Tags = sourceItems.Select(item => item.Tags).ToList(),
+                CategoryLabels = AchievementCategoryFilterOrderHelper.BuildOrderedCategoryLabels(
+                    sourceItems,
+                    item => item?.CategoryLabel,
+                    sourceItems
+                        .Where(item => item != null && item.CategoryOrderIndex < int.MaxValue)
+                        .OrderBy(item => item.CategoryOrderIndex)
+                        .Select(item => item.CategoryLabel))
+            });
+        }
 
-            var typeOptions = AchievementCategoryTypeHelper.AllowedCategoryTypes
-                .Where(typeValues.Contains)
-                .ToList();
-            var categoryOptions = AchievementCategoryFilterOrderHelper.BuildOrderedCategoryLabels(
-                sourceItems,
-                item => item?.CategoryLabel,
-                sourceItems
-                    .Where(item => item != null && item.CategoryOrderIndex < int.MaxValue)
-                    .OrderBy(item => item.CategoryOrderIndex)
-                    .Select(item => item.CategoryLabel));
+        /// <summary>Offers the bar's options for rows described by <paramref name="options"/>; null offers none.</summary>
+        internal void UpdateOptions(AchievementBarOptions options)
+        {
+            options = options ?? AchievementBarOptions.None;
+            _hasUnlocked = options.HasUnlocked;
+            _hasLocked = options.HasLocked;
+            _hasHiddenLocked = options.HasHiddenLocked;
+            _optionsGameId = options.GameId;
+            var typeOptions = AchievementClassificationFilter.GetPresentKeys(
+                options.Tags ?? Array.Empty<string>(),
+                tags => tags,
+                _optionsGameId);
+            var categoryOptions = options.CategoryLabels ?? Array.Empty<string>();
 
             CollectionHelper.SynchronizeCollection(CategoryTypeFilterOptions, typeOptions);
             CollectionHelper.SynchronizeCollection(CategoryLabelFilterOptions, categoryOptions);
@@ -249,39 +330,66 @@ namespace PlayniteAchievements.ViewModels
                 OnPropertyChanged(nameof(SelectedCategoryLabelFilterText));
             }
 
+            _tierFilters.OfferTrophies(options.HasTrophies);
             ControlBar.Refresh();
+        }
+
+        /// <summary>
+        /// <paramref name="query"/> narrowed to the rows the bar keeps: its unlock-state toggles
+        /// while they are offered, Tags, Category, Rarity and Trophy picks, and its own search
+        /// text. A rows filter that is not offered keeps every row, as <see cref="Apply"/> does.
+        /// </summary>
+        internal AchievementQuery ApplyTo(AchievementQuery query)
+        {
+            if (!EffectiveShowHidden)
+            {
+                query = query.WithoutHiddenLocked();
+            }
+
+            var showUnlocked = EffectiveShowUnlocked;
+            var showLocked = EffectiveShowLocked;
+            if (!showUnlocked || !showLocked)
+            {
+                var keep = showUnlocked ? true : showLocked ? false : (bool?)null;
+                query = keep.HasValue && (!query.Unlocked.HasValue || query.Unlocked == keep)
+                    ? query.WhereUnlocked(keep)
+                    : query.MatchNothing();
+            }
+
+            if (_selectedCategoryTypeFilters.Count > 0)
+            {
+                query = query.WhereClassification(_selectedCategoryTypeFilters.ToList());
+            }
+
+            if (_selectedCategoryLabelFilters.Count > 0)
+            {
+                query = query.WhereCategory(_selectedCategoryLabelFilters.ToList());
+            }
+
+            query = _tierFilters.ApplyTo(query);
+            return SearchQuery.From(SearchText).HasValue ? query.WhereSearch(SearchText) : query;
         }
 
         public void Clear()
         {
             _searchIndex.Clear();
-            UpdateOptions(null);
-        }
-
-        // Replaces the unlock-state toggle availability computed by the last UpdateOptions call.
-        // Used when the options source is a fallback while the exact rows load on demand, so the
-        // toggles can reflect known summary counts instead of the fallback's unlocked-only rows.
-        public void OverrideUnlockStateAvailability(bool hasUnlocked, bool hasLocked, bool hasHiddenLocked)
-        {
-            _hasUnlocked = hasUnlocked;
-            _hasLocked = hasLocked;
-            _hasHiddenLocked = hasHiddenLocked;
-            ControlBar.Refresh();
+            UpdateOptions(AchievementBarOptions.None);
         }
 
         // True when any filter deviates from "show everything" (used for header/count logic).
         public bool HasActiveFilters =>
             !string.IsNullOrEmpty(_searchText)
-            || !_showUnlocked
-            || !_showLocked
-            || !_showHidden
+            || !EffectiveShowUnlocked
+            || !EffectiveShowLocked
+            || !EffectiveShowHidden
             || _selectedCategoryTypeFilters.Count > 0
-            || _selectedCategoryLabelFilters.Count > 0;
+            || _selectedCategoryLabelFilters.Count > 0
+            || _tierFilters.HasSelection;
 
-        // Snapshot the current filter state (search, toggles, category selections).
+        // Snapshot the current filter state (search, toggles, category, rarity and trophy selections).
         public GridControlBarFilterState CaptureState()
         {
-            return new GridControlBarFilterState
+            var state = new GridControlBarFilterState
             {
                 SearchText = _searchText,
                 ShowUnlocked = _showUnlocked,
@@ -289,7 +397,10 @@ namespace PlayniteAchievements.ViewModels
                 ShowHidden = _showHidden,
                 CategoryTypeFilters = _selectedCategoryTypeFilters.ToList(),
                 CategoryLabelFilters = _selectedCategoryLabelFilters.ToList(),
+                Tiers = new ControlBarFilterState()
             };
+            _tierFilters.Capture(state.Tiers);
+            return state;
         }
 
         // Restore a previously captured state. Applies silently by default so callers can
@@ -309,6 +420,7 @@ namespace PlayniteAchievements.ViewModels
 
             ReplaceSelections(_selectedCategoryTypeFilters, state.CategoryTypeFilters);
             ReplaceSelections(_selectedCategoryLabelFilters, state.CategoryLabelFilters);
+            _tierFilters.Restore(state.Tiers);
 
             RaiseControlBarChanged();
             if (raiseChanged)
@@ -317,38 +429,24 @@ namespace PlayniteAchievements.ViewModels
             }
         }
 
-        // Reset only the unlocked/locked/hidden toggles to "show everything". Leaves search
-        // text and category selections untouched (used when a selection change invalidates
-        // the unlock-state toggles but the remaining filters still apply).
-        public void ResetVisibilityToggles(bool raiseChanged = false)
-        {
-            if (_showUnlocked && _showLocked && _showHidden)
-            {
-                return;
-            }
-
-            _showUnlocked = true;
-            _showLocked = true;
-            _showHidden = true;
-
-            OnPropertyChanged(nameof(ShowUnlocked));
-            OnPropertyChanged(nameof(ShowLocked));
-            OnPropertyChanged(nameof(ShowHidden));
-            if (raiseChanged)
-            {
-                RaiseFilterChanged();
-            }
-        }
-
-        // Reset visibility toggles and category selections to "show everything". Leaves the
-        // search text untouched (callers that share a search box reset it explicitly).
+        // Reset visibility toggles and category, rarity and trophy selections to "show
+        // everything". Leaves the search text untouched (callers that share a search box reset
+        // it explicitly).
         public void ResetFilters(bool raiseChanged = false)
         {
             _showUnlocked = true;
             _showLocked = true;
             _showHidden = true;
+            ResetSelections(raiseChanged);
+        }
+
+        // Reset the tag, category, rarity and trophy selections, which belong to the rows of one
+        // game. Leaves the unlocked/locked/hidden toggles and the search text untouched.
+        public void ResetSelections(bool raiseChanged = false)
+        {
             _selectedCategoryTypeFilters.Clear();
             _selectedCategoryLabelFilters.Clear();
+            _tierFilters.Restore(null);
 
             RaiseControlBarChanged();
             if (raiseChanged)
@@ -396,6 +494,10 @@ namespace PlayniteAchievements.ViewModels
                     value => SearchText = value,
                     L("LOCPlayAch_Filter_Achievements"),
                     () => SearchText = string.Empty)
+                {
+                    Id = ShowcaseControlBarItems.Search,
+                    LabelKey = "LOCPlayAch_Filter_Achievements"
+                }
             };
             controlBar.Items.Add(new GridMultiSelectFilter(
                 this,
@@ -404,11 +506,15 @@ namespace PlayniteAchievements.ViewModels
                 () => CategoryTypeFilterOptions,
                 IsCategoryTypeFilterSelected,
                 SetCategoryTypeFilterSelected,
-                AchievementCategoryTypeHelper.ToCategoryTypeDisplayText)
+                GetTypeDisplayName)
             {
+                Id = ShowcaseControlBarItems.Tag,
+                LabelKey = "LOCPlayAch_Common_Tags",
                 Width = 120,
+                // A tag's icon; the other classification keys have none, and name themselves.
+                IconKeyOf = key => TagControlBarFilter.IconKey(key, _optionsGameId),
                 IsCategoryFilter = true,
-                ToolTip = L("LOCPlayAch_ManageAchievements_Category_Filter_Type")
+                ToolTip = L("LOCPlayAch_ManageAchievements_Category_Filter_Tags")
             });
             controlBar.Items.Add(new GridMultiSelectFilter(
                 this,
@@ -417,13 +523,17 @@ namespace PlayniteAchievements.ViewModels
                 () => CategoryLabelFilterOptions,
                 IsCategoryLabelFilterSelected,
                 SetCategoryLabelFilterSelected,
-                AchievementCategoryTypeHelper.ToCategoryLabelDisplayText)
+                AchievementCategoryHelper.ToCategoryLabelDisplayText)
             {
+                Id = ShowcaseControlBarItems.Category,
+                LabelKey = "LOCPlayAch_Common_Category",
                 Width = 140,
                 IsCategoryFilter = true,
                 RendersCategoryTree = true,
                 ToolTip = L("LOCPlayAch_ManageAchievements_Category_Filter_Label")
             });
+            controlBar.Items.Add(_tierFilters.RarityItem);
+            controlBar.Items.Add(_tierFilters.TrophyItem);
             _friendCompareFilter = new GridMultiSelectFilter(
                 this,
                 null,
@@ -435,8 +545,12 @@ namespace PlayniteAchievements.ViewModels
                 () => _friendCompare?.IsCompareAvailable == true,
                 key => _friendCompare?.IsKeyFavorite(key) == true)
             {
+                Id = ShowcaseControlBarItems.Compare,
+                LabelKey = "LOCPlayAch_Filter_CompareSelectorPlaceholder",
                 Width = 140,
-                ToolTip = L("LOCPlayAch_Filter_CompareSelectorPlaceholder")
+                ToolTip = L("LOCPlayAch_Filter_CompareSelectorPlaceholder"),
+                StaysOnBar = true,
+                IsMutedOption = key => _friendCompare?.IsKeyMuted(key) == true
             };
             controlBar.Items.Add(_friendCompareFilter);
             controlBar.Items.Add(new GridToggleFilter(
@@ -446,7 +560,12 @@ namespace PlayniteAchievements.ViewModels
                 () => ShowUnlocked,
                 value => ShowUnlocked = value,
                 GridToggleFilterIcon.Unlocked,
-                () => _hasUnlocked && _hasLocked));
+                () => _hasUnlocked && _hasLocked)
+            {
+                Id = ShowcaseControlBarItems.Unlocked,
+                LabelKey = "LOCPlayAch_Common_Unlocked",
+                ClearedValue = true
+            });
             controlBar.Items.Add(new GridToggleFilter(
                 this,
                 nameof(ShowLocked),
@@ -454,7 +573,12 @@ namespace PlayniteAchievements.ViewModels
                 () => ShowLocked,
                 value => ShowLocked = value,
                 GridToggleFilterIcon.Locked,
-                () => _hasUnlocked && _hasLocked));
+                () => _hasUnlocked && _hasLocked)
+            {
+                Id = ShowcaseControlBarItems.Locked,
+                LabelKey = "LOCPlayAch_Common_Locked",
+                ClearedValue = true
+            });
             controlBar.Items.Add(new GridToggleFilter(
                 this,
                 nameof(ShowHidden),
@@ -462,16 +586,25 @@ namespace PlayniteAchievements.ViewModels
                 () => ShowHidden,
                 value => ShowHidden = value,
                 GridToggleFilterIcon.Hidden,
-                () => _hasHiddenLocked));
+                () => _hasHiddenLocked)
+            {
+                Id = ShowcaseControlBarItems.Hidden,
+                LabelKey = "LOCPlayAch_Filter_Hidden",
+                ClearedValue = true
+            });
             return controlBar;
         }
 
-        private bool IsCategoryTypeFilterSelected(string value)
+        public bool IsCategoryTypeFilterSelected(string value)
         {
             return IsFilterSelected(_selectedCategoryTypeFilters, value);
         }
 
-        private void SetCategoryTypeFilterSelected(string value, bool isSelected)
+        /// <summary>
+        /// Picks or drops a kind or tag in the Tags filter; the overview's tag pie sets it for the
+        /// selected game's grid.
+        /// </summary>
+        public void SetCategoryTypeFilterSelected(string value, bool isSelected)
         {
             if (!SetFilterSelection(_selectedCategoryTypeFilters, value, isSelected))
             {
@@ -533,9 +666,10 @@ namespace PlayniteAchievements.ViewModels
                 return false;
             }
 
+            // Options match the selection's own identity rule: type keys ignore case, category labels do not.
             var optionSet = new HashSet<string>(
                 (options ?? Enumerable.Empty<string>()).Where(value => !string.IsNullOrWhiteSpace(value)),
-                StringComparer.OrdinalIgnoreCase);
+                selectedValues.Comparer);
             return selectedValues.RemoveWhere(value => !optionSet.Contains(value)) > 0;
         }
 

@@ -37,7 +37,12 @@ namespace PlayniteAchievements.Views.Settings.Controls
             bool showDateModeRow = true,
             bool showMetadataRows = true,
             bool showCompletionGlowRow = true,
-            bool showGameSortPinOrderChoice = false)
+            bool showGameSortPinOrderChoice = false,
+            bool showLibraryGameSortChoices = false,
+            bool showGameColumnSortChoice = true,
+            bool showFriendGameSortChoices = false,
+            bool showFriendColumnSortChoice = false,
+            bool showPerGameStatSortChoices = true)
         {
             ShowColumnHeadersRow = showColumnHeadersRow;
             ShowControlBarRow = showControlBarRow;
@@ -53,6 +58,11 @@ namespace PlayniteAchievements.Views.Settings.Controls
             ShowMetadataRows = showMetadataRows;
             ShowCompletionGlowRow = showCompletionGlowRow;
             ShowGameSortPinOrderChoice = showGameSortPinOrderChoice;
+            ShowLibraryGameSortChoices = showLibraryGameSortChoices;
+            ShowGameColumnSortChoice = showGameColumnSortChoice;
+            ShowFriendGameSortChoices = showFriendGameSortChoices;
+            ShowFriendColumnSortChoice = showFriendColumnSortChoice;
+            ShowPerGameStatSortChoices = showPerGameStatSortChoices;
         }
 
         public bool ShowColumnHeadersRow { get; }
@@ -69,6 +79,31 @@ namespace PlayniteAchievements.Views.Settings.Controls
         public bool ShowMetadataRows { get; }
         public bool ShowCompletionGlowRow { get; }
         public bool ShowGameSortPinOrderChoice { get; }
+        public bool ShowLibraryGameSortChoices { get; }
+        public bool ShowGameColumnSortChoice { get; }
+        public bool ShowFriendGameSortChoices { get; }
+        public bool ShowFriendColumnSortChoice { get; }
+        public bool ShowPerGameStatSortChoices { get; }
+
+        /// <summary>Whether the surface has the scoped default sort columns of <paramref name="scope"/>.</summary>
+        public bool HasSortScope(GridSortColumnScope scope)
+        {
+            switch (scope)
+            {
+                case GridSortColumnScope.MultiGame:
+                    return ShowGameColumnSortChoice;
+                case GridSortColumnScope.Library:
+                    return ShowLibraryGameSortChoices;
+                case GridSortColumnScope.FriendGames:
+                    return ShowFriendGameSortChoices;
+                case GridSortColumnScope.Friend:
+                    return ShowFriendColumnSortChoice;
+                case GridSortColumnScope.PerGameStats:
+                    return ShowPerGameStatSortChoices;
+                default:
+                    return true;
+            }
+        }
     }
 
     /// <summary>
@@ -85,6 +120,13 @@ namespace PlayniteAchievements.Views.Settings.Controls
     public static class GridDisplaySurfaces
     {
         private static readonly GridDisplayRowCapabilities AllRows = new GridDisplayRowCapabilities();
+
+        private static readonly GridDisplayRowCapabilities FriendGameRows = new GridDisplayRowCapabilities(
+            showFriendGameSortChoices: true);
+
+        private static readonly GridDisplayRowCapabilities AggregateFriendGameRows = new GridDisplayRowCapabilities(
+            showFriendGameSortChoices: true,
+            showPerGameStatSortChoices: false);
 
         // Achievement grids. Sort is hidden where the grid's order is imposed by the surface
         // (recent-unlock feeds, friend achievement views) rather than chosen by the user.
@@ -103,14 +145,17 @@ namespace PlayniteAchievements.Views.Settings.Controls
                     showMaxHeightRow: true,
                     showCoverImagesRow: false,
                     showDateModeRow: false),
+                // One game's achievements have no Game column to sort by.
                 [GridOptionKeys.Achievement.SingleGame] = new GridDisplayRowCapabilities(
                     showCoverImagesRow: false,
-                    showCategoryModeRow: true),
-                [GridOptionKeys.Achievement.OverviewRecent] = new GridDisplayRowCapabilities(
-                    showSortRow: false),
+                    showCategoryModeRow: true,
+                    showGameColumnSortChoice: false),
+                // The overview's Achievements grid holds every unlock, so it sorts like the others.
+                [GridOptionKeys.Achievement.OverviewRecent] = AllRows,
                 [GridOptionKeys.Achievement.OverviewSelectedGame] = new GridDisplayRowCapabilities(
                     showCoverImagesRow: false,
-                    showCategoryModeRow: true),
+                    showCategoryModeRow: true,
+                    showGameColumnSortChoice: false),
                 [GridOptionKeys.Achievement.FriendsOverviewRecent] = new GridDisplayRowCapabilities(
                     showSortRow: false,
                     showCategoryModeRow: true),
@@ -124,19 +169,31 @@ namespace PlayniteAchievements.Views.Settings.Controls
                     showSortRow: false),
                 [GridOptionKeys.Achievement.FriendsOverviewSelectedFriendGame] = new GridDisplayRowCapabilities(
                     showSortRow: false),
+                // The friend achievement grids add the Friend column to sort by.
                 [GridOptionKeys.Achievement.ViewFriendsAchievements] = new GridDisplayRowCapabilities(
-                    showCategoryModeRow: true),
-                [GridOptionKeys.Achievement.ViewFriendsAchievementsSelectedFriend] = AllRows,
+                    showCategoryModeRow: true,
+                    showFriendColumnSortChoice: true),
+                [GridOptionKeys.Achievement.ViewFriendsAchievementsSelectedFriend] = new GridDisplayRowCapabilities(
+                    showFriendColumnSortChoice: true),
 
                 // Migration donors for the pre-showcase start page widgets. Live start page grids
                 // resolve to per-instance showcase surfaces below.
                 [GridOptionKeys.Achievement.StartPageRecent] = AllRows,
-                [GridOptionKeys.Achievement.StartPageFriendAchievements] = AllRows,
+                [GridOptionKeys.Achievement.StartPageFriendAchievements] = new GridDisplayRowCapabilities(
+                    showFriendColumnSortChoice: true),
 
                 // Showcase and start page widget grids, matched on their base key because the live
                 // surfaces carry a per-instance suffix. The sort combo's default keeps the
-                // projection order (unlock recency), so sorting stays offered.
-                [ShowcaseGridSurfaces.RecentAchievements] = AllRows,
+                // projection order (unlock recency), so sorting stays offered. The widget's
+                // settings show or hide each control bar item, so there is no whole-bar row.
+                [ShowcaseGridSurfaces.RecentAchievements] = new GridDisplayRowCapabilities(
+                    showControlBarRow: false,
+                    showCategoryModeRow: true),
+                // The friend unlocks widget: newest first until a sort is picked, which can be
+                // by friend.
+                [ShowcaseGridSurfaces.FriendAchievements] = new GridDisplayRowCapabilities(
+                    showControlBarRow: false,
+                    showFriendColumnSortChoice: true),
                 // Sort stays off (the control sorts externally) and cover images do not apply,
                 // but the appearance rows now reach this grid's own record rather than the
                 // legacy Achievement[Default] one, so they are offered here.
@@ -152,16 +209,20 @@ namespace PlayniteAchievements.Views.Settings.Controls
         private static readonly Dictionary<string, GridDisplayRowCapabilities> GameSummarySurfaces =
             new Dictionary<string, GridDisplayRowCapabilities>(StringComparer.OrdinalIgnoreCase)
             {
-                [GridOptionKeys.GameSummaries.Overview] = AllRows,
+                // The user's own library grid also sorts by library dates, playtime and remaining.
+                [GridOptionKeys.GameSummaries.Overview] = new GridDisplayRowCapabilities(
+                    showLibraryGameSortChoices: true),
                 [GridOptionKeys.GameSummaries.StartPage] = AllRows,
                 [GridOptionKeys.GameSummaries.ViewAchievements] = new GridDisplayRowCapabilities(
                     showControlBarRow: false,
                     showMaxRowsRow: false,
                     showSortRow: false),
-                [GridOptionKeys.GameSummaries.FriendsOverview] = AllRows,
-                [GridOptionKeys.GameSummaries.FriendsOverviewSelectedFriend] = AllRows,
-                [GridOptionKeys.GameSummaries.ViewFriendsAchievements] = AllRows,
-                [GridOptionKeys.GameSummaries.ViewFriendsAchievementsSelectedFriend] = AllRows,
+                // Friend game grids add the Owned column to sort by. The grids over every friend's
+                // games at once leave out the per-game stat columns, so they offer no sort by them.
+                [GridOptionKeys.GameSummaries.FriendsOverview] = AggregateFriendGameRows,
+                [GridOptionKeys.GameSummaries.FriendsOverviewSelectedFriend] = FriendGameRows,
+                [GridOptionKeys.GameSummaries.ViewFriendsAchievements] = AggregateFriendGameRows,
+                [GridOptionKeys.GameSummaries.ViewFriendsAchievementsSelectedFriend] = FriendGameRows,
                 [GridOptionKeys.GameSummaries.DesktopTheme] = new GridDisplayRowCapabilities(
                     showControlBarRow: false,
                     showMaxRowsRow: false,
@@ -169,16 +230,27 @@ namespace PlayniteAchievements.Views.Settings.Controls
 
                 // Showcase and start page widget game grids, matched on their base key. This is the
                 // one surface whose source order is user-controlled (a pinned-games grid), so it
-                // offers the order-preserving PinOrder sort choice.
+                // offers the order-preserving PinOrder sort choice, along with the library sorts.
+                // Control bar items are shown per item from the widget's settings.
                 [ShowcaseGridSurfaces.GameSummaries] = new GridDisplayRowCapabilities(
-                    showGameSortPinOrderChoice: true)
+                    showControlBarRow: false,
+                    showGameSortPinOrderChoice: true,
+                    showLibraryGameSortChoices: true),
+                // The friends' games widget, over every picked friend's games at once.
+                [ShowcaseGridSurfaces.FriendGames] = new GridDisplayRowCapabilities(
+                    showControlBarRow: false,
+                    showFriendGameSortChoices: true,
+                    showPerGameStatSortChoices: false)
             };
 
         private static readonly Dictionary<string, GridDisplayRowCapabilities> FriendSummarySurfaces =
             new Dictionary<string, GridDisplayRowCapabilities>(StringComparer.OrdinalIgnoreCase)
             {
                 [GridOptionKeys.FriendSummaries.FriendsOverview] = AllRows,
-                [GridOptionKeys.FriendSummaries.ViewFriendsAchievements] = AllRows
+                [GridOptionKeys.FriendSummaries.ViewFriendsAchievements] = AllRows,
+                // The friends leaderboard widget; its settings show each control bar item.
+                [ShowcaseGridSurfaces.FriendSummaries] = new GridDisplayRowCapabilities(
+                    showControlBarRow: false)
             };
 
         // CategorySummaryGridOptions does not derive from GridCommonOptions, so the editor already
@@ -190,13 +262,15 @@ namespace PlayniteAchievements.Views.Settings.Controls
                 [GridOptionKeys.CategorySummaries.OverviewSelectedGame] = AllRows,
                 [GridOptionKeys.CategorySummaries.FriendsOverview] = AllRows,
                 [GridOptionKeys.CategorySummaries.ViewFriendsAchievements] = AllRows,
-                [GridOptionKeys.CategorySummaries.DesktopTheme] = AllRows
+                [GridOptionKeys.CategorySummaries.DesktopTheme] = AllRows,
+                [GridOptionKeys.CategorySummaries.WorkshopPreview] = AllRows,
+                [ShowcaseGridSurfaces.AchievementCategories] = AllRows
             };
 
         private static readonly Dictionary<string, string> AchievementTitleKeys =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
-                [GridOptionKeys.Achievement.OverviewRecent] = "LOCPlayAch_Settings_OverviewRecentAchievementsGrid",
+                [GridOptionKeys.Achievement.OverviewRecent] = "LOCPlayAch_Showcase_Widget_RecentAchievements",
                 [GridOptionKeys.Achievement.OverviewSelectedGame] = "LOCPlayAch_Settings_SelectedGameGridSort",
                 [GridOptionKeys.Achievement.SingleGame] = "LOCPlayAch_Settings_SelectedGameGridSort"
             };
@@ -204,7 +278,7 @@ namespace PlayniteAchievements.Views.Settings.Controls
         private static readonly Dictionary<string, string> GameSummaryTitleKeys =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
-                [GridOptionKeys.GameSummaries.Overview] = "LOCPlayAch_Settings_GameSummariesGridSort"
+                [GridOptionKeys.GameSummaries.Overview] = "LOCPlayAch_Showcase_Widget_GameSummaries"
             };
 
         /// <summary>

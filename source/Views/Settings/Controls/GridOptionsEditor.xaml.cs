@@ -1,6 +1,11 @@
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using Playnite.SDK;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.ViewModels.Items;
+using PlayniteAchievements.Views.Converters;
 
 namespace PlayniteAchievements.Views.Settings.Controls
 {
@@ -32,12 +37,23 @@ namespace PlayniteAchievements.Views.Settings.Controls
     /// display settings popup. Setting a flag directly still works, but a later
     /// SurfaceKind/SurfaceKey change overwrites it.
     /// </summary>
-    public partial class GridOptionsEditor : UserControl
+    public partial class GridOptionsEditor : UserControl, IOptionGroups
     {
         public GridOptionsEditor()
         {
             InitializeComponent();
         }
+
+        // The groups the rows are declared in; hosts add their own rows to a group's Leading panel.
+        OptionGroup IOptionGroups.Content => ContentGroup;
+
+        OptionGroup IOptionGroups.Appearance => AppearanceGroup;
+
+        OptionGroup IOptionGroups.Layout => LayoutGroup;
+
+        OptionGroup IOptionGroups.Sorting => SortingGroup;
+
+        OptionGroup IOptionGroups.ControlBar => ControlBarGroup;
 
         public static readonly DependencyProperty OptionsProperty = DependencyProperty.Register(
             nameof(Options),
@@ -124,6 +140,80 @@ namespace PlayniteAchievements.Views.Settings.Controls
             editor.SetValue(FriendSummaryOptionsPropertyKey, e.NewValue as FriendSummaryGridOptions);
             editor.SetValue(CategorySummaryOptionsPropertyKey, e.NewValue as CategorySummaryGridOptions);
             editor.SetValue(CommonOptionsPropertyKey, e.NewValue as GridCommonOptions);
+            if (e.OldValue is System.ComponentModel.INotifyPropertyChanged oldOptions)
+            {
+                System.ComponentModel.PropertyChangedEventManager.RemoveHandler(oldOptions, editor.Options_ControlBarOrderChanged, string.Empty);
+            }
+
+            if (e.NewValue is System.ComponentModel.INotifyPropertyChanged newOptions)
+            {
+                // Weak: the options are the session-lifetime persisted settings.
+                System.ComponentModel.PropertyChangedEventManager.AddHandler(newOptions, editor.Options_ControlBarOrderChanged, string.Empty);
+            }
+
+            editor.RefreshSortChoices();
+            editor.RebuildControlBarItemRows();
+        }
+
+        // A moved item relists the rows in the new order.
+        private void Options_ControlBarOrderChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(GridCommonOptions.ControlBarItemOrder))
+            {
+                RebuildControlBarItemRows();
+            }
+        }
+
+        /// <summary>
+        /// The grid's control bar items, which the editor lists under Show Control Bar with a
+        /// checkbox each; null or empty lists none.
+        /// </summary>
+        public static readonly DependencyProperty ControlBarEntriesProperty = DependencyProperty.Register(
+            nameof(ControlBarEntries),
+            typeof(System.Collections.Generic.IReadOnlyList<PlayniteAchievements.ViewModels.Items.IGridControlBarEntry>),
+            typeof(GridOptionsEditor),
+            new PropertyMetadata(null, (d, e) => ((GridOptionsEditor)d).RebuildControlBarItemRows()));
+
+        public System.Collections.Generic.IReadOnlyList<PlayniteAchievements.ViewModels.Items.IGridControlBarEntry> ControlBarEntries
+        {
+            get => (System.Collections.Generic.IReadOnlyList<PlayniteAchievements.ViewModels.Items.IGridControlBarEntry>)GetValue(ControlBarEntriesProperty);
+            set => SetValue(ControlBarEntriesProperty, value);
+        }
+
+        private static readonly DependencyPropertyKey ControlBarItemRowsPropertyKey =
+            DependencyProperty.RegisterReadOnly(
+                nameof(ControlBarItemRows),
+                typeof(System.Collections.Generic.IReadOnlyList<ControlBarItemRow>),
+                typeof(GridOptionsEditor),
+                new PropertyMetadata(null));
+
+        /// <summary>One row per control bar item, for the record being edited.</summary>
+        public System.Collections.Generic.IReadOnlyList<ControlBarItemRow> ControlBarItemRows =>
+            (System.Collections.Generic.IReadOnlyList<ControlBarItemRow>)GetValue(ControlBarItemRowsPropertyKey.DependencyProperty);
+
+        private void RebuildControlBarItemRows()
+        {
+            var options = CommonOptions;
+            var entries = ControlBarEntries;
+            if (options == null || entries == null)
+            {
+                SetValue(ControlBarItemRowsPropertyKey, null);
+                return;
+            }
+
+            // The search box and any other fixed entry first, then the items in their saved order.
+            var listed = entries
+                .Where(entry => entry != null && !string.IsNullOrWhiteSpace(entry.Id) && !string.IsNullOrWhiteSpace(entry.LabelKey))
+                .ToList();
+            var ordered = listed
+                .Where(entry => !(entry is PlayniteAchievements.ViewModels.Items.GridControlBarItem))
+                .Concat(PlayniteAchievements.ViewModels.Items.GridControlBarOrder.Apply(
+                    listed.Where(entry => entry is PlayniteAchievements.ViewModels.Items.GridControlBarItem),
+                    entry => entry.Id,
+                    options.ControlBarItemOrder));
+            var rows = new System.Collections.Generic.List<ControlBarItemRow>();
+            rows.AddRange(ordered.Select(entry => new ControlBarItemRow(options, entry, () => rows)));
+            SetValue(ControlBarItemRowsPropertyKey, rows);
         }
 
         public static readonly DependencyProperty HeaderProperty = DependencyProperty.Register(
@@ -186,7 +276,100 @@ namespace PlayniteAchievements.Views.Settings.Controls
             editor.ShowDateModeRow = rows.ShowDateModeRow;
             editor.ShowMetadataRows = rows.ShowMetadataRows;
             editor.ShowCompletionGlowRow = rows.ShowCompletionGlowRow;
+            editor._sortRows = rows;
             editor.ShowGameSortPinOrderChoice = rows.ShowGameSortPinOrderChoice;
+            editor.RefreshSortChoices();
+        }
+
+        private static readonly GridDisplayRowCapabilities DefaultSortRows = new GridDisplayRowCapabilities();
+
+        // The surface's rows, which say which scoped columns its default sort offers.
+        private GridDisplayRowCapabilities _sortRows = DefaultSortRows;
+
+        private static readonly DependencyPropertyKey SortChoicesPropertyKey =
+            DependencyProperty.RegisterReadOnly(
+                nameof(SortChoices),
+                typeof(IReadOnlyList<GridSortOption>),
+                typeof(GridOptionsEditor),
+                new PropertyMetadata(null));
+
+        public static readonly DependencyProperty SortChoicesProperty = SortChoicesPropertyKey.DependencyProperty;
+
+        /// <summary>
+        /// The default sort dropdown's rows: the source order row where the surface has one, then
+        /// every column of the grid kind the surface offers, keyed like the control bar's Sort By.
+        /// </summary>
+        public IReadOnlyList<GridSortOption> SortChoices => (IReadOnlyList<GridSortOption>)GetValue(SortChoicesProperty);
+
+        private void RefreshSortChoices()
+        {
+            var choices = new List<GridSortOption>();
+            IReadOnlyList<GridSortColumn> columns = null;
+            if (AchievementOptions != null)
+            {
+                choices.Add(new GridSortOption(
+                    GridSortColumns.SourceOrder,
+                    ResourceProvider.GetString("LOCPlayAch_Common_Default")));
+                columns = GridSortColumns.Achievement;
+            }
+            else if (GameSummaryOptions != null)
+            {
+                if (ShowGameSortPinOrderChoice)
+                {
+                    choices.Add(new GridSortOption(
+                        GridSortColumns.SourceOrder,
+                        ResourceProvider.GetString("LOCPlayAch_Settings_GameSummariesSort_PinOrder")));
+                }
+
+                columns = GridSortColumns.GameSummaries;
+            }
+
+            choices.AddRange(GridSortColumns
+                .Offered(columns, _sortRows.HasSortScope)
+                .Select(column => new GridSortOption(column.Key, ResourceProvider.GetString(column.LabelKey))));
+            SetValue(SortChoicesPropertyKey, choices);
+        }
+
+        private static void OnSortChoiceFlagChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
+            ((GridOptionsEditor)d).RefreshSortChoices();
+
+        private static DependencyProperty RegisterSortChoiceFlag(string name, bool defaultValue) =>
+            DependencyProperty.Register(
+                name,
+                typeof(bool),
+                typeof(GridOptionsEditor),
+                new PropertyMetadata(defaultValue, OnSortChoiceFlagChanged));
+
+        // The Tags selector's checkable menu. Each toggle reads the record fresh, because the menu
+        // stays open across clicks.
+        private void TagDisplayButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button button) || button.ContextMenu == null || AchievementOptions == null)
+            {
+                return;
+            }
+
+            var menu = button.ContextMenu;
+            menu.Items.Clear();
+            menu.Items.Add(CreateTagDisplayItem(button, AchievementTagDisplayTextConverter.IconsKey, AchievementTagDisplay.Icons));
+            menu.Items.Add(CreateTagDisplayItem(button, AchievementTagDisplayTextConverter.ColorsKey, AchievementTagDisplay.Colors));
+            MultiSelectMenu.Open(button, menu);
+        }
+
+        private MenuItem CreateTagDisplayItem(Button button, string labelKey, AchievementTagDisplay flag)
+        {
+            return MultiSelectMenu.CreateItem(
+                button,
+                ResourceProvider.GetString(labelKey),
+                (AchievementOptions.TagDisplay & flag) != 0,
+                isChecked =>
+                {
+                    var options = AchievementOptions;
+                    if (options != null)
+                    {
+                        options.TagDisplay = isChecked ? options.TagDisplay | flag : options.TagDisplay & ~flag;
+                    }
+                });
         }
 
         private static DependencyProperty RegisterFlag(string name, bool defaultValue)
@@ -235,7 +418,7 @@ namespace PlayniteAchievements.Views.Settings.Controls
 
         // Offers the order-preserving PinOrder game sort choice; only surfaces whose source
         // order is user-controlled (the showcase pinned-games grid) enable it.
-        public static readonly DependencyProperty ShowGameSortPinOrderChoiceProperty = RegisterFlag(nameof(ShowGameSortPinOrderChoice), false);
+        public static readonly DependencyProperty ShowGameSortPinOrderChoiceProperty = RegisterSortChoiceFlag(nameof(ShowGameSortPinOrderChoice), false);
         public bool ShowGameSortPinOrderChoice { get => (bool)GetValue(ShowGameSortPinOrderChoiceProperty); set => SetValue(ShowGameSortPinOrderChoiceProperty, value); }
     }
 }

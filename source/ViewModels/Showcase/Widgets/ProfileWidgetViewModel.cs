@@ -10,23 +10,10 @@ using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Providers;
 using PlayniteAchievements.Services.Overview;
 using PlayniteAchievements.Services.Showcase;
+using PlayniteAchievements.ViewModels.Items;
 
 namespace PlayniteAchievements.ViewModels.Showcase.Widgets
 {
-    /// <summary>A medal-count entry: a runtime badge resource key plus its formatted count.</summary>
-    public sealed class ProfileMedalViewModel
-    {
-        public ProfileMedalViewModel(string iconKey, string countText)
-        {
-            IconKey = iconKey;
-            CountText = countText;
-        }
-
-        public string IconKey { get; }
-
-        public string CountText { get; }
-    }
-
     /// <summary>A clickable platform profile link, drawn as the provider's icon.</summary>
     public sealed class ProfileLinkViewModel
     {
@@ -65,41 +52,33 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
         }
     }
 
-    /// <summary>A stat-strip tile: formatted value plus localized label.</summary>
-    public sealed class ProfileStatViewModel
-    {
-        public ProfileStatViewModel(string value, string label)
-        {
-            Value = value;
-            Label = label;
-        }
-
-        public string Value { get; }
-
-        public string Label { get; }
-    }
-
     /// <summary>
-    /// Backs the Profile widget: avatar, display name, and background resolved from the
-    /// provider identity with manual overrides, plus a medal-count row (rarity tiers and
-    /// completions, or trophy grades) and a stat strip filling the instance's configured stat
-    /// slots. Density only scales the avatar; the same content shows at every size.
+    /// Backs the Profile widget: avatar resolved from the provider identity with a manual
+    /// override, the manual display name (none while blank) and background, plus a medal-count row (an optional
+    /// total unlocks medal, then rarity tiers and completions, trophy grades, or per-platform points) and a stat strip filling the instance's configured stat
+    /// slots. Medals and stats count the games its collection and control bar keep; the
+    /// identity does not follow them. Density only scales the avatar; the same content shows at
+    /// every size.
     /// </summary>
     public sealed class ProfileWidgetViewModel : ShowcaseWidgetViewModelBase
     {
+        private readonly ShowcaseStatisticsScope _scope;
+        private GridControlBarViewModel _controlBar;
         private string _backgroundPath;
         private bool _hasBackground;
         private string _avatarPath;
         private bool _hasAvatar;
-        private double _avatarSize = 72;
+        private double _avatarWidth = 72;
+        private double _avatarHeight = 72;
+        private double _linkIconSize = 18;
         private CornerRadius _avatarCornerRadius = new CornerRadius(12);
         private int _avatarDecodePixel = 144;
         private string _displayName;
+        private bool _showDisplayName;
         private string _subtitle;
         private bool _showSubtitle;
         private bool _showMedals;
         private bool _showStatStrip;
-        private int _statColumns = 4;
         private bool _isStacked;
         private bool _isCenteredRow;
         private bool _isFullBleed;
@@ -108,11 +87,31 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
         private bool _showLinks;
         private string _linksSignature;
 
-        public BulkObservableCollection<ProfileMedalViewModel> Medals { get; } =
-            new BulkObservableCollection<ProfileMedalViewModel>();
+        public ProfileWidgetViewModel()
+        {
+            _scope = new ShowcaseStatisticsScope(Refresh, capstoneJoinsTiers: true);
+        }
 
-        public BulkObservableCollection<ProfileStatViewModel> Stats { get; } =
-            new BulkObservableCollection<ProfileStatViewModel>();
+        /// <summary>The platform, game, tag and progress filters its settings show; null when none.</summary>
+        public GridControlBarViewModel ControlBar
+        {
+            get => _controlBar;
+            private set
+            {
+                if (SetValueAndReturn(ref _controlBar, value))
+                {
+                    OnPropertyChanged(nameof(ShowControlBar));
+                }
+            }
+        }
+
+        public bool ShowControlBar => ControlBar != null;
+
+        public BulkObservableCollection<BadgeCountItem> Medals { get; } =
+            new BulkObservableCollection<BadgeCountItem>();
+
+        /// <summary>The stat strip: the same tiles the Statistics widget draws.</summary>
+        public StatBlockViewModel Stats { get; } = new StatBlockViewModel();
 
         public BulkObservableCollection<ProfileLinkViewModel> Links { get; } =
             new BulkObservableCollection<ProfileLinkViewModel>();
@@ -127,13 +126,19 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
 
         public bool HasAvatar { get => _hasAvatar; private set => SetValue(ref _hasAvatar, value); }
 
-        public double AvatarSize { get => _avatarSize; private set => SetValue(ref _avatarSize, value); }
+        public double AvatarWidth { get => _avatarWidth; private set => SetValue(ref _avatarWidth, value); }
+
+        public double AvatarHeight { get => _avatarHeight; private set => SetValue(ref _avatarHeight, value); }
+
+        public double LinkIconSize { get => _linkIconSize; private set => SetValue(ref _linkIconSize, value); }
 
         public CornerRadius AvatarCornerRadius { get => _avatarCornerRadius; private set => SetValue(ref _avatarCornerRadius, value); }
 
         public int AvatarDecodePixel { get => _avatarDecodePixel; private set => SetValue(ref _avatarDecodePixel, value); }
 
         public string DisplayName { get => _displayName; private set => SetValue(ref _displayName, value); }
+
+        public bool ShowDisplayName { get => _showDisplayName; private set => SetValue(ref _showDisplayName, value); }
 
         public string Subtitle { get => _subtitle; private set => SetValue(ref _subtitle, value); }
 
@@ -142,9 +147,6 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
         public bool ShowMedals { get => _showMedals; private set => SetValue(ref _showMedals, value); }
 
         public bool ShowStatStrip { get => _showStatStrip; private set => SetValue(ref _showStatStrip, value); }
-
-        /// <summary>Strip columns: one per stat up to four, balanced across rows past that.</summary>
-        public int StatColumns { get => _statColumns; private set => SetValue(ref _statColumns, value); }
 
         /// <summary>Stacked layout: avatar above the text, every line centered.</summary>
         public bool IsStacked
@@ -155,26 +157,12 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
                 if (SetValueAndReturn(ref _isStacked, value))
                 {
                     OnPropertyChanged(nameof(TextAlignment));
-                    OnPropertyChanged(nameof(CenterStats));
                 }
             }
         }
 
         /// <summary>Centered layout: the left layout's blocks, unchanged, centered across the card.</summary>
-        public bool IsCenteredRow
-        {
-            get => _isCenteredRow;
-            private set
-            {
-                if (SetValueAndReturn(ref _isCenteredRow, value))
-                {
-                    OnPropertyChanged(nameof(CenterStats));
-                }
-            }
-        }
-
-        /// <summary>Both centered layouts center a short last row of stats under the full rows.</summary>
-        public bool CenterStats => IsStacked || IsCenteredRow;
+        public bool IsCenteredRow { get => _isCenteredRow; private set => SetValue(ref _isCenteredRow, value); }
 
         public TextAlignment TextAlignment => IsStacked ? TextAlignment.Center : TextAlignment.Left;
 
@@ -194,7 +182,9 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
             var resolved = Projection?.ResolvedProfile ?? ShowcaseProfileResolver.Resolve(
                 Projection?.Profile,
                 Projection?.Snapshot?.CurrentUserIdentities);
-            var snapshot = Projection?.Snapshot ?? new OverviewDataSnapshot();
+            _scope.Apply(Projection);
+            ControlBar = _scope.ShownBar;
+            var snapshot = _scope.Snapshot;
             var compact = Density == WidgetViewportDensity.Compact;
 
             BackgroundPath = resolved.BackgroundPath;
@@ -209,34 +199,35 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
 
             AvatarPath = resolved.AvatarPath;
             HasAvatar = !string.IsNullOrWhiteSpace(resolved.AvatarPath);
-            AvatarSize = compact ? 42 : 72;
-            // Rounded rectangle, not a circle: the corner scales with the avatar so both
-            // densities read the same.
-            AvatarCornerRadius = new CornerRadius(Math.Round(AvatarSize * 0.17));
-            AvatarDecodePixel = Math.Max(64, (int)Math.Ceiling(AvatarSize * 2));
+            // A set width or height is fixed; an unset one follows the density.
+            var densitySize = compact ? 42 : ShowcaseWidgetOptions.DefaultProfileAvatarSize;
+            AvatarWidth = ShowcaseWidgetOptions.GetProfileAvatarWidthOverride(Projection?.Instance) ?? densitySize;
+            AvatarHeight = ShowcaseWidgetOptions.GetProfileAvatarHeightOverride(Projection?.Instance) ?? densitySize;
+            // Rounded rectangle, not a circle: the corner scales with the shorter side so every
+            // size reads the same.
+            AvatarCornerRadius = new CornerRadius(Math.Round(Math.Min(AvatarWidth, AvatarHeight) * 0.17));
+            AvatarDecodePixel = Math.Max(64, (int)Math.Ceiling(Math.Max(AvatarWidth, AvatarHeight) * 2));
+            LinkIconSize = ShowcaseWidgetOptions.GetProfileLinkIconSize(Projection?.Instance);
 
-            DisplayName = string.IsNullOrWhiteSpace(resolved.DisplayName)
-                ? ResourceProvider.GetString("LOCPlayAch_Showcase_Profile_DefaultName")
-                : resolved.DisplayName;
+            DisplayName = resolved.DisplayName;
+            ShowDisplayName = !string.IsNullOrWhiteSpace(resolved.DisplayName);
 
             Subtitle = resolved.Subtitle;
             ShowSubtitle = !string.IsNullOrWhiteSpace(resolved.Subtitle);
 
             Medals.ReplaceAll(BuildMedals(
                 snapshot,
-                ShowcaseWidgetOptions.GetProfileMedalMode(Projection?.Instance)));
+                ShowcaseWidgetOptions.GetProfileMedalRows(Projection?.Instance),
+                ShowcaseWidgetOptions.GetProfileUnlocksMedal(Projection?.Instance)));
             ShowMedals = Medals.Count > 0;
 
             RefreshLinks(ShowcaseWidgetOptions.GetProfileShowLinks(Projection?.Instance)
                 ? resolved.Links
                 : null);
 
-            Stats.ReplaceAll(BuildStatStrip());
-            ShowStatStrip = Stats.Count > 0;
-            // At most four per row, spread evenly across the rows: five stats read as 3 + 2
-            // rather than 4 + 1.
-            var statRows = Math.Max(1, (int)Math.Ceiling(Stats.Count / 4.0));
-            StatColumns = Math.Max(1, (int)Math.Ceiling(Stats.Count / (double)statRows));
+            Stats.TextAlignment = TextAlignment;
+            Stats.SetStatistics(SelectStripStatistics());
+            ShowStatStrip = Stats.HasTiles;
         }
 
         // Rebuilt only when the resolved links change, so an unrelated re-projection does not
@@ -256,65 +247,86 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
             ShowLinks = Links.Count > 0;
         }
 
-        private static IReadOnlyList<ProfileMedalViewModel> BuildMedals(
+        private static IReadOnlyList<BadgeCountItem> BuildMedals(
             OverviewDataSnapshot snapshot,
-            ShowcaseProfileMedalMode mode)
+            IReadOnlyList<ProgressDetailEntry> rows,
+            bool showUnlocks)
         {
-            var medals = new List<ProfileMedalViewModel>();
-            if (mode != ShowcaseProfileMedalMode.Trophy)
+            var medals = new List<BadgeCountItem>();
+            // Independent of the rows, so it leads even when every row is off.
+            if (showUnlocks)
             {
-                // Completions, not completed games: a game with several capstones is finished
-                // several times over, and the medal sits beside rarity counts that are all totals
-                // of things earned rather than counts of games.
-                AddMedal(medals, "BadgeCompletedGame", snapshot.Completions);
-                AddMedal(medals, "BadgeRarityUltraRare", snapshot.TotalUltraRare);
-                AddMedal(medals, "BadgeRarityRare", snapshot.TotalRare);
-                AddMedal(medals, "BadgeRarityUncommon", snapshot.TotalUncommon);
-                AddMedal(medals, "BadgeRarityCommon", snapshot.TotalCommon);
+                BadgeCountItem.Add(medals, "BadgeUnlocked", snapshot.TotalUnlocked);
             }
 
-            if (mode != ShowcaseProfileMedalMode.Rarity)
+            foreach (var row in rows ?? Array.Empty<ProgressDetailEntry>())
             {
-                // Trophy grades alone skip the completions medal: they already carry the sense of
-                // a finished game through the platinum. Both keeps it from the rarity row.
-                AddMedal(medals, "TrophyPlatinum", snapshot.TotalPlatinum);
-                AddMedal(medals, "TrophyGold", snapshot.TotalGold);
-                AddMedal(medals, "TrophySilver", snapshot.TotalSilver);
-                AddMedal(medals, "TrophyBronze", snapshot.TotalBronze);
+                if (row == null || !row.Enabled)
+                {
+                    continue;
+                }
+
+                switch (row.Style)
+                {
+                    case ProgressDetailStyle.Rarity:
+                        // Completions, not completed games: a game with several capstones is
+                        // finished several times over, and the medal sits beside rarity counts
+                        // that are all totals of things earned rather than counts of games.
+                        BadgeCountItem.Add(medals, "BadgeCompletedGame", snapshot.Completions);
+                        medals.AddRange(BadgeCountItem.BuildRarity(
+                            snapshot.TotalUltraRare,
+                            snapshot.TotalRare,
+                            snapshot.TotalUncommon,
+                            snapshot.TotalCommon));
+                        break;
+                    case ProgressDetailStyle.Trophy:
+                        BadgeCountItem.Add(medals, "TrophyPlatinum", snapshot.TotalPlatinum);
+                        BadgeCountItem.Add(medals, "TrophyGold", snapshot.TotalGold);
+                        BadgeCountItem.Add(medals, "TrophySilver", snapshot.TotalSilver);
+                        BadgeCountItem.Add(medals, "TrophyBronze", snapshot.TotalBronze);
+                        break;
+                    case ProgressDetailStyle.Points:
+                        // The games with every point earned lead, as the platinum leads the trophies.
+                        BadgeCountItem.Add(
+                            medals,
+                            "BadgeRarityMythic",
+                            (snapshot.GameSummaries ?? new List<GameSummaryItem>()).Count(game => game?.IsMythicFinish == true));
+                        // Points are not comparable across platforms, so each platform gets its
+                        // own medal rather than one summed total.
+                        foreach (var entry in ShowcaseWidgetProjectionService
+                            .SumPointsByProvider(snapshot.GameSummaries)
+                            .OrderByDescending(entry => entry.Value))
+                        {
+                            var (iconKey, colorHex) = ProviderRegistry.ResolveProviderVisualsOrFallback(entry.Key);
+                            var label = string.IsNullOrWhiteSpace(entry.LabelKey)
+                                ? entry.Label
+                                : ResourceProvider.GetString(entry.LabelKey);
+                            medals.Add(BadgeCountItem.ForProvider(iconKey, colorHex, entry.Value, label));
+                        }
+
+                        break;
+                }
             }
 
             return medals;
         }
 
-        private static void AddMedal(List<ProfileMedalViewModel> medals, string iconKey, int count)
+        // The instance's stat slots in slot order, skipping any statistic without a value.
+        private IReadOnlyList<ShowcaseStatistic> SelectStripStatistics()
         {
-            if (count > 0)
-            {
-                medals.Add(new ProfileMedalViewModel(
-                    iconKey,
-                    count.ToString("N0", FormattingCulture.Current)));
-            }
-        }
-
-        private IReadOnlyList<ProfileStatViewModel> BuildStatStrip()
-        {
-            var statistics = Projection?.Statistics ?? Array.Empty<ShowcaseStatistic>();
-            var tiles = new List<ProfileStatViewModel>();
+            var statistics = _scope.Statistics;
+            var selected = new List<ShowcaseStatistic>();
             foreach (var key in ShowcaseWidgetOptions.GetProfileStatKeys(Projection?.Instance))
             {
                 var stat = statistics.FirstOrDefault(item =>
                     item != null && string.Equals(item.Key, key, StringComparison.Ordinal));
-                if (stat == null || !stat.HasValue)
+                if (stat != null && stat.HasValue)
                 {
-                    continue;
+                    selected.Add(stat);
                 }
-
-                tiles.Add(new ProfileStatViewModel(
-                    ShowcaseStatisticFormatter.Format(stat),
-                    ResourceProvider.GetString(stat.LabelKey)));
             }
 
-            return tiles;
+            return selected;
         }
     }
 }

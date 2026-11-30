@@ -16,6 +16,7 @@ using PlayniteAchievements.Services.Overview;
 using PlayniteAchievements.Services.Showcase;
 using PlayniteAchievements.ViewModels;
 using PlayniteAchievements.Views.Controls;
+using PlayniteAchievements.Views.Helpers;
 using static PlayniteAchievements.Services.Showcase.ShowcaseGeometry;
 using static PlayniteAchievements.Views.Showcase.ShowcaseUiText;
 
@@ -28,7 +29,8 @@ namespace PlayniteAchievements.Views.Showcase
             Services.Logging.PluginLogger.GetLogger(nameof(ShowcaseControl));
         private readonly OverviewViewModel _overview;
         private readonly PlayniteAchievementsSettings _settings;
-        private readonly Action _persist;
+        private readonly ShowcaseLayoutHost _host;
+        private readonly bool _ownsHost;
         private readonly IPlayniteAPI _api;
         private bool _updatingPageSelector;
         private bool _publishingConfigurationChange;
@@ -77,6 +79,9 @@ namespace PlayniteAchievements.Views.Showcase
         // The selected empty block's in-block + button, hidden while an overlay copy takes
         // hit-test priority over the cut lines; restored on the next handle rebuild.
         private Button _suppressedAddButton;
+
+        // The selected empty block's overlay + button, while there is one.
+        private Button _overlayAddButton;
         private int _cutCandidate;
         private double _cutPixels;
 
@@ -87,6 +92,10 @@ namespace PlayniteAchievements.Views.Showcase
         // whenever the widget instances change.
         private readonly Dictionary<string, ShowcaseWidgetControl> _hostCache =
             new Dictionary<string, ShowcaseWidgetControl>(StringComparer.OrdinalIgnoreCase);
+
+        // Each host's pending Unlock Next pool read; disposed with the control so a kept snapshot holds no host.
+        private readonly Dictionary<ShowcaseWidgetControl, IDisposable> _unlockNextRequests =
+            new Dictionary<ShowcaseWidgetControl, IDisposable>();
 
         // Throttles SnapshotChanged-driven re-projections: the overview's delta pipeline
         // raises the event every few hundred milliseconds during a refresh, and each
@@ -120,8 +129,14 @@ namespace PlayniteAchievements.Views.Showcase
         private readonly Queue<WidgetApplyRequest> _applyQueue = new Queue<WidgetApplyRequest>();
         private readonly HashSet<ShowcaseWidgetControl> _applyQueued = new HashSet<ShowcaseWidgetControl>();
         private bool _applyDrainScheduled;
+
+        // Whether any widget has received a projection, so a strip's first data waits for the
+        // grids' render (see QueueSnapshotRefresh).
+        private bool _projectedOnce;
         private int _applyDrainApplied;
         private long _applyDrainStartedTicks;
+        private long _applyDrainFirstPassTicks;
+        private long _applyDrainPassTicks;
         private long _applyPassEndedTicks;
 
         // Edit-mode size labels: each column's width along the top edge, each row's height along
@@ -138,16 +153,45 @@ namespace PlayniteAchievements.Views.Showcase
             PlayniteAchievementsSettings settings,
             Action persist,
             IPlayniteAPI api)
+            : this(overview, settings, new GlobalShowcaseLayoutHost(overview, settings, persist), api, ownsHost: true)
+        {
+        }
+
+        /// <summary>
+        /// Renders and edits the layout <paramref name="host"/> owns. The host is disposed with
+        /// this control only when <paramref name="ownsHost"/> is set.
+        /// </summary>
+        internal ShowcaseControl(
+            OverviewViewModel overview,
+            PlayniteAchievementsSettings settings,
+            ShowcaseLayoutHost host,
+            IPlayniteAPI api,
+            bool ownsHost)
         {
             using var perf = PerfScope.Start(Logger, "Showcase.Ctor", thresholdMs: 30);
             InitializeComponent();
             _overview = overview ?? throw new ArgumentNullException(nameof(overview));
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-            _persist = persist ?? throw new ArgumentNullException(nameof(persist));
+            _host = host ?? throw new ArgumentNullException(nameof(host));
+            _ownsHost = ownsHost;
             _api = api;
-            // Widgets' control bar choices are saved in their own options across restarts.
-            PlayniteAchievements.ViewModels.Showcase.Widgets.ShowcaseControlBarStates.Store =
-                ShowcaseControlBarStateStore.Instance;
+            if (_host.IsStrip)
+            {
+                HeaderBar.Visibility = Visibility.Collapsed;
+                ContextMenu = new ContextMenu();
+                ContextMenuOpening += StripContextMenuOpening;
+            }
+
+            // Every widget's right-click menu opens its settings through here.
+            ShowcaseWidgetSettingsMenu.SetOpener(this, instanceId =>
+            {
+                var widget = FindWidget(instanceId);
+                if (widget != null)
+                {
+                    OpenWidgetSettings(widget);
+                }
+            });
+
             _snapshotRefreshTimer = new System.Windows.Threading.DispatcherTimer
             {
                 Interval = TimeSpan.FromMilliseconds(1000)
@@ -161,8 +205,12 @@ namespace PlayniteAchievements.Views.Showcase
                 Interval = TrackRulerInterval
             };
             _trackRulerTimer.Tick += TrackRulerTimer_Tick;
-            DashboardGrid.SizeChanged += (_, __) => ScheduleTrackRulerUpdate();
-            _overview.SnapshotChanged += Overview_SnapshotChanged;
+            DashboardGrid.SizeChanged += (_, __) =>
+            {
+                InvalidateGridLayers();
+                ScheduleTrackRulerUpdate();
+            };
+            _host.DataChanged += Host_DataChanged;
             ShowcaseConfigurationEvents.Changed += ShowcaseConfigurationEvents_Changed;
             // Rolling windows (the Timeline, Scores, Activity Calendar and played-within filters)
             // end at today; re-project after local midnight so they move with the calendar.
@@ -195,6 +243,24 @@ namespace PlayniteAchievements.Views.Showcase
         public void FocusInitialTarget()
         {
             PageSelector?.Focus();
+        }
+
+        /// <summary>Shows the page with the given id; false when no page has it.</summary>
+        public bool SelectPageById(string pageId)
+        {
+            var page = Layout.Pages.FirstOrDefault(candidate =>
+                string.Equals(candidate?.PageId, pageId, StringComparison.OrdinalIgnoreCase));
+            if (page == null)
+            {
+                return false;
+            }
+
+            if (!ReferenceEquals(page, CurrentPage))
+            {
+                SelectPage(page);
+            }
+
+            return true;
         }
 
         public bool MovePage(int direction)
@@ -234,12 +300,57 @@ namespace PlayniteAchievements.Views.Showcase
             }
 
             _hostCache.Clear();
-            _overview.SnapshotChanged -= Overview_SnapshotChanged;
+            foreach (var request in _unlockNextRequests.Values)
+            {
+                request?.Dispose();
+            }
+
+            _unlockNextRequests.Clear();
+            _host.DataChanged -= Host_DataChanged;
             ShowcaseConfigurationEvents.Changed -= ShowcaseConfigurationEvents_Changed;
             Common.LocalDayRollover.Unsubscribe(LocalDayRollover_DayChanged);
+            if (_ownsHost)
+            {
+                _host.Dispose();
+            }
         }
 
-        private ShowcaseSettings Layout => _settings.Persisted.Showcase;
+        /// <summary>Whether the layout is being edited; a strip host enters and leaves edit mode through this.</summary>
+        public bool IsEditing
+        {
+            get => EditLayoutButton.IsChecked == true;
+            set => EditLayoutButton.IsChecked = value;
+        }
+
+        /// <summary>Raised after edit mode is entered or left.</summary>
+        public event EventHandler EditingChanged;
+
+        // A strip has no header bar, so its right-click menu is how edit mode is entered and
+        // left, after the settings of the widget clicked on. Whether the strip shows at all is a
+        // main settings choice.
+        private void StripContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            if (_disposed || !(ContextMenu is ContextMenu menu))
+            {
+                e.Handled = true;
+                return;
+            }
+
+            menu.Items.Clear();
+            var widgetItem = ShowcaseWidgetSettingsMenu.TryCreateItem(this, e.OriginalSource as DependencyObject);
+            if (widgetItem != null)
+            {
+                menu.Items.Add(widgetItem);
+                menu.Items.Add(new Separator());
+            }
+
+            var editing = IsEditing;
+            menu.Items.Add(MenuItem(
+                Localize(editing ? "LOCPlayAch_Common_View" : "LOCPlayAch_Common_Edit"),
+                () => IsEditing = !editing));
+        }
+
+        private ShowcaseSettings Layout => _host.Layout;
 
         private ShowcasePageSettings CurrentPage =>
             Layout.Pages.FirstOrDefault(page =>
@@ -251,7 +362,7 @@ namespace PlayniteAchievements.Views.Showcase
 
         private void EnsureLayout()
         {
-            ShowcaseLayoutService.Normalize(Layout);
+            _host.Normalize();
         }
 
         private void Rebuild()
@@ -287,6 +398,18 @@ namespace PlayniteAchievements.Views.Showcase
             }
 
             using var perf = PerfScope.Start(Logger, "Showcase.BuildDashboard", thresholdMs: 20);
+            // Every change of parent walks the moved subtree to re-resolve its styles and
+            // resources, and a widget body is most of the dashboard's elements. Hosts leave their
+            // containers before those are cleared and join the new ones only once they are in the
+            // window, so a cached host is walked once on the way out and once on the way in.
+            foreach (var state in _blockVisuals.Values)
+            {
+                if (state.Host != null)
+                {
+                    LayersOf(state.Container)?.Children.Remove(state.Host);
+                }
+            }
+
             DashboardGrid.Children.Clear();
             _blockVisuals.Clear();
             // Every visible block re-enqueues through CreateWidgetHost below; anything still
@@ -319,23 +442,20 @@ namespace PlayniteAchievements.Views.Showcase
                     new ColumnDefinition { Width = new GridLength(weight, GridUnitType.Star) });
             }
 
-            if (EditLayoutButton.IsChecked == true &&
-                !CurrentPage.Blocks.Any(block => string.Equals(
-                    block.BlockId,
-                    _selectedBlockId,
-                    StringComparison.OrdinalIgnoreCase)))
+            ReconcileSelection();
+            AddGridLayers(rowCount, columnCount);
+            foreach (var block in ContainerBlocks())
             {
-                _selectedBlockId = CurrentPage.Blocks.FirstOrDefault()?.BlockId;
-            }
-
-            foreach (var block in CurrentPage.Blocks)
-            {
-                var container = CreateBlockContainer(block);
+                var container = CreateBlockContainer(block, out var widgetHost);
                 Grid.SetRow(container, block.Row);
                 Grid.SetColumn(container, block.Column);
                 Grid.SetRowSpan(container, block.RowSpan);
                 Grid.SetColumnSpan(container, block.ColumnSpan);
                 DashboardGrid.Children.Add(container);
+                if (widgetHost != null)
+                {
+                    LayersOf(container).Children.Insert(0, widgetHost);
+                }
             }
 
             // Grippers and rulers are edit-mode chrome: 4x(N-1) thumbs and 2N text boxes that a
@@ -348,6 +468,7 @@ namespace PlayniteAchievements.Views.Showcase
 
             UpdateLayoutHandles();
             ApplyPendingCutVisual();
+            RefreshGridLayers();
 
             // A rebuild destroys the focused block container, and with it the keyboard focus
             // the editor shortcuts need: PreviewKeyDown only fires while focus is inside this
@@ -385,8 +506,53 @@ namespace PlayniteAchievements.Views.Showcase
                 }
             }
 
+            if (_host.IsStrip)
+            {
+                AddOverlay(CreateStripHeightGripper(nearEdge: true));
+                AddOverlay(CreateStripHeightGripper(nearEdge: false));
+            }
+
             AddTrackRulers();
             UpdateTrackGripperVisibility();
+        }
+
+        // The strip's height handles: a row gripper's pill on the top corners, since the strip
+        // grows upward from the bottom of its host. The drag is measured against the window
+        // rather than the thumb, which moves with the edge it resizes.
+        private System.Windows.Controls.Primitives.Thumb CreateStripHeightGripper(bool nearEdge)
+        {
+            var thumb = new System.Windows.Controls.Primitives.Thumb
+            {
+                Cursor = Cursors.SizeNS,
+                Focusable = false,
+                Template = TrackGripperTemplateHorizontal,
+                Width = TrackGripperSize,
+                Height = 22,
+                VerticalAlignment = VerticalAlignment.Top,
+                HorizontalAlignment = nearEdge ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+                Margin = nearEdge
+                    ? new Thickness(-TrackGripperSize / 2, -11, 0, 0)
+                    : new Thickness(0, -11, -TrackGripperSize / 2, 0)
+            };
+            Grid.SetRow(thumb, 0);
+            Grid.SetColumn(thumb, nearEdge ? 0 : PageColumnCount - 1);
+            Panel.SetZIndex(thumb, 40);
+            var startHeight = 0d;
+            var startY = 0d;
+            thumb.DragStarted += (_, __) =>
+            {
+                startHeight = _host.StripHeight;
+                startY = Mouse.GetPosition(Window.GetWindow(this)).Y;
+            };
+            thumb.DragDelta += (_, __) =>
+            {
+                var y = Mouse.GetPosition(Window.GetWindow(this)).Y;
+                _host.StripHeight = startHeight - (y - startY);
+                ScheduleTrackRulerUpdate();
+            };
+            thumb.DragCompleted += (_, __) => _host.Persist();
+            _trackGrippers.Add(thumb);
+            return thumb;
         }
 
         // How far the labels hang past the grid's top and left edges: the control's own 10px
@@ -532,7 +698,11 @@ namespace PlayniteAchievements.Views.Showcase
             // The label sits on its track's edge strip, so it answers hover and right-click the
             // same way instead of offering the text box's Cut/Copy/Paste menu.
             editor.ContextMenuOpening += (_, args) => args.Handled = true;
-            AttachTrackMenu(ruler, vertical, index);
+            if (vertical || !_host.IsStrip)
+            {
+                AttachTrackMenu(ruler, vertical, index);
+            }
+
             _trackRulers.Add(ruler);
             box = editor;
             return ruler;
@@ -566,6 +736,16 @@ namespace PlayniteAchievements.Views.Showcase
             var digits = new string((text ?? string.Empty).Where(char.IsDigit).ToArray());
             if (!int.TryParse(digits, out var target) || target <= 0)
             {
+                ScheduleTrackRulerUpdate();
+                return;
+            }
+
+            // A strip's row is the strip itself: its size label sets the strip's height, by the
+            // difference so the chrome around the row keeps its share.
+            if (!vertical && _host.IsStrip)
+            {
+                _host.StripHeight += target - Math.Round(ReadTrackSize(vertical: false, index));
+                _host.Persist();
                 ScheduleTrackRulerUpdate();
                 return;
             }
@@ -640,6 +820,59 @@ namespace PlayniteAchievements.Views.Showcase
             {
                 UpdateTrackRulerText(_rowRulerTexts[index], ReadTrackSize(vertical: false, index));
             }
+
+            FitTrackChrome();
+        }
+
+        // The track whose edge strip is under the pointer (or whose menu is open), if any.
+        private (bool Vertical, int Index)? _litTrack;
+
+        // The length of a track gripper's grab pad along its axis (see CreateTrackGripper).
+        private const double TrackGripperLength = 22;
+
+        // On narrow tracks the edit chrome would bury the page: a size label longer than its
+        // track hides, and so does a gripper whose two tracks are both shorter than it, except
+        // around the highlighted track, whose strip brings them back for typing or dragging.
+        // Hidden rather than collapsed, so the labels keep their measured length.
+        private void FitTrackChrome()
+        {
+            FitTrackRulers(_columnRulerTexts, vertical: true);
+            FitTrackRulers(_rowRulerTexts, vertical: false);
+            foreach (var gripper in _trackGrippers)
+            {
+                if (!(gripper.Tag is ValueTuple<bool, int> track))
+                {
+                    continue;
+                }
+
+                var (vertical, boundary) = track;
+                var lit = _litTrack.HasValue &&
+                    _litTrack.Value.Vertical == vertical &&
+                    (_litTrack.Value.Index == boundary || _litTrack.Value.Index == boundary + 1);
+                var narrow = ReadTrackSize(vertical, boundary) < TrackGripperLength &&
+                    ReadTrackSize(vertical, boundary + 1) < TrackGripperLength;
+                gripper.Visibility = narrow && !lit ? Visibility.Hidden : Visibility.Visible;
+            }
+        }
+
+        private void FitTrackRulers(IReadOnlyList<TextBox> boxes, bool vertical)
+        {
+            for (var index = 0; index < boxes.Count; index++)
+            {
+                if (!(boxes[index].Parent is FrameworkElement ruler) || boxes[index].IsKeyboardFocusWithin)
+                {
+                    continue;
+                }
+
+                var lit = _litTrack.HasValue &&
+                    _litTrack.Value.Vertical == vertical &&
+                    _litTrack.Value.Index == index;
+                // Row labels are turned by a layout transform, so their length is their height.
+                var length = vertical ? ruler.DesiredSize.Width : ruler.DesiredSize.Height;
+                ruler.Visibility = lit || length <= ReadTrackSize(vertical, index)
+                    ? Visibility.Visible
+                    : Visibility.Hidden;
+            }
         }
 
         // A box being typed in keeps what the user typed.
@@ -697,6 +930,7 @@ namespace PlayniteAchievements.Views.Showcase
             }
 
             Panel.SetZIndex(thumb, 40);
+            thumb.Tag = (vertical, boundary);
             thumb.DragDelta += (_, args) => AdjustTrackWeights(
                 vertical,
                 boundary,
@@ -739,7 +973,7 @@ namespace PlayniteAchievements.Views.Showcase
             // First entry into edit mode on this dashboard: build the chrome now. AddTrackGrippers
             // re-enters here once the lists are populated (a one-track page has no grippers but
             // still gets rulers, so both lists gate the re-entry).
-            if (editing && _blockVisuals.Count > 0 && _trackGrippers.Count == 0 && _trackRulers.Count == 0)
+            if (editing && IsDashboardBuilt && _trackGrippers.Count == 0 && _trackRulers.Count == 0)
             {
                 AddTrackGrippers();
                 return;
@@ -779,18 +1013,11 @@ namespace PlayniteAchievements.Views.Showcase
             }
 
             // Convert the pixel drag into star units and move weight between the two tracks
-            // that meet at this boundary, clamping both while keeping their total unchanged.
+            // that meet at this boundary.
             var deltaStars = pixelDelta / (totalPixels / sum);
-            var pairSum = weights[boundary] + weights[boundary + 1];
-            var lower = Math.Max(
-                ShowcaseLayoutService.MinTrackWeight,
-                pairSum - ShowcaseLayoutService.MaxTrackWeight);
-            var upper = Math.Min(
-                ShowcaseLayoutService.MaxTrackWeight,
-                pairSum - ShowcaseLayoutService.MinTrackWeight);
-            var first = Math.Min(upper, Math.Max(lower, weights[boundary] + deltaStars));
-            weights[boundary] = first;
-            weights[boundary + 1] = pairSum - first;
+            // MinTrackPixels in star units, so neither track of the pair can be dragged below it.
+            var minWeight = ShowcaseLayoutService.MinTrackPixels / (totalPixels / sum);
+            weights = ShowcaseLayoutService.TransferTrackWeight(weights, boundary, deltaStars, minWeight);
             ApplyTrackWeights(vertical, weights);
             ScheduleTrackRulerUpdate();
         }
@@ -817,6 +1044,16 @@ namespace PlayniteAchievements.Views.Showcase
                         new GridLength(weights[index], GridUnitType.Star);
                 }
             }
+
+            // The layers keep their size when only the tracks move, so they would not redraw.
+            InvalidateGridLayers();
+        }
+
+        private void InvalidateGridLayers()
+        {
+            _cellLayer?.InvalidateVisual();
+            _latticeLayer?.InvalidateVisual();
+            ScheduleAddButtonSizing();
         }
 
         // The drag already resized the live definitions, so persist and refresh the signature
@@ -855,6 +1092,7 @@ namespace PlayniteAchievements.Views.Showcase
             }
 
             _layoutHandles.Clear();
+            _overlayAddButton = null;
             HideCutGhost();
             ClearMergePreviewGlow();
             if (_suppressedAddButton != null)
@@ -866,14 +1104,7 @@ namespace PlayniteAchievements.Views.Showcase
             }
 
             var block = SelectedBlock;
-            if (EditLayoutButton.IsChecked != true)
-            {
-                return;
-            }
-
-            AddLatticeLines();
-
-            if (block == null)
+            if (EditLayoutButton.IsChecked != true || block == null)
             {
                 return;
             }
@@ -895,9 +1126,11 @@ namespace PlayniteAchievements.Views.Showcase
             // at 39 — nesting can't outrank them. So the selected block's + is re-hosted in
             // the overlay layer (above lines and grippers, below the non-hit-testable ghost)
             // and the in-block one is hidden until selection moves on.
-            if (string.IsNullOrWhiteSpace(block.WidgetInstanceId))
+            // A block too small for the + keeps only its chevrons, which the + would cover.
+            if (string.IsNullOrWhiteSpace(block.WidgetInstanceId) && AddButtonSizeFor(block) > 0)
             {
                 var overlayAdd = CreateAddWidgetButton(block);
+                _overlayAddButton = overlayAdd;
                 overlayAdd.Visibility = Visibility.Visible;
                 Grid.SetRow(overlayAdd, block.Row);
                 Grid.SetColumn(overlayAdd, block.Column);
@@ -915,66 +1148,70 @@ namespace PlayniteAchievements.Views.Showcase
             }
         }
 
-        // The page-wide cell lattice, drawn only while editing. Blocks tile the grid and
-        // span whole cells, so the lattice is the only thing that shows where a block could be
-        // cut before one is selected. Deliberately quieter than the accent dashed cut lines and
-        // below them in ZIndex: this is orientation, not an affordance, and it never takes a hit.
-        private void AddLatticeLines()
-        {
-            for (var line = 1; line < PageColumnCount; line++)
-            {
-                AddLayoutHandle(CreateLatticeLine(vertical: true, line, PageRowCount));
-            }
+        // The grid's two drawn layers. The cell layer sits behind the block containers and draws
+        // every implicit empty cell that has no container. The lattice, drawn only while
+        // editing, is the only thing that shows where a block could be cut before one is
+        // selected; it sits below the cut lines (39) and grippers (40), quieter than both, as
+        // orientation rather than an affordance.
+        private ShowcaseCellLayer _cellLayer;
+        private ShowcaseLatticeLayer _latticeLayer;
 
-            for (var line = 1; line < PageRowCount; line++)
+        private void AddGridLayers(int rowCount, int columnCount)
+        {
+            _cellLayer = new ShowcaseCellLayer();
+            _cellLayer.CellClicked += CellLayer_CellClicked;
+            _cellLayer.PreviewDragOver += CellLayer_DragOver;
+            _cellLayer.PreviewDrop += CellLayer_Drop;
+            Panel.SetZIndex(_cellLayer, -1);
+            _latticeLayer = new ShowcaseLatticeLayer();
+            Panel.SetZIndex(_latticeLayer, 38);
+            // Added directly rather than through AddOverlay: both measure to zero, so they never
+            // raise a track's size, and they need the grid as their visual parent to read its
+            // definitions.
+            foreach (var layer in new FrameworkElement[] { _cellLayer, _latticeLayer })
             {
-                AddLayoutHandle(CreateLatticeLine(vertical: false, line, PageColumnCount));
+                Grid.SetRowSpan(layer, rowCount);
+                Grid.SetColumnSpan(layer, columnCount);
+                DashboardGrid.Children.Add(layer);
             }
         }
 
-        // crossCount is the number of tracks the line runs across: rows for a vertical line.
-        private static System.Windows.Shapes.Rectangle CreateLatticeLine(
-            bool vertical,
-            int boundary,
-            int crossCount)
+        // Points both layers at the current page: its implicit cells without a container, the
+        // edit state, and the track counts they span.
+        private void RefreshGridLayers()
         {
-            var line = new System.Windows.Shapes.Rectangle
+            if (_cellLayer == null || _latticeLayer == null)
             {
-                IsHitTestVisible = false,
-                SnapsToDevicePixels = true,
-                Opacity = 0.5
-            };
-            // Accent rather than the border brush: PlayAch.Brush.Border follows the theme's
-            // NormalBorderBrush, which in several themes is too low-contrast to see as a
-            // hairline. Solid and thin still reads as secondary next to the dashed 2px cut lines.
-            line.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "PlayAch.Brush.Accent");
-
-            // Straddles the track edge by half its width so the line sits on the boundary
-            // rather than inside the cell before it.
-            if (vertical)
-            {
-                line.Width = 1;
-                line.HorizontalAlignment = HorizontalAlignment.Right;
-                line.VerticalAlignment = VerticalAlignment.Stretch;
-                line.Margin = new Thickness(0, 0, -0.5, 0);
-                Grid.SetColumn(line, boundary - 1);
-                Grid.SetRow(line, 0);
-                Grid.SetRowSpan(line, crossCount);
-            }
-            else
-            {
-                line.Height = 1;
-                line.HorizontalAlignment = HorizontalAlignment.Stretch;
-                line.VerticalAlignment = VerticalAlignment.Bottom;
-                line.Margin = new Thickness(0, 0, 0, -0.5);
-                Grid.SetRow(line, boundary - 1);
-                Grid.SetColumn(line, 0);
-                Grid.SetColumnSpan(line, crossCount);
+                return;
             }
 
-            // Below the cut lines (39) and grippers (40) so both keep visual and hit priority.
-            Panel.SetZIndex(line, 38);
-            return line;
+            var editing = EditLayoutButton.IsChecked == true;
+            foreach (var layer in new FrameworkElement[] { _cellLayer, _latticeLayer })
+            {
+                Grid.SetRowSpan(layer, PageRowCount);
+                Grid.SetColumnSpan(layer, PageColumnCount);
+            }
+
+            var coverage = ShowcaseLayoutService.CoverageOf(CurrentPage);
+            var cells = new List<(int Row, int Column)>();
+            for (var row = 0; row < coverage.GetLength(0); row++)
+            {
+                for (var column = 0; column < coverage.GetLength(1); column++)
+                {
+                    var stored = coverage[row, column];
+                    var id = stored == null || stored.IsImplicit
+                        ? stored?.BlockId ?? ShowcaseLayoutService.CellBlockId(CurrentPage.PageId, row, column)
+                        : null;
+                    if (id != null && !_blockVisuals.ContainsKey(id))
+                    {
+                        cells.Add((row, column));
+                    }
+                }
+            }
+
+            _cellLayer.Update(cells, editing);
+            _latticeLayer.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+            _latticeLayer.InvalidateVisual();
         }
 
         private void AddLayoutHandle(FrameworkElement handle)
@@ -1136,7 +1373,7 @@ namespace PlayniteAchievements.Views.Showcase
             return template;
         }
 
-        // Scissors cursor for the cut lines, generated once from the Segoe MDL2 "Cut" glyph
+        // Scissors cursor for the cut lines, generated once from the IcoFont "cut" glyph
         // (WPF ships no scissors cursor). Falls back to the crosshair if anything fails.
         private static readonly Lazy<Cursor> CutCursor =
             new Lazy<Cursor>(CreateCutCursor);
@@ -1146,7 +1383,13 @@ namespace PlayniteAchievements.Views.Showcase
             try
             {
                 const int size = 24;
-                var typeface = new System.Windows.Media.Typeface("Segoe MDL2 Assets");
+                if (!(Application.Current?.TryFindResource("PlayAch.FontFamily.Icon") is System.Windows.Media.FontFamily iconFont))
+                {
+                    return Cursors.Cross;
+                }
+
+                var typeface = new System.Windows.Media.Typeface(
+                    iconFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
                 var visual = new System.Windows.Media.DrawingVisual();
                 using (var context = visual.RenderOpen())
                 {
@@ -1211,7 +1454,7 @@ namespace PlayniteAchievements.Views.Showcase
             System.Windows.Media.Brush brush)
         {
             return new System.Windows.Media.FormattedText(
-                "\uE8C6",
+                "\uEDEB",
                 System.Globalization.CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight,
                 typeface,
@@ -1584,10 +1827,10 @@ namespace PlayniteAchievements.Views.Showcase
 
             var wash = new Border { Opacity = 0.06 };
             wash.SetResourceReference(Border.BackgroundProperty, brushKey);
-            wash.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Section");
+            wash.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Layout");
             var outline = new Border { BorderThickness = new Thickness(2) };
             outline.SetResourceReference(Border.BorderBrushProperty, brushKey);
-            outline.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Section");
+            outline.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Layout");
             var ghost = new Grid
             {
                 Margin = cell.Margin,
@@ -1658,7 +1901,18 @@ namespace PlayniteAchievements.Views.Showcase
 
             var current = CurrentPage;
             builder.Append('#').Append(current.PageId);
-            foreach (var block in current.Blocks)
+            var kinds = new Dictionary<string, ShowcaseWidgetKind>(StringComparer.OrdinalIgnoreCase);
+            foreach (var instance in Layout.WidgetInstances)
+            {
+                if (!string.IsNullOrWhiteSpace(instance?.InstanceId) && !kinds.ContainsKey(instance.InstanceId))
+                {
+                    kinds[instance.InstanceId] = instance.Kind;
+                }
+            }
+
+            // Implicit cells follow from the other blocks and the track counts, which are both
+            // part of the signature.
+            foreach (var block in current.Blocks.Where(block => !block.IsImplicit))
             {
                 builder.Append('#')
                     .Append(block.BlockId).Append(',')
@@ -1667,11 +1921,9 @@ namespace PlayniteAchievements.Views.Showcase
                     .Append(block.RowSpan).Append(',')
                     .Append(block.ColumnSpan).Append(',')
                     .Append(block.WidgetInstanceId ?? string.Empty);
-                var widget = Layout.WidgetInstances.FirstOrDefault(instance =>
-                    string.Equals(instance.InstanceId, block.WidgetInstanceId, StringComparison.OrdinalIgnoreCase));
-                if (widget != null)
+                if (block.WidgetInstanceId != null && kinds.TryGetValue(block.WidgetInstanceId, out var kind))
                 {
-                    builder.Append(',').Append((int)widget.Kind);
+                    builder.Append(',').Append((int)kind);
                 }
             }
 
@@ -1698,7 +1950,9 @@ namespace PlayniteAchievements.Views.Showcase
             }
         }
 
-        private FrameworkElement CreateBlockContainer(ShowcaseBlockSettings block)
+        // The block's widget host, when it has one, is returned rather than placed: the caller
+        // inserts it as the first layer once the container is in the dashboard (see BuildDashboard).
+        private FrameworkElement CreateBlockContainer(ShowcaseBlockSettings block, out ShowcaseWidgetControl widgetHost)
         {
             // The container never changes BorderThickness or Padding: edit-mode chrome is drawn
             // by an overlay layer so toggling edit mode cannot shift the widget layout.
@@ -1710,7 +1964,7 @@ namespace PlayniteAchievements.Views.Showcase
                 Focusable = EditLayoutButton.IsChecked == true,
                 BorderThickness = new Thickness(0)
             };
-            border.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Section");
+            border.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Layout");
             border.SetResourceReference(Border.BackgroundProperty, "PlayAch.Brush.GridSurface");
             // Widgets can contain buttons, scroll viewers, and charts that consume bubbling
             // drag events. Tunneling at the block host keeps the illuminated target and the
@@ -1722,30 +1976,27 @@ namespace PlayniteAchievements.Views.Showcase
             border.PreviewMouseMove += Block_PreviewMouseMove;
             border.GotKeyboardFocus += Block_GotKeyboardFocus;
 
-            UIElement content;
-            ShowcaseWidgetControl widgetHost = null;
+            widgetHost = null;
             Button addButton = null;
             var widget = FindWidget(block.WidgetInstanceId);
+            var layers = new Grid();
             if (widget == null)
             {
                 addButton = CreateAddWidgetButton(block);
-                content = addButton;
+                layers.Children.Add(addButton);
             }
             else
             {
                 widgetHost = CreateWidgetHost(block, widget);
-                content = widgetHost;
             }
 
-            var layers = new Grid();
-            layers.Children.Add(content);
             var editChrome = new Border
             {
                 Visibility = Visibility.Collapsed,
                 IsHitTestVisible = false,
                 BorderThickness = new Thickness(2)
             };
-            editChrome.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Section");
+            editChrome.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Layout");
             editChrome.SetResourceReference(Border.BorderBrushProperty, "PlayAch.Brush.Border");
             layers.Children.Add(editChrome);
 
@@ -1755,7 +2006,7 @@ namespace PlayniteAchievements.Views.Showcase
             // move/swap fast path just re-resolves visibility.
             var blockId = block.BlockId;
             var settingsButton = CreateBlockActionButton(
-                "\uE713",
+                "\uEF3A",
                 "LOCPlayAch_Showcase_WidgetSettings",
                 HorizontalAlignment.Left);
             settingsButton.Click += (_, __) =>
@@ -1770,7 +2021,7 @@ namespace PlayniteAchievements.Views.Showcase
             };
             layers.Children.Add(settingsButton);
             var deleteButton = CreateBlockActionButton(
-                "\uE74D",
+                "\uEE09",
                 "LOCPlayAch_Showcase_DeleteWidget",
                 HorizontalAlignment.Right);
             deleteButton.Click += (_, __) =>
@@ -1795,7 +2046,7 @@ namespace PlayniteAchievements.Views.Showcase
             };
             dropGlow.SetResourceReference(Border.BackgroundProperty, "PlayAch.Brush.Accent");
             dropGlow.SetResourceReference(Border.BorderBrushProperty, "PlayAch.Brush.Accent");
-            dropGlow.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Section");
+            dropGlow.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Layout");
             layers.Children.Add(dropGlow);
 
             var dropStatus = new TextBlock
@@ -1822,7 +2073,7 @@ namespace PlayniteAchievements.Views.Showcase
             };
             dropStatusPanel.SetResourceReference(Border.BackgroundProperty, "PlayAch.Brush.Surface");
             dropStatusPanel.SetResourceReference(Border.BorderBrushProperty, "PlayAch.Brush.Accent");
-            dropStatusPanel.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Card");
+            dropStatusPanel.SetResourceReference(Border.CornerRadiusProperty, "PlayAch.Radius.Layout");
             layers.Children.Add(dropStatusPanel);
             border.Child = layers;
             var visualState = new BlockVisualState
@@ -1868,8 +2119,28 @@ namespace PlayniteAchievements.Views.Showcase
                 _hostCache.Remove(staleId);
             }
 
-            // Deleted widgets' control bar state goes with them.
-            PlayniteAchievements.ViewModels.Showcase.Widgets.ShowcaseControlBarStates.RemoveExcept(live);
+            // Deleted widgets' control bar state goes with them. Start page widgets and the
+            // Overview header's score cards share the adapter registry, so their instances stay
+            // live too. A strip's widgets carry no control bar, and its layout cannot vouch for
+            // the Showcase page's instances.
+            if (_host.IsStrip)
+            {
+                return;
+            }
+
+            var liveControlBars = new HashSet<string>(live, StringComparer.OrdinalIgnoreCase);
+            var persisted = _settings.Persisted;
+            foreach (var widget in (Layout.StartPageInstances ??
+                new Dictionary<string, ShowcaseWidgetInstanceSettings>()).Values
+                .Concat(new[] { persisted?.OverviewScoreCard1, persisted?.OverviewScoreCard2 }))
+            {
+                if (!string.IsNullOrWhiteSpace(widget?.InstanceId))
+                {
+                    liveControlBars.Add(widget.InstanceId);
+                }
+            }
+
+            PlayniteAchievements.ViewModels.Showcase.Widgets.ShowcaseControlBarStates.RemoveExcept(liveControlBars);
         }
 
         // Reuses the cached control for this widget when there is one, otherwise builds a fresh
@@ -1919,7 +2190,7 @@ namespace PlayniteAchievements.Views.Showcase
             // new for it. Every SnapshotChanged publishes a fresh snapshot instance, so
             // reference identity is the data identity (the projection service's per-snapshot
             // cache relies on the same fact). Configuration changes never take this exit.
-            if (snapshotOnly && IsProjectedFrom(host, _overview.LatestSnapshot))
+            if (snapshotOnly && IsProjectedFrom(host, _host.SnapshotFor(widget)))
             {
                 return;
             }
@@ -1946,6 +2217,8 @@ namespace PlayniteAchievements.Views.Showcase
             if (_applyQueue.Count == 0)
             {
                 _applyDrainStartedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                _applyDrainFirstPassTicks = 0;
+                _applyDrainPassTicks = 0;
                 _applyDrainApplied = 0;
                 // Tracing only: name the dispatcher operations that run between the widget
                 // passes (layout and render ticks, Loaded broadcasts, image completions).
@@ -1987,6 +2260,12 @@ namespace PlayniteAchievements.Views.Showcase
                 return;
             }
 
+            var passStartedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (_applyDrainFirstPassTicks == 0)
+            {
+                _applyDrainFirstPassTicks = passStartedTicks;
+            }
+
             try
             {
                 while (_applyQueue.Count > 0)
@@ -1998,9 +2277,17 @@ namespace PlayniteAchievements.Views.Showcase
                         continue;
                     }
 
-                    var snapshot = _overview.LatestSnapshot;
+                    var snapshot = _host.SnapshotFor(request.Widget);
                     if (request.SnapshotOnly && IsProjectedFrom(request.Host, snapshot))
                     {
+                        continue;
+                    }
+
+                    // No snapshot yet: the host keeps its skeleton, which costs no layout, so it
+                    // neither takes a pass of its own nor counts as an applied widget.
+                    if (snapshot == null)
+                    {
+                        request.Host.ShowLoadingPlaceholder();
                         continue;
                     }
 
@@ -2017,23 +2304,35 @@ namespace PlayniteAchievements.Views.Showcase
                         }
                     }
 
-                    ApplyWidgetProjection(request.Host, request.Widget, snapshot);
+                    ApplyWidgetProjection(request.Host, request.Widget, request.BlockId, snapshot);
                     _applyPassEndedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
                     _applyDrainApplied++;
-                    break;
+                    // A strip holds a few light charts that change together (one filter click
+                    // moves several); one per pass would ripple across the row, so they land in
+                    // one pass instead.
+                    if (!_host.IsStrip)
+                    {
+                        break;
+                    }
                 }
             }
             finally
             {
+                _applyDrainPassTicks += System.Diagnostics.Stopwatch.GetTimestamp() - passStartedTicks;
                 if (_applyQueue.Count > 0)
                 {
                     ScheduleApplyDrain();
                 }
                 else if (_applyDrainApplied > 0 && PerfScope.PerfTracingEnabled)
                 {
-                    var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _applyDrainStartedTicks) * 1000L /
-                                    System.Diagnostics.Stopwatch.Frequency;
-                    Logger.Debug($"[Showcase] apply drain done widgets={_applyDrainApplied} ms={elapsedMs}");
+                    // ms is wall time from the first request to the last pass, so it holds every
+                    // layout and render the drain yielded to (on an open, the whole overview's);
+                    // waitMs is the part before the first pass ran, passMs the drain's own passes.
+                    var frequency = System.Diagnostics.Stopwatch.Frequency;
+                    var elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _applyDrainStartedTicks) * 1000L / frequency;
+                    var waitMs = (_applyDrainFirstPassTicks - _applyDrainStartedTicks) * 1000L / frequency;
+                    var passMs = _applyDrainPassTicks * 1000L / frequency;
+                    Logger.Debug($"[Showcase] apply drain done widgets={_applyDrainApplied} ms={elapsedMs} waitMs={waitMs} passMs={passMs}");
                     _applyDrainApplied = 0;
                 }
             }
@@ -2054,9 +2353,9 @@ namespace PlayniteAchievements.Views.Showcase
                    ReferenceEquals(live, request.Host);
         }
 
-        private static bool IsProjectedFrom(ShowcaseWidgetControl host, OverviewDataSnapshot snapshot)
+        private bool IsProjectedFrom(ShowcaseWidgetControl host, OverviewDataSnapshot snapshot)
         {
-            return snapshot != null && ReferenceEquals(host?.Projection?.Snapshot, snapshot);
+            return _host.IsProjectionCurrent(host?.Projection, snapshot);
         }
 
         private void ClearApplyQueue()
@@ -2074,16 +2373,36 @@ namespace PlayniteAchievements.Views.Showcase
         // A null snapshot means the overview has not produced one yet (a fresh open, before
         // RefreshViewAsync lands). Projecting against an empty stand-in would build a "No data"
         // body per widget only for SnapshotChanged to rebuild every one of them moments later,
-        // so the host shows a loading caption instead and the snapshot pass does the first
+        // so the host keeps its skeleton block instead and the snapshot pass does the first
         // real projection.
         private void ApplyWidgetProjection(
             ShowcaseWidgetControl host,
             ShowcaseWidgetInstanceSettings widget,
+            string blockId,
             OverviewDataSnapshot snapshot)
         {
             if (snapshot == null)
             {
                 host.ShowLoadingPlaceholder();
+                return;
+            }
+
+            // An Unlock Next widget waits for its pool, read once per snapshot when a shown
+            // widget first asks; until then it keeps what it shows.
+            var maxPerGame = ShowcaseWidgetOptions.GetUnlockNextMaxPerGame(widget);
+            if (snapshot.NeedsUnlockNextRead(maxPerGame))
+            {
+                host.ShowLoadingPlaceholder();
+                if (_unlockNextRequests.TryGetValue(host, out var prior))
+                {
+                    prior?.Dispose();
+                }
+
+                _unlockNextRequests[host] = snapshot.RequestUnlockNextPool(maxPerGame, () =>
+                {
+                    _unlockNextRequests.Remove(host);
+                    QueueWidgetApply(host, widget, blockId, snapshotOnly: false);
+                });
                 return;
             }
 
@@ -2095,7 +2414,10 @@ namespace PlayniteAchievements.Views.Showcase
                     snapshot,
                     Layout,
                     widget,
-                    gridOptions: _settings.Persisted?.GridOptions);
+                    gridOptions: _settings.Persisted?.GridOptions,
+                    // A strip's calendar spans only the weeks its unlocks cover, not the run up to today.
+                    trimCalendarToUnlocks: _host.IsStrip);
+                _host.Decorate(projection);
                 build?.SetContext(context + " " + DescribeProjection(projection));
             }
 
@@ -2104,40 +2426,7 @@ namespace PlayniteAchievements.Views.Showcase
                 host.Apply(projection);
             }
 
-            if (PerfScope.PerfTracingEnabled)
-            {
-                using (var layout = PerfScope.Start(Logger, "Showcase.Widget.Layout", thresholdMs: 10, context: context))
-                {
-                    host.UpdateLayout();
-                    layout?.SetContext(context + " " + DescribeRealizedRows(host));
-                }
-            }
-        }
-
-        // Tracing only: how many DataGrid rows the layout pass realized inside the host, so a
-        // slow grid widget can be read as per-row cost versus a virtualization failure.
-        private static string DescribeRealizedRows(ShowcaseWidgetControl host)
-        {
-            // The achievement grid control hosts several DataGrids (category list, drill, rows);
-            // the populated one is the one whose rows were realized.
-            var grid = Views.Helpers.VisualTreeHelpers.FindVisualChildren<DataGrid>(host)
-                .OrderByDescending(candidate => candidate.Items.Count)
-                .FirstOrDefault();
-            if (grid == null)
-            {
-                return string.Empty;
-            }
-
-            var realized = 0;
-            for (var index = 0; index < grid.Items.Count; index++)
-            {
-                if (grid.ItemContainerGenerator.ContainerFromIndex(index) != null)
-                {
-                    realized++;
-                }
-            }
-
-            return $"items={grid.Items.Count} realized={realized} gridHeight={grid.ActualHeight:0}";
+            _projectedOnce = true;
         }
 
         private static string DescribeProjection(ShowcaseWidgetProjection projection)
@@ -2146,30 +2435,28 @@ namespace PlayniteAchievements.Views.Showcase
                 $"rows={projection?.AchievementRows?.Count ?? 0} " +
                 $"mosaic={projection?.MosaicAchievements?.Count ?? 0} " +
                 $"games={projection?.Games?.Count ?? 0} " +
-                $"chart={projection?.ChartEntries?.Count ?? 0} " +
-                $"snapshot={projection?.Snapshot?.Achievements?.Count ?? 0}";
+                $"chart={projection?.ChartEntries?.Count ?? 0}";
         }
 
         private Button CreateAddWidgetButton(ShowcaseBlockSettings block)
         {
             var addGlyph = new TextBlock
             {
-                Text = "\uE710",
+                Text = "\uEFC2",
                 FontSize = 34,
-                FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Opacity = 0.85
             };
+            addGlyph.SetResourceReference(TextBlock.FontFamilyProperty, "PlayAch.FontFamily.Icon");
             addGlyph.SetResourceReference(TextBlock.ForegroundProperty, "PlayAch.Brush.Accent");
-            // A fixed-size centered target instead of a block-filling one: clicking anywhere
-            // else in the empty block only selects it, keeping the cut lines reachable.
+            // A centered target instead of a block-filling one: clicking anywhere else in the
+            // empty block only selects it, keeping the cut lines reachable. Sized as the cell
+            // layer draws it, so it shrinks with small blocks and is absent from tiny ones.
             var add = new Button
             {
                 Content = addGlyph,
                 Tag = block,
-                Width = 68,
-                Height = 68,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 BorderThickness = new Thickness(0),
@@ -2179,7 +2466,83 @@ namespace PlayniteAchievements.Views.Showcase
             };
             add.SetResourceReference(Control.BackgroundProperty, "PlayAch.Brush.Overlay.Tint.08");
             add.Click += AddWidgetButton_Click;
+            SizeAddButton(add);
             return add;
+        }
+
+        private bool _addButtonSizingQueued;
+
+        // After a window or track resize has been laid out, resizes every add button on the page
+        // to its block's new size.
+        private void ScheduleAddButtonSizing()
+        {
+            if (_addButtonSizingQueued || _disposed)
+            {
+                return;
+            }
+
+            _addButtonSizingQueued = true;
+            Dispatcher.BeginInvoke(
+                new Action(() =>
+                {
+                    _addButtonSizingQueued = false;
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    foreach (var add in _blockVisuals.Values.Select(state => state.AddButton)
+                                 .Concat(new[] { _overlayAddButton })
+                                 .Where(button => button != null))
+                    {
+                        SizeAddButton(add);
+                    }
+                }),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+
+        private void SizeAddButton(Button add)
+        {
+            var size = AddButtonSizeFor(add.Tag as ShowcaseBlockSettings);
+            add.Width = size;
+            add.Height = size;
+            if (add.Content is TextBlock glyph && size > 0)
+            {
+                glyph.FontSize = 34 * size / ShowcaseCellLayer.AddButtonSize;
+            }
+        }
+
+        // The add button's side for a block at the grid's current track sizes; full size before
+        // the grid is laid out.
+        private double AddButtonSizeFor(ShowcaseBlockSettings block)
+        {
+            if (block == null ||
+                block.Column + block.ColumnSpan > DashboardGrid.ColumnDefinitions.Count ||
+                block.Row + block.RowSpan > DashboardGrid.RowDefinitions.Count)
+            {
+                return ShowcaseCellLayer.AddButtonSize;
+            }
+
+            var width = 0d;
+            for (var column = block.Column; column < block.Column + block.ColumnSpan; column++)
+            {
+                width += DashboardGrid.ColumnDefinitions[column].ActualWidth;
+            }
+
+            var height = 0d;
+            for (var row = block.Row; row < block.Row + block.RowSpan; row++)
+            {
+                height += DashboardGrid.RowDefinitions[row].ActualHeight;
+            }
+
+            if (width <= 0 || height <= 0)
+            {
+                return ShowcaseCellLayer.AddButtonSize;
+            }
+
+            return ShowcaseCellLayer.AddButtonSizeFor(
+                width - 2 * ShowcaseCellLayer.Inset,
+                height - 2 * ShowcaseCellLayer.Inset);
         }
 
         // Small glyph button pinned to a top corner of a widget block in edit mode.
@@ -2216,7 +2579,9 @@ namespace PlayniteAchievements.Views.Showcase
         private void OpenWidgetPicker(ShowcaseBlockSettings block, FrameworkElement target)
         {
             var menu = new ContextMenu();
-            foreach (var definition in ShowcaseWidgetCatalog.Definitions.Where(definition => !definition.Hidden))
+            var friendsEnabled = PlayniteAchievementsPlugin.Instance?.Settings?.Persisted?.EnableFriendsFeatures == true;
+            foreach (var definition in ShowcaseWidgetCatalog.Definitions.Where(definition =>
+                         definition.IsOffered(friendsEnabled) && _host.IsKindAllowed(definition.Kind)))
             {
                 var captured = definition;
                 var item = WidgetPickerItem(
@@ -2236,10 +2601,6 @@ namespace PlayniteAchievements.Views.Showcase
 
                         SaveAndApplyBlocks();
                     });
-                item.IsEnabled = !captured.SingleInstancePerPage ||
-                    !CurrentPage.Blocks
-                        .Select(candidate => FindWidget(candidate.WidgetInstanceId))
-                        .Any(candidate => candidate?.Kind == captured.Kind);
                 menu.Items.Add(item);
             }
 
@@ -2340,7 +2701,14 @@ namespace PlayniteAchievements.Views.Showcase
                 return;
             }
 
-            _selectedBlockId = block.BlockId;
+            var previous = SelectedBlock;
+            SetSelection(block);
+            if (block.IsImplicit || previous?.IsImplicit == true)
+            {
+                // An implicit cell gains or loses its container with the selection.
+                SyncContainers();
+            }
+
             foreach (var state in _blockVisuals.Values)
             {
                 RefreshBlockChrome(state);
@@ -2579,6 +2947,19 @@ namespace PlayniteAchievements.Views.Showcase
         private void ClearDragVisuals()
         {
             _dragSourceBlockId = null;
+            if (_dropCellBlockId != null)
+            {
+                // Deferred: a drop is still applying its own layout change when this runs.
+                _dropCellBlockId = null;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (!_disposed)
+                    {
+                        SyncContainers();
+                    }
+                }));
+            }
+
             foreach (var state in _blockVisuals.Values)
             {
                 state.Status.Text = string.Empty;
@@ -2612,7 +2993,7 @@ namespace PlayniteAchievements.Views.Showcase
                 {
                     state.Glow.BeginAnimation(
                         UIElement.OpacityProperty,
-                        new DoubleAnimation
+                        AnimationFrameRate.Apply(new DoubleAnimation
                         {
                             From = 0.12,
                             To = 0.30,
@@ -2623,7 +3004,7 @@ namespace PlayniteAchievements.Views.Showcase
                             {
                                 EasingMode = EasingMode.EaseInOut
                             }
-                        },
+                        }),
                         HandoffBehavior.SnapshotAndReplace);
                 }
 
@@ -2700,7 +3081,7 @@ namespace PlayniteAchievements.Views.Showcase
         // can fall back to a full rebuild.
         private bool TryApplyBlocksInPlace()
         {
-            if (_disposed || _blockVisuals.Count == 0)
+            if (_disposed || !IsDashboardBuilt)
             {
                 return false;
             }
@@ -2721,7 +3102,8 @@ namespace PlayniteAchievements.Views.Showcase
                 ResizeTrackDefinitions(rowCount, columnCount);
             }
 
-            var blocks = CurrentPage.Blocks;
+            ReconcileSelection();
+            var blocks = ContainerBlocks();
             ApplyTrackWeights(vertical: false, ShowcaseLayoutService.NormalizeTrackWeights(CurrentPage.RowWeights, rowCount));
             ApplyTrackWeights(vertical: true, ShowcaseLayoutService.NormalizeTrackWeights(CurrentPage.ColumnWeights, columnCount));
             ClearMergePreviewGlow();
@@ -2746,11 +3128,6 @@ namespace PlayniteAchievements.Views.Showcase
                 _blockVisuals.Remove(removedId);
             }
 
-            if (EditLayoutButton.IsChecked == true && !liveIds.Contains(_selectedBlockId ?? string.Empty))
-            {
-                _selectedBlockId = blocks.FirstOrDefault()?.BlockId;
-            }
-
             foreach (var block in blocks)
             {
                 if (_blockVisuals.TryGetValue(block.BlockId, out var existing))
@@ -2769,7 +3146,8 @@ namespace PlayniteAchievements.Views.Showcase
                             Column = block.Column,
                             RowSpan = block.RowSpan,
                             ColumnSpan = block.ColumnSpan
-                        });
+                        },
+                        out _);
                     created.Tag = block;
                     _blockVisuals[block.BlockId].Block = block;
                     // Below the ZIndex'd overlays either way; first keeps child order stable.
@@ -2847,6 +3225,7 @@ namespace PlayniteAchievements.Views.Showcase
 
             UpdateLayoutHandles();
             ApplyPendingCutVisual();
+            RefreshGridLayers();
             FocusSelectedBlock();
             _layoutSignature = ComputeLayoutSignature();
             return true;
@@ -2857,11 +3236,22 @@ namespace PlayniteAchievements.Views.Showcase
         private void SaveAndPublish()
         {
             RecordHistoryPoint();
-            ShowcaseLayoutService.Normalize(Layout);
+            _host.Normalize();
             ShowcaseLayoutService.PruneOrphanedWidgets(Layout);
-            ShowcaseGridSurfaces.PruneOrphaned(_settings.Persisted?.GridOptions, Layout);
+            if (!_host.IsStrip)
+            {
+                ShowcaseGridSurfaces.PruneOrphaned(_settings.Persisted?.GridOptions, Layout);
+            }
+
             PruneHostCache();
-            _persist();
+            _host.Persist();
+            // A strip holds none of the Showcase page's shared state, and nothing else listens
+            // to its layout, so it neither prunes that state nor broadcasts.
+            if (_host.IsStrip)
+            {
+                return;
+            }
+
             // Stored profile images are shared by content, so a file goes only once no widget
             // (on any page or the start page) refers to it any more.
             PlayniteAchievementsPlugin.Instance?.ShowcaseImageStore?.Prune(Layout);
@@ -2953,13 +3343,9 @@ namespace PlayniteAchievements.Views.Showcase
                     _cutInstanceId = null;
                 }
 
-                if (FindWidget(SelectedBlock?.WidgetInstanceId) == null &&
-                    CurrentPage.Blocks.All(block => !string.Equals(
-                        block.BlockId,
-                        _selectedBlockId,
-                        StringComparison.OrdinalIgnoreCase)))
+                if (SelectedBlock == null)
                 {
-                    _selectedBlockId = CurrentPage.Blocks.FirstOrDefault()?.BlockId;
+                    SetSelection(FirstBlock());
                 }
 
                 _historyBaseline = Layout.Clone();
@@ -2992,7 +3378,7 @@ namespace PlayniteAchievements.Views.Showcase
         {
             // The constructor already built the dashboard; rebuilding here would re-project
             // every widget a second time before the first paint.
-            if (_blockVisuals.Count == 0)
+            if (!IsDashboardBuilt)
             {
                 Rebuild();
             }
@@ -3005,7 +3391,7 @@ namespace PlayniteAchievements.Views.Showcase
             }
         }
 
-        private void Overview_SnapshotChanged(object sender, EventArgs e)
+        private void Host_DataChanged(object sender, EventArgs e)
         {
             Dispatcher.BeginInvoke(new Action(QueueSnapshotRefresh));
         }
@@ -3014,6 +3400,25 @@ namespace PlayniteAchievements.Views.Showcase
         {
             if (_disposed)
             {
+                return;
+            }
+
+            // A strip's data changes come from the user's own filter clicks, so they apply now:
+            // the window that batches the page's library refresh bursts would hold a second
+            // click for up to a second. A widget whose view did not change is skipped cheaply.
+            // The queued widgets apply in this pass too, which runs at Normal priority ahead of
+            // the next render, so the strip changes in the same frame as the grids and the
+            // dropdown that set the filter rather than a render later. The first data of a
+            // fresh strip is the exception: the grids render first, and the strip fills from its
+            // placeholders in the Background pass right after.
+            if (_host.IsStrip)
+            {
+                RefreshWidgetData(includeCachedHosts: true);
+                if (_applyQueue.Count > 0 && _projectedOnce)
+                {
+                    DrainApplyQueue();
+                }
+
                 return;
             }
 
@@ -3062,23 +3467,24 @@ namespace PlayniteAchievements.Views.Showcase
                 return;
             }
 
-            if (_blockVisuals.Count == 0)
+            if (!IsDashboardBuilt)
             {
                 BuildDashboard();
                 return;
             }
 
             var queued = new HashSet<ShowcaseWidgetControl>();
-            foreach (var block in CurrentPage.Blocks.OrderBy(block => block.Row).ThenBy(block => block.Column))
+            foreach (var visual in _blockVisuals.Values
+                         .Where(visual => visual?.Block != null)
+                         .OrderBy(visual => visual.Block.Row)
+                         .ThenBy(visual => visual.Block.Column))
             {
-                if (!_blockVisuals.TryGetValue(block.BlockId, out var visual) ||
-                    visual?.Host == null ||
-                    visual.Widget == null)
+                if (visual.Host == null || visual.Widget == null)
                 {
                     continue;
                 }
 
-                QueueWidgetApply(visual.Host, visual.Widget, block.BlockId, snapshotOnly: includeCachedHosts);
+                QueueWidgetApply(visual.Host, visual.Widget, visual.Block.BlockId, snapshotOnly: includeCachedHosts);
                 queued.Add(visual.Host);
             }
 
@@ -3147,21 +3553,12 @@ namespace PlayniteAchievements.Views.Showcase
             Rebuild();
         }
 
-        // Every other widget option re-projects from the snapshot already in hand. Unlock Next is
-        // the exception: its locked achievements are not in the snapshot at all, and the overview
-        // builder only hydrates them when a widget asks. Switching a mosaic to that source is
-        // therefore the one option edit that needs the snapshot rebuilt.
-        //
-        // A new achievement pin is the same case: the snapshot only holds unlocked rows plus the
-        // locked pinned rows hydrated at build time, so a pin the build never saw would render as
-        // a bare placeholder until the next rebuild.
+        // Every widget option re-projects from the snapshot already in hand (an Unlock Next
+        // widget reads its pool when projected). A pin the build never read needs the snapshot
+        // rebuilt.
         private void EnsureSnapshotCoversLayout()
         {
-            var snapshot = _overview.LatestSnapshot;
-            var needsUnlockNextPool = ShowcaseWidgetOptions.RequiresUnlockNextPool(Layout) &&
-                                      snapshot?.UnlockNextPoolBuilt != true;
-            var needsPinHydration = snapshot != null && !snapshot.HasSeenAchievementPins(Layout);
-            if (!needsUnlockNextPool && !needsPinHydration)
+            if (_overview.LatestSnapshot?.HasSeenAchievementPins(Layout) != false)
             {
                 return;
             }
@@ -3270,24 +3667,29 @@ namespace PlayniteAchievements.Views.Showcase
         {
             // The button shows the mode a click switches to: pencil (edit) or eye (view).
             var switchingToEdit = EditLayoutButton.IsChecked != true;
-            EditLayoutButton.Content = switchingToEdit ? "\uE70F" : "\uE890";
+            EditLayoutButton.Content = switchingToEdit ? "\uEC55" : "\uEF24";
             EditLayoutButton.ToolTip = Localize(switchingToEdit
                 ? "LOCPlayAch_Common_Edit"
                 : "LOCPlayAch_Common_View");
             if (EditLayoutButton.IsChecked == true && string.IsNullOrWhiteSpace(_selectedBlockId))
             {
-                _selectedBlockId = CurrentPage.Blocks.FirstOrDefault()?.BlockId;
+                SetSelection(FirstBlock());
             }
 
-            if (_blockVisuals.Count == 0)
+            if (!IsDashboardBuilt)
             {
                 BuildDashboard();
+                EditingChanged?.Invoke(this, EventArgs.Empty);
                 return;
             }
+
+            // The selected implicit cell has a container only while editing.
+            SyncContainers();
 
             // Toggling edit mode only changes block chrome and affordances; a full rebuild would
             // recreate every widget control (including the embedded data grids) and stall the click.
             UpdateTrackGripperVisibility();
+            RefreshGridLayers();
             var editing = EditLayoutButton.IsChecked == true;
             foreach (var state in _blockVisuals.Values)
             {
@@ -3309,10 +3711,166 @@ namespace PlayniteAchievements.Views.Showcase
             // + button in favor of the overlay copy, and the loop above resets visibility.
             UpdateLayoutHandles();
             FocusSelectedBlock();
+            EditingChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        private ShowcaseBlockSettings SelectedBlock => CurrentPage.Blocks.FirstOrDefault(block =>
-            string.Equals(block.BlockId, _selectedBlockId, StringComparison.OrdinalIgnoreCase));
+        // Implicit cells are made on request, so these return a new object for one each call;
+        // compare blocks by id, never by reference.
+        private ShowcaseBlockSettings SelectedBlock =>
+            ShowcaseLayoutService.ResolveBlock(CurrentPage, _selectedBlockId);
+
+        private ShowcaseBlockSettings FirstBlock() => BlockAt(0, 0);
+
+        private bool IsDashboardBuilt => _builtPageId != null;
+
+        // Where the selection was, so a selection whose block comes back under another id (an
+        // empty cell split off a merged block, or merged away) stays on the same spot.
+        private int _selectedRow = -1;
+        private int _selectedColumn = -1;
+
+        // The implicit cell a widget drag is over: it gets a container for the drop status.
+        private string _dropCellBlockId;
+
+        private void SetSelection(ShowcaseBlockSettings block)
+        {
+            _selectedBlockId = block?.BlockId;
+            if (block != null)
+            {
+                _selectedRow = block.Row;
+                _selectedColumn = block.Column;
+            }
+        }
+
+        // Before containers are built: a selection whose block is gone moves to whichever block
+        // now covers its cell, and to the first block when nothing does.
+        private void ReconcileSelection()
+        {
+            if (EditLayoutButton.IsChecked != true)
+            {
+                return;
+            }
+
+            var selected = SelectedBlock;
+            SetSelection(selected ?? BlockAt(_selectedRow, _selectedColumn) ?? FirstBlock());
+        }
+
+        private ShowcaseBlockSettings BlockAt(int row, int column) =>
+            ShowcaseLayoutService.ResolveCell(CurrentPage, row, column);
+
+        // The blocks that get a container: every stored block, and while editing the selected
+        // implicit cell (it carries the +, chevrons and keyboard focus) and the one a widget drag
+        // is over (it shows the drop status). Other implicit cells are drawn by the cell layer.
+        private List<ShowcaseBlockSettings> ContainerBlocks()
+        {
+            var blocks = CurrentPage.Blocks.Where(block => !block.IsImplicit).ToList();
+            if (EditLayoutButton.IsChecked != true)
+            {
+                return blocks;
+            }
+
+            foreach (var id in new[] { _selectedBlockId, _dropCellBlockId })
+            {
+                var block = ShowcaseLayoutService.ResolveBlock(CurrentPage, id);
+                if (block != null &&
+                    block.IsImplicit &&
+                    !blocks.Any(other => string.Equals(other.BlockId, block.BlockId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    blocks.Add(block);
+                }
+            }
+
+            return blocks;
+        }
+
+        // Brings the containers in line with ContainerBlocks after the selection or drop cell moved.
+        private void SyncContainers()
+        {
+            if (!IsDashboardBuilt)
+            {
+                return;
+            }
+
+            var wanted = ContainerBlocks();
+            if (wanted.Count == _blockVisuals.Count &&
+                wanted.All(block => _blockVisuals.ContainsKey(block.BlockId)))
+            {
+                return;
+            }
+
+            if (!TryApplyBlocksInPlace())
+            {
+                Rebuild();
+            }
+        }
+
+        private void CellLayer_CellClicked(int row, int column, bool onAddButton)
+        {
+            var block = BlockAt(row, column);
+            if (block == null)
+            {
+                return;
+            }
+
+            SelectBlock(block);
+            FocusSelectedBlock();
+            if (onAddButton)
+            {
+                OpenWidgetPicker(block, DashboardSurface);
+            }
+        }
+
+        // A drag over a cell the layer draws: give the cell a container, which takes the rest of
+        // the drag (and the drop) through the ordinary block handlers.
+        private void CellLayer_DragOver(object sender, DragEventArgs e)
+        {
+            var target = DropCellContainer(e);
+            if (target == null)
+            {
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+                return;
+            }
+
+            Block_DragOver(target, e);
+        }
+
+        private void CellLayer_Drop(object sender, DragEventArgs e)
+        {
+            var target = DropCellContainer(e);
+            if (target == null)
+            {
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+                return;
+            }
+
+            Block_Drop(target, e);
+        }
+
+        private Border DropCellContainer(DragEventArgs e)
+        {
+            if (EditLayoutButton.IsChecked != true || _cellLayer == null)
+            {
+                return null;
+            }
+
+            var (row, column) = _cellLayer.CellAt(e.GetPosition(_cellLayer));
+            var block = row < 0 ? null : BlockAt(row, column);
+            if (block == null)
+            {
+                return null;
+            }
+
+            if (!string.Equals(block.BlockId, _dropCellBlockId, StringComparison.OrdinalIgnoreCase))
+            {
+                _dropCellBlockId = block.BlockId;
+                SyncContainers();
+            }
+
+            return _blockVisuals.TryGetValue(block.BlockId, out var state)
+                ? state.Container as Border
+                : null;
+        }
 
         private void SplitBlock(
             string pageId,
@@ -3380,8 +3938,27 @@ namespace PlayniteAchievements.Views.Showcase
                 return new List<ShowcaseBlockSettings>();
             }
 
-            return CurrentPage.Blocks
-                .Where(candidate => candidate != null && !ReferenceEquals(candidate, block))
+            // The blocks covering the strip of cells just past the edge, implicit cells included.
+            var rowStart = rowDirection < 0 ? block.Row - 1 : rowDirection > 0 ? block.Row + block.RowSpan : block.Row;
+            var rowEnd = rowDirection == 0 ? block.Row + block.RowSpan : rowStart + 1;
+            var columnStart = columnDirection < 0 ? block.Column - 1 : columnDirection > 0 ? block.Column + block.ColumnSpan : block.Column;
+            var columnEnd = columnDirection == 0 ? block.Column + block.ColumnSpan : columnStart + 1;
+            var candidates = new Dictionary<string, ShowcaseBlockSettings>(StringComparer.OrdinalIgnoreCase);
+            for (var row = rowStart; row < rowEnd; row++)
+            {
+                for (var column = columnStart; column < columnEnd; column++)
+                {
+                    var candidate = BlockAt(row, column);
+                    if (candidate != null && !candidates.ContainsKey(candidate.BlockId))
+                    {
+                        candidates[candidate.BlockId] = candidate;
+                    }
+                }
+            }
+
+            return candidates.Values
+                .Where(candidate => candidate != null &&
+                    !string.Equals(candidate.BlockId, block.BlockId, StringComparison.OrdinalIgnoreCase))
                 .Where(candidate =>
                     rowDirection < 0
                         ? candidate.Row + candidate.RowSpan == block.Row &&
@@ -3435,12 +4012,20 @@ namespace PlayniteAchievements.Views.Showcase
                 Localize("LOCPlayAch_Showcase_RenamePage"),
                 RenameCurrentPage));
             menu.Items.Add(new Separator());
-            menu.Items.Add(MenuItem(
-                Localize("LOCPlayAch_Showcase_ExportPage"),
-                ExportCurrentPage));
-            menu.Items.Add(MenuItem(
-                Localize("LOCPlayAch_Showcase_ImportPage"),
-                ImportPageFromFile));
+            var exportPage = new MenuItem { Header = Localize("LOCPlayAch_Showcase_ExportPage"), Icon = ImportExportGlyph("\uF01C") };
+            foreach (var item in Helpers.WorkshopMenus.ExportItems(ExportCurrentPage, SharePageToWorkshop))
+            {
+                exportPage.Items.Add(item);
+            }
+
+            menu.Items.Add(exportPage);
+            var importPage = new MenuItem { Header = Localize("LOCPlayAch_Showcase_ImportPage"), Icon = ImportExportGlyph("\uEF08") };
+            foreach (var item in Helpers.WorkshopMenus.ImportItems(ImportPageFromFile, ImportPageFromWorkshop))
+            {
+                importPage.Items.Add(item);
+            }
+
+            menu.Items.Add(importPage);
             menu.Items.Add(new Separator());
             menu.Items.Add(MenuItem(
                 Localize("LOCPlayAch_Showcase_MovePageLeft"),
@@ -3482,14 +4067,18 @@ namespace PlayniteAchievements.Views.Showcase
 
         private MenuItem PageTemplateItem(ShowcasePageTemplate template)
         {
+            // Collection reuses the score mode's "Collection" rather than a second identical string.
+            var name = template == ShowcasePageTemplate.Collection
+                ? Localize("LOCPlayAch_Showcase_ScoreMode_Collection")
+                : Localize($"LOCPlayAch_Showcase_Template_{template}");
             return MenuItem(
-                Localize($"LOCPlayAch_Showcase_Template_{template}"),
+                name,
                 () =>
                 {
                     ShowcaseLayoutService.AddPage(
                         Layout,
                         template,
-                        Localize($"LOCPlayAch_Showcase_Template_{template}"));
+                        name);
                     SaveAndRebuild();
                 });
         }
@@ -3513,7 +4102,7 @@ namespace PlayniteAchievements.Views.Showcase
 
         private void OpenWidgetSettings(ShowcaseWidgetInstanceSettings widget)
         {
-            if (ShowcaseWidgetSettingsDialog.Show(widget))
+            if (ShowcaseWidgetSettingsDialog.Show(widget, linked: _host.IsStrip))
             {
                 SaveAndPublish();
                 EnsureSnapshotCoversLayout();
@@ -3612,6 +4201,26 @@ namespace PlayniteAchievements.Views.Showcase
 
         // Writes the current page to a .pashowcase package: layout and appearance only, no pin
         // collections or control-bar filter state, and of a profile card only its background.
+        private void SharePageToWorkshop()
+        {
+            var page = CurrentPage;
+            if (page == null)
+            {
+                return;
+            }
+
+            PlayniteAchievementsPlugin.Instance?.OpenWorkshopShare(
+                Services.Workshop.WorkshopItemKind.ShowcasePage,
+                Window.GetWindow(this),
+                pageId: page.PageId);
+        }
+
+        private void ImportPageFromWorkshop()
+        {
+            PlayniteAchievementsPlugin.Instance?.OpenWorkshopWindow(
+                focusKind: Services.Workshop.WorkshopItemKind.ShowcasePage);
+        }
+
         private void ExportCurrentPage()
         {
             var page = CurrentPage;
@@ -3724,7 +4333,11 @@ namespace PlayniteAchievements.Views.Showcase
                 return;
             }
 
-            ShowcaseLayoutService.DeletePage(Layout, CurrentPage.PageId);
+            var pageId = CurrentPage.PageId;
+            ShowcaseLayoutService.DeletePage(Layout, pageId);
+
+            // A deleted page no longer follows the library item it came from.
+            _settings.Persisted.SetLibraryLink(Services.Library.LibraryTargetKeys.Showcase(pageId), null);
             SaveAndRebuild();
         }
 
@@ -3769,21 +4382,7 @@ namespace PlayniteAchievements.Views.Showcase
                 return;
             }
 
-            if (_clipboardWidget == null)
-            {
-                return;
-            }
-
-            var definition = ShowcaseWidgetCatalog.Get(_clipboardWidget.Kind);
-            if (definition != null &&
-                definition.SingleInstancePerPage &&
-                CurrentPage.Blocks
-                    .Where(candidate => !string.Equals(
-                        candidate.BlockId,
-                        block.BlockId,
-                        StringComparison.OrdinalIgnoreCase))
-                    .Select(candidate => FindWidget(candidate.WidgetInstanceId))
-                    .Any(candidate => candidate?.Kind == _clipboardWidget.Kind))
+            if (_clipboardWidget == null || !_host.IsKindAllowed(_clipboardWidget.Kind))
             {
                 return;
             }
@@ -3867,7 +4466,7 @@ namespace PlayniteAchievements.Views.Showcase
 
         private void SelectBlockAfterPaste(ShowcaseBlockSettings block)
         {
-            _selectedBlockId = block?.BlockId;
+            SetSelection(block);
         }
 
         // The pending cut is shown by fading its block, so a cut that is never pasted is
@@ -3890,10 +4489,8 @@ namespace PlayniteAchievements.Views.Showcase
                     continue;
                 }
 
-                var block = CurrentPage.Blocks.FirstOrDefault(candidate => string.Equals(
-                    candidate.BlockId,
-                    state.Block?.BlockId,
-                    StringComparison.OrdinalIgnoreCase));
+                // Every apply points the visual at the page's current block object.
+                var block = state.Block;
                 var isCut = block != null &&
                     !string.IsNullOrWhiteSpace(instanceId) &&
                     string.Equals(block.WidgetInstanceId, instanceId, StringComparison.OrdinalIgnoreCase);
@@ -3931,6 +4528,15 @@ namespace PlayniteAchievements.Views.Showcase
             return widget == null
                 ? Localize("LOCPlayAch_Showcase_Widget")
                 : ShowcaseUiText.GetWidgetName(widget.Kind);
+        }
+
+        /// <summary>The same download and upload glyphs the Import and Export buttons wear elsewhere.</summary>
+        private static Controls.GlyphIcon ImportExportGlyph(string glyph)
+        {
+            var icon = new Controls.GlyphIcon { Glyph = glyph, Size = 14 };
+            icon.SetResourceReference(Controls.GlyphIcon.FontFamilyProperty, "PlayAch.FontFamily.Icon");
+            icon.SetResourceReference(Controls.GlyphIcon.ForegroundProperty, "PlayAch.Brush.Text");
+            return icon;
         }
 
         private static MenuItem MenuItem(string header, Action action)

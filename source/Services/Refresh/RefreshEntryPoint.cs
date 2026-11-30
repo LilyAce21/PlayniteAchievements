@@ -104,6 +104,15 @@ namespace PlayniteAchievements.Services.Refresh
 
         public bool HasAuthenticatedProviders => AuthenticatedProviders.Count > 0;
 
+        /// <summary>
+        /// Set when the request names only games that read a linked file, which the linked-file
+        /// pass refreshes with no provider.
+        /// </summary>
+        public bool CoveredByLinkedFiles { get; internal set; }
+
+        /// <summary>Whether the refresh has any work it can do after the auth preflight.</summary>
+        public bool CanProceed => HasAuthenticatedProviders || CoveredByLinkedFiles;
+
         public void SetProbeResult(
             string providerKey,
             AuthProbeResult result,
@@ -229,6 +238,20 @@ namespace PlayniteAchievements.Services.Refresh
             _refreshService = refreshRuntime ?? throw new ArgumentNullException(nameof(refreshRuntime));
             _logger = logger;
             _runWithProgressWindow = runWithProgressWindow;
+
+            // Every refresh request reports here, including ones that run with no provider work
+            // and ones started straight on the runtime, so subscribers see each one once.
+            _refreshService.RequestCompleted += gameIds =>
+            {
+                try
+                {
+                    RefreshCompleted?.Invoke(gameIds);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Debug(ex, "RefreshCompleted event handler failed.");
+                }
+            };
         }
 
         public async Task ExecuteAsync(RefreshRequest request, RefreshExecutionPolicy policy = null)
@@ -258,11 +281,11 @@ namespace PlayniteAchievements.Services.Refresh
                 if (authContext == null)
                 {
                     authContext = await _refreshService
-                        .GetRefreshAuthContextOrShowDialogAsync(request, policy.ExternalCancellationToken)
+                        .GetRefreshAuthContextOrNotifyAsync(request, policy.ExternalCancellationToken)
                         .ConfigureAwait(false);
                 }
 
-                if (authContext == null || !authContext.HasAuthenticatedProviders)
+                if (authContext == null || !authContext.CanProceed)
                 {
                     return;
                 }
@@ -284,22 +307,8 @@ namespace PlayniteAchievements.Services.Refresh
             }
             finally
             {
+                // RefreshCompleted is raised by the runtime's RequestCompleted, forwarded above.
                 policy?.OnRefreshCompleted?.Invoke(success);
-
-                // Raise RefreshCompleted event for subscribers (e.g., tag syncing)
-                if (success)
-                {
-                    try
-                    {
-                        // Get the actual refreshed game IDs from RefreshRuntime.
-                        var gameIds = _refreshService.LastRefreshedGameIds;
-                        RefreshCompleted?.Invoke(gameIds);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger?.Debug(ex, "RefreshCompleted event handler failed.");
-                    }
-                }
             }
         }
 

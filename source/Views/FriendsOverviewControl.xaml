@@ -16,7 +16,7 @@
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/OverviewScopedControlStyles.xaml"/>
+                <helpers:SharedResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/OverviewScopedControlStyles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
             <Style x:Key="FriendsOverviewGridRowStyle"
@@ -52,7 +52,7 @@
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}"/>
                 <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+                <Setter Property="FontFamily" Value="{DynamicResource PlayAch.FontFamily.Icon}"/>
                 <Setter Property="FontSize" Value="14"/>
                 <Setter Property="HorizontalAlignment" Value="Left"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
@@ -138,7 +138,7 @@
                             HorizontalAlignment="Left"
                             Margin="0,0,18,0">
                     <Button x:Name="CloseViewButton"
-                            Content="&#xE72B;"
+                            Content="&#xEA5C;"
                             Click="CloseViewButton_Click"
                             Style="{StaticResource FriendsOverviewNavigationButtonStyle}"
                             ToolTip="{DynamicResource LOCPlayAch_CloseView}"/>
@@ -168,6 +168,7 @@
                                 VerticalAlignment="Center">
                             <Button.ContextMenu>
                                 <ContextMenu x:Name="RefreshModeSelectionContextMenu"
+                                             helpers:SelectorSearch.IsDisabled="True"
                                              Style="{StaticResource AchievementSelectorContextMenuStyle}"
                                              ItemContainerStyle="{StaticResource AchievementMultiSelectMenuItemStyle}"/>
                             </Button.ContextMenu>
@@ -260,11 +261,7 @@
                                 Orientation="Horizontal"
                                 VerticalAlignment="Center">
                         <TextBlock Text="{Binding FriendSectionTitle}"
-                                   Style="{DynamicResource PlayAch.TextBlock.BaseStyle}"
-                                   FontWeight="Bold"
-                                   Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"/>
+                                   Style="{StaticResource PlayAch.TextBlock.SectionHeaderStyle}"/>
                         <Button Content="&#x2715;"
                                 ToolTip="{DynamicResource LOCPlayAch_FriendsOverview_ClearSelection}"
                                 Click="ClearGameSelection_Click"
@@ -296,11 +293,7 @@
                                 Orientation="Horizontal"
                                 VerticalAlignment="Center">
                         <TextBlock Text="{Binding GameSectionTitle}"
-                                   Style="{DynamicResource PlayAch.TextBlock.BaseStyle}"
-                                   FontWeight="Bold"
-                                   Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"/>
+                                   Style="{StaticResource PlayAch.TextBlock.SectionHeaderStyle}"/>
                         <Button Content="&#x2715;"
                                 ToolTip="{DynamicResource LOCPlayAch_FriendsOverview_ClearSelection}"
                                 Click="ClearFriendSelection_Click"
@@ -329,50 +322,30 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0"
-                            Orientation="Horizontal"
+                <controls:FlexibleRowPanel Grid.Column="0"
                             VerticalAlignment="Center">
                     <TextBlock Text="{Binding AchievementSectionTitle}"
-                               FontSize="{DynamicResource PlayAch.FontSize.Body}"
-                               FontWeight="Bold"
-                               Foreground="{DynamicResource PlayAch.Brush.Text}"
-                               VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis"
-                               MouseLeftButtonUp="GameNameBreadcrumb_Click">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Cursor" Value="Arrow"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsCategorySelected}" Value="True">
-                                        <Setter Property="Cursor" Value="Hand"/>
-                                        <Setter Property="TextDecorations" Value="Underline"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
+                               Style="{StaticResource PlayAch.TextBlock.BreadcrumbRootStyle}"
+                               Tag="{Binding IsCategorySelected}"
+                               MouseLeftButtonUp="GameNameBreadcrumb_Click"/>
                     <TextBlock Text=" > "
-                               FontSize="{DynamicResource PlayAch.FontSize.Body}"
-                               Foreground="{DynamicResource PlayAch.Brush.Text}"
-                               Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                               VerticalAlignment="Center"
+                               Style="{StaticResource PlayAch.TextBlock.HeaderSubtleStyle}"
                                Visibility="{Binding IsCategorySelected, Converter={StaticResource BoolToVis}}"/>
                     <ItemsControl ItemsSource="{Binding DrilledCategorySegments, ElementName=FriendsAchievementsGrid}"
                                   ItemTemplate="{StaticResource PlayAch.CategoryPathSegmentTemplate}"
                                   VerticalAlignment="Center"
+                                  controls:FlexibleRowPanel.Fill="True"
                                   Visibility="{Binding IsCategorySelected, Converter={StaticResource BoolToVis}}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal"/>
+                                <controls:CategoryPathPanel/>
                             </ItemsPanelTemplate>
                         </ItemsControl.ItemsPanel>
                     </ItemsControl>
                     <TextBlock Text="{Binding AchievementCountText}"
+                               Style="{StaticResource PlayAch.TextBlock.HeaderSubtleStyle}"
                                FontSize="{DynamicResource PlayAch.FontSize.Caption}"
-                               Foreground="{DynamicResource PlayAch.Brush.Text}"
-                               Opacity="{StaticResource PlayAch.Opacity.Subtle}"
                                Margin="{StaticResource PlayAch.Thickness.Left.Sm}"
-                               VerticalAlignment="Center"
                                Visibility="{Binding HasFriendGameSelection, Converter={StaticResource BoolToVis}}"/>
                     <Button Content="&#x2715;"
                             ToolTip="{DynamicResource LOCPlayAch_FriendsOverview_ClearSelection}"
@@ -380,7 +353,7 @@
                             Style="{StaticResource ClearGameSelectionButtonStyle}"
                             Margin="10,0,0,0"
                             Visibility="{Binding HasAnySelection, Converter={StaticResource BoolToVis}}"/>
-                </StackPanel>
+                </controls:FlexibleRowPanel>
                 <Button Grid.Column="1"
                         Style="{StaticResource HeaderControlBarToggleStyle}"
                         Tag="{Binding Settings.Persisted.ShowFriendsOverviewAchievementsGridControlBar}"
@@ -473,10 +446,11 @@
                                                      Margin="8,8,8,0"
                                                      ControlBar="{Binding AchievementsControlBar}"
                                                      ShowControlBar="{Binding Settings.Persisted.ShowFriendsOverviewAchievementsGridControlBar}"
-                                                     ItemsSource="{Binding DisplayedAchievements}"
+                                                     ItemsSource="{Binding AchievementRows}"
                                                      CategorySummarySource="{Binding SelectedFriendGameAllAchievements}"
                                                      ColumnSettingsKey="{Binding AchievementColumnSettingsKey}"
                                                      EnableCategoryMode="{Binding HasFriendGameSelection}"
+                                                     AllowCategoryEditing="False"
                                                      HideCategorySummaryRow="{Binding Settings.Persisted.FriendsOverviewAchievementsHideCategorySummaryRow}"
                                                      DrilledCategory="{Binding SelectedCategoryName, Mode=OneWayToSource}"
                                                      CategoryUseCoverImages="{Binding Settings.Persisted.FriendsOverviewCategorySummariesUseCoverImages}"
@@ -489,7 +463,6 @@
                                                      HideStatusColumn="False"
                                                      UseCoverImages="{Binding Settings.Persisted.FriendsOverviewAchievementsUseCoverImages}"
                                                      ShowRarityGlow="{Binding Settings.Persisted.FriendsOverviewAchievementsShowRarityGlow}"
-                                                     ColorNamesByRarity="{Binding Settings.Persisted.FriendsOverviewAchievementsColorNamesByRarity}"
                                                      ColorRarityColumnsByRarity="{Binding Settings.Persisted.FriendsOverviewAchievementsColorRarityColumnsByRarity}"
                                                      ShowColumnHeaders="{Binding Settings.Persisted.ShowFriendsOverviewAchievementsGridColumnHeaders}"
                                                      FixedRowHeight="{Binding Settings.Persisted.FriendsOverviewAchievementsGridRowHeight}"
@@ -512,26 +485,6 @@
             </Grid>
         </Grid>
 
-        <!-- Initial-load overlay: mirrors the main overview's loading indicator while the first
-             friends snapshot builds. -->
-        <Border Grid.Row="0"
-                Grid.RowSpan="3"
-                Background="{DynamicResource PlayAch.Brush.Window.Background}"
-                Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}">
-            <StackPanel HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        MaxWidth="360">
-                <TextBlock Text="{DynamicResource LOCPlayAch_Status_LoadingAchievements}"
-                           Style="{DynamicResource PlayAch.TextBlock.BaseStyle}"
-                           Foreground="{DynamicResource PlayAch.Brush.Text}"
-                           FontWeight="SemiBold"
-                           HorizontalAlignment="Center"
-                           Margin="{StaticResource PlayAch.Thickness.Bottom.Compact}"/>
-                <ProgressBar Height="6"
-                             Width="240"
-                             IsIndeterminate="True"/>
-            </StackPanel>
-        </Border>
     </Grid>
     </Border>
 </UserControl>

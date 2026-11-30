@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -38,6 +39,7 @@ using PlayniteAchievements.Services.Friends;
 using PlayniteAchievements.Services.ThemeIntegration;
 using PlayniteAchievements.Services.ThemeMigration;
 using PlayniteAchievements.Services.Tagging;
+using PlayniteAchievements.Services.Rules;
 using PlayniteAchievements.Services.UI;
 using PlayniteAchievements.Providers.Steam;
 using System.Threading.Tasks;
@@ -47,6 +49,7 @@ using System.Windows.Threading;
 using LiveCharts;
 using LiveCharts.Configurations;
 using LiveCharts.Wpf;
+using PlayniteAchievements.Services.UI.Controller;
 
 namespace PlayniteAchievements
 {
@@ -63,12 +66,12 @@ namespace PlayniteAchievements
 
         private static readonly string[] ProviderDisplayOrder =
         {
-            "Steam", "Local", "Epic", "GOG", "BattleNet", "EA", "Ubisoft", "GameJolt", "Riot", "PSN", "Xbox", "GooglePlay", "Apple", "FFXIV", "RetroAchievements", "RPCS3", "ShadPS4", "Xenia", "Manual", "Exophase", "Hoyoverse"
+            "Steam", "Local", "Epic", "GOG", "BattleNet", "EA", "Ubisoft", "GameJolt", "Riot", "PSN", "Xbox", "Meta", "GooglePlay", "Apple", "FFXIV", "Minecraft", "RetroAchievements", "RPCS3", "ShadPS4", "Vita3K", "Xenia", "Manual", "Exophase", "Hoyoverse"
         };
 
         private static readonly string[] ProviderRefreshOrder =
         {
-            "Manual", "FFXIV", "Exophase", "Steam", "Epic", "GOG", "BattleNet", "EA", "GameJolt", "Riot", "GW2", "Hypixel", "Hoyoverse", "RPCS3", "ShadPS4", "PSN", "Xenia", "Xbox", "RetroAchievements"
+            "Manual", "FFXIV", "Exophase", "Steam", "Epic", "GOG", "BattleNet", "EA", "Ubisoft", "GameJolt", "Riot", "GW2", "Hypixel", "Meta", "Hoyoverse", "RPCS3", "ShadPS4", "Vita3K", "PSN", "Xenia", "Xbox", "Minecraft", "RetroAchievements"
         };
 
         private readonly PlayniteAchievementsSettingsViewModel _settingsViewModel;
@@ -76,11 +79,10 @@ namespace PlayniteAchievements
         private readonly AchievementOverridesService _achievementOverridesService;
         private readonly AchievementMarkerToggle _achievementMarkerToggle;
         private readonly AchievementDataService _achievementDataService;
-        private readonly LibraryProjectionService _libraryProjectionService;
+        private readonly Services.LinkedFiles.LinkedFileSchemaStore _linkedFileSchemaStore;
+        private Services.LinkedFiles.LinkedFileSyncService _linkedFileSyncService;
         private readonly ICacheManager _cacheManager;
         private readonly IFriendCacheManager _friendCacheManager;
-        private readonly FriendsOverviewDataCoordinator _friendsOverviewDataCoordinator;
-        private readonly FriendGameAchievementsDataCoordinator _friendGameAchievementsDataCoordinator;
         private readonly MemoryImageService _imageService;
         private readonly DiskImageService _diskImageService;
         private readonly RayTrackService _rayTrackService;
@@ -88,8 +90,33 @@ namespace PlayniteAchievements
         private readonly NotificationImageStore _notificationImageStore;
         private readonly FallbackIconStore _fallbackIconStore;
         private readonly ShowcaseImageStore _showcaseImageStore;
+        private readonly Services.Metadata.MetadataLinkStore _metadataLinkStore;
+        private readonly Services.Metadata.MetadataStateStore _metadataState;
         private NotificationStylePortableStore _notificationStylePortableStore;
         private NotificationStylePresetStore _notificationStylePresetStore;
+        private Services.Workshop.PackagePresetStore _colorPresetStore;
+        private Services.Workshop.PackagePresetStore _unlockSoundPresetStore;
+        private Services.Sound.UnlockSoundPortableStore _unlockSoundPortableStore;
+        private Services.Workshop.BundlePortableStore _bundlePortableStore;
+        private Services.Workshop.ColorPackPortableStore _colorPackPortableStore;
+        private Services.Workshop.WorkshopIdentityStore _workshopIdentityStore;
+        private Services.Library.LibraryStore _libraryStore;
+        private Services.Library.LibraryApplyService _libraryApplyService;
+        private Services.Library.ColorsLibraryAdapter _colorsLibraryAdapter;
+        private Services.Library.SoundsLibraryAdapter _soundsLibraryAdapter;
+        private Services.Library.NotificationLibraryTargets _notificationLibraryTargets;
+        private Services.Library.SoundsLibraryTargets _soundsLibraryTargets;
+        private Services.Library.ShowcaseLibraryTargets _showcaseLibraryTargets;
+        private Services.Library.GameLinkStore _gameLinkStore;
+        private Services.Library.GameDataLinkService _gameDataLinks;
+        private Services.Library.LibraryUpdateService _libraryUpdateService;
+        private int _droppedLibraryItemsQueued;
+        private Services.Workshop.WorkshopInstaller _workshopInstaller;
+        private Services.Workshop.WorkshopClient _workshopClient;
+        private Services.Workshop.WorkshopSubmissionClient _workshopSubmissionClient;
+        private Services.Workshop.WorkshopStatsClient _workshopStatsClient;
+        private Services.Workshop.WorkshopStatsStore _workshopStatsStore;
+        private Services.Workshop.WorkshopShareService _workshopShareService;
         private readonly NotificationPublisher _notifications;
         private readonly ProviderRegistry _providerRegistry;
         private readonly GameCustomDataStore _gameCustomDataStore;
@@ -97,16 +124,18 @@ namespace PlayniteAchievements
         private readonly ManualSourceRegistry _manualSourceRegistry;
         private readonly SubscriptionCollection _eventSubscriptions = new SubscriptionCollection();
 
-        /// <summary>Last seen answer to "does any widget draw from the Unlock Next pool?".</summary>
-        private bool _unlockNextPoolRequired;
+        /// <summary>The achievement pins as last seen.</summary>
+        private HashSet<string> _achievementPinKeys = new HashSet<string>();
 
         private readonly BackgroundUpdater _backgroundUpdates;
+        private Services.Workshop.WorkshopUpdateChecker _workshopUpdateChecker;
         private readonly InGameAchievementMonitor _inGameMonitor;
         private readonly ActiveGameWindowTracker _windowTracker;
         private readonly Services.Sound.UnlockSoundService _unlockSounds;
         private readonly ToastNotificationService _toastNotifications;
         private readonly Services.Recording.UnlockRecordingService _unlockRecordings;
         private readonly Services.Captures.CaptureLibraryService _captureLibraryService;
+        private Services.Captures.CaptureIndexSync _captureIndexSync;
 
         /// <summary>
         /// Started process ids of currently running games (from OnGameStarted), used to identify
@@ -147,6 +176,9 @@ namespace PlayniteAchievements
         private readonly HashSet<Guid> _pendingCustomizationTagSyncIds = new HashSet<Guid>();
         private bool _tagSyncDrainRunning;
         private TagSyncService _tagSyncService;
+        private FilterExclusionRuleService _filterExclusionRules;
+
+        internal FilterExclusionRuleService FilterExclusionRules => _filterExclusionRules;
         private AutoCapstoneMaintainer _autoCapstoneMaintainer;
         private AutoCapstoneGenerator _autoCapstoneGenerator;
         private AutoCapstoneAuthoring _autoCapstoneAuthoring;
@@ -154,8 +186,9 @@ namespace PlayniteAchievements
 
         /// <summary>
         /// Games added to the library but not yet refreshed. Held until OnLibraryUpdated so the
-        /// refresh (and its tag-sync write) lands after Playnite's post-import metadata download;
-        /// a Tags field already holding a managed tag makes that download skip the field.
+        /// refresh (and its tag and feature sync write) lands after Playnite's post-import metadata
+        /// download; a Tags or Features field already holding a managed item makes that download
+        /// skip the field.
         /// </summary>
         private readonly object _pendingNewGamesGate = new object();
         private readonly HashSet<Guid> _pendingNewGameIds = new HashSet<Guid>();
@@ -165,6 +198,16 @@ namespace PlayniteAchievements
 
         public PlayniteAchievementsSettings Settings => _settingsViewModel.Settings;
         public ProviderRegistry ProviderRegistry => _providerRegistry;
+        internal ManualSourceRegistry ManualSources => _manualSourceRegistry;
+
+        /// <summary>
+        /// Installed themes as scanned once per session, shared by theme auto-migration, the
+        /// Themes settings tab and first-time setup.
+        /// </summary>
+        internal ThemeDiscoveryCache DiscoveredThemes { get; private set; }
+
+        /// <summary>Per-game links to metadata sources, edited on the Manage Achievements Overview.</summary>
+        public Services.Metadata.MetadataLinkStore MetadataLinks => _metadataLinkStore;
 
         /// <summary>
         /// True while a settings window holds a pending edit snapshot. Editors that write straight
@@ -184,6 +227,8 @@ namespace PlayniteAchievements
         public AutoCapstoneAuthoring AutoCapstoneAuthoring => _autoCapstoneAuthoring;
         public AchievementMarkerToggle AchievementMarkerToggle => _achievementMarkerToggle;
         public AchievementDataService AchievementDataService => _achievementDataService;
+        public Services.LinkedFiles.LinkedFileSchemaStore LinkedFileSchemaStore => _linkedFileSchemaStore;
+        public Services.LinkedFiles.LinkedFileSyncService LinkedFileSyncService => _linkedFileSyncService;
         public MemoryImageService ImageService => _imageService;
         public DiskImageService DiskImageService => _diskImageService;
         public RayTrackService RayTrackService => _rayTrackService;
@@ -195,15 +240,298 @@ namespace PlayniteAchievements
         public ShowcaseImageStore ShowcaseImageStore => _showcaseImageStore;
         public NotificationStylePortableStore NotificationStylePortableStore =>
             _notificationStylePortableStore ?? (_notificationStylePortableStore =
-                new NotificationStylePortableStore(_notificationImageStore, _logger));
+                new NotificationStylePortableStore());
         public NotificationStylePresetStore NotificationStylePresetStore =>
             _notificationStylePresetStore ?? (_notificationStylePresetStore =
                 new NotificationStylePresetStore(NotificationStylePortableStore, GetPluginUserDataPath()));
+        public Services.Sound.UnlockSoundPortableStore UnlockSoundPortableStore =>
+            _unlockSoundPortableStore ?? (_unlockSoundPortableStore =
+                new Services.Sound.UnlockSoundPortableStore(GetPluginUserDataPath(), _logger));
+        public Services.Workshop.ColorPackPortableStore ColorPackPortableStore =>
+            _colorPackPortableStore ?? (_colorPackPortableStore = new Services.Workshop.ColorPackPortableStore());
+        /// <summary>Saved color sets (.pacolors files), the presets behind Display > Colors.</summary>
+        public Services.Workshop.PackagePresetStore ColorPresetStore =>
+            _colorPresetStore ?? (_colorPresetStore = new Services.Workshop.PackagePresetStore(
+                GetPluginUserDataPath(),
+                Services.Library.LibraryStore.FolderOf(Services.Library.LibraryItemKind.Colors),
+                Services.Workshop.ColorPackPortableStore.PackageFileExtension,
+                path => ColorPackPortableStore.Read(path)));
+        /// <summary>Saved sound packs (.pasounds files), the presets behind the unlock sounds card.</summary>
+        public Services.Workshop.PackagePresetStore UnlockSoundPresetStore =>
+            _unlockSoundPresetStore ?? (_unlockSoundPresetStore = new Services.Workshop.PackagePresetStore(
+                GetPluginUserDataPath(),
+                Services.Library.LibraryStore.FolderOf(Services.Library.LibraryItemKind.Sounds),
+                Services.Sound.UnlockSoundPortableStore.PackageFileExtension,
+                path => UnlockSoundPortableStore.Inspect(path)));
+        public Services.Workshop.BundlePortableStore BundlePortableStore =>
+            _bundlePortableStore ?? (_bundlePortableStore =
+                new Services.Workshop.BundlePortableStore(NotificationStylePortableStore, UnlockSoundPortableStore, ColorPackPortableStore, _logger));
+        public Services.Workshop.WorkshopIdentityStore WorkshopIdentityStore =>
+            _workshopIdentityStore ?? (_workshopIdentityStore =
+                new Services.Workshop.WorkshopIdentityStore(GetPluginUserDataPath(), _logger));
+        /// <summary>The library index over the preset folders (UserData\library\library.json).</summary>
+        public Services.Library.LibraryStore LibraryStore
+        {
+            get
+            {
+                if (_libraryStore == null)
+                {
+                    _libraryStore = new Services.Library.LibraryStore(
+                        GetPluginUserDataPath(),
+                        (ex, message) => _logger?.Warn(ex, message));
+                    _libraryStore.Changed += LibraryStore_Changed;
+                }
+
+                return _libraryStore;
+            }
+        }
+
+        /// <summary>The links of per-game targets (UserData\library\links.json).</summary>
+        public Services.Library.GameLinkStore GameLinkStore =>
+            _gameLinkStore ?? (_gameLinkStore = new Services.Library.GameLinkStore(
+                LibraryStore.LibraryDirectory,
+                (ex, message) => _logger?.Warn(ex, message)));
+
+        /// <summary>Each game's Workshop game data record: its link, package copy and baseline.</summary>
+        public Services.Library.GameDataLinkService GameDataLinks =>
+            _gameDataLinks ?? (_gameDataLinks = new Services.Library.GameDataLinkService(
+                GameLinkStore,
+                LibraryStore.LibraryDirectory,
+                System.IO.Path.Combine(GetPluginUserDataPath(), Services.Library.LibraryStore.GameDataBaselinesFolder),
+                gameId => GameCustomDataStore != null && GameCustomDataStore.TryLoad(gameId, out var data) ? data : null,
+                gameId => ManagedCustomIconService?.GetGameCustomIconDirectory(gameId.ToString("D")),
+                (ex, message) => _logger?.Warn(ex, message)));
+
+        /// <summary>Writes Workshop packages into the library and keeps the targets that follow library items in step.</summary>
+        public Services.Library.LibraryUpdateService LibraryUpdateService =>
+            _libraryUpdateService ?? (_libraryUpdateService = new Services.Library.LibraryUpdateService(
+                LibraryApplyService,
+                GameLinkStore,
+                new Services.Library.ISettingsLibraryAdapter[] { ColorsLibraryAdapter, SoundsLibraryAdapter },
+                () => _settingsViewModel?.Settings?.Persisted,
+                update => ApplyLibrarySettingsChange(update, includeEditSnapshot: true),
+                update => ApplyLibrarySettingsChange(update, includeEditSnapshot: false),
+                new Services.Library.ILibraryTargetResolver[] { NotificationLibraryTargets, SoundsLibraryTargets, ShowcaseLibraryTargets }));
+        /// <summary>Applies library items to their targets and keeps the links and baselines.</summary>
+        public Services.Library.LibraryApplyService LibraryApplyService =>
+            _libraryApplyService ?? (_libraryApplyService = new Services.Library.LibraryApplyService(
+                LibraryStore,
+                new Services.Library.LibraryBaselineStore(
+                    LibraryStore.LibraryDirectory,
+                    (ex, message) => _logger?.Warn(ex, message))));
+        /// <summary>The colors target (Display > Colors) as a library adapter.</summary>
+        public Services.Library.ColorsLibraryAdapter ColorsLibraryAdapter =>
+            _colorsLibraryAdapter ?? (_colorsLibraryAdapter = new Services.Library.ColorsLibraryAdapter(ColorPackPortableStore));
+        /// <summary>
+        /// The unlock sounds target as a library adapter. Its prunes keep every pack's files: the
+        /// global and platform packs of the live settings and of the edit snapshot, so a Cancel
+        /// restores sounds that still exist, and every game's own pack.
+        /// </summary>
+        public Services.Library.SoundsLibraryAdapter SoundsLibraryAdapter =>
+            _soundsLibraryAdapter ?? (_soundsLibraryAdapter = new Services.Library.SoundsLibraryAdapter(
+                UnlockSoundPortableStore,
+                ReferencedUnlockSoundPacks));
+
+        /// <summary>The platform and game sound scopes as library targets.</summary>
+        public Services.Library.SoundsLibraryTargets SoundsLibraryTargets =>
+            _soundsLibraryTargets ?? (_soundsLibraryTargets = new Services.Library.SoundsLibraryTargets(
+                SoundsLibraryAdapter,
+                () => _gameCustomDataStore,
+                () => _settingsViewModel?.Settings?.Persisted,
+                gameId => _achievementDataService?.GetGameHeader(gameId)?.EffectiveProviderKey));
+
+        private IEnumerable<UnlockSoundSettings> ReferencedUnlockSoundPacks()
+        {
+            var packs = new List<UnlockSoundSettings>();
+            foreach (var persisted in new[] { _settingsViewModel?.Settings?.Persisted, _settingsViewModel?.EditSnapshotPersisted })
+            {
+                if (persisted == null)
+                {
+                    continue;
+                }
+
+                packs.Add(persisted.UnlockSounds);
+                packs.AddRange(persisted.ProviderUnlockSounds.Values);
+            }
+
+            var store = _gameCustomDataStore;
+            if (store != null)
+            {
+                packs.AddRange(store.QueryAll(all => all
+                    .Select(data => data?.UnlockSounds)
+                    .Where(sounds => sounds != null)
+                    .ToList()));
+            }
+
+            return packs;
+        }
+
+        /// <summary>
+        /// The notification and frame scopes (global, platform, game) as library targets. Their
+        /// slot images are pruned against the live settings, the edit snapshot and every game.
+        /// </summary>
+        public Services.Library.NotificationLibraryTargets NotificationLibraryTargets
+        {
+            get
+            {
+                if (_notificationLibraryTargets == null)
+                {
+                    var templates = new Services.Library.ResolverTemplateFiles(new AchievementToastTemplateResolver(
+                        PlayniteApi,
+                        _logger,
+                        customTemplatesDirectory: AchievementToastTemplateResolver.GetCustomTemplatesDirectory(GetPluginUserDataPath())));
+                    Services.Library.NotificationStyleLibraryAdapter Adapter(bool isFrame) =>
+                        new Services.Library.NotificationStyleLibraryAdapter(
+                            isFrame,
+                            NotificationStylePortableStore,
+                            _notificationImageStore,
+                            templates,
+                            PruneNotificationImages,
+                            (ex, message) => _logger?.Warn(ex, message));
+                    _notificationLibraryTargets = new Services.Library.NotificationLibraryTargets(
+                        Adapter(isFrame: false),
+                        Adapter(isFrame: true),
+                        () => _gameCustomDataStore,
+                        () => _settingsViewModel?.Settings?.Persisted,
+                        gameId => _achievementDataService?.GetGameHeader(gameId)?.EffectiveProviderKey);
+                }
+
+                return _notificationLibraryTargets;
+            }
+        }
+
+        /// <summary>The showcase pages as library targets.</summary>
+        public Services.Library.ShowcaseLibraryTargets ShowcaseLibraryTargets =>
+            _showcaseLibraryTargets ?? (_showcaseLibraryTargets = new Services.Library.ShowcaseLibraryTargets(
+                () => _settingsViewModel?.Settings?.Persisted,
+                path => _showcaseImageStore?.Import(path),
+                AfterShowcaseLibraryWrite));
+
+        /// <summary>
+        /// After a library item changed a page of the live layout: unused profile images go
+        /// (only outside a settings edit session, whose snapshot may still show them) and the
+        /// open showcase redraws.
+        /// </summary>
+        private void AfterShowcaseLibraryWrite(PersistedSettings settings)
+        {
+            if (settings == null || !ReferenceEquals(settings, _settingsViewModel?.Settings?.Persisted))
+            {
+                return;
+            }
+
+            if (_settingsViewModel?.IsEditSessionActive != true)
+            {
+                _showcaseImageStore?.Prune(settings.Showcase);
+            }
+
+            Services.Showcase.ShowcaseConfigurationEvents.RaiseChanged();
+        }
+
+        /// <summary>Removes notification slot images that neither the live settings, the edit snapshot nor any game refers to.</summary>
+        private void PruneNotificationImages()
+        {
+            _notificationImageStore?.PruneOrphans(
+                new[] { _settingsViewModel?.Settings?.Persisted, _settingsViewModel?.EditSnapshotPersisted },
+                _gameCustomDataStore?.LoadAll());
+        }
+
+        /// <summary>
+        /// Applies <paramref name="update"/> to the live settings and, while the settings window
+        /// is open, to its edit snapshot, for changes that must survive a Cancel (a preset file
+        /// deleted, a library update merged from outside the settings).
+        /// </summary>
+        public void UpdateSettingsIncludingEditSnapshot(Action<PersistedSettings> update)
+        {
+            _settingsViewModel?.UpdatePersistedIncludingEditSnapshot(update);
+        }
+
+        /// <summary>
+        /// Applies a library change to the live settings (and the edit snapshot when
+        /// <paramref name="includeEditSnapshot"/>), and saves the settings when no settings window
+        /// is open to save them on OK.
+        /// </summary>
+        private void ApplyLibrarySettingsChange(Action<PersistedSettings> update, bool includeEditSnapshot)
+        {
+            if (update == null || _settingsViewModel?.Settings?.Persisted == null)
+            {
+                return;
+            }
+
+            if (includeEditSnapshot)
+            {
+                UpdateSettingsIncludingEditSnapshot(update);
+            }
+            else
+            {
+                update(_settingsViewModel.Settings.Persisted);
+            }
+
+            if (!_settingsViewModel.IsEditSessionActive)
+            {
+                PersistSettingsForUi();
+            }
+        }
+
+        /// <summary>
+        /// A reconcile may have dropped items whose files are gone; their links end once the UI
+        /// thread is free. Repeated changes coalesce into one pass.
+        /// </summary>
+        private void LibraryStore_Changed(object sender, EventArgs e)
+        {
+            var dispatcher = PlayniteApi?.MainView?.UIDispatcher ?? System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher == null || System.Threading.Interlocked.Exchange(ref _droppedLibraryItemsQueued, 1) == 1)
+            {
+                return;
+            }
+
+            dispatcher.BeginInvoke(new Action(() =>
+            {
+                System.Threading.Interlocked.Exchange(ref _droppedLibraryItemsQueued, 0);
+                try
+                {
+                    var dropped = LibraryUpdateService.UnlinkDropped();
+                    if (dropped > 0)
+                    {
+                        _logger?.Info($"[Library] Ended the links to {dropped} item(s) whose files are gone.");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Warn(ex, "Failed ending the links to dropped library items.");
+                }
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        public Services.Workshop.WorkshopInstaller WorkshopInstaller =>
+            _workshopInstaller ?? (_workshopInstaller =
+                new Services.Workshop.WorkshopInstaller(this, WorkshopIdentityStore, _logger));
+        public Services.Workshop.WorkshopClient WorkshopClient =>
+            _workshopClient ?? (_workshopClient = new Services.Workshop.WorkshopClient(
+                null,
+                System.IO.Path.Combine(GetPluginUserDataPath(), Services.Workshop.WorkshopIdentityStore.DirectoryName, "cache"),
+                _logger));
+        public Services.Workshop.WorkshopSubmissionClient WorkshopSubmissionClient =>
+            _workshopSubmissionClient ?? (_workshopSubmissionClient = new Services.Workshop.WorkshopSubmissionClient(null));
+        public Services.Workshop.WorkshopStatsClient WorkshopStatsClient =>
+            _workshopStatsClient ?? (_workshopStatsClient = new Services.Workshop.WorkshopStatsClient(null, _logger));
+        public Services.Workshop.WorkshopStatsStore WorkshopStatsStore =>
+            _workshopStatsStore ?? (_workshopStatsStore =
+                new Services.Workshop.WorkshopStatsStore(WorkshopStatsClient, WorkshopIdentityStore, _logger));
+        public Services.Workshop.WorkshopShareService WorkshopShareService =>
+            _workshopShareService ?? (_workshopShareService =
+                new Services.Workshop.WorkshopShareService(this, WorkshopSubmissionClient, WorkshopIdentityStore, _logger));
+        public Services.Workshop.WorkshopGameMatcher CreateWorkshopGameMatcher() =>
+            new Services.Workshop.WorkshopGameMatcher(
+                () => _achievementDataService?.GetAllCachedGameDataForLookup(),
+                () => PlayniteApi?.Database?.Games);
         public ThemeIntegrationService ThemeIntegrationService => _themeIntegrationService;
         public ThemeIntegrationService ThemeUpdateService => _themeIntegrationService;
         public TagSyncService TagSyncService => _tagSyncService;
         internal RefreshEntryPoint RefreshEntryPoint => _refreshCoordinator;
         internal Services.Friends.IFriendCacheManager FriendCacheManager => _friendCacheManager;
+
+        /// <summary>The friend lists the theme and the friends widgets read; null before the theme services start.</summary>
+        internal Services.Friends.FriendListsSource FriendLists => _themeIntegrationService?.FriendLists;
         public static PlayniteAchievementsPlugin Instance { get; private set; }
 
         /// <summary>
@@ -241,7 +569,12 @@ namespace PlayniteAchievements
         /// roster merge during refresh) the event is marshaled onto the UI dispatcher to avoid
         /// cross-thread access exceptions. On the UI thread it is raised inline as before.
         /// </summary>
-        public static void NotifySettingsSaved()
+        /// <param name="settingsWindow">
+        /// The settings window saved, so any setting may have changed. Other saves are mostly view
+        /// state (a Showcase page, a window position, a column ratio); listeners receive
+        /// <see cref="SettingsWindowSave"/> as the event args only for this one.
+        /// </param>
+        public static void NotifySettingsSaved(bool settingsWindow = false)
         {
             var handler = SettingsSaved;
             if (handler == null)
@@ -249,15 +582,19 @@ namespace PlayniteAchievements
                 return;
             }
 
+            var args = settingsWindow ? SettingsWindowSave : EventArgs.Empty;
             var dispatcher = Instance?.PlayniteApi?.MainView?.UIDispatcher;
             if (dispatcher != null && !dispatcher.CheckAccess())
             {
-                dispatcher.BeginInvoke(new Action(() => handler.Invoke(null, EventArgs.Empty)));
+                dispatcher.BeginInvoke(new Action(() => handler.Invoke(null, args)));
                 return;
             }
 
-            handler.Invoke(null, EventArgs.Empty);
+            handler.Invoke(null, args);
         }
+
+        /// <summary>The <see cref="SettingsSaved"/> args of a settings window save.</summary>
+        public static readonly EventArgs SettingsWindowSave = new EventArgs();
 
         public static void NotifyAchievementUnlocked(AchievementUnlockedEventArgs args)
         {
@@ -289,13 +626,15 @@ namespace PlayniteAchievements
         /// <summary>
         /// A goal is something still to be earned, so unlocking it retires the goal. Skips the
         /// synthetic notifications (previews, test fires, the game-complete banner) and friend
-        /// unlocks, none of which represent the user earning that achievement.
+        /// unlocks, none of which represent the user earning that achievement. Progress updates
+        /// are skipped too: the achievement is still locked.
         /// </summary>
         private static void ClearGoalForUnlock(AchievementUnlockedEventArgs args)
         {
             if (args.IsPreview ||
                 args.IsTestFire ||
                 args.IsFriendUnlock ||
+                args.IsProgressUpdate ||
                 args.IsGameCompleted ||
                 args.PlayniteGameId == Guid.Empty ||
                 string.IsNullOrWhiteSpace(args.ApiName))
@@ -315,21 +654,86 @@ namespace PlayniteAchievements
             }
         }
 
+        /// <summary>
+        /// The machine-independent names for a game that an exported .pa file carries: the
+        /// servicing provider's identity from the cache, and the library's name and platform as a
+        /// fallback for games no provider services.
+        /// </summary>
+        private IReadOnlyList<PortableGameKey> ResolvePortableGameKeys(Guid gameId)
+        {
+            var keys = new List<PortableGameKey>();
+            var game = PlayniteApi?.Database?.Games?.Get(gameId);
+            var platform = game?.Platforms?.FirstOrDefault()?.Name;
+
+            var data = _achievementDataService?.GetRawGameAchievementData(gameId);
+            if (data != null && !string.IsNullOrWhiteSpace(data.ProviderKey) &&
+                (data.AppId > 0 || !string.IsNullOrWhiteSpace(data.ProviderGameKey)))
+            {
+                keys.Add(new PortableGameKey
+                {
+                    ProviderKey = data.ProviderKey,
+                    ProviderPlatformKey = string.IsNullOrWhiteSpace(data.ProviderPlatformKey) ? null : data.ProviderPlatformKey,
+                    ProviderGameId = data.AppId > 0 ? data.AppId : (int?)null,
+                    ProviderGameKey = string.IsNullOrWhiteSpace(data.ProviderGameKey) ? null : data.ProviderGameKey,
+                    Name = game?.Name ?? data.GameName,
+                    Platform = platform
+                });
+            }
+
+            var name = game?.Name ?? data?.GameName;
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                keys.Add(new PortableGameKey { Name = name, Platform = platform });
+            }
+
+            return keys;
+        }
+
         private bool UsesCustomAchievementNotification(AchievementUnlockedEventArgs args)
         {
-            if (args == null || args.IsPreview || args.IsFriendUnlock || args.IsGameCompleted)
+            if (args == null || args.IsPreview || args.IsFriendUnlock)
             {
                 return false;
             }
 
             var localSettings = ProviderRegistry.Settings<Providers.Local.LocalSettings>();
-            if (localSettings?.EnableActiveGameMonitoring != true)
+            var officialSan = localSettings?.UseOfficialSanTemplate == true &&
+                              localSettings.UseUpstreamNotificationTemplate != true;
+
+            // The official SAN template is the only custom notification renderer.
+            if (!officialSan)
             {
                 return false;
             }
 
             return _settingsViewModel?.Settings?.Persisted?.DisabledRealtimeNotificationGameIds?
                 .Contains(args.PlayniteGameId) != true;
+        }
+
+        /// <summary>
+        /// The screenshot/clip surface for an unlock whose SAN card is recording itself: the tapped
+        /// live card, or null (the native card) when that card is not recording. Built on the UI
+        /// thread, where WPF elements must live.
+        /// </summary>
+        private static System.Windows.FrameworkElement CreateSanCaptureContent(AchievementUnlockedEventArgs e)
+        {
+            if (e == null)
+            {
+                return null;
+            }
+
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                return dispatcher.Invoke(() => CreateSanCaptureContent(e));
+            }
+
+            // Same name the notification was shown under (see HandlePolledAchievementUnlocked).
+            var name = string.IsNullOrWhiteSpace(e.DisplayName ?? e.ApiName) && e.IsGameCompleted
+                ? "100% Completed"
+                : e.DisplayName ?? e.ApiName;
+            var tap = Services.UI.SanCaptureTap.Claim(e.PlayniteGameId, name);
+            return tap != null ? new Services.UI.SanCaptureHost(tap) : null;
         }
 
         private void HandlePolledAchievementUnlocked(AchievementUnlockedEventArgs args)
@@ -352,18 +756,34 @@ namespace PlayniteAchievements
                         new[]
                         {
                             new AchievementUnlockNotificationItem(
-                                args.DisplayName ?? args.ApiName,
+                                string.IsNullOrWhiteSpace(args.DisplayName ?? args.ApiName) && args.IsGameCompleted
+                                    ? "100% Completed"
+                                    : args.DisplayName ?? args.ApiName,
                                 args.IconPath,
-                                args.Description,
+                                string.IsNullOrWhiteSpace(args.Description) && args.IsGameCompleted
+                                    ? (args.TotalCount > 0
+                                        ? $"{args.UnlockedCount} / {args.TotalCount} achievements unlocked"
+                                        : "All achievements unlocked")
+                                    : args.Description,
                                 args.Points ?? args.ScaledPoints,
                                 notificationRarity,
                                 args.TrophyType)
+                            {
+                                IsCapstone = args.IsCapstone,
+                                IsCompletion = args.IsGameCompleted,
+                                IsHidden = args.IsHidden,
+                                RarityTier = args.RarityTier,
+                                GlobalPercent = args.GlobalPercent,
+                                GameIconPath = args.GameIconPath,
+                                GameCoverPath = args.GameCoverPath,
+                                // The SAN card records itself only when a screenshot or clip owes it.
+                                RecordForCapture = _toastNotifications?.WouldCaptureNotification(args) == true
+                            }
                         },
-                        localSettings?.UnlockSoundPath,
                         notificationProviderKey: args.ProviderKey,
                         game: game);
                     args.SuppressStandardToast = true;
-                    _logger?.Info(
+                    ForkLog.Wrap(_logger)?.Info(
                         $"[AchievementNotification] Upstream poll detection routed to custom notification: game={args.GameName}, provider={args.ProviderKey}, achievement={args.DisplayName ?? args.ApiName}.");
                     AchievementNotificationDebugLog.Info(
                         $"Detection routed to custom notification: game='{args.GameName}', gameId='{args.PlayniteGameId}', " +
@@ -371,7 +791,7 @@ namespace PlayniteAchievements
                 }
                 catch (Exception ex)
                 {
-                    _logger?.Error(ex, "[AchievementNotification] Failed to render upstream poll detection with the custom notification.");
+                    ForkLog.Wrap(_logger)?.Error(ex, "[AchievementNotification] Failed to render upstream poll detection with the custom notification.");
                     AchievementNotificationDebugLog.Error(ex, "Failed to route a detected unlock to the custom notification renderer.");
                 }
             }
@@ -400,19 +820,29 @@ namespace PlayniteAchievements
                     _gameCustomDataStore.UpgradeStoredRecordsToCurrentSchema();
                 }
 
-                using (PerfScope.StartStartup(_logger, "PluginCtor.CustomDataWarmup", thresholdMs: 50))
-                {
-                    // Counted, not loaded out. LoadAll deep-clones every stored record, and this
-                    // wanted a number -- so a user who has customized their whole library paid a
-                    // full copy of every record at startup, and it was discarded on the next line.
-                    var count = _gameCustomDataStore.QueryAll(rows => rows.Count());
-                    _logger?.Debug($"Preloaded {count} game custom-data rows.");
-                }
             }
             catch (Exception ex)
             {
-                _logger?.Warn(ex, "Failed to warm game custom-data cache during plugin startup.");
+                _logger?.Warn(ex, "Failed to upgrade stored game custom-data records during plugin startup.");
             }
+
+            // Off the UI thread: a caller that needs every row first waits for this read rather
+            // than starting its own.
+            var store = _gameCustomDataStore;
+            Task.Run(() =>
+            {
+                try
+                {
+                    using (PerfScope.StartStartup(_logger, "PluginCtor.CustomDataWarmup", thresholdMs: 50))
+                    {
+                        store.EnsureCacheLoaded();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Warn(ex, "Failed to warm game custom-data cache during plugin startup.");
+                }
+            });
         }
 
         /// <summary>
@@ -431,7 +861,7 @@ namespace PlayniteAchievements
         /// The extension's install directory (where the plugin dll, the bundled sounds and the sound
         /// host exe live), resolved from the assembly location. Null when it cannot be resolved.
         /// </summary>
-        private string GetPluginInstallDirectory()
+        internal string GetPluginInstallDirectory()
         {
             try
             {
@@ -473,6 +903,19 @@ namespace PlayniteAchievements
             catch (Exception ex)
             {
                 _logger?.Debug(ex, "Migrating showcase images failed.");
+            }
+        }
+
+        /// <summary>Saves the tagging settings after a library write; see the view model's method.</summary>
+        public void SaveTaggingSettings()
+        {
+            try
+            {
+                _settingsViewModel?.SaveTaggingSettings();
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "Failed to save the tagging settings.");
             }
         }
 
@@ -622,9 +1065,14 @@ namespace PlayniteAchievements
             PluginLogger.Initialize(pluginUserDataPath);
             // Before the first scope below, so a traced session covers startup too.
             PerfScope.ConfigureTracing(pluginUserDataPath);
+            MemoryDiagnostics.ConfigureTracing(pluginUserDataPath);
+            Services.YearReview.YearReviewAvailability.Configure(pluginUserDataPath);
             _logger = PluginLogger.GetLogger(nameof(PlayniteAchievementsPlugin));
+            Services.ThemeMigration.Ps5TrophyProgressBridge.Register();
             _themeControlRegistry = new ThemeControlRegistry();
             _resourceService = new AchievementResourceService(_logger);
+            // Search over every long list the plugin shows; class handlers, so once per process.
+            Views.Helpers.SelectorSearch.Register();
 
             using (PerfScope.StartStartup(_logger, "PluginCtor.Total", thresholdMs: 50))
             {
@@ -632,6 +1080,12 @@ namespace PlayniteAchievements
 
                 Instance = this;
                 _logger.Info("PlayniteAchievementsPlugin initializing...");
+
+                // Widgets' control bar choices are saved in their own options across restarts.
+                // Set before any view exists: start page widgets build their bars at startup,
+                // and an adapter created without the store never reads its saved state.
+                ViewModels.Showcase.Widgets.ShowcaseControlBarStates.Store =
+                    Services.Showcase.ShowcaseControlBarStateStore.Instance;
 
                 // Stamps which build produced this log. Diagnostic packages are rebuilt far more
                 // often than the version changes, so several materially different builds share
@@ -652,11 +1106,17 @@ namespace PlayniteAchievements
                     _logger.Debug(ex, "Could not stamp the build into the log.");
                 }
 
+                // Before anything reads the library or a preset folder, so the library's first
+                // reconcile sees every preset at its current place.
+                MigrateLibraryFolders(pluginUserDataPath);
+
                 // Phase 1: Load settings and chart plumbing used by theme controls.
                 using (PerfScope.StartStartup(_logger, "PluginCtor.SettingsLoad", thresholdMs: 50))
                 {
                     _settingsViewModel = new PlayniteAchievementsSettingsViewModel(this);
                 }
+
+                InitializeIconCacheLocation(pluginUserDataPath);
 
                 AchievementRarityResolver.RoundDisplayPercentages =
                     _settingsViewModel?.Settings?.Persisted?.RoundRarityPercentages ?? false;
@@ -680,9 +1140,14 @@ namespace PlayniteAchievements
                 // User-defined custom providers resolve through static hooks so the registry and
                 // the icon converter stay free of the store type (both are linked into the tests).
                 _customProviderStore = new Services.CustomProviders.CustomProviderStore(pluginUserDataPath, _logger);
+                _linkedFileSchemaStore = new Services.LinkedFiles.LinkedFileSchemaStore(pluginUserDataPath, _logger);
                 ProviderRegistry.CustomProviderResolver = ResolveCustomProviderVisuals;
                 Views.Converters.ProviderIconConverter.CustomGeometryResolver = id => _customProviderStore?.GetGeometry(id);
                 Views.Converters.ProviderIconConverter.CustomGeometryVersionResolver = id => _customProviderStore?.GetVersion(id) ?? 0;
+
+                // Metadata state lives in the cache database, which exists only later; the store
+                // starts empty and is attached to it below. TrueGaming takes it as a shared service.
+                _metadataState = new Services.Metadata.MetadataStateStore(_logger);
 
                 // Create provider registry
                 var steamApiTokenService = new SteamApiTokenService(_logger);
@@ -691,11 +1156,14 @@ namespace PlayniteAchievements
                     ProviderDisplayOrder,
                     _logger,
                     _manualSourceRegistry,
+                    _metadataState,
                     steamApiTokenService);
                 _providerRegistry.SyncFromSettings(settings.Persisted);
                 AchievementNotificationDebugLog.Initialize(pluginUserDataPath);
                 var startupNotificationSettings = ProviderRegistry.Settings<Providers.Local.LocalSettings>();
                 AchievementNotificationDebugLog.SetEnabled(startupNotificationSettings?.EnableOverlayDebugLogging == true);
+                PollingDebugLog.Configure(pluginUserDataPath, startupNotificationSettings?.EnablePollingDebugLogging == true,
+                    startupNotificationSettings?.SampleProcessCpuThreads == true);
                 AchievementNotificationDebugLog.LogSettingsSnapshot(
                     startupNotificationSettings,
                     settings.Persisted,
@@ -707,25 +1175,42 @@ namespace PlayniteAchievements
                 _gameCustomDataStore.AttachCustomProviderCatalog(
                     id => _customProviderStore.TryGet(id, out var definition) ? definition : null,
                     definition => _customProviderStore.ImportIfMissing(definition));
+                _gameCustomDataStore.AttachGameKeyResolver(ResolvePortableGameKeys);
+                // The metadata folder's capstone art records move into the custom data database
+                // before the state store reads them; the rest of the folder is rebuilt by refreshes.
+                Services.Metadata.MetadataFolderRetirement.Run(pluginUserDataPath, _gameCustomDataStore, _logger);
+                _metadataState.AttachCustomData(_gameCustomDataStore);
+                AchievementTagRegistry.SetGlobal(settings.Persisted?.ResolveAchievementTags());
+                var tagStore = _gameCustomDataStore;
+                AchievementTagRegistry.SetGameResolver(gameId =>
+                    tagStore.TryLoad(gameId, out var tagData) && tagData?.AchievementTags != null
+                        ? (IReadOnlyList<AchievementTagDefinition>)tagData.AchievementTags
+                        : Array.Empty<AchievementTagDefinition>());
+                SettingsSaved += OnSettingsSavedForAchievementTags;
                 TryWarmCustomDataCache();
 
                 List<IDataProvider> providers;
                 using (PerfScope.StartStartup(_logger, "PluginCtor.ProviderCreation", thresholdMs: 50))
                 {
                     providers = _providerRegistry.CreateProviders(settings, PlayniteApi, pluginUserDataPath);
+                    _providerRegistry.CreateMetadataProviders(settings, PlayniteApi, pluginUserDataPath);
+                    _metadataLinkStore = new Services.Metadata.MetadataLinkStore(_gameCustomDataStore, _metadataState, _logger);
+                    Services.Achievements.AutoCapstoneTemplate.MetadataArtAccessor = _metadataLinkStore.GetCapstoneArtUrl;
+                    Services.Achievements.AutoCapstoneTemplate.MetadataTextAccessor = _metadataLinkStore.GetCapstoneText;
                 }
 
                 // Steam-user discovery probes the filesystem and can take seconds on cold or
                 // unavailable drives. Warm the menu snapshot in the background so Playnite's
                 // UI-thread context-menu callback never has to perform that work.
-                providers.OfType<Providers.Local.LocalSavesProvider>()
-                    .FirstOrDefault()
-                    ?.GetAvailableSteamAppCacheUsersForMenu();
+                if (ShouldPreloadSantodanSteamUserMenu())
+                    providers.OfType<Providers.Local.LocalSavesProvider>()
+                        .FirstOrDefault()
+                        ?.GetAvailableSteamAppCacheUsersForMenu();
 
                 // Phase 3: Wire core services, refresh pipeline, and tagging.
                 using (PerfScope.StartStartup(_logger, "PluginCtor.RefreshServiceCreation", thresholdMs: 50))
                 {
-                    _diskImageService = new DiskImageService(_logger, pluginUserDataPath);
+                    _diskImageService = new DiskImageService(_logger, pluginUserDataPath, location: _iconCacheLocation);
                     CategoryDefaultImageResolver.DiskImageServiceAccessor = () => _diskImageService;
                     _managedCustomIconService = new ManagedCustomIconService(_diskImageService, _logger);
                     GameSummaryArtResolver.ManagedCustomIconServiceAccessor = () => _managedCustomIconService;
@@ -742,6 +1227,8 @@ namespace PlayniteAchievements
                         () => Settings?.Persisted?.LockedFallbackIconPath;
                     AchievementIconResolver.HiddenFallbackPathAccessor =
                         () => Settings?.Persisted?.HiddenFallbackIconPath;
+                    AchievementIconService.BorrowedIconPathAccessor =
+                        (gameId, apiName) => _metadataLinkStore?.GetBorrowedIconPath(gameId, apiName);
                     ShowcaseProfileResolver.ProfileUrlBuilder = BuildProviderProfileUrl;
                     ShowcaseProfileResolver.CurrentUserProfileNames = ReadCurrentUserProfileNames;
                     _imageService = new MemoryImageService(_logger, _diskImageService);
@@ -750,42 +1237,48 @@ namespace PlayniteAchievements
                     _gameCustomDataStore.AttachNotificationImageStore(_notificationImageStore);
 
                     _refreshService = new RefreshRuntime(api, settings, _logger, this, providers, _diskImageService, _managedCustomIconService, _providerRegistry, ProviderRefreshOrder, onRefreshCompleted: payload => HandleRefreshAuthNotifications(payload));
+                    _refreshService.UserNotice = message => _notifications?.ShowRefreshNotice(message);
+                    _refreshService.MetadataOverlay = new Services.Metadata.MetadataOverlay(
+                        () => _providerRegistry.GetMetadataProviders(),
+                        () => Settings?.Persisted,
+                        _metadataLinkStore,
+                        _logger,
+                        (gameId, art, ct) => CategoryDefaultArtDownloader.DownloadAsync(_diskImageService, gameId, art, _logger, ct),
+                        gameId => _cacheManager?.LoadGameData(gameId.ToString()),
+                        (gameId, sourceKey, lists, force, ct) =>
+                            _refreshService.IconService.PopulateMetadataSourceIconCacheAsync(gameId, sourceKey, lists, force, ct),
+                        (gameId, sourceKey) => _refreshService.IconService.DeleteMetadataSourceIconCache(gameId, sourceKey),
+                        (game, data, ct) =>
+                            _providerRegistry.TryGetProvider(data?.ProviderKey, out var servicing) &&
+                            servicing is IEnglishTitleSource englishSource
+                                ? englishSource.GetEnglishTitlesAsync(game, data, ct)
+                                : System.Threading.Tasks.Task.FromResult<IList<AchievementDetail>>(null),
+                        usedIcons => _refreshService.IconService.DeleteUnusedMetadataListFolders(usedIcons));
                     _cacheManager = _refreshService.Cache;
+                    InitializeIconCacheRelocation();
+                    _metadataState.AttachDatabase(_cacheManager as Services.Cache.IMetadataStateDatabase);
                     _friendCacheManager = _cacheManager as Services.Friends.IFriendCacheManager;
-                    _friendsOverviewDataCoordinator = new FriendsOverviewDataCoordinator(
-                        _friendCacheManager,
-                        () => _settingsViewModel?.Settings?.Persisted,
-                        _logger);
-                    _friendGameAchievementsDataCoordinator = new FriendGameAchievementsDataCoordinator(
-                        _friendCacheManager,
-                        () => _settingsViewModel?.Settings?.Persisted,
-                        _logger);
-                    if (_friendCacheManager != null)
-                    {
-                        _friendCacheManager.FriendCacheInvalidated += FriendCacheManager_FriendCacheInvalidated;
-                        _eventSubscriptions.Add(() => _friendCacheManager.FriendCacheInvalidated -= FriendCacheManager_FriendCacheInvalidated);
-                    }
 
-                    _cacheManager.CacheInvalidated += (_, args) =>
+                    ((ICacheReadOptimizations)_cacheManager).Feed.AchievementDataChanged += (_, change) =>
                     {
-                        // Scoped invalidations arrive in bursts -- one per custom-data edit --
-                        // and each start-page invalidation makes every live widget re-pull a
-                        // full library snapshot. Collapse the burst through the same coalescer
-                        // the CustomDataChanged path already uses. A full invalidation is a
-                        // bulk event, not a burst, so it still lands immediately.
-                        if (args?.IsFull == false)
+                        if (!change.Touches(Services.Database.AchievementQuery.CurrentUser))
                         {
-                            ScheduleStartPageInvalidate();
+                            return;
+                        }
+
+                        // Scoped changes arrive in bursts -- one per custom-data edit -- and each
+                        // start-page invalidation makes every live widget re-pull a library
+                        // snapshot, so the burst collapses through the coalescer. A full change
+                        // is a bulk event, not a burst, so it lands immediately.
+                        if (!change.IsFull)
+                        {
+                            ScheduleStartPageInvalidate("data change");
                         }
                         else
                         {
-                            InvalidateStartPageData();
+                            InvalidateStartPageData("full data change");
                         }
 
-                        // Deliberately unconditional: scoped invalidations also come from the
-                        // refresh pipeline's end-of-run raise, which includes friend-mode runs,
-                        // and this is two cheap Invalidate() calls.
-                        InvalidateFriendDataCoordinators();
                         ScheduleRetentionDiagnostics();
                     };
                     // Bitmap eviction is scoped instead of wholesale: normal refreshes never
@@ -823,29 +1316,25 @@ namespace PlayniteAchievements
                         _settingsViewModel.Settings,
                         _logger,
                         _gameCustomDataStore);
-                    _libraryProjectionService = new LibraryProjectionService(
-                        _achievementDataService,
-                        providers,
-                        PlayniteApi,
-                        _settingsViewModel.Settings,
-                        _cacheManager,
-                        _gameCustomDataStore,
-                        _logger,
-                        isRefreshActive: () => _refreshService?.IsRebuilding == true,
-                        currentUserIdentityLoader: () => _friendCacheManager?.LoadCurrentUserIdentities(),
-                        hasActiveSnapshotPublisher: () => _startPageDataCoordinator?.HasActivePublisher == true);
                     _gameCustomDataStore.AttachAchievementDataService(_achievementDataService);
+                    _gameCustomDataStore.AttachChangeFeed((_cacheManager as Services.Cache.CacheManager)?.Feed);
 
-                    // Reconcile the cache DB's AchievementFilters mirror against custom data
-                    // before any summary read (theme wiring, projection warm). Synchronous and
-                    // cheap when unchanged; also covers legacy custom-data migrations that
-                    // bypass CustomDataChanged.
-                    using (PerfScope.StartStartup(_logger, "PluginCtor.AchievementFilterResync", thresholdMs: 50))
+                    // Linked files are read after each refresh's provider work, for the games it covers.
+                    _linkedFileSyncService = new Services.LinkedFiles.LinkedFileSyncService(
+                        _gameCustomDataStore,
+                        _achievementOverridesService,
+                        _achievementDataService,
+                        _cacheManager,
+                        _manualSourceRegistry,
+                        _settingsViewModel.Settings,
+                        _logger,
+                        _managedCustomIconService);
+                    _refreshService.LinkedFilePass = (scope, cancel) => _linkedFileSyncService.RunPassAsync(scope, cancel);
+
+                    _notifications = new NotificationPublisher(api, settings, _logger)
                     {
-                        _achievementDataService.SyncAllAchievementFiltersFromCustomData();
-                    }
-
-                    _notifications = new NotificationPublisher(api, settings, _logger);
+                        GameProcessIdResolver = id => GetProcessIdForGame(id)
+                    };
                     _refreshCoordinator = new RefreshEntryPoint(
                         _refreshService,
                         _logger,
@@ -858,8 +1347,10 @@ namespace PlayniteAchievements
                         _gameCustomDataStore,
                         _achievementOverridesService,
                         gameId => _achievementDataService?.GetGameAchievementData(gameId),
+                        wholeGame => AutoCapstoneTagRule.Resolve(_settingsViewModel?.Settings?.Persisted, wholeGame),
                         NotifyAchievementUnlocked,
                         _logger);
+                    SettingsSaved += OnSettingsSavedForAutoCapstoneTags;
                     // One author for the editor's button and automatic generation alike.
                     _autoCapstoneAuthoring = new AutoCapstoneAuthoring(
                         _gameCustomDataStore,
@@ -867,14 +1358,18 @@ namespace PlayniteAchievements
                         gameId => _achievementDataService?.GetGameAchievementData(gameId),
                         () => _managedCustomIconService,
                         () => AutoCapstoneText.Resolve(_settingsViewModel?.Settings?.Persisted),
+                        wholeGame => AutoCapstoneTagRule.Resolve(_settingsViewModel?.Settings?.Persisted, wholeGame),
+                        () => _metadataLinkStore,
+                        () => _settingsViewModel?.Settings?.Persisted,
                         _logger);
                     _autoCapstoneTextService = new AutoCapstoneTextService(
                         _gameCustomDataStore,
                         () => _settingsViewModel?.Settings?.Persisted,
                         gameId => api.Database?.Games?.Get(gameId)?.Name
-                            ?? _achievementDataService?.GetGameAchievementData(gameId)?.GameName,
+                            ?? _achievementDataService?.GetGameHeader(gameId)?.GameName,
                         GetPluginLocalizationDirectory(),
                         _logger);
+                    SettingsSaved += OnSettingsSavedForAutoCapstoneText;
                     _autoCapstoneGenerator = new AutoCapstoneGenerator(
                         _gameCustomDataStore,
                         _achievementOverridesService,
@@ -890,8 +1385,16 @@ namespace PlayniteAchievements
                         _autoCapstoneMaintainer?.Maintain(gameIds);
                         if (_autoCapstoneGenerator != null && gameIds != null)
                         {
+                            // Art after generation, so a capstone authored now is not refreshed twice.
                             var ids = gameIds.ToList();
-                            _ = Task.Run(() => _autoCapstoneGenerator.GenerateAsync(ids));
+                            _ = Task.Run(async () =>
+                            {
+                                await _autoCapstoneGenerator.GenerateAsync(ids).ConfigureAwait(false);
+                                if (_autoCapstoneAuthoring != null)
+                                {
+                                    await _autoCapstoneAuthoring.RefreshArtAsync(ids).ConfigureAwait(false);
+                                }
+                            });
                         }
                     };
                     _windowTracker = new ActiveGameWindowTracker(_logger);
@@ -917,6 +1420,11 @@ namespace PlayniteAchievements
                     // duration can come from a theme override rather than the setting.
                     _unlockSounds.MaxPlaybackSeconds =
                         () => _toastNotifications?.GetEffectiveToastDurationSecondsSafe();
+                    _unlockSounds.ResolvePack = (providerKey, gameId) => Services.Sound.UnlockSoundScope.Resolve(
+                        settings?.Persisted,
+                        _gameCustomDataStore,
+                        providerKey,
+                        gameId);
                     _toastNotifications = new ToastNotificationService(
                         PlayniteApi,
                         settings,
@@ -930,8 +1438,8 @@ namespace PlayniteAchievements
                         // the field is assigned.
                         e => _unlockRecordings?.WouldRequestClip(e) ?? false,
                         (e, capHeight) => _unlockRecordings?.TryCaptureAnchorFrame(e, capHeight),
-                        e => _notifications?.CreateAchievementCaptureContent(e),
-                        _unlockSounds);
+                        _unlockSounds,
+                        createCustomCaptureContent: CreateSanCaptureContent);
                     _unlockRecordings = new Services.Recording.UnlockRecordingService(
                         PlayniteApi,
                         settings,
@@ -943,16 +1451,21 @@ namespace PlayniteAchievements
                         _windowTracker,
                         // Fails open while the provider registry is still being built: refusing to
                         // refresh a game we cannot classify is free, but refusing to capture one
-                        // costs a clip that cannot be recovered afterwards.
-                        game => Providers == null || AnyProviderCapable(game),
+                        // costs a clip that cannot be recovered afterwards. A linked file serves
+                        // the game whether or not a provider does, matching the in-game monitor.
+                        game => Providers == null || AnyProviderCapable(game) ||
+                            _inGameMonitor?.LinkedFileSource?.TryRegister(game, null) != null,
                         // The sound host's pid, so the recorder excludes its process from clip
                         // captures, and its measured onsets, so composited chimes land where the
                         // live ones were heard.
                         () => _unlockSounds?.HostProcessId,
-                        id => _unlockSounds?.TryGetAudibleOnsetUtc(id));
+                        id => _unlockSounds?.TryGetAudibleOnsetUtc(id),
+                        // Each game's own capture settings, read per session and per unlock.
+                        gameId => _gameCustomDataStore != null && _gameCustomDataStore.TryLoad(gameId, out var data) ? data : null);
                     _captureLibraryService = new Services.Captures.CaptureLibraryService(
                         () => _settingsViewModel?.Settings?.Persisted,
-                        _logger);
+                        _logger,
+                        gameDirectoriesAccessor: ReadGameCaptureDirectories);
                     Services.Captures.AchievementCapturePathResolver.CaptureLibraryAccessor =
                         () => _captureLibraryService;
                     _inGameMonitor = new InGameAchievementMonitor(
@@ -970,6 +1483,14 @@ namespace PlayniteAchievements
                     _autoCapstoneMaintainer.DefersAnnouncements = gameId => _inGameMonitor?.IsMonitoring(gameId) == true;
                     _inGameMonitor.MaintainCapstones = gameId => _autoCapstoneMaintainer?.Maintain(gameId);
                     _inGameMonitor.TakeCapstoneAnnouncements = _autoCapstoneMaintainer.TakePendingAnnouncements;
+                    _inGameMonitor.LinkedFileSource = new Services.LinkedFiles.LinkedFileProgressSource(
+                        _gameCustomDataStore,
+                        gameId => _achievementDataService?.GetGameAchievementData(gameId)?.Achievements,
+                        _logger);
+                    _inGameMonitor.ApplyUserOwnedObservations = (gameId, observations) =>
+                        _achievementOverridesService?.ApplyUserOwnedObservations(gameId, observations) ?? (IReadOnlyList<string>)Array.Empty<string>();
+                    _inGameMonitor.LoadGameDataWithCustomAchievements = gameId =>
+                        _achievementDataService?.GetRawGameAchievementDataWithCustomAchievements(gameId);
                     _backgroundUpdates = new BackgroundUpdater(_refreshCoordinator, _refreshService, _cacheManager, settings, _logger, _notifications, null);
 
                     // Create tag sync service
@@ -979,6 +1500,12 @@ namespace PlayniteAchievements
                         settings,
                         GetPluginLocalizationDirectory());
                     _tagSyncService.InitializeAndSubscribeTaggingSettings();
+
+                    _filterExclusionRules = new FilterExclusionRuleService(
+                        PlayniteApi,
+                        _gameCustomDataStore,
+                        settings,
+                        _logger);
 
                     _fullscreenControllerNavigationService = new FullscreenControllerNavigationService(
                         PlayniteApi,
@@ -993,19 +1520,14 @@ namespace PlayniteAchievements
                         PersistSettingsForUi,
                         _achievementOverridesService,
                         _achievementDataService,
-                        _libraryProjectionService,
                         _gameCustomDataStore,
                         _settingsViewModel.Settings,
                         _manualSourceRegistry,
                         () => _resourceService.EnsureAchievementResourcesLoaded(_settingsViewModel.Settings),
                         _fullscreenControllerNavigationService,
-                        _friendsOverviewDataCoordinator,
-                        _friendGameAchievementsDataCoordinator,
-                        // Deliberately the field, not GetStartPageDataCoordinator(): publishing
-                        // is an optimization for widget hosts that already exist. Creating the
-                        // coordinator here would stand up a process-lifetime service holding a
-                        // full-library snapshot for a user who has no start page at all.
-                        () => _startPageDataCoordinator);
+                        // Created on first use, start page or not: it keeps the Overview's
+                        // snapshot across closes, so a re-open with unchanged data reads nothing.
+                        GetStartPageDataCoordinator);
 
                     _achievementHotkeyTargetResolver = new AchievementHotkeyTargetResolver(PlayniteApi, _logger);
                     _achievementHotkeyService = new AchievementHotkeyService(
@@ -1019,11 +1541,15 @@ namespace PlayniteAchievements
                         OpenSettingsViewFromHotkey,
                         TryFlipCategoryModeInActiveView,
                         TryRefreshActivePluginView,
-                        runningGameId => _inGameMonitor?.FireTestNotification(runningGameId));
+                        runningGameId => _inGameMonitor?.FireTestNotification(runningGameId),
+                        ToggleWorkshopTabWindow,
+                        ToggleLibraryEditorWindow);
 
+                    DiscoveredThemes = new ThemeDiscoveryCache(_logger, PlayniteApi);
                     _themeAutoMigrationService = new ThemeAutoMigrationService(
                         _logger,
                         PlayniteApi,
+                        DiscoveredThemes,
                         _settingsViewModel.Settings,
                         () => SavePluginSettings(_settingsViewModel.Settings),
                         themeName => _notifications?.ShowThemeAutoMigrated(themeName));
@@ -1045,7 +1571,6 @@ namespace PlayniteAchievements
                         PlayniteApi,
                         _refreshService,
                         _achievementDataService,
-                        _libraryProjectionService,
                         _refreshCoordinator,
                         _settingsViewModel.Settings,
                         _fullscreenWindowService,
@@ -1053,22 +1578,10 @@ namespace PlayniteAchievements
                         _windowService.RunRefreshWithGlobalProgressAsync,
                         gameId => _windowService.OpenManageAchievementsView(gameId, ManageAchievementsTab.Overview),
                         _cacheManager as Services.Friends.IFriendCacheManager,
-                        _friendsOverviewDataCoordinator,
                         _achievementHotkeyTargetResolver.ResolveRunningGame,
                         ToggleAchievementCapstoneFromTheme,
                         target => _achievementMarkerToggle.ToggleGoal(target),
                         _captureLibraryService);
-
-                    // A friend-consuming theme is a plugin-lifetime consumer: it keeps the
-                    // friends snapshot alive when the last friends view closes.
-                    _friendsOverviewDataCoordinator?.SetExternalConsumerProbe(
-                        () => _themeIntegrationService?.HasFriendThemeConsumers == true);
-                    if (_friendsOverviewDataCoordinator != null)
-                    {
-                        _friendsOverviewDataCoordinator.SnapshotReleased += FriendsOverviewDataCoordinator_SnapshotReleased;
-                        _eventSubscriptions.Add(() =>
-                            _friendsOverviewDataCoordinator.SnapshotReleased -= FriendsOverviewDataCoordinator_SnapshotReleased);
-                    }
 
                     SubscribeDatabaseEventHandlers();
 
@@ -1126,22 +1639,28 @@ namespace PlayniteAchievements
 
         // === Overview ===
 
+        // Playnite calls Opened on every visit to the sidebar view. One host for the session keeps
+        // the overview built while another view is shown, so a visit only shows it again.
+        private OverviewHostControl _overviewHost;
+
         public override IEnumerable<SidebarItem> GetSidebarItems()
         {
+            if (_settingsViewModel?.Settings?.Persisted?.ShowSidebarButton != true)
+            {
+                yield break;
+            }
+
             yield return new SidebarItem
             {
                 Title = ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
                 Type = SiderbarItemType.View,
                 Icon = GetOverviewIcon(),
-                Opened = () =>
-                {
-                    return new OverviewHostControl(
-                        () => new OverviewControl(PlayniteApi, _logger, _refreshService, _cacheManager, PersistSettingsForUi, _achievementOverridesService, _achievementDataService, _libraryProjectionService, _gameCustomDataStore, _refreshCoordinator, _settingsViewModel.Settings, OverviewLaunchContext.Sidebar, _friendsOverviewDataCoordinator, () => _startPageDataCoordinator),
-                        _logger,
-                        PlayniteApi,
-                        _refreshService,
-                        this);
-                }
+                Opened = () => _overviewHost ?? (_overviewHost = new OverviewHostControl(
+                    () => new OverviewControl(PlayniteApi, _logger, _refreshService, _cacheManager, PersistSettingsForUi, _achievementOverridesService, _achievementDataService, _gameCustomDataStore, _refreshCoordinator, _settingsViewModel.Settings, OverviewLaunchContext.Sidebar, GetStartPageDataCoordinator),
+                    _logger,
+                    PlayniteApi,
+                    _refreshService,
+                    this))
             };
 
         }
@@ -1165,6 +1684,17 @@ namespace PlayniteAchievements
         /// Resolves the started process id for a specific running game, or for the most recently
         /// started still-running game when <paramref name="gameId"/> is null or empty.
         /// </summary>
+        internal void OpenSanStyleEditor(
+            System.Windows.Window owner,
+            Models.Settings.OfficialSanSlot slot,
+            Newtonsoft.Json.Linq.JObject baseline,
+            string title,
+            Action test,
+            Action<System.Collections.Generic.Dictionary<string, string>> copyToAll)
+        {
+            _windowService?.OpenSanStyleEditor(owner, slot, baseline, title, test, copyToAll);
+        }
+
         private int? GetProcessIdForGame(Guid? gameId)
         {
             if (gameId.HasValue && gameId.Value != Guid.Empty)
@@ -1229,13 +1759,24 @@ namespace PlayniteAchievements
             }
         }
 
+        /// <summary>
+        /// Holds library glow animations still while any game runs; Playnite sits behind the game,
+        /// and the animations would keep it redrawing at the display's refresh rate.
+        /// </summary>
+        private void UpdateGlowGateForGames()
+        {
+            GlowAnimationGate.Post(
+                PlayniteApi?.MainView?.UIDispatcher ?? System.Windows.Application.Current?.Dispatcher,
+                () => GlowAnimationGate.SetGameRunning(AnyGameRunning()));
+        }
+
         public override void OnGameStarted(OnGameStartedEventArgs args)
         {
             try
             {
                 TrackStartedGame(args?.Game, args?.StartedProcessId);
                 _windowTracker?.OnGameStarted(args?.Game, args?.StartedProcessId);
-                _libraryProjectionService?.SetGameSessionActive(true);
+                UpdateGlowGateForGames();
                 _achievementHotkeyTargetResolver?.NotifyGameStarted(args?.Game);
                 _inGameMonitor?.Start(args?.Game);
                 _unlockRecordings?.OnGameStarted(args?.Game);
@@ -1267,7 +1808,7 @@ namespace PlayniteAchievements
                     _windowTracker?.OnGameStopped(args.Game.Id);
                 }
 
-                _libraryProjectionService?.SetGameSessionActive(AnyGameRunning());
+                UpdateGlowGateForGames();
                 if (args?.Game != null)
                 {
                     _toastNotifications?.ClearPending(args.Game.Id);
@@ -1340,18 +1881,26 @@ namespace PlayniteAchievements
             if (excludedGameIds?.Contains(game.Id) == true)
             {
                 _logger.Info($"Game stopped: {game.Name}; excluded from refreshes, skipping refresh.");
-                // No refresh delta will arrive to rebuild the projection after the session's
-                // suppressed warms; schedule it explicitly (no-op while other games still run).
-                _libraryProjectionService?.Warm();
                 return;
             }
 
             if (!AnyProviderCapable(game))
             {
+                // A game tracked only by you still gets its game-close refresh when it has a
+                // linked file: with no provider work the refresh reads the file and runs what
+                // follows every refresh, the same as for any other game.
+                if (_gameCustomDataStore?.LoadOrDefault(game.Id)?.LinkedFile != null)
+                {
+                    _logger.Info($"Game stopped: {game.Name}. Reading its linked file.");
+                    await _refreshCoordinator.ExecuteAsync(new RefreshRequest
+                    {
+                        Mode = RefreshModeType.Single,
+                        SingleGameId = game.Id
+                    }).ConfigureAwait(false);
+                    return;
+                }
+
                 _logger.Info($"Game stopped: {game.Name}; no enabled provider is capable, skipping refresh.");
-                // No refresh delta will arrive to rebuild the projection after the session's
-                // suppressed warms; schedule it explicitly (no-op while other games still run).
-                _libraryProjectionService?.Warm();
                 return;
             }
 
@@ -1424,23 +1973,69 @@ namespace PlayniteAchievements
             using (PerfScope.StartStartup(_logger, "OnApplicationStarted", thresholdMs: 50))
             {
                 _applicationStarted = true;
+                try
+                {
+                    var asm = typeof(PlayniteAchievementsPlugin).Assembly;
+                    ForkLog.Wrap(_logger)?.Info(
+                        $"[Build] Running {asm.GetName().Version} from '{asm.Location}' (built {File.GetLastWriteTimeUtc(asm.Location):yyyy-MM-dd HH:mm:ss} UTC).");
+                }
+                catch
+                {
+                }
+
+                Services.ThemeMigration.Ps5TrophyProgressBridge.SetAchievementDataResolver(id => _achievementDataService?.GetGameAchievementData(id));
+                Services.ThemeMigration.Ps5TrophyProgressBridge.Start(PlayniteApi, _logger);
 
                 // Measures the symptom rather than a suspected cause: every other timing here is
                 // a scope around code someone already suspected, and a reported freeze was
                 // repeatedly not inside one.
                 Common.UiStallWatchdog.Start(_logger);
 
+                // Names the dispatcher operations behind a startup stall, whichever plugin or
+                // Playnite component queued them; no-op unless tracing is armed.
+                Common.DispatcherOperationProbe.Arm(_logger, "startup", TimeSpan.FromSeconds(30));
+
                 LogStartupBanner();
+
+                // Before anything writes an icon: a move the last session left unfinished ends now.
+                ResumeIconCacheMoveOnStartup();
+
+                // Load the official SAN notification page into a hidden WebView2 now, so the first
+                // unlock does not pay for browser start-up.
+                try
+                {
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(
+                        new Action(() => _notifications?.PrewarmOfficialSan()),
+                        System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+                catch
+                {
+                }
 
                 // Launch and preload the sound host off the UI thread so the first unlock plays with
                 // no device-open or decode cost; a settings save re-applies the same step.
                 System.Threading.Tasks.Task.Run(() => OnSettingsSavedForUnlockSounds(this, EventArgs.Empty));
 
-                // Warm the overview/start-page projection now that the game library is loaded, so
-                // resolved game presentation (cover, icon, playtime, last played, metadata) reflects
-                // Playnite's populated database rather than the blank values an early startup warm
-                // would bake in.
-                _libraryProjectionService?.Warm();
+                // Hourly look for newer versions of installed Workshop items; its first tick also
+                // resolves the proxy for the Workshop host off the UI thread, so the first index
+                // fetch from a settings page does not stall on WPAD.
+                try
+                {
+                    _workshopUpdateChecker = _workshopUpdateChecker ?? new Services.Workshop.WorkshopUpdateChecker(this, _logger);
+                    _workshopUpdateChecker.Start();
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Warn(ex, "Failed starting the Workshop update checker.");
+                }
+
+                StartLibraryMigration();
+
+                // Hold looping glow animations still while Playnite is minimized or in the tray.
+                GlowAnimationGate.Post(
+                    PlayniteApi?.MainView?.UIDispatcher ?? System.Windows.Application.Current?.Dispatcher,
+                    () => GlowAnimationGate.TrackMainWindow(System.Windows.Application.Current?.MainWindow));
+
                 // The friends overview snapshot is intentionally NOT warmed here: it is built
                 // on demand by the first consumer (friends view or a theme friend binding) and
                 // released when the last consumer detaches, so it only occupies memory while
@@ -1489,11 +2084,13 @@ namespace PlayniteAchievements
 
                 _achievementHotkeyService?.Start();
 
-                // Re-localize un-customized default tag names to the current Playnite
-                // language; needs the database, which is only open from this point on.
+                // Delete the items of retired kinds and re-localize un-customized default tag
+                // names to the current Playnite language; both need the database, which is only
+                // open from this point on.
                 try
                 {
-                    if (_tagSyncService?.RelocalizeDefaultTagNames() == true)
+                    var removedRetired = _tagSyncService?.RemoveRetiredKinds() == true;
+                    if (_tagSyncService?.RelocalizeDefaultTagNames() == true || removedRetired)
                     {
                         PersistSettingsForUi();
                     }
@@ -1521,14 +2118,21 @@ namespace PlayniteAchievements
                 }
 
                 // Bring auto capstones still on default text in line with a language or template
-                // change made since they were last applied.
+                // change made since they were last applied, and their tags with a configured-tag
+                // change a save did not finish applying.
                 StartAutoCapstoneTextApply();
+                StartAutoCapstoneTagsApply();
+                StartAutoCapstoneMarkerRepair();
 
                 _notificationImageStore?.PruneOrphans(
                     _settingsViewModel?.Settings?.Persisted,
                     _gameCustomDataStore?.LoadAll());
 
                 _fallbackIconStore?.PruneOrphans(_settingsViewModel?.Settings?.Persisted);
+
+                // Catch up on filter matches that moved while Playnite was closed. A steady
+                // library writes nothing here.
+                _filterExclusionRules?.QueueAll();
 
                 // Auto-migrate themes that have been updated since the last migration.
                 _themeAutoMigrationService?.ScheduleAutoMigration();
@@ -1593,9 +2197,103 @@ namespace PlayniteAchievements
                 });
         }
 
+        private void OnSettingsSavedForAutoCapstoneText(object sender, EventArgs e) => StartAutoCapstoneTextApply();
+
+        private void OnSettingsSavedForAutoCapstoneTags(object sender, EventArgs e) => StartAutoCapstoneTagsApply();
+
+        private void OnSettingsSavedForAchievementTags(object sender, EventArgs e)
+        {
+            var updated = _settingsViewModel?.Settings?.Persisted?.ResolveAchievementTags();
+            if (updated == null)
+            {
+                return;
+            }
+
+            var removed = AchievementTagRegistry.Global
+                .Where(old => !AchievementTagHelper.IsDerivedTag(old.Key) &&
+                              !updated.Any(definition => string.Equals(definition.Key, old.Key, StringComparison.OrdinalIgnoreCase)))
+                .Select(old => old.Clone())
+                .ToList();
+            AchievementTagRegistry.SetGlobal(updated);
+            if (removed.Count > 0)
+            {
+                _ = Task.Run(() => DemoteDeletedTags(removed));
+            }
+        }
+
+        /// <summary>
+        /// Moves tags deleted from the global list into the own list of each game whose
+        /// achievements carry them, through the user's tag edits or the cached provider and source
+        /// data, keeping their names, colors and icons. Other games are not touched, and a game
+        /// that already defines the key keeps its own definition.
+        /// </summary>
+        private void DemoteDeletedTags(IReadOnlyList<AchievementTagDefinition> removed)
+        {
+            var store = _gameCustomDataStore;
+            if (store == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var gamesByKey = removed.ToDictionary(
+                    definition => definition.Key,
+                    definition => (_cacheManager as ICacheReadOptimizations)?.GetGameIdsWithTag(definition.Key) ?? new HashSet<Guid>(),
+                    StringComparer.OrdinalIgnoreCase);
+                store.QueryAll(files =>
+                {
+                    foreach (var file in files.Where(file => file?.AchievementOverrides != null))
+                    {
+                        foreach (var key in file.AchievementOverrides.Values
+                                     .SelectMany(entry => AchievementTagHelper.GetComponents(entry?.Tags))
+                                     .Where(gamesByKey.ContainsKey))
+                        {
+                            gamesByKey[key].Add(file.PlayniteGameId);
+                        }
+                    }
+
+                    return 0;
+                });
+
+                foreach (var gameId in gamesByKey.Values.SelectMany(ids => ids).Where(id => id != Guid.Empty).Distinct().ToList())
+                {
+                    var demoted = removed.Where(definition => gamesByKey[definition.Key].Contains(gameId)).ToList();
+                    store.Update(
+                        gameId,
+                        customData =>
+                        {
+                            var own = customData.AchievementTags ?? new List<AchievementTagDefinition>();
+                            own.AddRange(demoted
+                                .Where(definition => own.All(existing => !string.Equals(existing.Key, definition.Key, StringComparison.OrdinalIgnoreCase)))
+                                .Select(definition => definition.Clone()));
+                            customData.AchievementTags = own.Count > 0 ? own : null;
+                        },
+                        affectsSummaryData: false);
+                }
+
+                _logger?.Info($"[Tags] Moved {removed.Count} deleted global tag(s) into {gamesByKey.Values.SelectMany(ids => ids).Distinct().Count()} game(s).");
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "[Tags] Moving deleted global tags into their games failed.");
+            }
+        }
+
+        // Cheap and synchronous: only drops the game's cached tag list, so names and colors re-read it.
+        private void GameCustomDataStore_CustomDataChangedForTags(object sender, GameCustomDataChangedEventArgs e)
+        {
+            if (e != null)
+            {
+                AchievementTagRegistry.InvalidateGame(e.PlayniteGameId);
+            }
+        }
+
         /// <summary>
         /// Applies the auto capstone text templates in the background when they differ from the
-        /// ones last applied, which is how a language change reaches existing capstones.
+        /// ones last applied: at startup, which is how a language change reaches existing
+        /// capstones, and after each settings save, which is how a template edit does. Capstones
+        /// whose text was edited keep it.
         /// </summary>
         private void StartAutoCapstoneTextApply()
         {
@@ -1621,65 +2319,170 @@ namespace PlayniteAchievements
         }
 
         /// <summary>
-        /// Asks, then rewrites every auto capstone still on default text with the current
-        /// templates, for the Editor settings' Apply button.
+        /// Restores, in the background, the mark on auto capstones an editor save before 4.3.2
+        /// cleared; a no-op once none lacks it. See <see cref="AutoCapstoneMarkerRepair"/>.
         /// </summary>
-        /// <remarks>
-        /// Like tag sync, what it writes stays even if the settings are then cancelled; the
-        /// templates it applied are recorded in the edit snapshot too, so a Cancel that restores
-        /// the old templates is applied back at the next startup.
-        /// </remarks>
-        public void ApplyAutoCapstoneTextWithProgress()
+        private void StartAutoCapstoneMarkerRepair()
         {
-            var service = _autoCapstoneTextService;
-            if (service == null)
+            var maintainer = _autoCapstoneMaintainer;
+            if (maintainer == null)
             {
                 return;
             }
 
-            var answer = PlayniteApi.Dialogs.ShowMessage(
-                ResourceProvider.GetString("LOCPlayAch_Settings_AutoCapstoneText_ApplyConfirm"),
-                ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-            if (answer != MessageBoxResult.Yes)
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    maintainer.RepairLostMarkers();
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Error(ex, "Failed to repair auto capstone marks.");
+                }
+            });
+        }
+
+        /// <summary>
+        /// Quietly re-maintains every auto capstone in the background when the tags the settings
+        /// give capstones differ from the ones last applied: after each settings save, which is
+        /// how a change to the lists reaches existing capstones, and at startup for a save whose
+        /// sweep did not finish. The tags of a capstone's own achievements are re-read with them.
+        /// </summary>
+        private void StartAutoCapstoneTagsApply()
+        {
+            var maintainer = _autoCapstoneMaintainer;
+            var persisted = _settingsViewModel?.Settings?.Persisted;
+            if (maintainer == null || !AutoCapstoneTagRule.NeedsApply(persisted))
             {
                 return;
             }
 
-            string signature = null;
-            PlayniteApi.Dialogs.ActivateGlobalProgress(
-                progress =>
-                {
-                    try
-                    {
-                        signature = service.Apply(
-                            progress.CancelToken,
-                            (done, total) =>
-                            {
-                                progress.ProgressMaxValue = total;
-                                progress.CurrentProgressValue = done;
-                            });
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // Cancelled from the dialog: the rest are applied at the next startup.
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger?.Error(ex, "Failed to apply auto capstone text templates.");
-                    }
-                },
-                new GlobalProgressOptions(ResourceProvider.GetString("LOCPlayAch_Settings_AutoCapstoneText_Progress"))
-                {
-                    Cancelable = true,
-                    IsIndeterminate = false
-                });
-
-            if (signature != null)
+            var signature = AutoCapstoneTagRule.Signature(persisted);
+            var dispatcher = Application.Current?.Dispatcher;
+            _ = Task.Run(() =>
             {
-                RecordAutoCapstoneTextApplied(signature);
+                try
+                {
+                    maintainer.MaintainAll();
+                    dispatcher?.BeginInvoke(new Action(() => _settingsViewModel?.UpdatePersistedIncludingEditSnapshot(
+                        settings => settings.AutoCapstoneAppliedTags = signature)));
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Error(ex, "Failed to apply auto capstone tags.");
+                }
+            });
+        }
+
+        /// <summary>
+        /// Moves the preset folders and the game data baselines into the library folder and
+        /// removes folders left empty; a no-op once done. See <see cref="Services.Library.LibraryFolderMigration"/>.
+        /// </summary>
+        private void MigrateLibraryFolders(string pluginUserDataPath)
+        {
+            try
+            {
+                var result = Services.Library.LibraryFolderMigration.Run(
+                    pluginUserDataPath,
+                    (ex, message) => _logger?.Warn(ex, "[Library] " + message));
+                if (!result.HasChanges)
+                {
+                    return;
+                }
+
+                foreach (var group in result.Moved.GroupBy(move => System.IO.Path.GetDirectoryName(move.From), StringComparer.OrdinalIgnoreCase))
+                {
+                    _logger?.Info($"[Library] Moved {group.Count()} file(s) from {group.Key} to {System.IO.Path.GetDirectoryName(group.First().To)}.");
+                }
+
+                foreach (var renamed in result.Renamed)
+                {
+                    _logger?.Info($"[Library] Kept both copies of {renamed.From}: the moved file is {renamed.To}.");
+                }
+
+                if (result.RewrittenItems > 0 || result.RewrittenBaselines > 0)
+                {
+                    _logger?.Info($"[Library] Pointed {result.RewrittenItems} library item(s) and {result.RewrittenBaselines} game data baseline(s) at the moved files.");
+                }
+
+                if (result.Failed > 0)
+                {
+                    _logger?.Warn($"[Library] {result.Failed} file(s) could not be moved into the library; the next startup tries again.");
+                }
+
+                if (result.DeletedRetiredInstalls)
+                {
+                    _logger?.Info("[Library] Deleted the retired installed.migrated.json.");
+                }
+
+                if (result.RemovedFolders.Count > 0)
+                {
+                    _logger?.Info($"[Library] Removed empty folder(s): {string.Join(", ", result.RemovedFolders)}.");
+                }
             }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "[Library] Failed moving the preset folders into the library; the next startup tries again.");
+            }
+        }
+
+        /// <summary>
+        /// Indexes the preset folders into the library, off the UI thread, at every startup. The
+        /// first run after an update from a version before the library also brings what
+        /// installed.json records into it, then retires that file.
+        /// </summary>
+        private void StartLibraryMigration()
+        {
+            Services.Library.LibraryStore store;
+            Services.Workshop.WorkshopIdentityStore identity;
+            Services.Library.GameLinkStore gameLinks;
+            try
+            {
+                store = LibraryStore;
+                identity = WorkshopIdentityStore;
+                gameLinks = GameLinkStore;
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "Failed opening the customization library.");
+                return;
+            }
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var plan = Services.Library.LibraryMigration.Run(store, identity);
+                    if (plan.CreatedIndex || plan.Steps.Count > 0)
+                    {
+                        _logger?.Info($"[Library] Indexed the preset folders; {plan.Steps.Count} Workshop install change(s) brought into the library.");
+                    }
+
+                    var linked = Services.Library.LibraryMigration.LinkGameDataInstalls(plan, gameLinks);
+                    if (linked > 0)
+                    {
+                        _logger?.Info($"[Library] Linked {linked} game(s) to the Workshop game data installed on them.");
+                    }
+
+                    // Game data is recorded on the games: what the old library items knew moves into their links.
+                    var moved = Services.Library.LibraryMigration.MoveGameDataItemsToLinks(store.TakeLegacyGameDataItems(), gameLinks);
+                    if (moved > 0)
+                    {
+                        _logger?.Info($"[Library] Moved the names of {moved} game data record(s) out of the library index.");
+                    }
+
+                    // Everything installed.json recorded is in the library now; it is read no more.
+                    if (identity.RetireLegacyInstalls())
+                    {
+                        _logger?.Info("[Library] Retired installed.json; the library holds its installs.");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Warn(ex, "Failed bringing Workshop installs into the customization library.");
+                }
+            });
         }
 
         /// <summary>
@@ -1744,8 +2547,7 @@ namespace PlayniteAchievements
                 OfferAutoCapstonesForExistingGames();
             }
 
-            if (e.PropertyName == nameof(PersistedSettings.UseUniformRarityBadges) ||
-                e.PropertyName == nameof(PersistedSettings.RarityColors))
+            if (RarityAppearanceHelper.IsAppearanceSettingPropertyName(e.PropertyName))
             {
                 RarityAppearanceHelper.ApplyBadgeApplicationResources(
                     _settingsViewModel?.Settings?.Persisted);
@@ -1773,10 +2575,21 @@ namespace PlayniteAchievements
 
             if (ShouldInvalidateFriendDataForSetting(e.PropertyName))
             {
-                InvalidateFriendDataCoordinators();
+                _themeIntegrationService?.ReloadFriendThemeData();
             }
 
-            InvalidateStartPageData();
+            if (e.PropertyName == nameof(PersistedSettings.IncludeHiddenGamesInSummaries))
+            {
+                _themeIntegrationService?.NotifyLibraryGamesChanged();
+            }
+
+            if (e.PropertyName == nameof(PersistedSettings.RefreshExclusionFilterPresetIds) ||
+                e.PropertyName == nameof(PersistedSettings.SummaryExclusionFilterPresetIds))
+            {
+                _filterExclusionRules?.QueueAll();
+            }
+
+            InvalidateStartPageData("setting " + e.PropertyName);
             _tagSyncService?.HandlePersistedSettingsPropertyChanged(e);
         }
 
@@ -1793,31 +2606,11 @@ namespace PlayniteAchievements
             AchievementRarityResolver.RoundDisplayPercentages = persisted?.RoundRarityPercentages ?? false;
             FormattingCulture.Refresh();
             _achievementHotkeyService?.RefreshConfiguration();
-            InvalidateFriendDataCoordinators();
-            InvalidateStartPageData();
+            _themeIntegrationService?.ReloadFriendThemeData();
+            _themeIntegrationService?.NotifyLibraryGamesChanged();
+            InvalidateStartPageData("settings replaced");
             _tagSyncService?.InitializeAndSubscribeTaggingSettings();
-        }
-
-        private void FriendCacheManager_FriendCacheInvalidated(object sender, FriendCacheInvalidatedEventArgs e)
-        {
-            InvalidateFriendDataCoordinators(e);
-        }
-
-        // The derived coordinators cache slices whose Projection references the released
-        // snapshot's projection; invalidating them lets the full friend row set become
-        // collectable. Their next builds fall back to the cheap scoped DB loads.
-        private void FriendsOverviewDataCoordinator_SnapshotReleased(object sender, EventArgs e)
-        {
-            _friendGameAchievementsDataCoordinator?.Invalidate();
-        }
-
-        // Settings-driven callers pass no args (projection-affecting settings need a full
-        // rebuild); cache-driven callers pass the change scope through so the overview
-        // coordinator can patch instead of reloading everything.
-        private void InvalidateFriendDataCoordinators(FriendCacheInvalidatedEventArgs args = null)
-        {
-            _friendsOverviewDataCoordinator?.Invalidate(args);
-            _friendGameAchievementsDataCoordinator?.Invalidate();
+            _filterExclusionRules?.QueueAll();
         }
 
         private static bool ShouldInvalidateFriendDataForSetting(string propertyName)
@@ -1837,8 +2630,9 @@ namespace PlayniteAchievements
                    propertyName == nameof(PersistedSettings.ShowHiddenPoints) ||
                    propertyName == nameof(PersistedSettings.ShowLockedTrophy) ||
                    propertyName == nameof(PersistedSettings.ShowLockedPoints) ||
+                   propertyName == nameof(PersistedSettings.ShowHiddenRarity) ||
+                   propertyName == nameof(PersistedSettings.ShowLockedRarity) ||
                    propertyName == nameof(PersistedSettings.UseSeparateLockedIconsWhenAvailable) ||
-                   propertyName == nameof(PersistedSettings.SeparateLockedIconEnabledGameIds) ||
                    propertyName == nameof(PersistedSettings.LockedFallbackIconPath) ||
                    propertyName == nameof(PersistedSettings.HiddenFallbackIconPath);
         }
@@ -1896,8 +2690,7 @@ namespace PlayniteAchievements
                     return;
                 }
 
-                if (_settingsViewModel?.Settings?.Persisted?.EnableUnlockRecordings == true ||
-                    ProviderRegistry.Settings<Providers.Local.LocalSettings>()?.EnableUnlockRecordings == true)
+                if (_settingsViewModel?.Settings?.Persisted?.EnableUnlockRecordings == true)
                 {
                     var game = ResolveRecordingHandoffGame() ?? PlayniteApi?.Database?.Games?
                         .Where(candidate => candidate?.IsRunning == true)
@@ -1915,13 +2708,14 @@ namespace PlayniteAchievements
             }
             catch (Exception ex)
             {
-                _logger?.Debug(ex, "Failed to reconfigure unlock recording.");
+                ForkLog.Wrap(_logger)?.Debug(ex, "Failed to reconfigure unlock recording.");
             }
         }
 
         public override void OnApplicationStopped(OnApplicationStoppedEventArgs args)
         {
             _logger.Info("OnApplicationStopped called.");
+            Services.ThemeMigration.Ps5TrophyProgressBridge.Stop();
             _applicationStarted = false;
             // A control bar edit in the last second before exit is still waiting on its save.
             Services.Showcase.ShowcaseControlBarStateStore.Instance.Flush();
@@ -1937,18 +2731,22 @@ namespace PlayniteAchievements
             }
 
             _backgroundUpdates.Stop();
+            try { _workshopUpdateChecker?.Stop(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to stop the Workshop update checker"); }
+            try { _filterExclusionRules?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose filterExclusionRules"); }
             try { _inGameMonitor?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose inGameMonitor"); }
             try { _toastNotifications?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose toastNotifications"); }
             try { _unlockRecordings?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose unlockRecordings"); }
             // After the recordings: a session in flight still reads the host's pid until then.
             SettingsSaved -= OnSettingsSavedForUnlockSounds;
+            SettingsSaved -= OnSettingsSavedForAutoCapstoneText;
+            SettingsSaved -= OnSettingsSavedForAchievementTags;
+            SettingsSaved -= OnSettingsSavedForIconCacheJournal;
             try { _unlockSounds?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose unlockSounds"); }
             try { _captureLibraryService?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose captureLibraryService"); }
             try { _windowTracker?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose windowTracker"); }
 
             try { _achievementHotkeyService?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose achievementHotkeyService"); }
             try { _windowService?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose windowService"); }
-            try { _libraryProjectionService?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose libraryProjectionService"); }
             try { _rayTrackService?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose rayTrackService"); }
             try { _imageService?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose imageService"); }
             try { _diskImageService?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose diskImageService"); }
@@ -1956,12 +2754,11 @@ namespace PlayniteAchievements
             try { _fullscreenControllerNavigationService?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose fullscreenControllerNavigationService"); }
             try { _fullscreenWindowService?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose fullscreenWindowService"); }
             try { _themeIntegrationService?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose themeIntegrationService"); }
-            try { _friendGameAchievementsDataCoordinator?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose friendGameAchievementsDataCoordinator"); }
-            try { _friendsOverviewDataCoordinator?.Dispose(); } catch (Exception ex) { _logger?.Debug(ex, "Failed to dispose friendsOverviewDataCoordinator"); }
             DisposeStartPageViews();
 
             // Shutdown logging system
             try { AchievementNotificationDebugLog.Shutdown(); } catch (Exception ex) { System.Diagnostics.Trace.TraceError($"Failed to shutdown achievement notification debug logger: {ex}"); }
+            try { PollingDebugLog.Configure(null, false); } catch (Exception ex) { System.Diagnostics.Trace.TraceError($"Failed to shutdown polling debug logger: {ex}"); }
             try { PluginLogger.Shutdown(); } catch (Exception ex) { System.Diagnostics.Trace.TraceError($"Failed to shutdown logger: {ex}"); }
         }
 
@@ -2040,19 +2837,107 @@ namespace PlayniteAchievements
             // against fresh values instead of serving a stale cached snapshot.
             PlayniteApi?.Database?.Games?.ItemUpdated += Games_ItemUpdated;
             _eventSubscriptions.Add(() => PlayniteApi?.Database?.Games?.ItemUpdated -= Games_ItemUpdated);
+
+            // A saved filter edited or deleted in Playnite changes which games the exclusion
+            // rules match.
+            PlayniteApi?.Database?.FilterPresets?.ItemUpdated += FilterPresets_ItemUpdated;
+            _eventSubscriptions.Add(() => PlayniteApi?.Database?.FilterPresets?.ItemUpdated -= FilterPresets_ItemUpdated);
+            PlayniteApi?.Database?.FilterPresets?.ItemCollectionChanged += FilterPresets_ItemCollectionChanged;
+            _eventSubscriptions.Add(() => PlayniteApi?.Database?.FilterPresets?.ItemCollectionChanged -= FilterPresets_ItemCollectionChanged);
+
+            // A plugin tag or feature renamed in Playnite keeps its new name in the settings.
+            PlayniteApi?.Database?.Tags?.ItemUpdated += Tags_ItemUpdated;
+            _eventSubscriptions.Add(() => PlayniteApi?.Database?.Tags?.ItemUpdated -= Tags_ItemUpdated);
+            PlayniteApi?.Database?.Features?.ItemUpdated += Features_ItemUpdated;
+            _eventSubscriptions.Add(() => PlayniteApi?.Database?.Features?.ItemUpdated -= Features_ItemUpdated);
+        }
+
+        private void Tags_ItemUpdated(object sender, ItemUpdatedEventArgs<Tag> e)
+        {
+            AdoptRenamedLibraryItems(false, e?.UpdatedItems?.Select(u => (u.NewData?.Id ?? Guid.Empty, u.NewData?.Name)));
+        }
+
+        private void Features_ItemUpdated(object sender, ItemUpdatedEventArgs<GameFeature> e)
+        {
+            AdoptRenamedLibraryItems(true, e?.UpdatedItems?.Select(u => (u.NewData?.Id ?? Guid.Empty, u.NewData?.Name)));
+        }
+
+        private void AdoptRenamedLibraryItems(bool features, IEnumerable<(Guid Id, string Name)> renamed)
+        {
+            try
+            {
+                var viewModel = _settingsViewModel;
+                if (viewModel == null || renamed == null)
+                {
+                    return;
+                }
+
+                _tagSyncService?.AdoptRenamedItems(features, renamed.ToList(), viewModel.UpdatePersistedAndSave);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "Failed to take on a renamed Playnite tag or feature.");
+            }
+        }
+
+        private void FilterPresets_ItemUpdated(object sender, ItemUpdatedEventArgs<FilterPreset> e)
+        {
+            if (_filterExclusionRules?.HasRules == true)
+            {
+                _filterExclusionRules.QueueAll();
+            }
+        }
+
+        private void FilterPresets_ItemCollectionChanged(object sender, ItemCollectionChangedEventArgs<FilterPreset> e)
+        {
+            if (_filterExclusionRules?.HasRules == true)
+            {
+                _filterExclusionRules.QueueAll();
+            }
         }
 
         private void SubscribePluginEventHandlers()
         {
-            // A widget switching to the Unlock Next source needs locked achievements the cached
-            // projection never hydrated, so that one option edit has to drop the cache. Widget
-            // options live in a nested string bag and raise no settings PropertyChanged, which is
-            // why this listens to the showcase's own change event instead.
+            // A pin added needs a row the cached snapshot never read, so that edit has to drop
+            // the cache. Pins raise no settings PropertyChanged, which is why this listens to the
+            // showcase's own change event instead.
+            _achievementPinKeys = Services.Overview.OverviewDataSnapshot.PinKeys(Settings?.Persisted?.Showcase);
             ShowcaseConfigurationEvents.Changed += OnShowcaseConfigurationChanged;
             _eventSubscriptions.Add(() => ShowcaseConfigurationEvents.Changed -= OnShowcaseConfigurationChanged);
 
             _refreshService.GameRefreshed += OnAchievementGameRefreshed;
             _eventSubscriptions.Add(() => _refreshService.GameRefreshed -= OnAchievementGameRefreshed);
+
+            // The database's capture index follows the capture folders, each game's refreshes and
+            // its custom data (a renamed achievement matches other files), so the resolved views
+            // carry capture paths.
+            if (_captureLibraryService != null && _cacheManager is Services.Cache.CacheManager captureCache)
+            {
+                _captureIndexSync = new Services.Captures.CaptureIndexSync(
+                    _captureLibraryService,
+                    captureCache,
+                    gameId => _achievementDataService?.GetGameAchievementData(gameId),
+                    _logger);
+                Action<Guid> indexGame = _captureIndexSync.QueueGame;
+                _refreshService.GameRefreshed += indexGame;
+                EventHandler<GameCustomDataChangedEventArgs> indexCustomData = (sender, e) => _captureIndexSync.QueueGame(e?.PlayniteGameId ?? Guid.Empty);
+                if (_gameCustomDataStore != null)
+                {
+                    _gameCustomDataStore.CustomDataChanged += indexCustomData;
+                }
+
+                _eventSubscriptions.Add(() =>
+                {
+                    _refreshService.GameRefreshed -= indexGame;
+                    if (_gameCustomDataStore != null)
+                    {
+                        _gameCustomDataStore.CustomDataChanged -= indexCustomData;
+                    }
+
+                    _captureIndexSync.Dispose();
+                });
+                _ = _captureIndexSync.SyncAllAsync();
+            }
             if (_customProviderStore != null)
             {
                 _customProviderStore.Changed += CustomProviderStore_Changed;
@@ -2065,10 +2950,16 @@ namespace PlayniteAchievements
             {
                 if (_gameCustomDataStore != null)
                 {
+                    _gameCustomDataStore.CustomDataChanged += GameCustomDataStore_CustomDataChangedForTags;
                     _gameCustomDataStore.CustomDataChanged += GameCustomDataStore_CustomDataChanged;
+                    _gameCustomDataStore.CustomDataWritten += GameCustomDataStore_CustomDataWrittenForCaptures;
+                    _gameCustomDataStore.CustomDataWritten += GameCustomDataStore_CustomDataWrittenForLinkedFile;
                     _eventSubscriptions.Add(() =>
                     {
+                        _gameCustomDataStore.CustomDataWritten -= GameCustomDataStore_CustomDataWrittenForLinkedFile;
+                        _gameCustomDataStore.CustomDataWritten -= GameCustomDataStore_CustomDataWrittenForCaptures;
                         _gameCustomDataStore.CustomDataChanged -= GameCustomDataStore_CustomDataChanged;
+                        _gameCustomDataStore.CustomDataChanged -= GameCustomDataStore_CustomDataChangedForTags;
                         lock (_customDataChangeSync)
                         {
                             _customDataChangeTimer?.Dispose();
@@ -2114,6 +3005,65 @@ namespace PlayniteAchievements
         // sync, the start page and the whole-library theme lists are left alone.
         private readonly Dictionary<Guid, bool> _pendingCustomDataChangeIds = new Dictionary<Guid, bool>();
         private Timer _customDataChangeTimer;
+
+        /// <summary>
+        /// Each game with its own capture folder, by game name, as the capture library reads it:
+        /// captures are named after the game, so the library matches folders by name.
+        /// </summary>
+        private IReadOnlyDictionary<string, string> ReadGameCaptureDirectories()
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var directories = _gameCustomDataStore?.QueryAll(
+                rows => rows
+                    .Where(data => data?.PlayniteGameId != Guid.Empty &&
+                                   !string.IsNullOrWhiteSpace(data?.CaptureOverride?.CaptureDirectory))
+                    .Select(data => new KeyValuePair<Guid, string>(data.PlayniteGameId, data.CaptureOverride.CaptureDirectory))
+                    .ToList());
+            foreach (var pair in directories ?? new List<KeyValuePair<Guid, string>>())
+            {
+                var name = PlayniteApi?.Database?.Games?.Get(pair.Key)?.Name;
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    result[name] = pair.Value;
+                }
+            }
+
+            return result;
+        }
+
+        private void GameCustomDataStore_CustomDataWrittenForCaptures(object sender, GameCustomDataWrittenEventArgs e)
+        {
+            // Only a change to a game's own capture folder moves where its captures are read from.
+            if (e != null && !string.Equals(
+                    e.Previous?.CaptureOverride?.CaptureDirectory,
+                    e.Persisted?.CaptureOverride?.CaptureDirectory,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                _captureLibraryService?.RefreshGameDirectories();
+            }
+        }
+
+        private void GameCustomDataStore_CustomDataWrittenForLinkedFile(object sender, GameCustomDataWrittenEventArgs e)
+        {
+            // A running game picks up a linked, moved or remapped file at once. Read status is
+            // written after every read, so only the path and the mapping count as a change.
+            if (e == null || _inGameMonitor?.IsMonitoring(e.PlayniteGameId) != true)
+            {
+                return;
+            }
+
+            var before = e.Previous?.LinkedFile;
+            var after = e.Persisted?.LinkedFile;
+            var samePath = string.Equals(before?.FilePath, after?.FilePath, StringComparison.OrdinalIgnoreCase);
+            var sameMapping = string.Equals(
+                Newtonsoft.Json.JsonConvert.SerializeObject(before?.Schema),
+                Newtonsoft.Json.JsonConvert.SerializeObject(after?.Schema),
+                StringComparison.Ordinal);
+            if (!samePath || !sameMapping)
+            {
+                _inGameMonitor.Reconfigure();
+            }
+        }
 
         private void GameCustomDataStore_CustomDataChanged(object sender, GameCustomDataChangedEventArgs e)
         {
@@ -2226,8 +3176,7 @@ namespace PlayniteAchievements
 
         private void HandleCustomDataChangedCore(Guid gameId, bool affectsSummaryData)
         {
-            var persisted = _settingsViewModel?.Settings?.Persisted;
-            if (_tagSyncService != null && persisted?.TaggingSettings?.EnableTagging == true)
+            if (_tagSyncService?.AnySyncEnabled == true)
             {
                 // Any custom-data change at all, not just a summary-affecting one: completion
                 // only moves with the summary data, but the Customized tag reports whether the
@@ -2255,14 +3204,9 @@ namespace PlayniteAchievements
                 _logger?.Debug(ex, $"Failed to refresh theme state after custom-data change for gameId={gameId}.");
             }
 
-            // The per-game friend comparison caches its snapshot until something invalidates it,
-            // and its rows carry this game's own category labels. Nothing else on this path
-            // reached it, so a category edit stayed out of that window even across a reopen.
-            _friendGameAchievementsDataCoordinator?.InvalidateGame(gameId);
-
             if (affectsSummaryData)
             {
-                InvalidateStartPageData();
+                InvalidateStartPageData("custom data " + gameId);
             }
         }
 
@@ -2390,8 +3334,9 @@ namespace PlayniteAchievements
 
         private void OnAchievementGameRefreshed(Guid gameId)
         {
-            var persisted = _settingsViewModel?.Settings?.Persisted;
-            if (_tagSyncService != null && persisted?.TaggingSettings?.EnableTagging == true)
+            // The in-game monitor's periodic refresh is a poll, not a change: it reports what it
+            // finds through ProgressApplied, which lands here again once the refresh is over.
+            if (_tagSyncService?.AnySyncEnabled == true && _inGameMonitor?.IsFallbackRefreshing(gameId) != true)
             {
                 // Queued off-thread into the batched tag-sync drainer so the Playnite DB
                 // write (and its ItemUpdated fan-out) does not run inside the provider's
@@ -2403,13 +3348,16 @@ namespace PlayniteAchievements
             // monitor). Coalesced: the end-of-run scoped CacheInvalidated invalidates once
             // regardless, and mid-run start-page freshness comes from the overview's
             // published snapshots when one is open.
-            ScheduleStartPageInvalidate();
+            ScheduleStartPageInvalidate("game saved " + gameId);
         }
 
         private void HandleRefreshAuthNotifications(RebuildPayload payload)
         {
             if (payload == null)
                 return;
+
+            // This refresh ran, so an earlier could-not-run notice no longer describes it.
+            _notifications?.ClearRefreshNotice();
 
             if (payload.FailedProviderKeys?.Count > 0)
             {
@@ -2460,53 +3408,18 @@ namespace PlayniteAchievements
         }
 
         /// <summary>
-        /// Drops the cached library projection when the showcase starts needing the Unlock Next
-        /// candidate pool, or gains an achievement pin the cached projection never hydrated, so
-        /// the next build fills them in. Only the Unlock Next false-to-true flip matters; a widget
-        /// dropping the source leaves a harmless pool behind until the next rebuild.
+        /// Rebuilds the start page's snapshots when the showcase gains an achievement pin, so the
+        /// next build reads it. An Unlock Next widget reads its pool itself when projected.
         /// </summary>
         private void OnShowcaseConfigurationChanged(object sender, EventArgs e)
         {
-            var showcase = Settings?.Persisted?.Showcase;
-            var required = ShowcaseWidgetOptions.RequiresUnlockNextPool(showcase);
-            var poolNewlyRequired = required && !_unlockNextPoolRequired;
-            _unlockNextPoolRequired = required;
-
-            // Only a change to the pin set can leave the projection missing a pin. Layout edits
-            // (merge, split, resize, widget options) leave the pins alone, and checking the
-            // projection on each of them counted any in-flight build as stale, restarting a
-            // whole-library rebuild on every click.
-            var pinKeys = CollectAchievementPinKeys(showcase);
-            var pinsChanged = !pinKeys.SetEquals(_lastAchievementPinKeys);
-            _lastAchievementPinKeys = pinKeys;
-            var pinsUnhydrated = pinsChanged &&
-                _libraryProjectionService?.OverviewMissesAchievementPins(showcase) == true;
-            if (!poolNewlyRequired && !pinsUnhydrated)
+            var pinKeys = Services.Overview.OverviewDataSnapshot.PinKeys(Settings?.Persisted?.Showcase);
+            var pinAdded = !pinKeys.IsSubsetOf(_achievementPinKeys);
+            _achievementPinKeys = pinKeys;
+            if (pinAdded)
             {
-                return;
+                ScheduleStartPageInvalidate("pin added");
             }
-
-            _libraryProjectionService?.Invalidate();
-            ScheduleStartPageInvalidate();
-        }
-
-        private HashSet<string> _lastAchievementPinKeys = new HashSet<string>(StringComparer.Ordinal);
-
-        private static HashSet<string> CollectAchievementPinKeys(ShowcaseSettings showcase)
-        {
-            var keys = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var collection in showcase?.AchievementPinCollections ?? new List<PinnedAchievementCollection>())
-            {
-                foreach (var pin in collection?.Pins ?? new List<PinnedAchievementReference>())
-                {
-                    if (pin != null && pin.GameId != Guid.Empty && !string.IsNullOrWhiteSpace(pin.ApiName))
-                    {
-                        keys.Add(Services.Overview.OverviewDataSnapshot.AchievementPinKey(pin.GameId, pin.ApiName));
-                    }
-                }
-            }
-
-            return keys;
         }
 
         // === Game selection wiring ===
@@ -2515,10 +3428,9 @@ namespace PlayniteAchievements
         {
             _logger.Info("Games_ItemCollectionChanged triggered.");
 
-            // Games added/removed change what the overview and start page project; drop the cached
-            // library projection so the next open rebuilds against the current library.
-            _libraryProjectionService?.Invalidate();
-            ScheduleStartPageInvalidate();
+            // Games added/removed change what the start page and the theme state show.
+            ScheduleStartPageInvalidate("games added or removed");
+            _themeIntegrationService?.NotifyLibraryGamesChanged();
 
             if (e == null)
             {
@@ -2606,13 +3518,23 @@ namespace PlayniteAchievements
             // does not project. So every custom-data edit threw away a whole-library projection
             // a second time, on top of the one its own store event caused, and that projection
             // was measured at ~1.5s to rebuild for 500 games.
+            //
+            // The exclusion rules come first and look at every update: a saved filter can match
+            // on any field, tags and completion status included.
+            if (_filterExclusionRules?.HasRules == true && e?.UpdatedItems != null)
+            {
+                _filterExclusionRules.QueueGames(e.UpdatedItems
+                    .Where(update => update?.NewData != null)
+                    .Select(update => update.NewData.Id));
+            }
+
             if (!UpdateAffectsProjection(e))
             {
                 return;
             }
 
-            _libraryProjectionService?.InvalidateForGame();
-            ScheduleStartPageInvalidate();
+            ScheduleStartPageInvalidate("games updated");
+            _themeIntegrationService?.NotifyLibraryGamesChanged();
         }
 
         /// <summary>
@@ -2693,6 +3615,12 @@ namespace PlayniteAchievements
                         .Distinct()
                         .ToList() ?? new List<Guid>();
 
+                    // Settled first, so a new game a saved filter excludes is never fetched.
+                    if (_filterExclusionRules?.HasRules == true)
+                    {
+                        _filterExclusionRules.ReconcileGamesNow(validGameIds);
+                    }
+
                     // The GameIds path bypasses user exclusions so a manual multi-select menu
                     // refresh can force excluded games; this auto-refresh of newly added games is
                     // not user-initiated, so drop excluded games before requesting the refresh.
@@ -2733,6 +3661,9 @@ namespace PlayniteAchievements
                     // Custom achievements alone keep a synthetic row alive, and nothing can
                     // reattach them: a re-added game gets a new id.
                     _gameCustomDataStore?.Delete(game.Id);
+
+                    // The game's metadata rows went with its cache and custom data; drop the copies in memory.
+                    _metadataState?.ForgetGame(game.Id);
                 }
                 catch (Exception ex)
                 {

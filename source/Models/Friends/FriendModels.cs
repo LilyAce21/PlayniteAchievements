@@ -175,6 +175,12 @@ namespace PlayniteAchievements.Models.Friends
         public string ErrorMessage { get; set; }
         public T Data { get; set; }
 
+        /// <summary>
+        /// The data is known to be incomplete (for example only the rows a page rendered), so it
+        /// may add or update cached rows but must not be used to delete rows it does not list.
+        /// </summary>
+        public bool IsPartial { get; set; }
+
         public static FriendsProviderResult<T> FromData(T data) =>
             new FriendsProviderResult<T> { Success = true, Data = data };
 
@@ -241,7 +247,8 @@ namespace PlayniteAchievements.Models.Friends
         public int? Points { get; set; }
         public int? ScaledPoints { get; set; }
         public string Category { get; set; }
-        public string CategoryType { get; set; }
+        public string Tags { get; set; }
+        public string CategoryKind { get; set; }
         public string TrophyType { get; set; }
         public bool Hidden { get; set; }
         public bool IsCapstone { get; set; }
@@ -322,10 +329,13 @@ namespace PlayniteAchievements.Models.Friends
             string gameName,
             CancellationToken cancel);
 
+        // mappedToLibrary: the game is one of the current user's Playnite games, whose metadata
+        // layer the user's own metadata overlay owns, so the definition carries platform values only.
         Task<FriendsProviderResult<FriendGameDefinition>> GetFriendGameDefinitionAsync(
             string providerGameKey,
             int appId,
             string gameName,
+            bool mappedToLibrary,
             CancellationToken cancel);
     }
 

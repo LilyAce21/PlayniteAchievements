@@ -1,4 +1,5 @@
 ﻿using System;
+using Newtonsoft.Json;
 
 namespace PlayniteAchievements.Models.Settings
 {
@@ -24,7 +25,16 @@ namespace PlayniteAchievements.Models.Settings
 
         public string Category { get; set; }
 
-        public string CategoryType { get; set; }
+        /// <summary>Pipe-joined tag keys. Null for no tags.</summary>
+        public string Tags { get; set; }
+
+        /// <summary>
+        /// This achievement's own kind, standing in for the provider kind a custom achievement does
+        /// not have; the kind stored on its category still wins. Stored under its pre-v9 name, when
+        /// it held kinds and tags together.
+        /// </summary>
+        [JsonProperty("CategoryType")]
+        public string CategoryKind { get; set; }
 
         public string TrophyType { get; set; }
 
@@ -54,7 +64,9 @@ namespace PlayniteAchievements.Models.Settings
         /// whose achievements span several categories is filed in the default one, and reading the
         /// scope off the filing would narrow it to that category. False for a category capstone,
         /// and for every auto capstone authored before this was stored, which keep standing for
-        /// wherever they are filed.
+        /// wherever they are filed. Moving the capstone re-sets it from where it lands: a named
+        /// category makes it that category's, the default makes it the whole game's. Renaming or
+        /// nesting its category is not a move and leaves it alone.
         /// </summary>
         public bool IsWholeGameAutoCapstone { get; set; }
 
@@ -72,7 +84,8 @@ namespace PlayniteAchievements.Models.Settings
                 Points = Points,
                 ScaledPoints = ScaledPoints,
                 Category = Category,
-                CategoryType = CategoryType,
+                Tags = Tags,
+                CategoryKind = CategoryKind,
                 TrophyType = TrophyType,
                 Hidden = Hidden,
                 IsCapstone = IsCapstone,

@@ -10,6 +10,7 @@ using PlayniteAchievements.Common;
 using PlayniteAchievements.Models;
 using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Services.Overview;
 using Playnite.SDK;
 using ObservableObject = PlayniteAchievements.Common.ObservableObject;
 
@@ -30,6 +31,10 @@ namespace PlayniteAchievements.ViewModels
             public int UnlockedCount { get; set; }
             public int TotalCount { get; set; }
             public bool IsLocked { get; set; }
+            public string TooltipTitle { get; set; }
+
+            /// <summary>The slice counts things without a total of its own, like completions.</summary>
+            public bool CountOnly { get; set; }
         }
 
         /// <summary>
@@ -52,6 +57,7 @@ namespace PlayniteAchievements.ViewModels
             public int PieTotalCount { get; set; }
             public string PrimaryMetricText { get; set; }
             public string SecondaryMetricText { get; set; }
+            public string TooltipTitle { get; set; }
         }
 
         public SeriesCollection PieSeries { get; } = new SeriesCollection();
@@ -60,7 +66,10 @@ namespace PlayniteAchievements.ViewModels
         private ObservableCollection<string> _highlightedLabels = new ObservableCollection<string>();
         private OverviewPieSmallSliceMode _smallSliceMode = OverviewPieSmallSliceMode.Round;
         private bool _includeLocked = true;
-        private bool _showCenterPercentageRequested = true;
+        private PieCenterMode _centerMode = PieCenterMode.Percentage;
+        private bool _showIcons = true;
+        private bool _showLegend;
+        private PieLegendPosition _legendPosition = PieLegendPosition.Right;
         private int _exactUnlockedCount;
         private int _exactTotalCount;
         private bool _alwaysShowSmallSliceIcons;
@@ -94,22 +103,62 @@ namespace PlayniteAchievements.ViewModels
         }
 
         /// <summary>
-        /// What the host asked for. Hiding the locked slice also hides the centre percentage,
-        /// because the percentage is unlocked-of-total and the pie no longer shows the total.
-        /// Kept separate from <see cref="ShowCenterPercentage"/> so toggling locked back on
+        /// What the host asked for in the center. Hiding the locked slice also hides the centre
+        /// percentage, because the percentage is unlocked-of-total and the pie no longer shows the
+        /// total. Kept separate from <see cref="ShowCenterPercentage"/> so toggling locked back on
         /// restores the host's own choice.
         /// </summary>
-        public bool ShowCenterPercentageRequested
+        public PieCenterMode CenterMode
         {
-            get => _showCenterPercentageRequested;
+            get => _centerMode;
             set => SetValue(
-                ref _showCenterPercentageRequested,
+                ref _centerMode,
                 value,
-                nameof(ShowCenterPercentageRequested),
-                nameof(ShowCenterPercentage));
+                nameof(CenterMode),
+                nameof(ShowCenterPercentage),
+                nameof(IsFilled));
         }
 
-        public bool ShowCenterPercentage => _showCenterPercentageRequested && _includeLocked;
+        public bool ShowCenterPercentage =>
+            _centerMode == PieCenterMode.Percentage && _includeLocked && !_countsUnlocksOnly;
+
+        private bool _countsUnlocksOnly;
+
+        /// <summary>
+        /// Whether the data holds only unlocks, as when the overview cuts it to the unlocks its
+        /// filters keep. With no locked remainder the percentage would always read 100%, so the
+        /// centre hides it, as it does when the locked slice is off.
+        /// </summary>
+        public bool CountsUnlocksOnly
+        {
+            get => _countsUnlocksOnly;
+            set => SetValue(ref _countsUnlocksOnly, value, nameof(CountsUnlocksOnly), nameof(ShowCenterPercentage));
+        }
+
+        public bool IsFilled => _centerMode == PieCenterMode.Filled;
+
+        /// <summary>
+        /// Whether the radial icons are drawn around the slices. A render-only flag: the slices
+        /// and legend are unaffected.
+        /// </summary>
+        public bool ShowIcons
+        {
+            get => _showIcons;
+            set => SetValue(ref _showIcons, value);
+        }
+
+        /// <summary>Whether the chart control draws a legend beside the pie. Render-only, like <see cref="ShowIcons"/>.</summary>
+        public bool ShowLegend
+        {
+            get => _showLegend;
+            set => SetValue(ref _showLegend, value);
+        }
+
+        public PieLegendPosition LegendPosition
+        {
+            get => _legendPosition;
+            set => SetValue(ref _legendPosition, value);
+        }
 
         public int ExactUnlockedCount
         {
@@ -147,6 +196,32 @@ namespace PlayniteAchievements.ViewModels
             return Application.Current?.TryFindResource(LockedSurfaceResourceKey) is SolidColorBrush brush
                 ? brush.Color
                 : LockedFallbackColor;
+        }
+
+        /// <summary>
+        /// A slice's fill: the chart gloss around the slice color. Locked and padding slices stay
+        /// flat so they read as unfilled surface.
+        /// </summary>
+        private static Brush CreateSliceFill(Color color, bool isLocked)
+        {
+            if (isLocked || color.A == 0)
+            {
+                var flat = new SolidColorBrush(color);
+                flat.Freeze();
+                return flat;
+            }
+
+            return ChartGloss.Create(color);
+        }
+
+        private static bool IsSliceFill(Brush brush, Color color, bool isLocked)
+        {
+            if (isLocked || color.A == 0)
+            {
+                return brush is SolidColorBrush solid && solid.Color == color;
+            }
+
+            return ChartGloss.IsGlossOf(brush, color);
         }
 
         private bool _appearanceHooked;
@@ -223,47 +298,95 @@ namespace PlayniteAchievements.ViewModels
             return _labelToProviderKey.TryGetValue(label, out var key) ? key : null;
         }
 
-        /// <summary>
-        /// Sets the pie chart data for Games completion (Completed vs Incomplete).
-        /// </summary>
-        public void SetGameData(int totalGames, int completedGames, string completedLabel, string incompleteLabel)
+        /// <summary>The slice label a provider key is drawn under, or null when it has no slice.</summary>
+        public string GetLabelForProviderKey(string providerKey)
         {
-            if (totalGames == 0)
+            if (string.IsNullOrWhiteSpace(providerKey)) return null;
+            return _labelToProviderKey
+                .Where(pair => string.Equals(pair.Value, providerKey, StringComparison.OrdinalIgnoreCase))
+                .Select(pair => pair.Key)
+                .FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Sets the pie chart data for completions: one slice per finish badge, most finishes
+        /// first (ties keep the breakdown's priority order), then the open finishes as In
+        /// Progress and No Progress.
+        /// </summary>
+        public void SetCompletionData(CompletionBreakdown breakdown)
+        {
+            var dataPoints = new List<PieSliceInputData>();
+            var finishOrder = (breakdown?.FinishOrder ?? Array.Empty<CompletionBadgeKind>())
+                .OrderByDescending(kind => breakdown.Finishes(kind));
+            foreach (var kind in finishOrder)
             {
-                UpdateExactCounts(0, 0);
-                SynchronizePieChartAndLegend(new List<PieSliceData>());
-                return;
+                var count = breakdown.Finishes(kind);
+                dataPoints.Add(new PieSliceInputData
+                {
+                    Label = CompletionLabel(kind),
+                    Count = count,
+                    IconKey = CompletionIconKey(kind),
+                    Color = ResolveCurrentColor(CompletionIconKey(kind), out _),
+                    OriginalColorHex = string.Empty,
+                    UnlockedCount = count,
+                    TotalCount = count,
+                    CountOnly = true
+                });
             }
 
-            var incomplete = totalGames - completedGames;
-
-            var dataPoints = new List<PieSliceInputData>
+            if (breakdown != null)
             {
-                new PieSliceInputData
-                {
-                    Label = completedLabel,
-                    Count = completedGames,
-                    IconKey = "BadgeCompletedGame",
-                    Color = RarityAppearanceHelper.GetCompletedColor(),
-                    OriginalColorHex = string.Empty,
-                    UnlockedCount = completedGames,
-                    TotalCount = completedGames,
-                    IsLocked = false
-                },
-                new PieSliceInputData
-                {
-                    Label = incompleteLabel,
-                    Count = incomplete,
-                    IconKey = "BadgeLocked",
-                    Color = GetLockedColor(),
-                    OriginalColorHex = string.Empty,
-                    UnlockedCount = incomplete,
-                    TotalCount = incomplete,
-                    IsLocked = true
-                }
-            };
+                dataPoints.Add(OpenSlice(ProgressFilterChoices.Label(ProgressFilterChoices.InProgress), breakdown.InProgress, InProgressIconKey));
+                dataPoints.Add(OpenSlice(ProgressFilterChoices.Label(ProgressFilterChoices.NoProgress), breakdown.NoProgress, "BadgeLocked"));
+            }
 
             ApplySmallSliceMode(dataPoints);
+        }
+
+        // The open-padlock badge: started, not finished.
+        private const string InProgressIconKey = "BadgeUnlocked";
+
+        private static PieSliceInputData OpenSlice(string label, int count, string iconKey) =>
+            new PieSliceInputData
+            {
+                Label = label,
+                Count = count,
+                IconKey = iconKey,
+                Color = iconKey == InProgressIconKey ? GetInProgressColor() : GetLockedColor(),
+                OriginalColorHex = string.Empty,
+                UnlockedCount = count,
+                TotalCount = count,
+                IsLocked = true,
+                CountOnly = true
+            };
+
+        /// <summary>
+        /// The label a finish badge's completions slice is drawn under: its Progress filter
+        /// choice's, so a slice and the choice it stands for read the same.
+        /// </summary>
+        public static string CompletionLabel(CompletionBadgeKind kind) =>
+            ProgressFilterChoices.Label(ProgressFilterChoices.KeyOf(kind));
+
+        private static string CompletionIconKey(CompletionBadgeKind kind)
+        {
+            switch (kind)
+            {
+                case CompletionBadgeKind.Platinum:
+                    return "TrophyPlatinum";
+                case CompletionBadgeKind.Mythic:
+                    return "BadgeRarityMythic";
+                default:
+                    return "BadgeCompletedGame";
+            }
+        }
+
+        // Partway from the locked surface to the completed color, flat like the locked slice.
+        private static Color GetInProgressColor()
+        {
+            var locked = GetLockedColor();
+            var completed = RarityAppearanceHelper.GetCompletedColor();
+            byte mix(byte from, byte to) => (byte)(from + (to - from) * 0.4);
+            return Color.FromRgb(mix(locked.R, completed.R), mix(locked.G, completed.G), mix(locked.B, completed.B));
         }
 
         /// <summary>
@@ -454,6 +577,89 @@ namespace PlayniteAchievements.ViewModels
             }
 
             ApplySmallSliceMode(dataPoints);
+        }
+
+        // Maps display labels to tag keys for the tag pie, whose labels are user-named.
+        private readonly Dictionary<string, string> _labelToTagKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public string GetTagKeyFromLabel(string label) =>
+            !string.IsNullOrWhiteSpace(label) && _labelToTagKey.TryGetValue(label, out var key) ? key : null;
+
+        public string GetLabelForTagKey(string tagKey) =>
+            string.IsNullOrWhiteSpace(tagKey)
+                ? null
+                : _labelToTagKey
+                    .Where(pair => string.Equals(pair.Value, tagKey, StringComparison.OrdinalIgnoreCase))
+                    .Select(pair => pair.Key)
+                    .FirstOrDefault();
+
+        /// <summary>
+        /// Sets the pie chart data for tags: one slice per tag of its unlocked achievements, in the
+        /// order given, then the locked slice. An achievement with several tags counts under each,
+        /// so the tag slices can overlap; <paramref name="unlocked"/> and <paramref name="total"/>
+        /// count every achievement once, and are what the locked slice and the centre show.
+        /// </summary>
+        public void SetTagData(
+            IReadOnlyList<(string Key, string Label, int Unlocked, int Total, string ColorHex, string IconKey)> tags,
+            int unlocked,
+            int total,
+            string lockedLabel)
+        {
+            var locked = Math.Max(0, total - unlocked);
+            _labelToTagKey.Clear();
+            var dataPoints = new List<PieSliceInputData>();
+            foreach (var tag in tags ?? Array.Empty<(string, string, int, int, string, string)>())
+            {
+                if (tag.Unlocked <= 0 && tag.Total <= 0)
+                {
+                    continue;
+                }
+
+                var colorHex = Services.Achievements.AchievementTagHelper.NormalizeColor(tag.ColorHex) ?? "#888888";
+                var color = (Color)ColorConverter.ConvertFromString(colorHex);
+
+                _labelToTagKey[tag.Label ?? tag.Key] = tag.Key;
+                dataPoints.Add(new PieSliceInputData
+                {
+                    Label = tag.Label ?? tag.Key,
+                    Count = tag.Unlocked,
+                    IconKey = tag.IconKey ?? string.Empty,
+                    Color = color,
+                    OriginalColorHex = colorHex,
+                    UnlockedCount = tag.Unlocked,
+                    TotalCount = tag.Total,
+                    IsLocked = false,
+                    TooltipTitle = tag.Label ?? tag.Key
+                });
+            }
+
+            if (dataPoints.Count == 0)
+            {
+                UpdateExactCounts(0, 0);
+                SynchronizePieChartAndLegend(new List<PieSliceData>());
+                return;
+            }
+
+            if (_includeLocked)
+            {
+                dataPoints.Add(new PieSliceInputData
+                {
+                    Label = lockedLabel,
+                    Count = locked,
+                    IconKey = "BadgeLocked",
+                    Color = GetLockedColor(),
+                    OriginalColorHex = string.Empty,
+                    UnlockedCount = locked,
+                    TotalCount = locked,
+                    IsLocked = true
+                });
+            }
+
+            ApplySmallSliceMode(dataPoints);
+
+            // The slices add up to more than the achievements when tags overlap, so the centre
+            // takes the once-each counts instead of the slice sums.
+            UpdateExactCounts(unlocked, _includeLocked ? total : unlocked);
         }
 
         /// <summary>
@@ -752,7 +958,8 @@ namespace PlayniteAchievements.ViewModels
                 SuppressRadialIconOnCollision = suppressOnCollision,
                 PieTotalCount = pieTotalCount,
                 PrimaryMetricText = primaryMetricText,
-                SecondaryMetricText = secondaryMetricText
+                SecondaryMetricText = secondaryMetricText,
+                TooltipTitle = dataPoint.TooltipTitle
             };
         }
 
@@ -763,7 +970,7 @@ namespace PlayniteAchievements.ViewModels
                 return string.Empty;
             }
 
-            if (dataPoint.IsLocked || IsCompletedGamesSlice(dataPoint.IconKey))
+            if (dataPoint.IsLocked || dataPoint.CountOnly)
             {
                 return dataPoint.Count.ToString("N0", FormattingCulture.Current);
             }
@@ -781,7 +988,7 @@ namespace PlayniteAchievements.ViewModels
             var totalLabel = ResourceProvider.GetString("LOCPlayAch_Column_Total");
             var piePercent = AchievementCompletionPercentCalculator.ComputeRoundedPercent(dataPoint.Count, pieTotalCount);
 
-            if (dataPoint.IsLocked || IsCompletedGamesSlice(dataPoint.IconKey))
+            if (dataPoint.IsLocked || dataPoint.CountOnly)
             {
                 return $"{PercentFormatter.FormatWhole(piePercent)} {totalLabel}";
             }
@@ -789,11 +996,6 @@ namespace PlayniteAchievements.ViewModels
             var unlockedLabel = ResourceProvider.GetString("LOCPlayAch_Common_Unlocked");
             var categoryPercent = AchievementCompletionPercentCalculator.ComputeRoundedPercent(dataPoint.UnlockedCount, dataPoint.TotalCount);
             return $"{PercentFormatter.FormatWhole(categoryPercent)} {unlockedLabel} ({PercentFormatter.FormatWhole(piePercent)} {totalLabel})";
-        }
-
-        private static bool IsCompletedGamesSlice(string iconKey)
-        {
-            return string.Equals(iconKey, "BadgeCompletedGame", StringComparison.Ordinal);
         }
 
         private static string ResolveLegendColor(PieSliceInputData dataPoint)
@@ -830,7 +1032,7 @@ namespace PlayniteAchievements.ViewModels
                     continue;
                 }
 
-                series.Fill = new SolidColorBrush(color);
+                series.Fill = CreateSliceFill(color, chartData?.IsLocked == true);
                 if (chartData != null)
                 {
                     chartData.ColorHex = ToColorHex(color);
@@ -857,6 +1059,10 @@ namespace PlayniteAchievements.ViewModels
             {
                 case "BadgeCompletedGame":
                     return RarityAppearanceHelper.GetCompletedColor();
+                case "BadgeRarityMythic":
+                    return RarityAppearanceHelper.GetMythicColor();
+                case InProgressIconKey:
+                    return GetInProgressColor();
                 case "BadgePlatinumHexagon":
                 case "BadgeRarityUltraRare":
                     return RarityAppearanceHelper.GetPieColor(RarityTier.UltraRare);
@@ -900,13 +1106,34 @@ namespace PlayniteAchievements.ViewModels
             // This ensures when CalculatePositions fires after PieSeries changes,
             // LegendItems already contains matching data.
             SynchronizeLegendItems(slices);
-            SynchronizePieSeries(slices);
+            SynchronizePieSeries(slices.Any(slice => slice != null && slice.ChartValue > 0) ? slices : BlankPie());
         }
+
+        /// <summary>
+        /// A pie with nothing to count, as when filters leave no games: one flat slice in the
+        /// empty color, so the pie keeps its ring rather than vanishing. It has no legend row,
+        /// icon or label, and a click on it filters nothing.
+        /// </summary>
+        private static IReadOnlyList<PieSliceData> BlankPie() => new[]
+        {
+            new PieSliceData
+            {
+                Label = string.Empty,
+                Color = GetLockedColor(),
+                IsLocked = true,
+                ChartValue = 1,
+                ShowRadialIcon = false
+            }
+        };
+
+        /// <summary>The separator thickness LiveCharts gives pie slices.</summary>
+        private const double SliceSeparatorThickness = 2.0;
 
         private void SynchronizePieSeries(IReadOnlyList<PieSliceData> slices)
         {
             var sliceCount = slices?.Count ?? 0;
             var targetCount = Math.Max(sliceCount, MinimumSeriesCount);
+            var drawnSlices = (slices ?? Array.Empty<PieSliceData>()).Count(slice => slice != null && slice.ChartValue > 0);
             for (int i = 0; i < targetCount; i++)
             {
                 LiveCharts.Wpf.PieSeries series = null;
@@ -938,11 +1165,20 @@ namespace PlayniteAchievements.ViewModels
                 series.Title = slice?.Label ?? string.Empty;
                 series.DataLabels = false;
 
-                var existingBrush = series.Fill as SolidColorBrush;
+                // A separator belongs between slices. A lone slice is a full turn whose stroke
+                // would still draw its start and end edges as a seam at the start angle, and a
+                // zero-value slice is only a stroked line, so neither gets one.
+                // Set rather than cleared: LiveCharts gives a pie series its 2 px in the
+                // constructor, so clearing the value would drop it to the property's default of 0.
+                series.StrokeThickness = drawnSlices > 1 && slice != null && slice.ChartValue > 0
+                    ? SliceSeparatorThickness
+                    : 0;
+
                 var sliceColor = slice?.Color ?? Colors.Transparent;
-                if (existingBrush == null || existingBrush.Color != sliceColor)
+                var isLocked = slice?.IsLocked == true;
+                if (!IsSliceFill(series.Fill, sliceColor, isLocked))
                 {
-                    series.Fill = new SolidColorBrush(sliceColor);
+                    series.Fill = CreateSliceFill(sliceColor, isLocked);
                 }
 
                 var values = series.Values as ChartValues<PieSliceChartData>;
@@ -970,9 +1206,27 @@ namespace PlayniteAchievements.ViewModels
                 }
             }
 
-            while (PieSeries.Count > targetCount)
+            // LiveCharts erases a removed series from the chart that drew it, and throws for one
+            // the chart has not drawn yet (added by a refresh just before this one). Such a series
+            // stays as an empty slice instead, and goes once a later refresh finds it drawn.
+            for (var i = PieSeries.Count - 1; i >= targetCount; i--)
             {
-                PieSeries.RemoveAt(PieSeries.Count - 1);
+                var surplus = PieSeries[i] as LiveCharts.Wpf.PieSeries;
+                if (surplus?.Model?.Chart?.View != null)
+                {
+                    PieSeries.RemoveAt(i);
+                    continue;
+                }
+
+                if (surplus != null)
+                {
+                    surplus.Title = string.Empty;
+                    surplus.StrokeThickness = 0;
+                    if (surplus.Values is ChartValues<PieSliceChartData> surplusValues && surplusValues.Count > 0)
+                    {
+                        ApplySliceChartData(surplusValues[0], null);
+                    }
+                }
             }
         }
 
@@ -992,6 +1246,7 @@ namespace PlayniteAchievements.ViewModels
             chartData.PieTotalCount = slice?.PieTotalCount ?? 0;
             chartData.PrimaryMetricText = slice?.PrimaryMetricText ?? string.Empty;
             chartData.SecondaryMetricText = slice?.SecondaryMetricText ?? string.Empty;
+            chartData.TooltipTitle = slice?.TooltipTitle ?? string.Empty;
         }
 
         private void SynchronizeLegendItems(IReadOnlyList<PieSliceData> slices)

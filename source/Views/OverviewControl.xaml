@@ -11,6 +11,7 @@
              xmlns:settings="clr-namespace:PlayniteAchievements.Models.Settings"
              xmlns:lvc="clr-namespace:LiveCharts.Wpf;assembly=LiveCharts.Wpf"
              xmlns:controls="clr-namespace:PlayniteAchievements.Views.Controls"
+             xmlns:yearReview="clr-namespace:PlayniteAchievements.Views.YearReview"
              xmlns:sys="clr-namespace:System;assembly=mscorlib"
              mc:Ignorable="d"
              d:DesignHeight="700" d:DesignWidth="900"
@@ -32,6 +33,8 @@
                           SnapsToDevicePixels="True">
                         <!-- Badge icons: complex DrawingImages from AchievementResources.xaml -->
                         <Image Source="{Binding IconKey, Converter={StaticResource ResourceKeyToImage}}"
+                               RenderTransformOrigin="0.5,1"
+                               RenderTransform="{Binding IconKey, Converter={StaticResource PlatinumIconTransform}}"
                                Effect="{StaticResource BadgeShadow}"
                                SnapsToDevicePixels="True"
                                RenderOptions.BitmapScalingMode="NearestNeighbor"/>
@@ -57,7 +60,7 @@
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}"/>
                 <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+                <Setter Property="FontFamily" Value="{DynamicResource PlayAch.FontFamily.Icon}"/>
                 <Setter Property="FontSize" Value="14"/>
                 <Setter Property="HorizontalAlignment" Value="Left"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
@@ -300,6 +303,10 @@
                         <Setter Property="Width" Value="NaN"/>
                         <Setter Property="BadgeOnly" Value="True"/>
                     </DataTrigger>
+                    <!-- Holds its place under the skeleton block until the first snapshot lands. -->
+                    <DataTrigger Binding="{Binding IsSnapshotPending}" Value="True">
+                        <Setter Property="Visibility" Value="Hidden"/>
+                    </DataTrigger>
                 </Style.Triggers>
             </Style>
 
@@ -355,7 +362,7 @@
                             Margin="0,0,18,0">
                     <Button x:Name="CloseViewButton"
                             Command="{Binding CloseViewCommand}"
-                            Content="&#xE72B;"
+                            Content="&#xEA5C;"
                             Style="{StaticResource NavigationButtonStyle}"
                             ToolTip="{Binding CloseViewToolTip}"/>
 
@@ -379,7 +386,7 @@
                                 VerticalAlignment="Center"
                                 Margin="18,0,0,0">
                         <Button x:Name="OverviewSubViewButton"
-                                Content="{DynamicResource LOCPlayAch_ManageAchievements_Tab_Overview}"
+                                Content="{DynamicResource LOCPlayAch_Common_Overview}"
                                 Click="OverviewSubViewButton_Click">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource OverviewSubViewSwitchButtonStyle}">
@@ -422,6 +429,29 @@
                                 </Style>
                             </Button.Style>
                         </Button>
+
+                        <!-- Opens the Year in Review window: a small sparkle over turning rays. Its
+                             negative margins keep its layout height at the view buttons' 24, so
+                             they do not stretch and drop their underline. -->
+                        <Button x:Name="YearReviewButton"
+                                Click="YearReviewButton_Click"
+                                Visibility="{Binding ShowYearReviewButton, Converter={StaticResource BoolToVis}}"
+                                Margin="18,-3,0,-3"
+                                Width="30"
+                                Height="30"
+                                Padding="0"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource PlayAch.Button.ToolbarIconStyle}"
+                                Background="Transparent"
+                                BorderBrush="Transparent"
+                                ToolTip="{DynamicResource LOCPlayAch_YearReview_Title}"
+                                AutomationProperties.Name="{DynamicResource LOCPlayAch_YearReview_Title}">
+                            <yearReview:YearReviewSparkle Width="24"
+                                                          Height="24"
+                                                          Fill="{DynamicResource PlayAch.Brush.Accent}"
+                                                          Outline="{DynamicResource PlayAch.Brush.Text}"
+                                                          IsHot="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                        </Button>
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal"
@@ -450,6 +480,7 @@
                                 VerticalAlignment="Center">
                             <Button.ContextMenu>
                                 <ContextMenu x:Name="RefreshModeSelectionContextMenu"
+                                             helpers:SelectorSearch.IsDisabled="True"
                                              Style="{StaticResource AchievementSelectorContextMenuStyle}"
                                              ItemContainerStyle="{StaticResource AchievementMultiSelectMenuItemStyle}"/>
                             </Button.ContextMenu>
@@ -480,7 +511,9 @@
                         IsHitTestVisible="False"
                         SizeChanged="ScoreCardsSlot_SizeChanged"/>
 
-                <!-- Right: Collection and Prestige score cards, Overview subview only. -->
+                <!-- Right: the two score card slots, Overview subview only. The right-side parts of
+                     the other subviews are Hidden rather than Collapsed, so the header keeps the
+                     height of the tallest one and every subview's content starts at the same line. -->
                 <StackPanel x:Name="ScoreCardsPanel"
                             Grid.Row="1"
                             Grid.Column="1"
@@ -491,8 +524,11 @@
                             Margin="18,0,0,0">
                     <StackPanel.Style>
                         <Style TargetType="StackPanel">
-                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Setter Property="Visibility" Value="Hidden"/>
                             <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowOverviewScoreCards}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
                                 <MultiDataTrigger>
                                     <MultiDataTrigger.Conditions>
                                         <Condition Binding="{Binding ShowOverviewScoreCards}" Value="True"/>
@@ -504,9 +540,16 @@
                         </Style>
                     </StackPanel.Style>
 
-                    <controls:ScoreCardControl Style="{StaticResource OverviewScoreCardStyle}"
-                                               ScoreCard="{Binding CollectionScoreCard}"
-                                               Visibility="{Binding ShowOverviewCollectionScoreCard, Converter={StaticResource BoolToVis}}"/>
+                    <!-- Right-click opens the card's settings, the same dialog as a showcase Score Card. -->
+                    <Grid Visibility="{Binding ShowOverviewScoreCard1, Converter={StaticResource BoolToVis}}">
+                        <controls:ScoreCardControl x:Name="ScoreCard1Control"
+                                                   Style="{StaticResource OverviewScoreCardStyle}"
+                                                   ScoreCard="{Binding ScoreCard1}"
+                                                   BadgePosition="{Binding ScoreCard1BadgePosition}"
+                                                   MouseRightButtonUp="ScoreCard_MouseRightButtonUp"/>
+                        <Border Style="{DynamicResource PlayAch.Skeleton.Block}"
+                                Visibility="{Binding IsSnapshotPending, Converter={StaticResource BoolToVis}}"/>
+                    </Grid>
 
                     <Border x:Name="ScoreCardsDivider"
                             Background="{DynamicResource PlayAch.Brush.ControlBorder}"
@@ -517,9 +560,15 @@
                             Margin="12,2"
                             Visibility="{Binding ShowOverviewScoreCardDivider, Converter={StaticResource BoolToVis}}"/>
 
-                    <controls:ScoreCardControl Style="{StaticResource OverviewScoreCardStyle}"
-                                               ScoreCard="{Binding PrestigeScoreCard}"
-                                               Visibility="{Binding ShowOverviewPrestigeScoreCard, Converter={StaticResource BoolToVis}}"/>
+                    <Grid Visibility="{Binding ShowOverviewScoreCard2, Converter={StaticResource BoolToVis}}">
+                        <controls:ScoreCardControl x:Name="ScoreCard2Control"
+                                                   Style="{StaticResource OverviewScoreCardStyle}"
+                                                   ScoreCard="{Binding ScoreCard2}"
+                                                   BadgePosition="{Binding ScoreCard2BadgePosition}"
+                                                   MouseRightButtonUp="ScoreCard_MouseRightButtonUp"/>
+                        <Border Style="{DynamicResource PlayAch.Skeleton.Block}"
+                                Visibility="{Binding IsSnapshotPending, Converter={StaticResource BoolToVis}}"/>
+                    </Grid>
                 </StackPanel>
 
                 <!-- Right: showcase page/edit controls, re-hosted from ShowcaseControl so the
@@ -532,7 +581,7 @@
                                 Focusable="False">
                     <ContentControl.Style>
                         <Style TargetType="ContentControl">
-                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Setter Property="Visibility" Value="Hidden"/>
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding ActiveSubView, ElementName=OverviewControlRoot}" Value="{x:Static rootModels:OverviewSubView.Showcase}">
                                     <Setter Property="Visibility" Value="Visible"/>
@@ -552,7 +601,7 @@
                         VerticalAlignment="Center">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource ClearGameSelectionButtonStyle}">
-                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Setter Property="Visibility" Value="Hidden"/>
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding ShowFriendsClearSelection, ElementName=OverviewControlRoot}" Value="True">
                                     <Setter Property="Visibility" Value="Visible"/>
@@ -599,18 +648,10 @@
 
         <!-- ROW 2: Tab Content -->
         <Grid Grid.Row="2">
-            <!-- Overview Tab Content -->
+            <!-- Each subview host holds its content only while that subview is shown (see
+                 ApplyActiveSubView), so a hidden subview is not part of the tree. -->
+            <Decorator x:Name="OverviewContentHost">
             <Grid x:Name="OverviewContent">
-                <Grid.Style>
-                    <Style TargetType="Grid">
-                        <Setter Property="Visibility" Value="Collapsed"/>
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding ActiveSubView, ElementName=OverviewControlRoot}" Value="{x:Static rootModels:OverviewSubView.Overview}">
-                                <Setter Property="Visibility" Value="Visible"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Grid.Style>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="OverviewLeftColumn" Width="*" MinWidth="560"/>
                     <ColumnDefinition Width="4"/>
@@ -637,11 +678,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0"
                                        Text="{DynamicResource LOCPlayAch_Overview_GameSummaries}"
-                                       Style="{DynamicResource PlayAch.TextBlock.BaseStyle}"
-                                       FontWeight="Bold"
-                                       Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                       VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis"/>
+                                       Style="{StaticResource PlayAch.TextBlock.SectionHeaderStyle}"/>
                             <Button Grid.Column="1"
                                     Style="{StaticResource HeaderControlBarToggleStyle}"
                                     Tag="{Binding ShowOverviewGameSummariesGridControlBar}"
@@ -702,7 +739,7 @@
                                             VerticalAlignment="Stretch"
                                             BorderThickness="0"
                                             Background="Transparent">
-                                    <TabItem Header="{DynamicResource LOCPlayAch_RecentAchievements}"/>
+                                    <TabItem Header="{DynamicResource LOCPlayAch_Achievements}"/>
                                     <TabItem Header="All Achievements"/>
                                 </TabControl>
 
@@ -792,54 +829,34 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Grid.Column="0"
-                                        Orientation="Horizontal"
+                            <controls:FlexibleRowPanel Grid.Column="0"
                                         VerticalAlignment="Center">
 
                                 <TextBlock Text="{Binding DisplayedSelectedGame.GameName}"
-                                        FontSize="{DynamicResource PlayAch.FontSize.Body}"
-                                        FontWeight="Bold"
-                                        Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                        TextTrimming="CharacterEllipsis"
-                                        VerticalAlignment="Center"
-                                        MouseLeftButtonUp="GameNameBreadcrumb_Click">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Cursor" Value="Arrow"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsSelectedGameDrilledIntoCategory}" Value="True">
-                                                    <Setter Property="Cursor" Value="Hand"/>
-                                                    <Setter Property="TextDecorations" Value="Underline"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
+                                        Style="{StaticResource PlayAch.TextBlock.BreadcrumbRootStyle}"
+                                        Tag="{Binding IsSelectedGameDrilledIntoCategory}"
+                                        MouseLeftButtonUp="GameNameBreadcrumb_Click"/>
 
                                 <TextBlock Text=" > "
-                                        FontSize="{DynamicResource PlayAch.FontSize.Body}"
-                                        Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                        Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                                        VerticalAlignment="Center"
+                                        Style="{StaticResource PlayAch.TextBlock.HeaderSubtleStyle}"
                                         Visibility="{Binding IsSelectedGameDrilledIntoCategory, Converter={StaticResource BoolToVis}}"/>
 
                                 <ItemsControl ItemsSource="{Binding DrilledCategorySegments, ElementName=GameAchievementsGrid}"
                                         ItemTemplate="{StaticResource PlayAch.CategoryPathSegmentTemplate}"
                                         VerticalAlignment="Center"
+                                        controls:FlexibleRowPanel.Fill="True"
                                         Visibility="{Binding IsSelectedGameDrilledIntoCategory, Converter={StaticResource BoolToVis}}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <StackPanel Orientation="Horizontal"/>
+                                            <controls:CategoryPathPanel/>
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                 </ItemsControl>
 
                                 <TextBlock Text="{Binding SelectedGameHeaderText}"
+                                        Style="{StaticResource PlayAch.TextBlock.HeaderSubtleStyle}"
                                         FontSize="{DynamicResource PlayAch.FontSize.Caption}"
-                                        Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                        Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                                        Margin="{StaticResource PlayAch.Thickness.Left.Sm}"
-                                        VerticalAlignment="Center"/>
+                                        Margin="{StaticResource PlayAch.Thickness.Left.Sm}"/>
 
                                 <Button x:Name="ClearGameSelectionButton"
                                         Content="✕"
@@ -847,7 +864,7 @@
                                         Click="ClearGameSelection_Click"
                                         Margin="10,0,0,0"/>
 
-                            </StackPanel>
+                            </controls:FlexibleRowPanel>
 
                             <Button Grid.Column="1"
                                     Style="{StaticResource HeaderControlBarToggleStyle}"
@@ -889,7 +906,6 @@
                                                                  ShowGameColumn="True"
                                                                  UseCoverImages="{Binding UseCoverImagesRecentAchievements}"
                                                                  ShowRarityGlow="{Binding ShowRarityGlowRecentAchievements}"
-                                                                 ColorNamesByRarity="{Binding ColorNamesByRarityRecentAchievements}"
                                                                  ColorRarityColumnsByRarity="{Binding ColorRarityColumnsByRarityRecentAchievements}"
                                                                  ShowColumnHeaders="{Binding ShowOverviewRecentAchievementsGridColumnHeaders}"
                                                                  FixedRowHeight="{Binding OverviewRecentAchievementsGridRowHeight}"
@@ -924,7 +940,6 @@
                                                                  CategorySummarySource="{Binding SidebarAllAchievements}"
                                                                  UseCoverImages="{Binding UseCoverImagesRecentAchievements}"
                                                                  ShowRarityGlow="{Binding ShowRarityGlowRecentAchievements}"
-                                                                 ColorNamesByRarity="{Binding ColorNamesByRarityRecentAchievements}"
                                                                  ColorRarityColumnsByRarity="{Binding ColorRarityColumnsByRarityRecentAchievements}"
                                                                  ShowColumnHeaders="{Binding ShowOverviewRecentAchievementsGridColumnHeaders}"
                                                                  FixedRowHeight="{Binding OverviewRecentAchievementsGridRowHeight}"
@@ -976,14 +991,14 @@
                                                                  DrilledCategoryPath="{Binding SelectedGameDrilledCategoryPath, Mode=OneWayToSource}"
                                                                  DataGridMaxHeight="{x:Static sys:Double.NaN}"
                                                                  ShowRarityGlow="{Binding ShowRarityGlowSelectedGame}"
-                                                                 ColorNamesByRarity="{Binding ColorNamesByRaritySelectedGame}"
                                                                  ColorRarityColumnsByRarity="{Binding ColorRarityColumnsByRaritySelectedGame}"
+                                                                 ShowsRarity="{Binding DisplayedSelectedGame.ShowsRarity, FallbackValue=True}"
                                                                  ShowColumnHeaders="{Binding ShowOverviewSelectedGameGridColumnHeaders}"
                                                                  FixedRowHeight="{Binding OverviewSelectedGameGridRowHeight}"
                                                                  DelayInitialRenderUntilNormalized="True"
                                                                  ControlBar="{Binding SelectedGameAchievementsControlBar}"
                                                                  ShowControlBar="{Binding ShowOverviewSelectedGameGridControlBar}"
-                                                                 RevealCommand="{Binding DataContext.RevealAchievementCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                 RevealCommand="{Binding RevealAchievementCommand}"
                                                                  UseExternalSorting="True"
                                                                  Sorting="GameAchievementsGrid_Sorting"
                                                                  RowPreviewMouseRightButtonDown="DataGridRow_PreviewMouseRightButtonDown"
@@ -992,256 +1007,20 @@
                         </Grid>
                     </Grid>
 
-                    <Border Grid.Row="2"
+                    <!-- Mini-showcase: one row of widgets linked to the filters and selection above,
+                         edited in place from its right-click menu. The editor sets the row's height
+                         and the widgets fit it. -->
+                    <Border x:Name="MiniShowcaseStrip"
+                            Grid.Row="2"
                             Grid.ColumnSpan="3"
-                            MinHeight="225"
                             Margin="0,0,0,-20"
-                            Padding="0,8,0,20"
+                            Padding="0,0,0,10"
                             Background="Transparent"
                             BorderBrush="{DynamicResource PlayAch.Brush.ControlBorder}"
                             BorderThickness="0,1,0,0">
-                        <Border.Resources>
-                            <DataTemplate x:Key="OverviewTimelineContentTemplate">
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="140"/>
-                                    </Grid.RowDefinitions>
-
-                                    <TextBlock Grid.Row="0"
-                                               Text="{Binding TimelineSectionTitle}"
-                                               Style="{DynamicResource PlayAch.TextBlock.BaseStyle}"
-                                               Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                               Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                                               Margin="{StaticResource PlayAch.Thickness.Bottom.Compact}"/>
-
-                                    <controls:TimeWindowPicker Grid.Row="1"
-                                                               Window="{Binding GlobalTimeline.Window, Mode=TwoWay}"
-                                                               Granularity="{Binding GlobalTimeline.Granularity, Mode=TwoWay}"
-                                                               UnavailableGranularities="{Binding GlobalTimeline.UnavailableGranularities}"
-                                                               ShowGranularity="True"
-                                                               MinDate="{Binding GlobalTimeline.EarliestDate}"
-                                                               Margin="{StaticResource PlayAch.Thickness.Bottom.Sm}"/>
-
-                                    <controls:UnlockTimelineChart Grid.Row="2"
-                                                                  Series="{Binding GlobalTimeline.TimelineSeries}"
-                                                                  Labels="{Binding GlobalTimeline.TimelineLabels}"
-                                                                  TooltipLabels="{Binding GlobalTimeline.TooltipLabels}"
-                                                                  XAxisMax="{Binding GlobalTimeline.XAxisMax}"
-                                                                  YAxisMax="{Binding GlobalTimeline.YAxisMax}"
-                                                                  YAxisStep="{Binding GlobalTimeline.YAxisStep}"
-                                                                  YLabelFormatter="{Binding GlobalTimeline.YAxisFormatter}"
-                                                                  IsEmpty="{Binding GlobalTimeline.IsEmpty}"
-                                                                  MaxTickCount="{Binding GlobalTimeline.MaxTickCount, Mode=OneWayToSource}"
-                                                                  MaxBarCount="{Binding GlobalTimeline.MaxBarCount, Mode=OneWayToSource}"
-                                                                  RenderRevision="{Binding GlobalTimeline.RenderRevision}"/>
-                                </Grid>
-                            </DataTemplate>
-                        </Border.Resources>
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Visibility" Value="Visible"/>
-                                <Style.Triggers>
-                                    <MultiDataTrigger>
-                                        <MultiDataTrigger.Conditions>
-                                            <Condition Binding="{Binding ShowOverviewPieCharts}" Value="False"/>
-                                            <Condition Binding="{Binding ShowOverviewBarCharts}" Value="False"/>
-                                        </MultiDataTrigger.Conditions>
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </MultiDataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <Grid x:Name="ChartsRowGrid">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="2*" x:Name="PieChartsColumn"/>
-                                <ColumnDefinition Width="1*" x:Name="BarChartColumn"/>
-                            </Grid.ColumnDefinitions>
-
-                            <!-- LEFT: Pie Charts -->
-                            <Border x:Name="OverviewPieChartsHost"
-                                    Grid.Column="0"
-                                    Background="Transparent"
-                                    BorderThickness="0"
-                                    Padding="12,10">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Visibility" Value="Visible"/>
-                                        <Setter Property="Grid.ColumnSpan" Value="1"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ShowOverviewPieCharts}" Value="False">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ShowOverviewBarCharts}" Value="False">
-                                                <Setter Property="Grid.ColumnSpan" Value="2"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <Grid x:Name="OverviewPieChartsGrid">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-
-                                <!-- Games Completion Pie Chart -->
-                                <Grid x:Name="GamesPieChartPanel" Grid.Column="0">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="40"/>
-                                        <RowDefinition Height="*"/>
-                                    </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0"
-                                               Text="{DynamicResource LOCPlayAch_Overview_GamesPieChart}"
-                                               Style="{DynamicResource PlayAch.TextBlock.BaseStyle}"
-                                               Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                               Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                                               HorizontalAlignment="Stretch"
-                                               VerticalAlignment="Top"
-                                               TextAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               Margin="6,0,6,4"/>
-                                    <controls:PieChartWithRadialIcons Grid.Row="1"
-                                                                      PieSeries="{Binding GamesPieChart.PieSeries}"
-                                                                      LegendItems="{Binding GamesPieChart.LegendItems}"
-                                                                      HighlightedLabels="{Binding GamesPieChart.HighlightedLabels}"
-                                                                      ExactUnlockedCount="{Binding GamesPieChart.ExactUnlockedCount}"
-                                                                      ExactTotalCount="{Binding GamesPieChart.ExactTotalCount}"
-                                                                      ShowCenterPercentage="{Binding GamesPieChart.ShowCenterPercentage}"
-                                                                      IconOffset="12"
-                                                                      SliceClick="OnGamesPieChartSliceClick"/>
-                                </Grid>
-
-                                <!-- Provider Distribution Pie Chart -->
-                                <Grid x:Name="ProviderPieChartPanel" Grid.Column="1">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="40"/>
-                                        <RowDefinition Height="*"/>
-                                    </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0"
-                                               Text="{DynamicResource LOCPlayAch_Overview_ProviderDistribution}"
-                                               Style="{DynamicResource PlayAch.TextBlock.BaseStyle}"
-                                               Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                               Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                                               HorizontalAlignment="Stretch"
-                                               VerticalAlignment="Top"
-                                               TextAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               Margin="6,0,6,4"/>
-                                    <controls:PieChartWithRadialIcons x:Name="ProviderPieChartControl"
-                                                                      Grid.Row="1"
-                                                                      PieSeries="{Binding ProviderPieChart.PieSeries}"
-                                                                      LegendItems="{Binding ProviderPieChart.LegendItems}"
-                                                                      HighlightedLabels="{Binding ProviderPieChart.HighlightedLabels}"
-                                                                      ExactUnlockedCount="{Binding ProviderPieChart.ExactUnlockedCount}"
-                                                                      ExactTotalCount="{Binding ProviderPieChart.ExactTotalCount}"
-                                                                      ShowCenterPercentage="{Binding ProviderPieChart.ShowCenterPercentage}"
-                                                                      IconOffset="12"
-                                                                      SliceClick="OnProviderPieChartSliceClick"/>
-                                </Grid>
-
-                                <!-- Rarity Pie Chart with Custom Legend -->
-                                <Grid x:Name="RarityPieChartPanel" Grid.Column="2">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="40"/>
-                                        <RowDefinition Height="*"/>
-                                    </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0"
-                                               Text="{Binding RarityPieChartTitle}"
-                                               Style="{DynamicResource PlayAch.TextBlock.BaseStyle}"
-                                               Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                               Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                                               HorizontalAlignment="Stretch"
-                                               VerticalAlignment="Top"
-                                               TextAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               Margin="6,0,6,4"/>
-                                    <controls:PieChartWithRadialIcons Grid.Row="1"
-                                                                      PieSeries="{Binding RarityPieChart.PieSeries}"
-                                                                      LegendItems="{Binding RarityPieChart.LegendItems}"
-                                                                      HighlightedLabels="{Binding RarityPieChart.HighlightedLabels}"
-                                                                      ExactUnlockedCount="{Binding RarityPieChart.ExactUnlockedCount}"
-                                                                      ExactTotalCount="{Binding RarityPieChart.ExactTotalCount}"
-                                                                      ShowCenterPercentage="{Binding RarityPieChart.ShowCenterPercentage}"
-                                                                      IconOffset="12"/>
-                                </Grid>
-
-                                <!-- Trophy Pie Chart -->
-                                <Grid x:Name="TrophyPieChartPanel" Grid.Column="3">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="40"/>
-                                        <RowDefinition Height="*"/>
-                                    </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0"
-                                               Text="{Binding TrophyPieChartTitle}"
-                                               Style="{DynamicResource PlayAch.TextBlock.BaseStyle}"
-                                               Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                               Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                                               HorizontalAlignment="Stretch"
-                                               VerticalAlignment="Top"
-                                               TextAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               Margin="6,0,6,4"/>
-                                    <controls:PieChartWithRadialIcons Grid.Row="1"
-                                                                      PieSeries="{Binding TrophyPieChart.PieSeries}"
-                                                                      LegendItems="{Binding TrophyPieChart.LegendItems}"
-                                                                      HighlightedLabels="{Binding TrophyPieChart.HighlightedLabels}"
-                                                                      ExactUnlockedCount="{Binding TrophyPieChart.ExactUnlockedCount}"
-                                                                      ExactTotalCount="{Binding TrophyPieChart.ExactTotalCount}"
-                                                                      ShowCenterPercentage="{Binding TrophyPieChart.ShowCenterPercentage}"
-                                                                      IconOffset="12"/>
-                                </Grid>
-                                </Grid>
-                            </Border>
-
-                            <!-- RIGHT: Timeline -->
-                            <Border Grid.Column="1"
-                                    Background="Transparent"
-                                    BorderThickness="0"
-                                    Padding="12,10">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                        <Style.Triggers>
-                                            <MultiDataTrigger>
-                                                <MultiDataTrigger.Conditions>
-                                                    <Condition Binding="{Binding ShowOverviewPieCharts}" Value="True"/>
-                                                    <Condition Binding="{Binding ShowOverviewBarCharts}" Value="True"/>
-                                                </MultiDataTrigger.Conditions>
-                                                <Setter Property="Visibility" Value="Visible"/>
-                                            </MultiDataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <ContentControl Content="{Binding}"
-                                                ContentTemplate="{StaticResource OverviewTimelineContentTemplate}"/>
-                            </Border>
-
-                            <!-- FULL-WIDTH Timeline When Pie Charts Are Hidden -->
-                            <Border Grid.ColumnSpan="2"
-                                    Background="Transparent"
-                                    BorderThickness="0"
-                                    Padding="12,10">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                        <Style.Triggers>
-                                            <MultiDataTrigger>
-                                                <MultiDataTrigger.Conditions>
-                                                    <Condition Binding="{Binding ShowOverviewPieCharts}" Value="False"/>
-                                                    <Condition Binding="{Binding ShowOverviewBarCharts}" Value="True"/>
-                                                </MultiDataTrigger.Conditions>
-                                                <Setter Property="Visibility" Value="Visible"/>
-                                            </MultiDataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <ContentControl Content="{Binding}"
-                                                ContentTemplate="{StaticResource OverviewTimelineContentTemplate}"/>
-                            </Border>
-                        </Grid>
+                        <ContentControl x:Name="MiniShowcaseHost"
+                                        Focusable="False"
+                                        IsTabStop="False"/>
                     </Border>
 
                 <GridSplitter Grid.Column="1"
@@ -1251,32 +1030,11 @@
                             Focusable="False"
                             IsTabStop="False"/>
             </Grid>
+            </Decorator>
 
-            <ContentControl x:Name="FriendsOverviewContentHost">
-                <ContentControl.Style>
-                    <Style TargetType="ContentControl">
-                        <Setter Property="Visibility" Value="Collapsed"/>
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding ActiveSubView, ElementName=OverviewControlRoot}" Value="{x:Static rootModels:OverviewSubView.Friends}">
-                                <Setter Property="Visibility" Value="Visible"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </ContentControl.Style>
-            </ContentControl>
+            <ContentControl x:Name="FriendsOverviewContentHost"/>
 
-            <ContentControl x:Name="ShowcaseContentHost">
-                <ContentControl.Style>
-                    <Style TargetType="ContentControl">
-                        <Setter Property="Visibility" Value="Collapsed"/>
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding ActiveSubView, ElementName=OverviewControlRoot}" Value="{x:Static rootModels:OverviewSubView.Showcase}">
-                                <Setter Property="Visibility" Value="Visible"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </ContentControl.Style>
-            </ContentControl>
+            <ContentControl x:Name="ShowcaseContentHost"/>
         </Grid>
     </Grid>
     </Border>

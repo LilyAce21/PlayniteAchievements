@@ -8,6 +8,7 @@ using PlayniteAchievements.Common;
 using PlayniteAchievements.Models;
 using PlayniteAchievements.Models.Friends;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Services.Database;
 using PlayniteAchievements.Services.Friends;
 using PlayniteAchievements.ViewModels.Items;
 
@@ -18,11 +19,14 @@ namespace PlayniteAchievements.ViewModels
     /// <summary>
     /// Compare-friend selection for the self achievement surfaces (Overview selected game and
     /// the single-game achievements window): loads every friend's cached rows for one game,
-    /// exposes the friends that have data as dropdown options, and applies the selected
-    /// friend's unlock state onto the self display items' comparison fields. Selection is
-    /// session-only and clears whenever the game changes.
+    /// exposes every friend as a dropdown option, favorites first and then those with data for
+    /// the game, and applies the selected friend's unlock state onto the self display items'
+    /// comparison fields. A friend with no data for the game is listed dimmed and reads N/A on
+    /// every row. The selection clears whenever the game changes, and a remembered friend is
+    /// selected again on each game.
     /// </summary>
-    public sealed class FriendCompareController : ObservableObject, IGridCompareSource
+    public sealed class FriendCompareController :
+        FriendCompareControllerBase<AchievementDisplayItem>, IGridCompareSource
     {
         public sealed class Option
         {
@@ -30,6 +34,8 @@ namespace PlayniteAchievements.ViewModels
             public string DisplayName { get; set; }
             public string AvatarPath { get; set; }
             public bool IsFavorite { get; set; }
+            // An unlock in the game or known ownership of it.
+            public bool HasGameData { get; set; }
         }
 
         private readonly IFriendCacheManager _friendCache;
@@ -44,9 +50,7 @@ namespace PlayniteAchievements.ViewModels
         private List<Option> _options = new List<Option>();
         private Option _selected;
         private IReadOnlyList<AchievementDisplayItem> _targetItems;
-        private readonly List<AchievementDisplayItem> _appliedItems = new List<AchievementDisplayItem>();
         private bool _availabilityPending;
-        private bool _indexedAvailability;
 
         internal FriendCompareController(
             IFriendCacheManager friendCache,
@@ -56,37 +60,56 @@ namespace PlayniteAchievements.ViewModels
             _friendCache = friendCache;
             _settings = settings;
             _logger = logger;
-            WarmAvailabilityIndex();
         }
 
-        // Stay visible while the cheap shared availability index is warming. Once warm, the
-        // index answers immediately while the heavier per-game option rows continue loading.
+        // Shown while the friend list loads, and from then on whenever there is a friend to pick.
+        // A remembered friend who is no longer listed keeps the dropdown shown and selected, and
+        // no comparison is drawn.
         public bool IsCompareAvailable =>
-            _availabilityPending || _indexedAvailability || _options.Count > 0;
+            _availabilityPending || _options.Count > 0 || RememberedKey != null;
 
         public string CompareSelectionText => _selected?.DisplayName
+            ?? (RememberedKey != null ? RememberedName : null)
             ?? ResourceProvider.GetString("LOCPlayAch_Filter_CompareSelectorPlaceholder");
 
         // Key-based accessors for the control-bar dropdown (its options are plain strings).
 
-        public IEnumerable<string> OptionKeys => _options.Select(option => option.Key);
+        public IEnumerable<string> OptionKeys
+        {
+            get
+            {
+                var keys = _options.Select(option => option.Key);
+                return RememberedKey != null && !_options.Any(option => IsRememberedKey(option.Key))
+                    ? keys.Concat(new[] { RememberedKey })
+                    : keys;
+            }
+        }
 
         public bool IsKeySelected(string key)
         {
-            return _selected != null &&
-                   string.Equals(_selected.Key, key, StringComparison.OrdinalIgnoreCase);
+            return _selected != null
+                ? string.Equals(_selected.Key, key, StringComparison.OrdinalIgnoreCase)
+                : IsRememberedKey(key);
         }
 
         public string GetDisplayNameForKey(string key)
         {
             return _options.FirstOrDefault(option =>
-                string.Equals(option.Key, key, StringComparison.OrdinalIgnoreCase))?.DisplayName ?? key;
+                       string.Equals(option.Key, key, StringComparison.OrdinalIgnoreCase))?.DisplayName
+                   ?? (IsRememberedKey(key) ? RememberedName : null)
+                   ?? key;
         }
 
         public bool IsKeyFavorite(string key)
         {
             return _options.FirstOrDefault(option =>
                 string.Equals(option.Key, key, StringComparison.OrdinalIgnoreCase))?.IsFavorite == true;
+        }
+
+        public bool IsKeyMuted(string key)
+        {
+            return _options.FirstOrDefault(option =>
+                string.Equals(option.Key, key, StringComparison.OrdinalIgnoreCase))?.HasGameData == false;
         }
 
         // Single-select semantics over checkable menu items: checking a friend replaces any
@@ -98,6 +121,8 @@ namespace PlayniteAchievements.ViewModels
                 if (IsKeySelected(key))
                 {
                     Select(null);
+                    Remember(null, null);
+                    NotifyCompareStateChanged();
                 }
 
                 return;
@@ -105,6 +130,33 @@ namespace PlayniteAchievements.ViewModels
 
             Select(_options.FirstOrDefault(option =>
                 string.Equals(option.Key, key, StringComparison.OrdinalIgnoreCase)));
+            Remember(_selected?.Key, _selected?.DisplayName);
+        }
+
+        private protected override bool TryRestoreRememberedSelection()
+        {
+            var key = RememberedKey;
+            if (key == null || _selected != null)
+            {
+                return false;
+            }
+
+            var option = _options.FirstOrDefault(candidate =>
+                string.Equals(candidate.Key, key, StringComparison.OrdinalIgnoreCase));
+            if (option == null)
+            {
+                return false;
+            }
+
+            _selected = option;
+            NotifyCompareStateChanged();
+            ApplySelection();
+            return true;
+        }
+
+        private protected override void DropSelection()
+        {
+            Select(null);
         }
 
         /// <summary>
@@ -124,7 +176,6 @@ namespace PlayniteAchievements.ViewModels
                 _selected = null;
                 _friendRows = new List<FriendAchievementDisplayItem>();
                 _options = new List<Option>();
-                _indexedAvailability = false;
                 _availabilityPending = CanLoad(gameId);
                 NotifyCompareStateChanged();
                 BeginLoad(gameId);
@@ -162,15 +213,18 @@ namespace PlayniteAchievements.ViewModels
             }
 
             var targetGameId = gameId.Value;
-            BeginAvailabilityLoad(targetGameId, version);
             Task.Run(() =>
             {
-                List<FriendAchievementDisplayItem> rows = null;
+                // Every friend, and every friend's rows of the game, locked included.
+                var rows = new List<FriendAchievementDisplayItem>();
+                var friends = new List<FriendSummaryItem>();
                 try
                 {
-                    rows = FriendOverviewProjection.ApplyMergeIdentity(
-                        _friendCache.LoadFriendGameAchievementData(targetGameId),
-                        _settings?.Persisted);
+                    var reads = _friendCache.FriendReads;
+                    var lists = FriendsOverviewLists.Build(reads.LoadLists(), null, _settings?.Persisted);
+                    friends = lists.Friends.Where(friend => friend != null).ToList();
+                    rows = reads.Rows(AchievementQuery.AllFriends.ForGames(new[] { targetGameId })).ToList();
+                    lists.StampIdentity(rows, _settings?.Persisted);
                 }
                 catch (Exception ex)
                 {
@@ -178,6 +232,7 @@ namespace PlayniteAchievements.ViewModels
                 }
 
                 var currentUsers = LoadCurrentUsersByProvider();
+                var options = BuildOptions(rows, friends, _settings?.Persisted);
 
                 void Apply()
                 {
@@ -186,14 +241,16 @@ namespace PlayniteAchievements.ViewModels
                         return;
                     }
 
-                    _friendRows = rows ?? new List<FriendAchievementDisplayItem>();
+                    _friendRows = rows;
                     _currentUsersByProvider = currentUsers;
-                    _options = BuildOptions(_friendRows, _settings?.Persisted);
-                    _indexedAvailability = _options.Count > 0;
+                    _options = options;
                     _availabilityPending = false;
                     OnPropertyChanged(nameof(OptionKeys));
                     OnPropertyChanged(nameof(IsCompareAvailable));
-                    ApplySelection();
+                    if (!TryRestoreRememberedSelection())
+                    {
+                        ApplySelection();
+                    }
                 }
 
                 var dispatcher = System.Windows.Application.Current?.Dispatcher;
@@ -212,75 +269,18 @@ namespace PlayniteAchievements.ViewModels
 
         private bool CanLoad(Guid? gameId)
         {
-            return _friendCache != null &&
+            return _friendCache?.FriendReads != null &&
                    gameId.HasValue &&
                    gameId.Value != Guid.Empty &&
                    _settings?.Persisted?.EnableFriendsFeatures == true;
         }
 
-        private void WarmAvailabilityIndex()
-        {
-            if (_friendCache == null || _settings?.Persisted?.EnableFriendsFeatures != true)
-            {
-                return;
-            }
-
-            Task.Run(() =>
-            {
-                try
-                {
-                    _friendCache.LoadFriendDataPlayniteGameIds();
-                }
-                catch (Exception ex)
-                {
-                    _logger?.Error(ex, "Failed to warm the friend compare availability index.");
-                }
-            });
-        }
-
-        private void BeginAvailabilityLoad(Guid gameId, int version)
-        {
-            Task.Run(() =>
-            {
-                bool isAvailable;
-                try
-                {
-                    isAvailable = (_friendCache.LoadFriendDataPlayniteGameIds() ??
-                                   Array.Empty<Guid>()).Contains(gameId);
-                }
-                catch (Exception ex)
-                {
-                    _logger?.Error(ex, $"Failed to load friend compare availability for game {gameId}.");
-                    isAvailable = false;
-                }
-
-                void Apply()
-                {
-                    if (version != Volatile.Read(ref _loadVersion))
-                    {
-                        return;
-                    }
-
-                    _indexedAvailability = isAvailable;
-                    _availabilityPending = false;
-                    OnPropertyChanged(nameof(IsCompareAvailable));
-                }
-
-                var dispatcher = System.Windows.Application.Current?.Dispatcher;
-                if (dispatcher != null)
-                {
-                    dispatcher.InvokeIfNeeded(
-                        Apply,
-                        System.Windows.Threading.DispatcherPriority.DataBind);
-                }
-                else
-                {
-                    Apply();
-                }
-            });
-        }
-
-        private static List<Option> BuildOptions(List<FriendAchievementDisplayItem> rows, PersistedSettings persisted)
+        // Every friend: favorites first, then those with data for the game, then by name. A friend
+        // found only in the rows (the list failed to load) is listed from the row.
+        private static List<Option> BuildOptions(
+            List<FriendAchievementDisplayItem> rows,
+            List<FriendSummaryItem> friends,
+            PersistedSettings persisted)
         {
             var favoriteAccountKeys = new HashSet<string>(
                 (persisted?.Friends ?? Enumerable.Empty<FriendSettingsEntry>())
@@ -294,6 +294,26 @@ namespace PlayniteAchievements.ViewModels
                 .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
 
             var byKey = new Dictionary<string, Option>(StringComparer.OrdinalIgnoreCase);
+            foreach (var friend in friends ?? new List<FriendSummaryItem>())
+            {
+                var key = FriendOverviewProjection.GetFriendScopeKey(friend);
+                if (FriendOverviewProjection.IsAllScope(key) ||
+                    string.IsNullOrWhiteSpace(friend.DisplayName) ||
+                    byKey.ContainsKey(key))
+                {
+                    continue;
+                }
+
+                byKey[key] = new Option
+                {
+                    Key = key,
+                    DisplayName = friend.DisplayName,
+                    AvatarPath = friend.AvatarPath,
+                    IsFavorite = friend.IsFavorite
+                };
+            }
+
+            var withData = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var row in rows)
             {
                 if (row == null || string.IsNullOrWhiteSpace(row.FriendName))
@@ -302,7 +322,18 @@ namespace PlayniteAchievements.ViewModels
                 }
 
                 var key = FriendOverviewProjection.GetFriendScopeKey(row);
-                if (FriendOverviewProjection.IsAllScope(key) || byKey.ContainsKey(key))
+                if (FriendOverviewProjection.IsAllScope(key))
+                {
+                    continue;
+                }
+
+                // Scraped rows alone do not put a friend among those with the game.
+                if (row.Unlocked || row.FriendOwnsGame)
+                {
+                    withData.Add(key);
+                }
+
+                if (byKey.ContainsKey(key))
                 {
                     continue;
                 }
@@ -316,9 +347,14 @@ namespace PlayniteAchievements.ViewModels
                 };
             }
 
-            // Favorites first, then alphabetical within each group.
+            foreach (var option in byKey.Values)
+            {
+                option.HasGameData = withData.Contains(option.Key);
+            }
+
             return byKey.Values
                 .OrderByDescending(option => option.IsFavorite)
+                .ThenByDescending(option => option.HasGameData)
                 .ThenBy(option => option.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
         }
@@ -351,23 +387,7 @@ namespace PlayniteAchievements.ViewModels
         // avatar appears without a restart.
         private Dictionary<string, FriendIdentity> LoadCurrentUsersByProvider()
         {
-            var map = new Dictionary<string, FriendIdentity>(StringComparer.OrdinalIgnoreCase);
-            try
-            {
-                foreach (var identity in _friendCache?.LoadCurrentUserIdentities() ?? new List<FriendIdentity>())
-                {
-                    if (identity != null && !string.IsNullOrWhiteSpace(identity.ProviderKey))
-                    {
-                        map[identity.ProviderKey] = identity;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger?.Debug(ex, "Failed to load current user identities for compare.");
-            }
-
-            return map;
+            return LoadIdentitiesByProvider(() => _friendCache?.LoadCurrentUserIdentities(), _logger);
         }
 
         private void ApplySelection()
@@ -379,27 +399,17 @@ namespace PlayniteAchievements.ViewModels
                 return;
             }
 
-            var compareRows = new Dictionary<string, FriendAchievementDisplayItem>(StringComparer.OrdinalIgnoreCase);
-            foreach (var row in _friendRows)
-            {
-                if (row == null || string.IsNullOrWhiteSpace(row.ApiName))
-                {
-                    continue;
-                }
+            var selectedKey = _selected.Key;
+            var compareRows = BuildBestRowsByApiName(
+                _friendRows,
+                row => string.Equals(
+                    FriendOverviewProjection.GetFriendScopeKey(row),
+                    selectedKey,
+                    StringComparison.OrdinalIgnoreCase));
 
-                var key = FriendOverviewProjection.GetFriendScopeKey(row);
-                if (!string.Equals(key, _selected.Key, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (!compareRows.TryGetValue(row.ApiName, out var existing) ||
-                    (row.Unlocked && !existing.Unlocked))
-                {
-                    compareRows[row.ApiName] = row;
-                }
-            }
-
+            // A friend with no unlock in this game and no known ownership of it reads N/A on every
+            // row; rows scraped for a game they may not own list every achievement locked.
+            var applicable = compareRows.Values.Any(row => row.Unlocked || row.FriendOwnsGame);
             foreach (var item in items)
             {
                 if (item == null)
@@ -426,31 +436,11 @@ namespace PlayniteAchievements.ViewModels
                     _selected.AvatarPath ?? compareRow?.FriendAvatarPath,
                     compareRow?.UnlockTimeUtc,
                     compareRow?.Unlocked == true,
-                    self?.DisplayName,
-                    self?.AvatarPath);
-                _appliedItems.Add(item);
+                    GetSelfName(self),
+                    self?.AvatarPath,
+                    applicable);
+                AppliedItems.Add(item);
             }
-        }
-
-        private void ClearApplied()
-        {
-            if (_appliedItems.Count == 0)
-            {
-                return;
-            }
-
-            foreach (var item in _appliedItems)
-            {
-                item?.ClearComparison();
-            }
-
-            _appliedItems.Clear();
-        }
-
-        private void NotifyCompareStateChanged()
-        {
-            OnPropertyChanged(nameof(CompareSelectionText));
-            OnPropertyChanged(nameof(IsCompareAvailable));
         }
     }
 }

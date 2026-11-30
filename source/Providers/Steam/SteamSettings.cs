@@ -1,4 +1,6 @@
 using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
+using Newtonsoft.Json.Linq;
 using PlayniteAchievements.Common;
 using PlayniteAchievements.Providers.Settings;
 using System;
@@ -19,9 +21,6 @@ namespace PlayniteAchievements.Providers.Steam
     /// </summary>
     public sealed class SteamAccountSettings : PlayniteAchievements.Common.ObservableObject
     {
-        private bool _useSteamHuntersForCategories;
-        private ObservableCollection<SteamIgnoredFriend> _ignoredFriends =
-            new ObservableCollection<SteamIgnoredFriend>();
         private string _accountId = Guid.NewGuid().ToString("N");
         private string _displayName = string.Empty;
         private string _steamUserId = string.Empty;
@@ -116,7 +115,6 @@ namespace PlayniteAchievements.Providers.Steam
         private bool _includeFamilySharedGames = true;
         private string _importedGameMetadataSourceId = string.Empty;
         private SteamExistingGameImportBehavior _existingGameImportBehavior = SteamExistingGameImportBehavior.OverwriteExisting;
-        private bool _useSteamHuntersForCategories;
         private ObservableCollection<SteamIgnoredFriend> _ignoredFriends = new ObservableCollection<SteamIgnoredFriend>();
 
         /// <inheritdoc />
@@ -126,12 +124,6 @@ namespace PlayniteAchievements.Providers.Steam
         {
             get => _steamInstallPathOverride;
             set => SetValue(ref _steamInstallPathOverride, value);
-        }
-
-        public bool UseSteamHuntersForCategories
-        {
-            get => _useSteamHuntersForCategories;
-            set => SetValue(ref _useSteamHuntersForCategories, value);
         }
 
         public ObservableCollection<SteamIgnoredFriend> IgnoredFriends
@@ -198,7 +190,7 @@ namespace PlayniteAchievements.Providers.Steam
 
         /// <summary>
         /// Legacy field used only for backward-compat migration and the IsAuthenticated quick-check.
-        /// Do NOT write to this to modify account credentials — use SteamAccountSettings directly.
+        /// Do NOT write to this to modify account credentials â€” use SteamAccountSettings directly.
         /// Populated by SyncLegacyFieldsFromDefaultAccount() and EnsureSteamAccountsInitialized().
         /// </summary>
         public string SteamUserId
@@ -210,7 +202,7 @@ namespace PlayniteAchievements.Providers.Steam
             }
             set
             {
-                // Store value only. Never propagate to any account — doing so would
+                // Store value only. Never propagate to any account â€” doing so would
                 // overwrite whichever account happens to be default at write-time,
                 // causing cross-account contamination in multi-account mode.
                 SetValue(ref _steamUserId, value?.Trim() ?? string.Empty);

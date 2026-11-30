@@ -65,6 +65,20 @@ namespace PlayniteAchievements.Services.Tests
         }
 
         [TestMethod]
+        public void PackageImageEntryNames_NeverContainDotDot()
+        {
+            // Readers refuse ".." in an entry name; an API name or category label can carry it.
+            Assert.AreEqual("images/Act I_Begin_ab12.png",
+                GameCustomDataStore.BuildPackageImageEntryName("Act I...Begin_ab12", AchievementIconVariant.Unlocked));
+            Assert.AreEqual("images/a_b.locked.png",
+                GameCustomDataStore.BuildPackageImageEntryName("a..b", AchievementIconVariant.Locked));
+            Assert.AreEqual("images/category_Part 1_ Done.png",
+                GameCustomDataStore.BuildPackageCategoryImageEntryName("Part 1.. Done"));
+            Assert.AreEqual("images/v1.2.png",
+                GameCustomDataStore.BuildPackageImageEntryName("v1.2", AchievementIconVariant.Unlocked));
+        }
+
+        [TestMethod]
         public void Save_BlankPayloadDoesNotCreateDatabase()
         {
             var tempDir = CreateTempDirectory();
@@ -107,6 +121,92 @@ namespace PlayniteAchievements.Services.Tests
                 DeleteDirectory(tempDir);
             }
         }
+
+        [TestMethod]
+        public void FullRead_AfterASingleGameRead_HoldsEveryStoredRow()
+        {
+            var tempDir = CreateTempDirectory();
+            var (a, b, absent) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            try
+            {
+                SaveCapstone(new GameCustomDataStore(tempDir), a, b);
+                var store = new GameCustomDataStore(tempDir);
+
+                Assert.IsTrue(store.TryLoad(a, out _));
+                Assert.IsFalse(store.TryLoad(absent, out _));
+
+                CollectionAssert.AreEquivalent(new[] { a, b }, StoredGames(store));
+            }
+            finally
+            {
+                DeleteDirectory(tempDir);
+            }
+        }
+
+        [TestMethod]
+        public void FullRead_AfterASingleGameReadThatFollowsAnInvalidate_HoldsEveryStoredRow()
+        {
+            var tempDir = CreateTempDirectory();
+            var (a, b, legacy) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            try
+            {
+                var store = new GameCustomDataStore(tempDir);
+                SaveCapstone(store, a, b);
+                CollectionAssert.AreEquivalent(new[] { a, b }, StoredGames(store));
+
+                // The legacy migration saves many games at once and invalidates the cache.
+                store.MigrateLegacyConfig(LegacyExclusion(legacy));
+                Assert.IsTrue(store.TryLoad(a, out _));
+
+                CollectionAssert.AreEquivalent(new[] { a, b, legacy }, StoredGames(store));
+                CollectionAssert.AreEquivalent(new[] { legacy }, store.GetExcludedRefreshGameIds().ToList());
+            }
+            finally
+            {
+                DeleteDirectory(tempDir);
+            }
+        }
+
+        [TestMethod]
+        public void FullRead_TheCacheWasInvalidatedDuring_IsReadAgain()
+        {
+            var tempDir = CreateTempDirectory();
+            var (a, legacy) = (Guid.NewGuid(), Guid.NewGuid());
+            try
+            {
+                var store = new GameCustomDataStore(tempDir);
+                SaveCapstone(store, a);
+                var reads = 0;
+                store.AfterFullRead = () =>
+                {
+                    if (++reads == 1)
+                    {
+                        store.MigrateLegacyConfig(LegacyExclusion(legacy));
+                    }
+                };
+
+                CollectionAssert.AreEquivalent(new[] { a, legacy }, StoredGames(store));
+                Assert.AreEqual(2, reads);
+            }
+            finally
+            {
+                DeleteDirectory(tempDir);
+            }
+        }
+
+        private static void SaveCapstone(GameCustomDataStore store, params Guid[] gameIds)
+        {
+            foreach (var gameId in gameIds)
+            {
+                store.Save(gameId, new GameCustomDataFile { PlayniteGameId = gameId, ManualCapstoneApiName = "capstone" });
+            }
+        }
+
+        private static List<Guid> StoredGames(GameCustomDataStore store) =>
+            store.QueryAll(rows => rows.Select(row => row.PlayniteGameId).ToList());
+
+        private static string LegacyExclusion(Guid gameId) =>
+            "{\"Persisted\":{\"ExcludedGameIds\":[\"" + gameId + "\"]}}";
 
         [TestMethod]
         public void CustomDataChanged_RaisesForSaveAndDelete()
@@ -332,7 +432,7 @@ namespace PlayniteAchievements.Services.Tests
         }
 
         [TestMethod]
-        public void Save_ExophaseEnrichmentSlugOverrideOnly_RoundTripsWithoutProviderOverride()
+        public void Save_ExophaseEnrichmentSlugOverride_BecomesTheExophaseLink()
         {
             var tempDir = CreateTempDirectory();
             var gameId = Guid.NewGuid();
@@ -347,39 +447,10 @@ namespace PlayniteAchievements.Services.Tests
                 });
 
                 Assert.IsTrue(store.TryLoad(gameId, out var loaded));
-                Assert.AreEqual("guitar-hero-hits-xbox-360", loaded.ExophaseEnrichmentSlugOverride);
+                Assert.IsNull(loaded.ExophaseEnrichmentSlugOverride);
+                Assert.AreEqual("guitar-hero-hits-xbox-360", loaded.MetadataLinks["Exophase"].Id);
+                Assert.IsTrue(loaded.MetadataLinks["Exophase"].IsUserSet);
                 Assert.IsNull(loaded.ProviderOverride);
-                Assert.IsTrue(GameCustomDataNormalizer.HasVisibleCustomization(loaded));
-
-                Assert.IsTrue(GameCustomDataLookup.TryGetExophaseEnrichmentSlugOverride(gameId, out var slug, store));
-                Assert.AreEqual("guitar-hero-hits-xbox-360", slug);
-
-                store.Update(gameId, customData => customData.ExophaseEnrichmentSlugOverride = null);
-                Assert.IsFalse(GameCustomDataLookup.TryGetExophaseEnrichmentSlugOverride(gameId, out _, store));
-            }
-            finally
-            {
-                DeleteDirectory(tempDir);
-            }
-        }
-
-        [TestMethod]
-        public void Save_ExophaseEnrichmentSlugOverrideAsUrl_LookupExtractsSlug()
-        {
-            var tempDir = CreateTempDirectory();
-            var gameId = Guid.NewGuid();
-
-            try
-            {
-                var store = new GameCustomDataStore(tempDir);
-                store.Save(gameId, new GameCustomDataFile
-                {
-                    PlayniteGameId = gameId,
-                    ExophaseEnrichmentSlugOverride = "https://www.exophase.com/game/guitar-hero-hits-xbox-360/achievements/"
-                });
-
-                Assert.IsTrue(GameCustomDataLookup.TryGetExophaseEnrichmentSlugOverride(gameId, out var slug, store));
-                Assert.AreEqual("guitar-hero-hits-xbox-360", slug);
             }
             finally
             {
@@ -437,9 +508,9 @@ namespace PlayniteAchievements.Services.Tests
                 });
 
                 Assert.IsTrue(store.TryLoad(gameId, out var loaded));
-                Assert.AreEqual(2, loaded.AchievementNotes.Count);
-                Assert.AreEqual("second note\nline", loaded.AchievementNotes["ach_one"]);
-                Assert.AreEqual(AchievementNoteHelper.MaxNoteLength, loaded.AchievementNotes["ach_long"].Length);
+                Assert.AreEqual(2, AchievementOverride.Project(loaded.AchievementOverrides, o => o.Note).Count);
+                Assert.AreEqual("second note\nline", AchievementOverride.Project(loaded.AchievementOverrides, o => o.Note)["ach_one"]);
+                Assert.AreEqual(AchievementNoteHelper.MaxNoteLength, AchievementOverride.Project(loaded.AchievementOverrides, o => o.Note)["ach_long"].Length);
                 Assert.AreEqual("second note\nline", GameCustomDataLookup.GetAchievementNote(gameId, "ACH_ONE", store: store));
                 Assert.IsTrue(GameCustomDataNormalizer.HasVisibleCustomization(loaded));
             }
@@ -545,6 +616,9 @@ namespace PlayniteAchievements.Services.Tests
                 style.Toast.BadgeImages.RarePath = sourcePaths[3];
                 style.Toast.BadgeImages.UltraRarePath = sourcePaths[4];
                 style.Toast.BadgeImages.CompletionPath = sourcePaths[5];
+                style.FrameBackgroundImagePath = sourcePaths[0];
+                style.Toast.ImageKeyframeMs = 250;
+                style.Frame.ImageKeyframeMs = 400;
                 store.Save(gameId, new GameCustomDataFile
                 {
                     PlayniteGameId = gameId,
@@ -569,7 +643,8 @@ namespace PlayniteAchievements.Services.Tests
                         "notification_badge_uncommon",
                         "notification_badge_rare",
                         "notification_badge_ultrarare",
-                        "notification_badge_completion"
+                        "notification_badge_completion",
+                        "notification_frame_background"
                     })
                     {
                         CollectionAssert.Contains(entryNames, "images/" + stem + ".png");
@@ -585,7 +660,8 @@ namespace PlayniteAchievements.Services.Tests
                     importedStyle.Toast.BadgeImages.UncommonPath,
                     importedStyle.Toast.BadgeImages.RarePath,
                     importedStyle.Toast.BadgeImages.UltraRarePath,
-                    importedStyle.Toast.BadgeImages.CompletionPath
+                    importedStyle.Toast.BadgeImages.CompletionPath,
+                    importedStyle.FrameBackgroundImagePath
                 };
                 var expectedDirectorySuffix = Path.Combine(
                     "notification_images",
@@ -602,6 +678,8 @@ namespace PlayniteAchievements.Services.Tests
                 Assert.IsFalse(imported.NotificationAppearanceOverride.ToastUseThemeStyling);
                 Assert.IsTrue(imported.NotificationAppearanceOverride.FrameUseThemeStyling);
                 Assert.IsFalse(importedStyle.Toast.ShowDescription);
+                Assert.AreEqual(250, importedStyle.Toast.ImageKeyframeMs);
+                Assert.AreEqual(400, importedStyle.Frame.ImageKeyframeMs);
 
                 var staleBadgePath = importedStyle.Toast.BadgeImages.CommonPath;
                 store.Update(importedGameId, data =>
@@ -736,11 +814,11 @@ namespace PlayniteAchievements.Services.Tests
                 var imported = importResult.ImportedData;
                 Assert.IsNotNull(imported);
                 Assert.IsFalse(importResult.HasIgnoredPackageImages);
-                Assert.IsTrue(imported.AchievementUnlockedIconOverrides[apiName].EndsWith(Path.Combine("icon_cache", importedGameId.ToString("D"), "custom", fileStem + ".png")));
-                Assert.IsTrue(imported.AchievementLockedIconOverrides[apiName].EndsWith(Path.Combine("icon_cache", importedGameId.ToString("D"), "custom", fileStem + ".locked.png")));
-                Assert.AreEqual("package note", imported.AchievementNotes[apiName]);
-                Assert.IsTrue(File.Exists(imported.AchievementUnlockedIconOverrides[apiName]));
-                Assert.IsTrue(File.Exists(imported.AchievementLockedIconOverrides[apiName]));
+                Assert.IsTrue(AchievementOverride.Project(imported.AchievementOverrides, o => o.UnlockedIconPath)[apiName].EndsWith(Path.Combine("icon_cache", importedGameId.ToString("D"), "custom", fileStem + ".png")));
+                Assert.IsTrue(AchievementOverride.Project(imported.AchievementOverrides, o => o.LockedIconPath)[apiName].EndsWith(Path.Combine("icon_cache", importedGameId.ToString("D"), "custom", fileStem + ".locked.png")));
+                Assert.AreEqual("package note", AchievementOverride.Project(imported.AchievementOverrides, o => o.Note)[apiName]);
+                Assert.IsTrue(File.Exists(AchievementOverride.Project(imported.AchievementOverrides, o => o.UnlockedIconPath)[apiName]));
+                Assert.IsTrue(File.Exists(AchievementOverride.Project(imported.AchievementOverrides, o => o.LockedIconPath)[apiName]));
                 AssertProviderOverride(imported, "Steam", "480");
             }
             finally
@@ -808,9 +886,9 @@ namespace PlayniteAchievements.Services.Tests
                 Assert.IsTrue(imported.ExcludedFromSummaries == true);
                 Assert.IsTrue(imported.CapstonesMaterialized);
                 Assert.AreEqual("imported-capstone", imported.Capstones.Single().ApiName);
-                Assert.AreEqual("https://example.com/new-unlocked.png", imported.AchievementUnlockedIconOverrides["ach_one"]);
-                Assert.AreEqual("https://example.com/new-locked.png", imported.AchievementLockedIconOverrides["ach_one"]);
-                Assert.AreEqual("imported note", imported.AchievementNotes["ach_one"]);
+                Assert.AreEqual("https://example.com/new-unlocked.png", AchievementOverride.Project(imported.AchievementOverrides, o => o.UnlockedIconPath)["ach_one"]);
+                Assert.AreEqual("https://example.com/new-locked.png", AchievementOverride.Project(imported.AchievementOverrides, o => o.LockedIconPath)["ach_one"]);
+                Assert.AreEqual("imported note", AchievementOverride.Project(imported.AchievementOverrides, o => o.Note)["ach_one"]);
                 AssertProviderOverride(imported, "Steam", "480");
                 Assert.IsNull(imported.UseSeparateLockedIconsOverride);
             }
@@ -889,11 +967,11 @@ namespace PlayniteAchievements.Services.Tests
                 Assert.IsNotNull(imported);
                 Assert.IsTrue(importResult.HasIgnoredPackageImages);
                 Assert.AreEqual(1, importResult.IgnoredPackageImageCount);
-                Assert.AreEqual(1, imported.AchievementUnlockedIconOverrides.Count);
-                Assert.AreEqual(1, imported.AchievementLockedIconOverrides.Count);
-                Assert.IsTrue(File.Exists(imported.AchievementUnlockedIconOverrides["ach_one"]));
-                Assert.IsTrue(File.Exists(imported.AchievementLockedIconOverrides["ach_two"]));
-                Assert.IsFalse(imported.AchievementUnlockedIconOverrides.ContainsKey("missing_api"));
+                Assert.AreEqual(1, AchievementOverride.Project(imported.AchievementOverrides, o => o.UnlockedIconPath).Count);
+                Assert.AreEqual(1, AchievementOverride.Project(imported.AchievementOverrides, o => o.LockedIconPath).Count);
+                Assert.IsTrue(File.Exists(AchievementOverride.Project(imported.AchievementOverrides, o => o.UnlockedIconPath)["ach_one"]));
+                Assert.IsTrue(File.Exists(AchievementOverride.Project(imported.AchievementOverrides, o => o.LockedIconPath)["ach_two"]));
+                Assert.IsFalse(AchievementOverride.Project(imported.AchievementOverrides, o => o.UnlockedIconPath).ContainsKey("missing_api"));
             }
             finally
             {
@@ -1098,8 +1176,9 @@ namespace PlayniteAchievements.Services.Tests
                 Assert.IsTrue(legacyOnly.UseSeparateLockedIconsOverride == true);
                 Assert.AreEqual("legacy-only-capstone", legacyOnly.Capstones.Single().ApiName);
                 CollectionAssert.AreEqual(new[] { "ach_one", "ach_two" }, legacyOnly.AchievementOrder);
-                Assert.AreEqual("Main", legacyOnly.AchievementCategoryOverrides["ach_one"]);
-                Assert.AreEqual("DLC|Singleplayer", legacyOnly.AchievementCategoryTypeOverrides["ach_one"]);
+                Assert.AreEqual("Main", legacyOnly.AchievementOverrides["ach_one"].Category);
+                Assert.IsNull(legacyOnly.AchievementOverrides["ach_one"].LegacyCategoryType);
+                Assert.AreEqual("Singleplayer", legacyOnly.AchievementOverrides["ach_one"].Tags);
                 CollectionAssert.AreEqual(new[] { "ach_one" }, legacyOnly.FilteredAchievementApiNames);
                 CollectionAssert.AreEqual(new[] { "ach_two" }, legacyOnly.SummaryFilteredAchievementApiNames);
                 AssertProviderOverride(legacyOnly, "RetroAchievements", "333");
@@ -1160,13 +1239,7 @@ namespace PlayniteAchievements.Services.Tests
 
                 store.AttachRuntimeSettings(settings);
 
-                Assert.AreEqual(0, settings.Persisted.ExcludedGameIds.Count);
-                Assert.AreEqual(0, settings.Persisted.ExcludedFromSummariesGameIds.Count);
-                Assert.AreEqual(0, settings.Persisted.SeparateLockedIconEnabledGameIds.Count);
-                Assert.AreEqual(0, settings.Persisted.ManualCapstones.Count);
-                Assert.AreEqual(0, settings.Persisted.AchievementOrderOverrides.Count);
-                Assert.AreEqual(0, settings.Persisted.AchievementCategoryOverrides.Count);
-                Assert.AreEqual(0, settings.Persisted.AchievementCategoryTypeOverrides.Count);
+                Assert.IsNotNull(settings.Persisted);
             }
             finally
             {
@@ -1205,54 +1278,10 @@ namespace PlayniteAchievements.Services.Tests
 
                 Assert.IsNotNull(imported);
                 Assert.AreEqual(gameId, imported.PlayniteGameId);
-                Assert.AreEqual("https://example.com/unlocked.png", imported.AchievementUnlockedIconOverrides["ach_one"]);
-                Assert.AreEqual("https://example.com/locked.png", imported.AchievementLockedIconOverrides["ach_one"]);
+                Assert.AreEqual("https://example.com/unlocked.png", AchievementOverride.Project(imported.AchievementOverrides, o => o.UnlockedIconPath)["ach_one"]);
+                Assert.AreEqual("https://example.com/locked.png", AchievementOverride.Project(imported.AchievementOverrides, o => o.LockedIconPath)["ach_one"]);
                 Assert.IsFalse(imported.ExcludedFromRefreshes.HasValue);
                 Assert.IsFalse(imported.ExcludedFromSummaries.HasValue);
-            }
-            finally
-            {
-                DeleteDirectory(tempDir);
-            }
-        }
-
-        [TestMethod]
-        public void GetExcludedSummaryGameIds_UsesDatabaseAsSourceOfTruthButKeepsFallbackForUnmigratedGames()
-        {
-            var tempDir = CreateTempDirectory();
-            var fallbackOverriddenGameId = Guid.NewGuid();
-            var fallbackOnlyGameId = Guid.NewGuid();
-            var databaseOnlyGameId = Guid.NewGuid();
-
-            try
-            {
-                var store = new GameCustomDataStore(tempDir);
-                var fallbackSettings = new PersistedSettings
-                {
-                    ExcludedFromSummariesGameIds = new HashSet<Guid>
-                    {
-                        fallbackOverriddenGameId,
-                        fallbackOnlyGameId
-                    }
-                };
-
-                store.Save(fallbackOverriddenGameId, new GameCustomDataFile
-                {
-                    PlayniteGameId = fallbackOverriddenGameId,
-                    UseSeparateLockedIconsOverride = true
-                });
-                store.Save(databaseOnlyGameId, new GameCustomDataFile
-                {
-                    PlayniteGameId = databaseOnlyGameId,
-                    ExcludedFromSummaries = true
-                });
-
-                var excluded = GameCustomDataLookup.GetExcludedSummaryGameIds(fallbackSettings, store);
-
-                Assert.IsFalse(excluded.Contains(fallbackOverriddenGameId));
-                Assert.IsTrue(excluded.Contains(fallbackOnlyGameId));
-                Assert.IsTrue(excluded.Contains(databaseOnlyGameId));
-                Assert.AreEqual(2, excluded.Count);
             }
             finally
             {
@@ -1294,52 +1323,6 @@ namespace PlayniteAchievements.Services.Tests
             {
                 DeleteDirectory(tempDir);
             }
-        }
-
-        [TestMethod]
-        public void PersistedSettingsSerialization_OmitsRuntimeProjectedCustomDataFields()
-        {
-            var gameId = Guid.NewGuid();
-            var persisted = new PersistedSettings
-            {
-                GlobalLanguage = "english",
-                ExcludedGameIds = new HashSet<Guid> { gameId },
-                ExcludedFromSummariesGameIds = new HashSet<Guid> { gameId },
-                SeparateLockedIconEnabledGameIds = new HashSet<Guid> { gameId },
-                ManualCapstones = new Dictionary<Guid, string>
-                {
-                    [gameId] = "capstone"
-                },
-                AchievementOrderOverrides = new Dictionary<Guid, List<string>>
-                {
-                    [gameId] = new List<string> { "ach_one" }
-                },
-                AchievementCategoryOverrides = new Dictionary<Guid, Dictionary<string, string>>
-                {
-                    [gameId] = new Dictionary<string, string>
-                    {
-                        ["ach_one"] = "Category"
-                    }
-                },
-                AchievementCategoryTypeOverrides = new Dictionary<Guid, Dictionary<string, string>>
-                {
-                    [gameId] = new Dictionary<string, string>
-                    {
-                        ["ach_one"] = "DLC"
-                    }
-                }
-            };
-
-            var json = JsonConvert.SerializeObject(persisted);
-
-            Assert.IsTrue(json.Contains(nameof(PersistedSettings.GlobalLanguage)));
-            Assert.IsFalse(json.Contains(nameof(PersistedSettings.ExcludedGameIds)));
-            Assert.IsFalse(json.Contains(nameof(PersistedSettings.ExcludedFromSummariesGameIds)));
-            Assert.IsFalse(json.Contains(nameof(PersistedSettings.SeparateLockedIconEnabledGameIds)));
-            Assert.IsFalse(json.Contains(nameof(PersistedSettings.ManualCapstones)));
-            Assert.IsFalse(json.Contains(nameof(PersistedSettings.AchievementOrderOverrides)));
-            Assert.IsFalse(json.Contains(nameof(PersistedSettings.AchievementCategoryOverrides)));
-            Assert.IsFalse(json.Contains(nameof(PersistedSettings.AchievementCategoryTypeOverrides)));
         }
 
         [TestMethod]
@@ -1423,6 +1406,88 @@ namespace PlayniteAchievements.Services.Tests
             Assert.IsNull(data.ShadPS4MatchIdOverride);
             Assert.IsNull(data.ForceUseExophase);
             Assert.IsNull(data.ExophaseSlugOverride);
+        }
+
+        [TestMethod]
+        public void Update_WriterOnAnotherThreadDoesNotOverwriteAConcurrentUpdate()
+        {
+            var tempDir = CreateTempDirectory();
+            var gameId = Guid.NewGuid();
+            try
+            {
+                var store = new GameCustomDataStore(tempDir);
+                store.Update(gameId, data => data.AchievementOrder = new List<string> { "seed" });
+
+                using (var entered = new System.Threading.ManualResetEventSlim())
+                using (var release = new System.Threading.ManualResetEventSlim())
+                {
+                    // The background writer reads the record, then stalls before writing it.
+                    var background = System.Threading.Tasks.Task.Run(() => store.Update(gameId, data =>
+                    {
+                        entered.Set();
+                        release.Wait(TimeSpan.FromSeconds(10));
+                        data.AchievementOrder = new List<string> { "background" };
+                    }));
+                    Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)));
+
+                    // The settings write starts while the background writer holds its read.
+                    var settings = System.Threading.Tasks.Task.Run(() => store.Update(gameId, data =>
+                        data.NotificationBehaviorOverride = new GameNotificationBehaviorOverride
+                        {
+                            EnableNotifications = true,
+                            EnableProgressToasts = true,
+                            ProgressToastIntervalPercent = 25
+                        }));
+                    System.Threading.Thread.Sleep(200);
+                    release.Set();
+
+                    Assert.IsTrue(System.Threading.Tasks.Task.WaitAll(new[] { background, settings }, TimeSpan.FromSeconds(10)));
+                }
+
+                Assert.IsTrue(store.TryLoad(gameId, out var stored));
+                CollectionAssert.AreEqual(new[] { "background" }, stored.AchievementOrder);
+                Assert.AreEqual(25, stored.NotificationBehaviorOverride?.ProgressToastIntervalPercent);
+
+                // And from the database, not just the cache.
+                Assert.IsTrue(new GameCustomDataStore(tempDir).TryLoad(gameId, out var reread));
+                CollectionAssert.AreEqual(new[] { "background" }, reread.AchievementOrder);
+                Assert.AreEqual(25, reread.NotificationBehaviorOverride?.ProgressToastIntervalPercent);
+            }
+            finally
+            {
+                DeleteDirectory(tempDir);
+            }
+        }
+
+        [TestMethod]
+        public void BeginBatch_KeepsAWriteThatLandedBeforeTheBatchCommitted()
+        {
+            var tempDir = CreateTempDirectory();
+            var gameId = Guid.NewGuid();
+            try
+            {
+                var store = new GameCustomDataStore(tempDir);
+                store.Update(gameId, data => data.AchievementOrder = new List<string> { "seed" });
+
+                using (store.BeginBatch())
+                {
+                    store.Update(gameId, data => data.AchievementOrder = new List<string> { "batched" });
+                    System.Threading.Tasks.Task.Run(() => store.Update(gameId, data =>
+                        data.NotificationBehaviorOverride = new GameNotificationBehaviorOverride
+                        {
+                            EnableNotifications = true,
+                            ProgressToastIntervalPercent = 25
+                        })).Wait();
+                }
+
+                Assert.IsTrue(new GameCustomDataStore(tempDir).TryLoad(gameId, out var reread));
+                CollectionAssert.AreEqual(new[] { "batched" }, reread.AchievementOrder);
+                Assert.AreEqual(25, reread.NotificationBehaviorOverride?.ProgressToastIntervalPercent);
+            }
+            finally
+            {
+                DeleteDirectory(tempDir);
+            }
         }
 
         private static string CreateTempDirectory()

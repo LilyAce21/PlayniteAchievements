@@ -24,9 +24,9 @@ namespace PlayniteAchievements.Tests.Views
             var focusOrder = ReadFocusButtonOrder();
 
             Assert.AreEqual(
-                5,
+                7,
                 xamlOrder.Count,
-                "Expected 5 tabs in the nav rail; update this test if a tab was added or removed.");
+                "Expected 7 tabs in the nav rail; update this test if a tab was added or removed.");
 
             CollectionAssert.AreEqual(
                 xamlOrder,
@@ -64,7 +64,7 @@ namespace PlayniteAchievements.Tests.Views
         {
             var xaml = ReadControlXaml();
 
-            // The rail is five tabs, so it lists them flat. The general Overrides tab folded into the
+            // The rail lists its tabs flat. The Overrides tab folded into the
             // Overview, which left each remaining group with a single entry, and the headers went
             // with it.
             var formerHeaderKeys = new[]

@@ -13,7 +13,7 @@ namespace PlayniteAchievements.Models.Tests
     public class CustomRefreshPresetTests
     {
         [TestMethod]
-        public void NormalizePresets_RemovesInvalidNames_DedupesAndCaps()
+        public void NormalizePresets_RemovesInvalidNames_DedupesAndKeepsEveryPreset()
         {
             var presets = new List<CustomRefreshPreset>
             {
@@ -32,9 +32,10 @@ namespace PlayniteAchievements.Models.Tests
                 });
             }
 
-            var normalized = CustomRefreshPreset.NormalizePresets(presets, CustomRefreshPreset.MaxPresetCount);
+            var normalized = CustomRefreshPreset.NormalizePresets(presets);
 
-            Assert.AreEqual(CustomRefreshPreset.MaxPresetCount, normalized.Count);
+            // No limit: every named, distinct preset is kept ("Alpha" once plus the 60 numbered).
+            Assert.AreEqual(61, normalized.Count);
             Assert.IsTrue(normalized.All(preset => !string.IsNullOrWhiteSpace(preset.Name)));
             Assert.AreEqual(
                 normalized.Count,
@@ -205,156 +206,6 @@ namespace PlayniteAchievements.Models.Tests
         }
 
         [TestMethod]
-        public void PersistedSettings_NormalizesAchievementOverrides()
-        {
-            var gameId = Guid.NewGuid();
-            var removedGameId = Guid.NewGuid();
-
-            var settings = new PersistedSettings
-            {
-                AchievementOrderOverrides = new Dictionary<Guid, List<string>>
-                {
-                    [gameId] = new List<string> { "  First  ", string.Empty, "FIRST", null, "Second " },
-                    [removedGameId] = new List<string>()
-                },
-                AchievementCategoryOverrides = new Dictionary<Guid, Dictionary<string, string>>
-                {
-                    [gameId] = new Dictionary<string, string>
-                    {
-                        ["  AchA  "] = "  Story ",
-                        [" "] = "Invalid",
-                        ["AchB"] = " ",
-                        ["aChA"] = "Updated"
-                    },
-                    [removedGameId] = new Dictionary<string, string>()
-                },
-                AchievementCategoryTypeOverrides = new Dictionary<Guid, Dictionary<string, string>>
-                {
-                    [gameId] = new Dictionary<string, string>
-                    {
-                        ["  AchA  "] = "  dlc ",
-                        [" "] = "base",
-                        ["AchB"] = " multiplayer, dlc ",
-                        ["aChA"] = "base",
-                        ["AchD"] = "default",
-                        ["AchC"] = "unsupported"
-                    },
-                    [removedGameId] = new Dictionary<string, string>()
-                }
-            };
-
-            Assert.AreEqual(1, settings.AchievementOrderOverrides.Count);
-            CollectionAssert.AreEqual(
-                new List<string> { "First", "Second" },
-                settings.AchievementOrderOverrides[gameId]);
-
-            Assert.AreEqual(1, settings.AchievementCategoryOverrides.Count);
-            var categoryMap = settings.AchievementCategoryOverrides[gameId];
-            Assert.AreEqual(1, categoryMap.Count);
-            Assert.IsTrue(categoryMap.TryGetValue("acha", out var value));
-            Assert.AreEqual("Updated", value);
-
-            Assert.AreEqual(1, settings.AchievementCategoryTypeOverrides.Count);
-            var categoryTypeMap = settings.AchievementCategoryTypeOverrides[gameId];
-            Assert.AreEqual(3, categoryTypeMap.Count);
-            Assert.IsTrue(categoryTypeMap.TryGetValue("acha", out var categoryTypeValue));
-            Assert.AreEqual("Base", categoryTypeValue);
-            Assert.IsTrue(categoryTypeMap.TryGetValue("achb", out var multiCategoryTypeValue));
-            Assert.AreEqual("DLC|Multiplayer", multiCategoryTypeValue);
-            Assert.IsTrue(categoryTypeMap.TryGetValue("achd", out var defaultCategoryTypeValue));
-            Assert.AreEqual("Default", defaultCategoryTypeValue);
-        }
-
-        [TestMethod]
-        public void PersistedSettingsClone_DeepCopiesAchievementOverrides()
-        {
-            var gameId = Guid.NewGuid();
-            var settings = new PersistedSettings
-            {
-                AchievementOrderOverrides = new Dictionary<Guid, List<string>>
-                {
-                    [gameId] = new List<string> { "One", "Two" }
-                },
-                AchievementCategoryOverrides = new Dictionary<Guid, Dictionary<string, string>>
-                {
-                    [gameId] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["One"] = "Story"
-                    }
-                },
-                AchievementCategoryTypeOverrides = new Dictionary<Guid, Dictionary<string, string>>
-                {
-                    [gameId] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["One"] = "DLC"
-                    }
-                }
-            };
-
-            var clone = settings.Clone();
-
-            Assert.AreNotSame(settings.AchievementOrderOverrides, clone.AchievementOrderOverrides);
-            Assert.AreNotSame(settings.AchievementOrderOverrides[gameId], clone.AchievementOrderOverrides[gameId]);
-            Assert.AreNotSame(settings.AchievementCategoryOverrides, clone.AchievementCategoryOverrides);
-            Assert.AreNotSame(settings.AchievementCategoryOverrides[gameId], clone.AchievementCategoryOverrides[gameId]);
-            Assert.AreNotSame(settings.AchievementCategoryTypeOverrides, clone.AchievementCategoryTypeOverrides);
-            Assert.AreNotSame(settings.AchievementCategoryTypeOverrides[gameId], clone.AchievementCategoryTypeOverrides[gameId]);
-
-            clone.AchievementOrderOverrides[gameId].Add("Three");
-            clone.AchievementCategoryOverrides[gameId]["Two"] = "Combat";
-            clone.AchievementCategoryTypeOverrides[gameId]["Two"] = "Multiplayer";
-
-            Assert.AreEqual(2, settings.AchievementOrderOverrides[gameId].Count);
-            Assert.IsFalse(settings.AchievementCategoryOverrides[gameId].ContainsKey("Two"));
-            Assert.IsFalse(settings.AchievementCategoryTypeOverrides[gameId].ContainsKey("Two"));
-        }
-
-        [TestMethod]
-        public void SettingsExtensions_CopyFromAndClone_PreserveAchievementOverrides()
-        {
-            var gameId = Guid.NewGuid();
-            var source = new PersistedSettings
-            {
-                AchievementOrderOverrides = new Dictionary<Guid, List<string>>
-                {
-                    [gameId] = new List<string> { "Alpha", "Beta" }
-                },
-                AchievementCategoryOverrides = new Dictionary<Guid, Dictionary<string, string>>
-                {
-                    [gameId] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["Alpha"] = "Category A"
-                    }
-                },
-                AchievementCategoryTypeOverrides = new Dictionary<Guid, Dictionary<string, string>>
-                {
-                    [gameId] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["Alpha"] = "Singleplayer"
-                    }
-                }
-            };
-
-            var target = new PersistedSettings();
-            target.CopyFrom(source);
-
-            Assert.AreEqual(2, target.AchievementOrderOverrides[gameId].Count);
-            Assert.AreEqual("Category A", target.AchievementCategoryOverrides[gameId]["alpha"]);
-            Assert.AreEqual("Singleplayer", target.AchievementCategoryTypeOverrides[gameId]["alpha"]);
-            Assert.AreNotSame(source.AchievementOrderOverrides[gameId], target.AchievementOrderOverrides[gameId]);
-            Assert.AreNotSame(source.AchievementCategoryOverrides[gameId], target.AchievementCategoryOverrides[gameId]);
-            Assert.AreNotSame(source.AchievementCategoryTypeOverrides[gameId], target.AchievementCategoryTypeOverrides[gameId]);
-
-            var clone = SettingsExtensions.Clone(source);
-            Assert.AreEqual(2, clone.AchievementOrderOverrides[gameId].Count);
-            Assert.AreEqual("Category A", clone.AchievementCategoryOverrides[gameId]["alpha"]);
-            Assert.AreEqual("Singleplayer", clone.AchievementCategoryTypeOverrides[gameId]["alpha"]);
-            Assert.AreNotSame(source.AchievementOrderOverrides[gameId], clone.AchievementOrderOverrides[gameId]);
-            Assert.AreNotSame(source.AchievementCategoryOverrides[gameId], clone.AchievementCategoryOverrides[gameId]);
-            Assert.AreNotSame(source.AchievementCategoryTypeOverrides[gameId], clone.AchievementCategoryTypeOverrides[gameId]);
-        }
-
-        [TestMethod]
         public void AchievementOrderHelper_TryReorder_SingleRowMove()
         {
             var source = new List<string> { "A", "B", "C", "D" };
@@ -424,25 +275,19 @@ namespace PlayniteAchievements.Models.Tests
         }
 
         [TestMethod]
-        public void AchievementCategoryTypeHelper_NormalizesAndFormatsMultiValues()
+        public void KindsAndTags_NormalizeAndFormatMultiValues()
         {
-            var normalized = AchievementCategoryTypeHelper.Normalize("multiplayer, dlc | base");
-            Assert.AreEqual("Base|DLC|Multiplayer", normalized);
-            Assert.AreEqual("Base, DLC, Multiplayer", AchievementCategoryTypeHelper.ToDisplayText(normalized));
-
-            var filteredLegacyNormalized = AchievementCategoryTypeHelper.Normalize("ignored|dlc");
-            Assert.AreEqual("DLC", filteredLegacyNormalized);
-            Assert.AreEqual("DLC", AchievementCategoryTypeHelper.ToDisplayText(filteredLegacyNormalized));
+            Assert.AreEqual("Base|DLC", CategoryKindHelper.Normalize("dlc | base"));
+            Assert.AreEqual("Multiplayer", AchievementTagHelper.Normalize("multiplayer, dlc | base"));
+            Assert.AreEqual("Base, DLC", CategoryKindHelper.ToDisplayText("base|dlc"));
+            Assert.AreEqual("Multiplayer", AchievementTagHelper.ToDisplayText("multiplayer"));
         }
 
         [TestMethod]
-        public void AchievementCategoryTypeHelper_DefaultFallbacksAndMerging()
+        public void CategoryLabels_DefaultFallbacks()
         {
-            Assert.AreEqual("Default", AchievementCategoryTypeHelper.NormalizeOrDefault(null));
-            Assert.AreEqual("Default", AchievementCategoryTypeHelper.NormalizeOrDefault("unknown"));
-            Assert.AreEqual("DLC|Multiplayer", AchievementCategoryTypeHelper.Normalize("default|dlc|multiplayer"));
-            Assert.AreEqual("Default", AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(null));
-            Assert.AreEqual("Label", AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(" Label "));
+            Assert.AreEqual("Default", AchievementCategoryHelper.NormalizeCategoryOrDefault(null));
+            Assert.AreEqual("Label", AchievementCategoryHelper.NormalizeCategoryOrDefault(" Label "));
         }
     }
 }

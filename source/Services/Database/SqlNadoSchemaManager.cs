@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using PlayniteAchievements.Services.Achievements;
 using PlayniteAchievements.Services.Database.Rows;
 
 namespace PlayniteAchievements.Services.Database
@@ -13,7 +14,58 @@ namespace PlayniteAchievements.Services.Database
     {
         // v18: AchievementFilters became the general AchievementOverrides mirror, adding the
         // user-editable points and trophy type alongside the two filter flags.
-        public const int SchemaVersion = 18;
+        // v20: metadata state tables (MetadataApplied, MetadataCoverage, MetadataSourceSnapshots,
+        // MetadataSourcePages) hold the applied metadata links, per-source snapshots and source
+        // page slugs.
+        // v21: PlatformDefinitions.MetadataOrder holds each achievement's position in the list
+        // of the metadata source chosen for order.
+        // v22: the platform's definitions table is PlatformDefinitions, AchievementMetadataLayer
+        // holds what metadata sources supplied, AchievementOverrides carries the whole custom
+        // layer, and AchievementDefinitions is the view resolving custom over metadata over
+        // platform, which the plugin and other add-ons read.
+        // v23: the custom layer tables (CustomLayerAchievements, CustomLayerGames,
+        // CustomLayerCategories) are the only store of custom data; the mirror tables earlier
+        // versions rebuilt from GameCustomData are dropped.
+        // v24: each custom value has one home in those tables; the v23 tables are dropped and
+        // GameCustomData moves in again.
+        public const int SchemaVersion = 24;
+
+        /// <summary>The plugin's one database: platform data, metadata and custom data.</summary>
+        internal const string DatabaseFileName = "achievement_cache.db";
+
+        /// <summary>
+        /// Every table of the platform and metadata layers, children first. Clearing these clears
+        /// the platform data of every game, and the metadata stored against it, while the custom
+        /// layer tables and the capture index stay.
+        /// </summary>
+        internal static readonly IReadOnlyList<string> PlatformAndMetadataTables = new[]
+        {
+            AchievementEstimatedLayerSql.TableName,
+            "AchievementMetadataLayer",
+            "MetadataApplied",
+            "MetadataCoverage",
+            "MetadataSourceSnapshots",
+            "MetadataSourcePages",
+            "UserAchievements",
+            "UserGameProgress",
+            "PlatformDefinitions",
+            "Games",
+            "Users",
+            "FriendOwnership",
+            "ProviderGameDefinitionState"
+        };
+
+        /// <summary>Deletes every row of <see cref="PlatformAndMetadataTables"/> in one transaction.</summary>
+        internal static void ClearPlatformAndMetadata(SQLiteDatabase db)
+        {
+            db.RunTransaction(() =>
+            {
+                foreach (var table in PlatformAndMetadataTables)
+                {
+                    db.ExecuteNonQuery("DELETE FROM " + table + ";");
+                }
+            });
+        }
         private const string LegacyGamesProviderGameIdIndexName = "UX_Games_Provider_GameId";
         private const string GamesProviderGameIdNonRaIndexName = "UX_Games_Provider_GameId_NonRA";
         private const string GamesProviderGameIdLookupIndexName = "IX_Games_Provider_GameId";
@@ -34,6 +86,7 @@ namespace PlayniteAchievements.Services.Database
             db.ExecuteNonQuery("PRAGMA synchronous = NORMAL;");
             db.ExecuteNonQuery("PRAGMA foreign_keys = ON;");
             db.ExecuteNonQuery("PRAGMA temp_store = MEMORY;");
+            RenameDefinitionsToPlatformDefinitions(db);
 
             ExecuteSafe(db, @"CREATE TABLE IF NOT EXISTS CacheMetadata (
                 Key TEXT PRIMARY KEY NOT NULL,
@@ -70,11 +123,14 @@ namespace PlayniteAchievements.Services.Database
                 LibrarySourceName TEXT NULL,
                 IconPath TEXT NULL,
                 CoverPath TEXT NULL,
+                RaritySource TEXT NULL,
+                PlatformFields INTEGER NULL,
+                MetadataFields INTEGER NULL,
                 FirstSeenUtc TEXT NOT NULL,
                 LastUpdatedUtc TEXT NOT NULL
             );");
 
-            ExecuteSafe(db, @"CREATE TABLE IF NOT EXISTS AchievementDefinitions (
+            ExecuteSafe(db, @"CREATE TABLE IF NOT EXISTS PlatformDefinitions (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT,
                 GameId INTEGER NOT NULL,
                 ApiName TEXT NOT NULL COLLATE NOCASE,
@@ -85,13 +141,15 @@ namespace PlayniteAchievements.Services.Database
                 Points INTEGER NULL,
                 ScaledPoints INTEGER NULL,
                 Category TEXT NOT NULL DEFAULT 'Default',
-                CategoryType TEXT NOT NULL DEFAULT 'Default',
+                Tags TEXT NULL,
+                CategoryKind TEXT NULL,
                 TrophyType TEXT NULL,
                 Hidden INTEGER NOT NULL DEFAULT 0,
                 IsCapstone INTEGER NOT NULL DEFAULT 0,
                 GlobalPercentUnlocked REAL NULL,
                 Rarity TEXT NOT NULL DEFAULT 'Common',
                 ProgressMax INTEGER NULL,
+                MetadataOrder INTEGER NULL,
                 CreatedUtc TEXT NOT NULL,
                 UpdatedUtc TEXT NOT NULL,
                 FOREIGN KEY (GameId) REFERENCES Games(Id) ON DELETE CASCADE,
@@ -99,7 +157,7 @@ namespace PlayniteAchievements.Services.Database
             );");
 
             ExecuteSafe(db, @"CREATE INDEX IF NOT EXISTS IX_AchievementDefinitions_GameId
-                ON AchievementDefinitions (GameId);");
+                ON PlatformDefinitions (GameId);");
 
             ExecuteSafe(db, @"CREATE TABLE IF NOT EXISTS UserGameProgress (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -141,7 +199,7 @@ namespace PlayniteAchievements.Services.Database
                 LastUpdatedUtc TEXT NOT NULL,
                 CreatedUtc TEXT NOT NULL,
                 FOREIGN KEY (UserGameProgressId) REFERENCES UserGameProgress(Id) ON DELETE CASCADE,
-                FOREIGN KEY (AchievementDefinitionId) REFERENCES AchievementDefinitions(Id) ON DELETE CASCADE,
+                FOREIGN KEY (AchievementDefinitionId) REFERENCES PlatformDefinitions(Id) ON DELETE CASCADE,
                 UNIQUE (UserGameProgressId, AchievementDefinitionId)
             );");
 
@@ -153,7 +211,8 @@ namespace PlayniteAchievements.Services.Database
 
             EnsureFriendOwnershipTable(db);
             EnsureProviderGameDefinitionStateTable(db);
-            EnsureAchievementOverridesTable(db);
+            AchievementLayerSql.EnsureCustomLayerTables(db);
+            EnsureMetadataStateTables(db);
 
             var storedVersion = GetStoredSchemaVersion(db);
             var verification = VerifyRequiredColumns(db);
@@ -162,8 +221,6 @@ namespace PlayniteAchievements.Services.Database
             {
                 // Create ProviderKey-dependent indexes (only after verifying schema is correct)
                 CreateProviderKeyIndexes(db);
-
-                BackfillRequiredAchievementCategoryValues(db);
 
                 // Schema is correct - ensure version is set if needed
                 if (storedVersion < SchemaVersion)
@@ -212,8 +269,6 @@ namespace PlayniteAchievements.Services.Database
                 "INSERT OR REPLACE INTO CacheMetadata (Key, Value) VALUES (?, ?);",
                 "schema_version",
                 SchemaVersion.ToString(CultureInfo.InvariantCulture));
-
-            BackfillRequiredAchievementCategoryValues(db);
         }
 
         // One-time data cleanups tied to schema version upgrades. Runs before the stored version is
@@ -225,6 +280,7 @@ namespace PlayniteAchievements.Services.Database
                 return;
             }
 
+            BackfillRequiredAchievementCategoryValues(db);
             if (storedVersion < 16)
             {
                 CleanupZeroUnlockProviderOnlyFriendOwnership(db);
@@ -267,6 +323,35 @@ namespace PlayniteAchievements.Services.Database
             {
                 _logger?.Error(ex, "[Schema] v16 zero-unlock provider-only friend ownership cleanup failed.");
             }
+        }
+
+        /// <summary>
+        /// Before v22 the platform's definitions were the AchievementDefinitions table. That name is
+        /// now the resolved view other add-ons read, so the table is renamed; SQLite rewrites the
+        /// foreign keys, indexes and triggers that point at it.
+        /// </summary>
+        private void RenameDefinitionsToPlatformDefinitions(SQLiteDatabase db)
+        {
+            var isTable = db.ExecuteScalar<long>(
+                "SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = 'AchievementDefinitions';") > 0;
+            if (!isTable)
+            {
+                return;
+            }
+
+            ExecuteSafe(db, "PRAGMA legacy_alter_table = OFF;");
+            // AchievementDefinitions is still the table here, and DROP VIEW on a table name fails.
+            foreach (var view in AchievementLayerSql.AllViewNames.Where(name => name != AchievementLayerSql.ViewName))
+            {
+                ExecuteSafe(db, "DROP VIEW IF EXISTS " + view + ";");
+            }
+
+            string backupPath = null;
+            ExecuteSchemaChangeWithBackup(
+                db,
+                "ALTER TABLE AchievementDefinitions RENAME TO PlatformDefinitions;",
+                ref backupPath,
+                "Renamed AchievementDefinitions to PlatformDefinitions.");
         }
 
         private void ExecuteSafe(SQLiteDatabase db, string sql)
@@ -333,7 +418,36 @@ namespace PlayniteAchievements.Services.Database
             EnsureFriendOwnershipIndexes(db);
             EnsureProviderGameDefinitionStateTable(db);
             EnsureProviderGameDefinitionStateIndexes(db);
-            EnsureAchievementOverridesTable(db);
+            EnsureMetadataStateTables(db);
+            EnsureMetadataStateIndexes(db);
+            EnsureAchievementLayers(db);
+        }
+
+        /// <summary>
+        /// Creates the metadata layer table and its delete trigger, and recreates the views that
+        /// resolve it over the definitions when they differ from this code's. Runs once the definitions table is verified.
+        /// </summary>
+        private void EnsureAchievementLayers(SQLiteDatabase db)
+        {
+            ExecuteSafe(db, AchievementLayerSql.CreateTableSql);
+            ExecuteSafe(db, AchievementLayerSql.CreateTriggerSql);
+            ExecuteSafe(db, AchievementEstimatedLayerSql.CreateTableSql);
+            ExecuteSafe(db, AchievementEstimatedLayerSql.CreateTriggerSql);
+            ExecuteSafe(db, AchievementLayerSql.CreateCapturesTableSql);
+            if (!AchievementLayerSql.ViewsAreCurrent(db))
+            {
+                foreach (var sql in AchievementLayerSql.RecreateViewSql())
+                {
+                    ExecuteSafe(db, sql);
+                }
+            }
+
+            // Derived from GameCustomData, which the custom layer tables replace. An earlier
+            // version run on this database recreates and rebuilds them for itself.
+            foreach (var table in AchievementLayerSql.RetiredMirrorTables)
+            {
+                ExecuteSafe(db, "DROP TABLE IF EXISTS " + table + ";");
+            }
         }
 
         private void EnsureFriendOwnershipTable(SQLiteDatabase db)
@@ -369,38 +483,6 @@ namespace PlayniteAchievements.Services.Database
                 ON FriendOwnership (LastScrapedUtc, LastScrapeStatus);");
         }
 
-        // Derived mirror of the per-game achievement filter lists stored in game_custom_data.db
-        // (a separate SQLite file the summary queries cannot join to). Fully resynced from
-        // custom data at startup and on every CustomDataChanged; refresh saves never touch it.
-        // The UNIQUE index prefix-covers the summary queries' (PlayniteGameId, ApiName)
-        // anti-join probe.
-        /// <summary>
-        /// The per-achievement override mirror: the SQL-side view of the custom-data store's
-        /// per-achievement records, so summary aggregates can resolve user customization in a join
-        /// instead of a hydration pass.
-        /// </summary>
-        /// <remarks>
-        /// This supersedes the narrower AchievementFilters table, which carried only the two filter
-        /// kinds as (game, apiName, kind) rows. The old table is dropped rather than migrated: the
-        /// mirror is derived state, fully rebuilt from the blob by the startup resync, so copying
-        /// rows would only duplicate what the resync writes anyway.
-        /// </remarks>
-        private void EnsureAchievementOverridesTable(SQLiteDatabase db)
-        {
-            ExecuteSafe(db, @"CREATE TABLE IF NOT EXISTS AchievementOverrides (
-                Id INTEGER PRIMARY KEY AUTOINCREMENT,
-                PlayniteGameId TEXT NOT NULL COLLATE NOCASE,
-                ApiName TEXT NOT NULL COLLATE NOCASE,
-                Points INTEGER NULL,
-                TrophyType TEXT NULL COLLATE NOCASE,
-                IsFiltered INTEGER NOT NULL DEFAULT 0,
-                IsSummaryFiltered INTEGER NOT NULL DEFAULT 0,
-                UpdatedUtc TEXT NOT NULL,
-                UNIQUE (PlayniteGameId, ApiName)
-            );");
-            ExecuteSafe(db, "DROP TABLE IF EXISTS AchievementFilters;");
-        }
-
         private void EnsureProviderGameDefinitionStateTable(SQLiteDatabase db)
         {
             ExecuteSafe(db, @"CREATE TABLE IF NOT EXISTS ProviderGameDefinitionState (
@@ -431,25 +513,77 @@ namespace PlayniteAchievements.Services.Database
                 ON ProviderGameDefinitionState (Status, LastCheckedUtc);");
         }
 
+        /// <summary>
+        /// Creates the metadata state tables: the applied metadata per game (MetadataApplied),
+        /// the per-source match coverage of that applied state (MetadataCoverage), the fetched
+        /// rows per game and source (MetadataSourceSnapshots), and the linked source page slugs
+        /// per game, source and site (MetadataSourcePages).
+        /// </summary>
+        private void EnsureMetadataStateTables(SQLiteDatabase db)
+        {
+            ExecuteSafe(db, @"CREATE TABLE IF NOT EXISTS MetadataApplied (
+                PlayniteGameId TEXT PRIMARY KEY NOT NULL,
+                IconSourceKey TEXT NULL COLLATE NOCASE,
+                CapstoneArtUrl TEXT NULL,
+                CapstoneTitle TEXT NULL,
+                CapstoneDescription TEXT NULL,
+                CapstoneMatchApiName TEXT NULL,
+                CategoryCapstonesJson TEXT NULL,
+                IconApiNamesJson TEXT NULL,
+                IconFallbackApiNamesJson TEXT NULL,
+                UpdatedUtc TEXT NOT NULL
+            );");
+
+            ExecuteSafe(db, @"CREATE TABLE IF NOT EXISTS MetadataCoverage (
+                PlayniteGameId TEXT NOT NULL,
+                SourceKey TEXT NOT NULL COLLATE NOCASE,
+                Matched INTEGER NOT NULL,
+                Total INTEGER NOT NULL,
+                Fields INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (PlayniteGameId, SourceKey)
+            );");
+
+            ExecuteSafe(db, @"CREATE TABLE IF NOT EXISTS MetadataSourceSnapshots (
+                PlayniteGameId TEXT NOT NULL,
+                SourceKey TEXT NOT NULL COLLATE NOCASE,
+                LinkId TEXT NULL,
+                RowsJson TEXT NOT NULL,
+                MatchesJson TEXT NULL,
+                UpdatedUtc TEXT NOT NULL,
+                PRIMARY KEY (PlayniteGameId, SourceKey)
+            );");
+
+            ExecuteSafe(db, @"CREATE TABLE IF NOT EXISTS MetadataSourcePages (
+                PlayniteGameId TEXT NOT NULL,
+                SourceKey TEXT NOT NULL COLLATE NOCASE,
+                LinkName TEXT NOT NULL,
+                Site TEXT NOT NULL COLLATE NOCASE,
+                PageSlug TEXT NULL,
+                PRIMARY KEY (PlayniteGameId, SourceKey, Site)
+            );");
+        }
+
+        private void EnsureMetadataStateIndexes(SQLiteDatabase db)
+        {
+            ExecuteSafe(db, @"CREATE INDEX IF NOT EXISTS IX_MetadataSourcePages_SourceKey
+                ON MetadataSourcePages (SourceKey);");
+        }
+
+        // Writers store CategoryPathHelper.NormalizePath, which is never blank, so only rows an
+        // older version wrote can match; it runs with the upgrade cleanups.
         private void BackfillRequiredAchievementCategoryValues(SQLiteDatabase db)
         {
             ExecuteSafe(
                 db,
-                "UPDATE AchievementDefinitions " +
+                "UPDATE PlatformDefinitions " +
                 "SET Category = 'Default' " +
                 "WHERE Category IS NULL OR TRIM(Category) = '';");
-
-            ExecuteSafe(
-                db,
-                "UPDATE AchievementDefinitions " +
-                "SET CategoryType = 'Default' " +
-                "WHERE CategoryType IS NULL OR TRIM(CategoryType) = '';");
         }
 
         private string ReconcileSchema(SQLiteDatabase db)
         {
             var backupPath = default(string);
-            var definitionColumns = GetColumnNames(db, "AchievementDefinitions");
+            var definitionColumns = GetColumnNames(db, "PlatformDefinitions");
 
             if (!definitionColumns.Contains("unlockediconpath"))
             {
@@ -457,7 +591,7 @@ namespace PlayniteAchievements.Services.Database
                 {
                     ExecuteSchemaChangeWithBackup(
                         db,
-                        "ALTER TABLE AchievementDefinitions RENAME COLUMN IconUnlockedPath TO UnlockedIconPath;",
+                        "ALTER TABLE PlatformDefinitions RENAME COLUMN IconUnlockedPath TO UnlockedIconPath;",
                         ref backupPath,
                         "Renamed IconUnlockedPath to UnlockedIconPath.");
                 }
@@ -465,21 +599,29 @@ namespace PlayniteAchievements.Services.Database
                 {
                     ExecuteSchemaChangeWithBackup(
                         db,
-                        "ALTER TABLE AchievementDefinitions RENAME COLUMN IconPath TO UnlockedIconPath;",
+                        "ALTER TABLE PlatformDefinitions RENAME COLUMN IconPath TO UnlockedIconPath;",
                         ref backupPath,
                         "Renamed IconPath to UnlockedIconPath.");
                 }
             }
 
-            definitionColumns = GetColumnNames(db, "AchievementDefinitions");
-            EnsureColumn(db, "AchievementDefinitions", "LockedIconPath", "TEXT NULL", definitionColumns, ref backupPath);
-            EnsureColumn(db, "AchievementDefinitions", "Points", "INTEGER NULL", definitionColumns, ref backupPath);
-            EnsureColumn(db, "AchievementDefinitions", "Category", "TEXT NOT NULL DEFAULT 'Default'", definitionColumns, ref backupPath);
-            EnsureColumn(db, "AchievementDefinitions", "CategoryType", "TEXT NOT NULL DEFAULT 'Default'", definitionColumns, ref backupPath);
-            EnsureColumn(db, "AchievementDefinitions", "TrophyType", "TEXT NULL", definitionColumns, ref backupPath);
-            EnsureColumn(db, "AchievementDefinitions", "IsCapstone", "INTEGER NOT NULL DEFAULT 0", definitionColumns, ref backupPath);
-            EnsureColumn(db, "AchievementDefinitions", "ScaledPoints", "INTEGER NULL", definitionColumns, ref backupPath);
-            EnsureColumn(db, "AchievementDefinitions", "Rarity", "TEXT NOT NULL DEFAULT 'Common'", definitionColumns, ref backupPath);
+            definitionColumns = GetColumnNames(db, "PlatformDefinitions");
+            EnsureColumn(db, "PlatformDefinitions", "LockedIconPath", "TEXT NULL", definitionColumns, ref backupPath);
+            EnsureColumn(db, "PlatformDefinitions", "Points", "INTEGER NULL", definitionColumns, ref backupPath);
+            EnsureColumn(db, "PlatformDefinitions", "Category", "TEXT NOT NULL DEFAULT 'Default'", definitionColumns, ref backupPath);
+            var hadTags = definitionColumns.Contains("Tags");
+            EnsureColumn(db, "PlatformDefinitions", "Tags", "TEXT NULL", definitionColumns, ref backupPath);
+            EnsureColumn(db, "PlatformDefinitions", "CategoryKind", "TEXT NULL", definitionColumns, ref backupPath);
+            if (!hadTags && definitionColumns.Contains("CategoryType"))
+            {
+                SplitLegacyCategoryTypes(db);
+            }
+
+            EnsureColumn(db, "PlatformDefinitions", "TrophyType", "TEXT NULL", definitionColumns, ref backupPath);
+            EnsureColumn(db, "PlatformDefinitions", "IsCapstone", "INTEGER NOT NULL DEFAULT 0", definitionColumns, ref backupPath);
+            EnsureColumn(db, "PlatformDefinitions", "ScaledPoints", "INTEGER NULL", definitionColumns, ref backupPath);
+            EnsureColumn(db, "PlatformDefinitions", "Rarity", "TEXT NOT NULL DEFAULT 'Common'", definitionColumns, ref backupPath);
+            EnsureColumn(db, "PlatformDefinitions", "MetadataOrder", "INTEGER NULL", definitionColumns, ref backupPath);
 
             ClearRetroAchievementsWinConditionCapstones(db, ref backupPath);
 
@@ -699,6 +841,9 @@ namespace PlayniteAchievements.Services.Database
             EnsureColumn(db, "Games", "ProviderGameKey", "TEXT NULL COLLATE NOCASE", gamesColumns, ref backupPath);
             EnsureColumn(db, "Games", "IconPath", "TEXT NULL", gamesColumns, ref backupPath);
             EnsureColumn(db, "Games", "CoverPath", "TEXT NULL", gamesColumns, ref backupPath);
+            EnsureColumn(db, "Games", "RaritySource", "TEXT NULL", gamesColumns, ref backupPath);
+            EnsureColumn(db, "Games", "PlatformFields", "INTEGER NULL", gamesColumns, ref backupPath);
+            EnsureColumn(db, "Games", "MetadataFields", "INTEGER NULL", gamesColumns, ref backupPath);
 
             usersColumns = GetColumnNames(db, "Users");
             EnsureColumn(db, "Users", "AvatarUrl", "TEXT NULL", usersColumns, ref backupPath);
@@ -712,10 +857,56 @@ namespace PlayniteAchievements.Services.Database
             ReconcileProviderGameDefinitionStateTable(db, ref backupPath);
             EnsureProviderGameDefinitionStateTable(db);
             EnsureProviderGameDefinitionStateIndexes(db);
-            EnsureAchievementOverridesTable(db);
+            AchievementLayerSql.EnsureCustomLayerTables(db);
+            ReconcileMetadataStateTables(db, ref backupPath);
+            EnsureMetadataStateTables(db);
+            EnsureMetadataStateIndexes(db);
 
             return backupPath;
         }
+
+        /// <summary>
+        /// Drops each metadata state table that exists but lacks a required column, so
+        /// <see cref="EnsureMetadataStateTables"/> recreates it with the current shape.
+        /// </summary>
+        private void ReconcileMetadataStateTables(SQLiteDatabase db, ref string backupPath)
+        {
+            foreach (var table in MetadataStateRequiredColumns)
+            {
+                var columns = GetColumnNames(db, table.Key);
+                if (columns.Count == 0 || table.Value.All(columns.Contains))
+                {
+                    continue;
+                }
+
+                ExecuteSchemaChangeWithBackup(
+                    db,
+                    $"DROP TABLE IF EXISTS {table.Key};",
+                    ref backupPath,
+                    $"Recreated {table.Key} for missing columns.");
+            }
+        }
+
+        private static readonly KeyValuePair<string, string[]>[] MetadataStateRequiredColumns =
+        {
+            new KeyValuePair<string, string[]>("MetadataApplied", new[]
+            {
+                "PlayniteGameId", "IconSourceKey", "CapstoneArtUrl", "CapstoneTitle",
+                "CapstoneDescription", "CapstoneMatchApiName", "CategoryCapstonesJson", "IconApiNamesJson", "IconFallbackApiNamesJson", "UpdatedUtc"
+            }),
+            new KeyValuePair<string, string[]>("MetadataCoverage", new[]
+            {
+                "PlayniteGameId", "SourceKey", "Matched", "Total", "Fields"
+            }),
+            new KeyValuePair<string, string[]>("MetadataSourceSnapshots", new[]
+            {
+                "PlayniteGameId", "SourceKey", "LinkId", "RowsJson", "MatchesJson", "UpdatedUtc"
+            }),
+            new KeyValuePair<string, string[]>("MetadataSourcePages", new[]
+            {
+                "PlayniteGameId", "SourceKey", "LinkName", "Site", "PageSlug"
+            })
+        };
 
         private void ReconcileProviderGameDefinitionStateTable(SQLiteDatabase db, ref string backupPath)
         {
@@ -859,6 +1050,60 @@ namespace PlayniteAchievements.Services.Database
             ExecuteSchemaChangeWithBackup(db, createIndexSql, ref backupPath, successLog);
         }
 
+        /// <summary>
+        /// Fills the Tags and CategoryKind columns from the single CategoryType column they
+        /// replaced, which is left in place and no longer read. The values come from a small fixed
+        /// vocabulary, so one update per distinct value covers the table.
+        /// </summary>
+        private void SplitLegacyCategoryTypes(SQLiteDatabase db)
+        {
+            List<string> values;
+            try
+            {
+                values = db.Load<LegacyCategoryTypeRow>(
+                        "SELECT DISTINCT CategoryType AS Value FROM PlatformDefinitions;")
+                    .Select(row => row?.Value)
+                    .Where(value => !string.IsNullOrWhiteSpace(value))
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "[Schema] Could not read category types to split into kinds and tags.");
+                return;
+            }
+
+            foreach (var value in values)
+            {
+                // Derived unlock modes (Softcore/Hardcore) stay with the tags they rode with.
+                var tags = AchievementTagHelper.Normalize(value);
+                var kind = LegacyCategoryTypes.SplitKind(value);
+                if (tags == null && kind == null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    db.ExecuteNonQuery(
+                        "UPDATE PlatformDefinitions SET Tags = ?, CategoryKind = ? WHERE CategoryType = ?;",
+                        tags == null ? (object)DBNull.Value : tags,
+                        kind == null ? (object)DBNull.Value : kind,
+                        value);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Warn(ex, $"[Schema] Could not split category type '{value}'.");
+                }
+            }
+
+            _logger?.Info($"[Schema] Split {values.Count} category type values into kinds and tags.");
+        }
+
+        private sealed class LegacyCategoryTypeRow
+        {
+            public string Value { get; set; }
+        }
+
         private void EnsureColumn(
             SQLiteDatabase db,
             string tableName,
@@ -898,7 +1143,7 @@ namespace PlayniteAchievements.Services.Database
         private void ClearRetroAchievementsWinConditionCapstones(SQLiteDatabase db, ref string backupPath)
         {
             const string matchSql =
-                @"SELECT COUNT(1) FROM AchievementDefinitions ad
+                @"SELECT COUNT(1) FROM PlatformDefinitions ad
                   INNER JOIN Games g ON g.Id = ad.GameId
                   WHERE ad.IsCapstone = 1 AND g.ProviderKey = 'RetroAchievements';";
 
@@ -920,7 +1165,7 @@ namespace PlayniteAchievements.Services.Database
 
             ExecuteSchemaChangeWithBackup(
                 db,
-                @"UPDATE AchievementDefinitions
+                @"UPDATE PlatformDefinitions
                   SET IsCapstone = 0
                   WHERE IsCapstone = 1
                     AND GameId IN (SELECT Id FROM Games WHERE ProviderKey = 'RetroAchievements');",
@@ -966,16 +1211,18 @@ namespace PlayniteAchievements.Services.Database
         {
             var missing = new List<string>();
 
-            var definitionColumns = GetColumnNames(db, "AchievementDefinitions");
-            EnsureRequiredColumn(definitionColumns, "UnlockedIconPath", "AchievementDefinitions", missing);
-            EnsureRequiredColumn(definitionColumns, "LockedIconPath", "AchievementDefinitions", missing);
-            EnsureRequiredColumn(definitionColumns, "Points", "AchievementDefinitions", missing);
-            EnsureRequiredColumn(definitionColumns, "ScaledPoints", "AchievementDefinitions", missing);
-            EnsureRequiredColumn(definitionColumns, "Category", "AchievementDefinitions", missing);
-            EnsureRequiredColumn(definitionColumns, "CategoryType", "AchievementDefinitions", missing);
-            EnsureRequiredColumn(definitionColumns, "TrophyType", "AchievementDefinitions", missing);
-            EnsureRequiredColumn(definitionColumns, "IsCapstone", "AchievementDefinitions", missing);
-            EnsureRequiredColumn(definitionColumns, "Rarity", "AchievementDefinitions", missing);
+            var definitionColumns = GetColumnNames(db, "PlatformDefinitions");
+            EnsureRequiredColumn(definitionColumns, "UnlockedIconPath", "PlatformDefinitions", missing);
+            EnsureRequiredColumn(definitionColumns, "LockedIconPath", "PlatformDefinitions", missing);
+            EnsureRequiredColumn(definitionColumns, "Points", "PlatformDefinitions", missing);
+            EnsureRequiredColumn(definitionColumns, "ScaledPoints", "PlatformDefinitions", missing);
+            EnsureRequiredColumn(definitionColumns, "Category", "PlatformDefinitions", missing);
+            EnsureRequiredColumn(definitionColumns, "Tags", "PlatformDefinitions", missing);
+            EnsureRequiredColumn(definitionColumns, "CategoryKind", "PlatformDefinitions", missing);
+            EnsureRequiredColumn(definitionColumns, "TrophyType", "PlatformDefinitions", missing);
+            EnsureRequiredColumn(definitionColumns, "IsCapstone", "PlatformDefinitions", missing);
+            EnsureRequiredColumn(definitionColumns, "Rarity", "PlatformDefinitions", missing);
+            EnsureRequiredColumn(definitionColumns, "MetadataOrder", "PlatformDefinitions", missing);
 
             // Verify ProviderKey column exists in Games and Users tables (migration from ProviderName)
             var gamesColumns = GetColumnNames(db, "Games");
@@ -984,6 +1231,9 @@ namespace PlayniteAchievements.Services.Database
             EnsureRequiredColumn(gamesColumns, "ProviderGameKey", "Games", missing);
             EnsureRequiredColumn(gamesColumns, "IconPath", "Games", missing);
             EnsureRequiredColumn(gamesColumns, "CoverPath", "Games", missing);
+            EnsureRequiredColumn(gamesColumns, "RaritySource", "Games", missing);
+            EnsureRequiredColumn(gamesColumns, "PlatformFields", "Games", missing);
+            EnsureRequiredColumn(gamesColumns, "MetadataFields", "Games", missing);
 
             var usersColumns = GetColumnNames(db, "Users");
             EnsureRequiredColumn(usersColumns, "ProviderKey", "Users", missing);
@@ -1006,15 +1256,6 @@ namespace PlayniteAchievements.Services.Database
             EnsureRequiredColumn(friendOwnershipColumns, "CreatedUtc", "FriendOwnership", missing);
             EnsureRequiredColumn(friendOwnershipColumns, "UpdatedUtc", "FriendOwnership", missing);
 
-            var achievementOverrideColumns = GetColumnNames(db, "AchievementOverrides");
-            EnsureRequiredColumn(achievementOverrideColumns, "PlayniteGameId", "AchievementOverrides", missing);
-            EnsureRequiredColumn(achievementOverrideColumns, "ApiName", "AchievementOverrides", missing);
-            EnsureRequiredColumn(achievementOverrideColumns, "Points", "AchievementOverrides", missing);
-            EnsureRequiredColumn(achievementOverrideColumns, "TrophyType", "AchievementOverrides", missing);
-            EnsureRequiredColumn(achievementOverrideColumns, "IsFiltered", "AchievementOverrides", missing);
-            EnsureRequiredColumn(achievementOverrideColumns, "IsSummaryFiltered", "AchievementOverrides", missing);
-            EnsureRequiredColumn(achievementOverrideColumns, "UpdatedUtc", "AchievementOverrides", missing);
-
             var providerGameDefinitionStateColumns = GetColumnNames(db, "ProviderGameDefinitionState");
             EnsureRequiredColumn(providerGameDefinitionStateColumns, "ProviderKey", "ProviderGameDefinitionState", missing);
             EnsureRequiredColumn(providerGameDefinitionStateColumns, "ProviderGameId", "ProviderGameDefinitionState", missing);
@@ -1025,6 +1266,15 @@ namespace PlayniteAchievements.Services.Database
             EnsureRequiredColumn(providerGameDefinitionStateColumns, "LastCheckedUtc", "ProviderGameDefinitionState", missing);
             EnsureRequiredColumn(providerGameDefinitionStateColumns, "CreatedUtc", "ProviderGameDefinitionState", missing);
             EnsureRequiredColumn(providerGameDefinitionStateColumns, "UpdatedUtc", "ProviderGameDefinitionState", missing);
+
+            foreach (var table in MetadataStateRequiredColumns)
+            {
+                var metadataStateColumns = GetColumnNames(db, table.Key);
+                foreach (var column in table.Value)
+                {
+                    EnsureRequiredColumn(metadataStateColumns, column, table.Key, missing);
+                }
+            }
 
             // Note: Index verification is intentionally NOT done here because indexes are
             // created in CreateProviderKeyIndexes which runs AFTER this verification passes.

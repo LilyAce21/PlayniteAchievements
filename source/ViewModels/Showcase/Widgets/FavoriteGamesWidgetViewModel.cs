@@ -24,13 +24,13 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
 
         protected override string BaseSurfaceKey => ShowcaseGridSurfaces.GameSummaries;
 
-        protected override GameSummariesSortMode DefaultSortMode => GameSummariesSortMode.PinOrder;
+        protected override string DefaultSortColumn => GridSortColumns.SourceOrder;
 
         protected override IEnumerable<GameSummaryItem> SelectItems(
             ShowcaseWidgetProjection projection)
         {
-            PinReorderEnabled = ShowcaseWidgetOptions.GetGameGridSource(projection?.Instance) ==
-                ShowcaseGameGridSource.Pinned;
+            // Set only when the grid lists a game collection in pin order.
+            PinReorderEnabled = projection?.ResolvedPinCollectionId != null;
             return projection?.Games;
         }
     }

@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using PlayniteAchievements.Models;
 using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Friends;
@@ -7,6 +8,7 @@ using PlayniteAchievements.Providers.Settings;
 using PlayniteAchievements.Services;
 using PlayniteAchievements.Services.GameCustomData;
 using PlayniteAchievements.Services.Refresh;
+using PlayniteAchievements.Providers.Metadata;
 using PlayniteAchievements.Providers.Steam.Local;
 using System;
 using System.Collections.Generic;
@@ -20,7 +22,7 @@ using Playnite.SDK.Models;
 
 namespace PlayniteAchievements.Providers.Steam
 {
-    internal sealed class SteamDataProvider : DataProviderBase<SteamSettings>, IDataProvider, IProfileLinkProvider, IAchievementPageLinkProvider, IProviderOverride, IRefreshAuthContextReceiver, IInGameProgressSource, IOfflineRefreshFallbackProvider, IDisposable
+    internal sealed partial class SteamDataProvider : DataProviderBase<SteamSettings>, IDataProvider, IProfileLinkProvider, IAchievementPageLinkProvider, IProviderOverride, IRefreshAuthContextReceiver, IInGameProgressSource, IOfflineRefreshFallbackProvider, IEnglishTitleSource, IDisposable
     {
         /// <summary>
         /// Resolved once at game start so the fast prong never repeats path discovery. Steam's remote
@@ -47,15 +49,21 @@ namespace PlayniteAchievements.Providers.Steam
                     return ProviderOverrideValidation.Valid(appId.ToString(CultureInfo.InvariantCulture));
                 }
 
-                return ProviderOverrideValidation.Invalid(
-                    "LOCPlayAch_Menu_SteamAppId_InvalidId");
+                return ProviderOverrideValidation.InvalidId("440");
             });
 
         private readonly SteamHttpClient _steamClient;
+        private readonly SteamApiClient _steamApiClient;
         private readonly SteamScanner _scanner;
         private readonly SteamSessionManager _sessionManager;
         private readonly SteamWebApiTokenResolver _tokenResolver;
         private readonly SteamHuntersCategoryEnricher _steamHuntersCategoryEnricher;
+        // Local-provider metadata survives frequent in-game refresh contexts. Keep it separate
+        // from the upstream scanner's per-refresh cache so its refresh behavior is unchanged.
+        private readonly SteamHuntersCategoryEnricher _localSteamHuntersCategoryEnricher;
+
+        /// <summary>The scan's SteamHunters enricher, shared with the SteamHunters metadata provider so both use one cache and backoff.</summary>
+        internal SteamHuntersCategoryEnricher SteamHuntersEnricher => _steamHuntersCategoryEnricher;
         private readonly IFriendsProvider _friendsProvider;
         private readonly SteamLocalStatsReader _localStatsReader = new SteamLocalStatsReader();
         private readonly ILogger _logger;
@@ -85,23 +93,53 @@ namespace PlayniteAchievements.Providers.Steam
             // Create Steam-specific dependencies
             _steamClient = new SteamHttpClient(api, logger, _sessionManager, pluginUserDataPath);
             var steamApiClient = new SteamApiClient(_steamClient.ApiHttpClient, logger);
+            _steamApiClient = steamApiClient;
             // SteamHunters is fetched through the offscreen webview (the scan's shared leased
             // view): its WAF tarpits the .NET HTTP stack's TLS fingerprint but accepts CEF's.
             var steamHuntersApiClient = new SteamHuntersApiClient(
                 (url, ct) => _sessionManager.OffscreenViews.GetPageTextAsync(url, ct),
                 logger);
+            var categoryArtDownloader = new SteamCategoryArtDownloader(
+                () => PlayniteAchievementsPlugin.Instance?.DiskImageService,
+                logger);
             _steamHuntersCategoryEnricher = new SteamHuntersCategoryEnricher(
                 steamHuntersApiClient,
                 logger,
-                () => PlayniteAchievementsPlugin.Instance?.DiskImageService);
+                categoryArtDownloader);
+            InitializeSantodanMetadataCache(steamHuntersApiClient, logger, categoryArtDownloader);
             _tokenResolver = new SteamWebApiTokenResolver(_sessionManager, logger);
             _sessionManager.SetClearInMemoryAuthState(_steamClient.ClearInMemoryAuthState);
-            _scanner = new SteamScanner(settings, _steamClient, steamApiClient, _tokenResolver, _steamHuntersCategoryEnricher, api, logger);
-            _friendsProvider = new SteamFriendsProvider(_steamClient, steamApiClient, _scanner, _tokenResolver, _steamHuntersCategoryEnricher, _sessionManager, logger);
+            _scanner = new SteamScanner(settings, _steamClient, steamApiClient, _tokenResolver, api, logger, categoryArtDownloader: categoryArtDownloader);
+            _friendsProvider = new SteamFriendsProvider(settings, _steamClient, steamApiClient, _scanner, _tokenResolver, _steamHuntersCategoryEnricher, _sessionManager, logger);
             if (steamApiTokenService != null)
             {
-                steamApiTokenService.GetSessionTokenAsync = _steamClient.GetWebApiTokenAsync;
+                // Steam now answers the store token request with 403; fall back to upstream's
+                // client token session so the Local schema keeps the localized Web API path.
+                steamApiTokenService.GetSessionTokenAsync = async ct =>
+                    await _steamClient.GetWebApiTokenAsync(ct).ConfigureAwait(false)
+                    ?? (await _tokenResolver.ResolveBrowserAsync(ct).ConfigureAwait(false))?.Token;
             }
+        }
+
+        /// <summary>The app's schema in English; the schema service answers without an access token.</summary>
+        async Task<IList<AchievementDetail>> IEnglishTitleSource.GetEnglishTitlesAsync(Game game, GameAchievementData data, CancellationToken ct)
+        {
+            var appId = data?.AppId ?? 0;
+            if (appId <= 0)
+            {
+                return null;
+            }
+
+            var schema = await _steamApiClient.GetSchemaForGameDetailedAsync(null, appId, "english", ct).ConfigureAwait(false);
+            return schema?.Achievements?
+                .Where(achievement => !string.IsNullOrWhiteSpace(achievement?.Name))
+                .Select(achievement => new AchievementDetail
+                {
+                    ApiName = achievement.Name,
+                    DisplayName = achievement.DisplayName,
+                    Description = achievement.Description
+                })
+                .ToList();
         }
 
         public string ProviderName => ResourceProvider.GetString("LOCPlayAch_Provider_Steam");
@@ -243,7 +281,7 @@ namespace PlayniteAchievements.Providers.Steam
 
             store.Update(gameId, data => data.SteamAccountIdOverride = steamAccountId.Trim());
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Set Steam account override for '{gameName}'.");
+            ForkLog.Wrap(logger)?.Info($"Set Steam account override for '{gameName}'.");
             return true;
         }
 
@@ -263,7 +301,7 @@ namespace PlayniteAchievements.Providers.Steam
 
             store.Update(gameId, data => data.SteamAccountIdOverride = null);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared Steam account override for '{gameName}'.");
+            ForkLog.Wrap(logger)?.Info($"Cleared Steam account override for '{gameName}'.");
             return true;
         }
 
@@ -285,7 +323,9 @@ namespace PlayniteAchievements.Providers.Steam
         {
             using (_sessionManager.BeginOffscreenViewLease())
             {
-                return await _scanner.RefreshAsync(gamesToRefresh, onGameStarting, onGameCompleted, cancel).ConfigureAwait(false);
+                return await _scanner
+                    .RefreshAsync(gamesToRefresh, onGameStarting, onGameCompleted, cancel)
+                    .ConfigureAwait(false);
             }
         }
 
@@ -296,14 +336,15 @@ namespace PlayniteAchievements.Providers.Steam
             Guid? playniteGameId,
             CancellationToken cancel)
         {
-            if (_steamHuntersCategoryEnricher == null)
+            var categoryEnricher = GetSantodanExternalCategoryEnricher();
+            if (categoryEnricher == null)
             {
                 return;
             }
 
             using (_sessionManager.BeginOffscreenViewLease())
             {
-                await _steamHuntersCategoryEnricher
+                await categoryEnricher
                     .EnrichAsync(appId, gameName, achievements, playniteGameId, cancel)
                     .ConfigureAwait(false);
             }
@@ -328,17 +369,16 @@ namespace PlayniteAchievements.Providers.Steam
                 return null;
             }
 
-            var steamPath = SteamInstallLocator.ResolveSteamPath(
-                ProviderSettings?.SteamInstallPathOverride);
-            var statsPath = SteamInstallLocator.BuildUserGameStatsPath(steamPath, accountId3, appId);
-            var schemaPath = SteamInstallLocator.BuildSchemaPath(steamPath, appId);
-            var statsDirectory = string.IsNullOrWhiteSpace(statsPath)
-                ? null
-                : Path.GetDirectoryName(statsPath);
-            var localUsable =
-                !string.IsNullOrWhiteSpace(statsDirectory) &&
-                Directory.Exists(statsDirectory) &&
-                File.Exists(schemaPath);
+            string statsPath;
+            string schemaPath;
+            var localUsable = SteamInstallLocator.TryResolveStatsFiles(
+                ProviderSettings?.SteamInstallPathOverride,
+                game.InstallDirectory,
+                accountId3,
+                appId,
+                out statsPath,
+                out schemaPath,
+                _logger);
 
             if (!localUsable)
             {
@@ -348,7 +388,7 @@ namespace PlayniteAchievements.Providers.Steam
                 // exactly the remote read a registration here would have duplicated.
                 _logger?.Info(
                     $"[SteamAch] No in-game fast source for '{game.Name}'; the provider refresh prong " +
-                    $"covers it (no local stats at '{statsPath}' / schema at '{schemaPath}').");
+                    $"covers it (no stats file for app {appId} / account {accountId3} in any Steam install on this PC).");
                 return null;
             }
 
@@ -490,6 +530,7 @@ namespace PlayniteAchievements.Providers.Steam
         public void BeginRefreshAuthContext(RefreshAuthContext context)
         {
             _steamHuntersCategoryEnricher?.ClearCache();
+            ResetSantodanMetadataCache();
             _tokenResolver?.BeginRefreshAuthContext(context);
         }
 

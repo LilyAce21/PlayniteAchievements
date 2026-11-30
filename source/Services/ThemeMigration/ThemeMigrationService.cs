@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -21,6 +22,7 @@ namespace PlayniteAchievements.Services.ThemeMigration
         private readonly ILogger _logger;
         private readonly PlayniteAchievementsSettings _settings;
         private readonly Action _saveSettings;
+        private readonly ThemeDiscoveryCache _discoveredThemes;
         private const string BackupFolderName = "PlayniteAchievements_backup";
         private const string ManifestFileName = "backup_manifest.txt";
 
@@ -55,11 +57,16 @@ namespace PlayniteAchievements.Services.ThemeMigration
             ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"
         };
 
-        public ThemeMigrationService(ILogger logger, PlayniteAchievementsSettings settings = null, Action saveSettings = null)
+        public ThemeMigrationService(
+            ILogger logger,
+            PlayniteAchievementsSettings settings = null,
+            Action saveSettings = null,
+            ThemeDiscoveryCache discoveredThemes = null)
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _settings = settings;
             _saveSettings = saveSettings;
+            _discoveredThemes = discoveredThemes;
         }
 
         /// <summary>
@@ -73,6 +80,16 @@ namespace PlayniteAchievements.Services.ThemeMigration
             string themePath,
             MigrationMode mode = MigrationMode.Limited,
             CustomMigrationSelection customSelection = null)
+        {
+            var result = await MigrateThemeCoreAsync(themePath, mode, customSelection);
+            await RefreshDiscoveredThemeAsync(themePath);
+            return result;
+        }
+
+        private async Task<MigrationResult> MigrateThemeCoreAsync(
+            string themePath,
+            MigrationMode mode,
+            CustomMigrationSelection customSelection)
         {
             if (string.IsNullOrWhiteSpace(themePath))
             {
@@ -112,22 +129,28 @@ namespace PlayniteAchievements.Services.ThemeMigration
                 var hasExistingBackup = Directory.Exists(backupPath);
                 if (hasExistingBackup)
                 {
-                    _logger.Info($"Backup already exists at: {backupPath}. Reusing existing backup for re-migration.");
+                    ForkLog.Wrap(_logger).Info($"Backup already exists at: {backupPath}. Reusing existing backup for re-migration.");
                 }
 
                 var result = await Task.Run(() =>
                 {
+                    // A theme that already targets PlayniteAchievements only gets its legacy controls and
+                    // bindings modernized, unless it still holds SuccessStory references (mixed themes
+                    // exist in the wild), which keep getting the full migration.
+                    var scan = ThemeDiscoveryService.ScanTheme(themePath, _logger);
+                    var modernizeOnly = scan.hasNativePlayniteAchievementsSupport && !scan.needsMigration;
                     return PerformMigration(
                         themePath,
                         backupPath,
                         mode,
                         customSelection,
-                        hasExistingBackup);
+                        hasExistingBackup,
+                        modernizeOnly);
                 });
 
                 if (result.FilesProcessed == 0)
                 {
-                    _logger.Info($"No files needed migration changes for: {themePath}");
+                    ForkLog.Wrap(_logger).Info($"No files needed migration changes for: {themePath}");
 
                     // Even if no changes were required, cache the theme version so we can detect upgrades later.
                     TryUpdateThemeMigrationVersionCache(themePath);
@@ -258,7 +281,8 @@ namespace PlayniteAchievements.Services.ThemeMigration
             string backupPath,
             MigrationMode mode,
             CustomMigrationSelection customSelection,
-            bool hasExistingBackup)
+            bool hasExistingBackup,
+            bool modernizeOnly)
         {
             var backedUpFiles = new List<string>();
             int filesProcessed = 0;
@@ -285,7 +309,7 @@ namespace PlayniteAchievements.Services.ThemeMigration
                     continue;
                 }
 
-                var (needsReplacement, replacementCount) = CheckIfNeedsReplacement(file, mode, customSelection);
+                var (needsReplacement, replacementCount) = CheckIfNeedsReplacement(file, mode, customSelection, modernizeOnly);
                 if (!needsReplacement)
                 {
                     filesSkipped++;
@@ -296,11 +320,11 @@ namespace PlayniteAchievements.Services.ThemeMigration
                 if (!hasExistingBackup)
                 {
                     BackupFile(file, themePath, backupPath, backedUpFiles);
-                    _logger.Info($"Backing up file with {replacementCount} references: {GetRelativePath(file.FullName, themePath)}");
+                    ForkLog.Wrap(_logger).Info($"Backing up file with {replacementCount} references: {GetRelativePath(file.FullName, themePath)}");
                 }
 
                 // Apply replacements
-                var (processed, textCount, ctrlCount, bindCount) = ProcessFile(file, mode, customSelection);
+                var (processed, textCount, ctrlCount, bindCount) = ProcessFile(file, mode, customSelection, modernizeOnly);
                 if (processed)
                 {
                     filesProcessed++;
@@ -319,11 +343,11 @@ namespace PlayniteAchievements.Services.ThemeMigration
             }
             else if (!hasExistingBackup)
             {
-                _logger.Info("No files contained references requiring migration - no backup created");
+                ForkLog.Wrap(_logger).Info("No files contained references requiring migration - no backup created");
             }
             else
             {
-                _logger.Info("Re-migration used existing backup folder; no new backup snapshot was created.");
+                ForkLog.Wrap(_logger).Info("Re-migration used existing backup folder; no new backup snapshot was created.");
             }
 
             _logger.Info($"Migration complete: {filesProcessed} files modified, {filesSkipped} files skipped, {replacementsMade} text replacements, {controlReplacementsMade} control replacements, {bindingReplacementsMade} binding replacements");
@@ -364,7 +388,7 @@ namespace PlayniteAchievements.Services.ThemeMigration
                 if (!File.Exists(newPath))
                 {
                     File.Copy(file.FullName, newPath);
-                    _logger.Info($"Created renamed copy for migrated reference: {newName} (from {file.Name})");
+                    ForkLog.Wrap(_logger).Info($"Created renamed copy for migrated reference: {newName} (from {file.Name})");
                 }
             }
         }
@@ -387,18 +411,26 @@ namespace PlayniteAchievements.Services.ThemeMigration
         private (bool needsReplacement, int count) CheckIfNeedsReplacement(
             FileInfo file,
             MigrationMode mode,
-            CustomMigrationSelection customSelection)
+            CustomMigrationSelection customSelection,
+            bool modernizeOnly)
         {
             try
             {
                 var content = File.ReadAllText(file.FullName, Encoding.UTF8);
 
-                int fullscreenHelperCount = CountOccurrences(content, "SuccessStoryFullscreenHelper");
-                int pluginIdCount = CountOccurrences(content, "playnite-successstory-plugin");
-                int helperCount = CountOccurrences(content, "SSHelper");
-                int successStoryCount = CountOccurrences(content, "SuccessStory");
-                int iconCount = CountOccurrences(content, "\uE820");  // SuccessStory trophy icon (U+E820)
-                int iconEntityCount = CountOccurrences(content, "&#xE820;");
+                int totalCount = 0;
+                if (!modernizeOnly)
+                {
+                    int fullscreenHelperCount = CountOccurrences(content, "SuccessStoryFullscreenHelper");
+                    int pluginIdCount = CountOccurrences(content, "playnite-successstory-plugin");
+                    int helperCount = CountOccurrences(content, "SSHelper");
+                    int successStoryCount = CountOccurrences(content, "SuccessStory");
+                    int iconCount = CountOccurrences(content, "\uE820");  // SuccessStory trophy icon (U+E820)
+                    int iconEntityCount = CountOccurrences(content, "&#xE820;");
+                    totalCount = fullscreenHelperCount + pluginIdCount + helperCount + successStoryCount + iconCount + iconEntityCount;
+                }
+
+                // Fork: these apply to themes that already target the fork too.
                 int originalForkPluginStatusCount = Regex.Matches(
                     content,
                     PluginStatusOriginalForkPattern,
@@ -411,14 +443,9 @@ namespace PlayniteAchievements.Services.ThemeMigration
                     content,
                     "PlayniteAchievementsSantodanSantodan");
                 int localProviderCompatibilityCount = NeedsLocalProviderCompatibility(content) ? 1 : 0;
-
-                int totalCount = fullscreenHelperCount
-                    + pluginIdCount
-                    + helperCount
-                    + successStoryCount
-                    + iconCount
-                    + iconEntityCount
-                    + originalForkPluginStatusCount
+                if (NeedsPs5TrophyProgressMigration(content)) localProviderCompatibilityCount++;
+                if (NeedsPs5RankMigration(content)) localProviderCompatibilityCount++;
+                totalCount += originalForkPluginStatusCount
                     + forkIdInPluginSettingsCount
                     + duplicatedForkIdCount
                     + localProviderCompatibilityCount;
@@ -426,8 +453,11 @@ namespace PlayniteAchievements.Services.ThemeMigration
                 foreach (var mapping in GetSelectedControlMappings(mode, customSelection))
                 {
                     totalCount += CountStandaloneControlNameOccurrences(content, mapping.Key);
-                    totalCount += CountOccurrences(content, $"SuccessStory_{mapping.Key}");
                     totalCount += CountOccurrences(content, $"PlayniteAchievements_{mapping.Key}");
+                    if (!modernizeOnly)
+                    {
+                        totalCount += CountOccurrences(content, $"SuccessStory_{mapping.Key}");
+                    }
                 }
 
                 if (ShouldConfigureUnlockedListHighlight(mode, customSelection))
@@ -524,7 +554,8 @@ namespace PlayniteAchievements.Services.ThemeMigration
         private (bool processed, int textReplacements, int controlReplacements, int bindingReplacements) ProcessFile(
             FileInfo file,
             MigrationMode mode,
-            CustomMigrationSelection customSelection)
+            CustomMigrationSelection customSelection,
+            bool modernizeOnly)
         {
             string content;
             try
@@ -543,20 +574,26 @@ namespace PlayniteAchievements.Services.ThemeMigration
             int bindingReplacements = 0;
             bool isYamlFile = file.Extension.Equals(".yaml", StringComparison.OrdinalIgnoreCase);
 
-            // For YAML files, preserve URLs to avoid breaking external references
-            if (isYamlFile)
+            // A theme that already targets PlayniteAchievements gets no SuccessStory text replacements.
+            if (!modernizeOnly)
             {
-                content = ProcessYamlFile(content, originalContent, ref textReplacements);
+                // For YAML files, preserve URLs to avoid breaking external references
+                content = isYamlFile
+                    ? ProcessYamlFile(content, originalContent, ref textReplacements)
+                    : ProcessStandardFile(content, originalContent, ref textReplacements);
             }
-            else
+
+            // Fork: PS5-Experience compatibility also applies to themes that already target the fork.
+            if (!isYamlFile)
             {
-                content = ProcessStandardFile(content, originalContent, ref textReplacements);
+                content = MigratePs5TrophyProgress(content, ref textReplacements);
+                content = MigratePs5Ranks(content, ref textReplacements);
             }
 
             // Apply selected modernization replacements if enabled
             if (ShouldApplyModernization(mode, customSelection))
             {
-                content = ApplyModernizationReplacements(content, mode, customSelection, ref controlReplacements, ref bindingReplacements);
+                content = ApplyModernizationReplacements(content, mode, customSelection, modernizeOnly, ref controlReplacements, ref bindingReplacements);
             }
 
             if (content != originalContent)
@@ -640,20 +677,23 @@ namespace PlayniteAchievements.Services.ThemeMigration
             // Keep references to those names intact as well. Registered custom controls
             // still need their source prefix migrated so Playnite can instantiate them.
             var names = Regex.Matches(content,
-                @"(?<![\w:])(?:x:Name|Name|(?:Storyboard\.)?TargetName|ElementName)\s*=\s*(?:""(?<name>[^""]*)""|'(?<name>[^']*)'|(?<name>[\w]+))");
+                @"(?<![\w:])(?:(?:x:Name|Name|(?:Storyboard\.)?TargetName|ElementName)\s*=\s*(?:""(?<name>[^""]*)""|'(?<name>[^']*)'|(?<name>[\w]+))|x:Key\s*=\s*(?:""(?<key>[^""]*)""|'(?<key>[^']*)')|\{(?:StaticResource|DynamicResource)\s+(?:ResourceKey\s*=\s*)?(?:'(?<key>[^']*)'|""(?<key>[^""]*)""|(?<key>[^}\s]+)))");
             var protectedNames = new Dictionary<string, string>();
             var marker = "__ThemeName_" + Guid.NewGuid().ToString("N") + "_";
             var result = new StringBuilder();
             int position = 0;
             foreach (Match match in names)
             {
-                var name = match.Groups["name"];
+                // Resource keys are theme-owned even when they resemble custom control names.
+                // Protect resource lookups too, including lookups in other XAML files.
+                var name = match.Groups["key"].Success ? match.Groups["key"] : match.Groups["name"];
                 if (!name.Value.Contains("SuccessStory") && !name.Value.Contains("SSHelper"))
                 {
                     continue;
                 }
-                if (name.Value.StartsWith("SuccessStory_", StringComparison.Ordinal) ||
-                    name.Value.StartsWith("SSHelper_", StringComparison.Ordinal))
+                if (!match.Groups["key"].Success &&
+                    (name.Value.StartsWith("SuccessStory_", StringComparison.Ordinal) ||
+                    name.Value.StartsWith("SSHelper_", StringComparison.Ordinal)))
                 {
                     continue;
                 }
@@ -798,6 +838,109 @@ namespace PlayniteAchievements.Services.ThemeMigration
             return result;
         }
 
+        internal static bool NeedsPs5RankMigration(string content)
+        {
+            int replacements = 0;
+            return MigratePs5Ranks(content, ref replacements) != content;
+        }
+
+        internal static string MigratePs5Ranks(string content, ref int replacements)
+        {
+            if (string.IsNullOrEmpty(content) || !content.Contains("Widgets/Trophies/Badges/")) return content;
+            int added = 0;
+            var result = Regex.Replace(content, @"<Image\b[^>]*>[\s\S]*?</Image>", image =>
+            {
+                var text = image.Value;
+                if (!text.Contains("Widgets/Trophies/Badges/")) return text;
+                var triggers = Regex.Matches(text, @"<DataTrigger\b[^>]*>[\s\S]*?</DataTrigger>").Cast<Match>().ToList();
+                var ranks = triggers.Select(trigger => Regex.Match(trigger.Value, @"\bValue\s*=\s*[""'](?<rank>(?:Bronze|Silver|Gold|Plat|Master)\d*?)[""']").Groups["rank"].Value).ToList();
+                var additions = new StringBuilder();
+                foreach (var trigger in triggers)
+                {
+                    if (!Regex.IsMatch(trigger.Value, @"PluginSettings\s+Plugin\s*=\s*PlayniteAchievements\s*,\s*Path\s*=\s*(?:GSRank|Rank)\s*\}")) continue;
+                    var value = Regex.Match(trigger.Value, @"\bValue\s*=\s*[""'](?<rank>(?:Bronze|Silver|Gold|Plat|Master)\d*)[""']");
+                    var rank = value.Groups["rank"].Value;
+                    var aliases = new List<string>();
+                    // Existing 1/2/3 triggers retain their meaning. Extra lower ranks use tier 3.
+                    if (Regex.IsMatch(rank, @"^(Bronze|Silver|Gold|Plat)3$"))
+                    {
+                        aliases.Add(rank.Substring(0, rank.Length - 1) + "4");
+                        aliases.Add(rank.Substring(0, rank.Length - 1) + "5");
+                    }
+                    // Themes without separate Master artwork use their highest platinum badge.
+                    if (rank == "Plat" || (rank == "Plat1" && !content.Contains("/Badges/Plat.png")))
+                        for (int tier = 1; tier <= 5; tier++) aliases.Add("Master" + tier);
+                    foreach (var alias in aliases.Where(alias => !ranks.Contains(alias)))
+                    {
+                        var group = value.Groups["rank"];
+                        additions.Append(trigger.Value.Substring(0, group.Index)).Append(alias).Append(trigger.Value.Substring(group.Index + group.Length));
+                        ranks.Add(alias);
+                        added++;
+                    }
+                }
+                return additions.Length == 0 ? text : text.Replace("</Style.Triggers>", additions + "</Style.Triggers>");
+            });
+            replacements += added;
+            return result;
+        }
+
+        internal static bool NeedsPs5TrophyProgressMigration(string content)
+        {
+            return !string.IsNullOrEmpty(content) &&
+                (content.Contains(":Ps5TrophyProgress") || content.Contains("xmlns:playAchProgress=") ||
+                 content.Contains("PlayAch.Ps5TrophyProgress.") || content.Contains(";component/Resources/Ps5TrophyProgress.xaml") ||
+                 (content.Contains("AchievementsViewModel.GameSlots") && content.Contains("PS5AchGameRowTemplate") &&
+                  !content.Contains("Uid=\"PlayAch.Ps5TrophyProgress\"")) ||
+                 Regex.Matches(content, @"<ListBox\b[\s\S]*?</ListBox>").Cast<Match>().Any(match =>
+                     match.Value.Contains("AchievementsViewModel.Games") && match.Value.Contains("Plugin=PS5Core") &&
+                     !match.Value.Contains("Uid=\"PlayAch.Ps5TrophyProgress\"")));
+        }
+
+        private static string MigratePs5TrophyProgress(string content, ref int replacements)
+        {
+            if (!NeedsPs5TrophyProgressMigration(content)) return content;
+            var count = 0;
+            // PS5Core 0.9.9 renders game slots with an ItemsControl instead of a ListBox.
+            content = Regex.Replace(content, @"<ItemsControl\b[^>]*>", match =>
+            {
+                if (!match.Value.Contains("AchievementsViewModel.GameSlots") ||
+                    !content.Contains("PS5AchGameRowTemplate") || Regex.IsMatch(match.Value, @"\bUid\s*=")) return match.Value;
+                count++;
+                return match.Value.Insert("<ItemsControl".Length, " Uid=\"PlayAch.Ps5TrophyProgress\"");
+            });
+            content = Regex.Replace(content,
+                @"<ResourceDictionary\s+Source=""[^""]*;component/Resources/Ps5TrophyProgress\.xaml""\s*/>",
+                match => { count++; return string.Empty; });
+            content = Regex.Replace(content,
+                @"<(?<element>TextBlock|Rectangle)\b(?<attributes>[^<>]*?)>\s*<\k<element>\.(?<property>Text|Width)><MultiBinding\b[\s\S]*?</MultiBinding></\k<element>\.\k<property>>",
+                match =>
+                {
+                    if (!match.Value.Contains("Ps5TrophyProgress")) return match.Value;
+                    count++;
+                    var path = match.Value.Contains("Ps5TrophyProgress.Counter}") || match.Value.Contains("Counter=\"True\"")
+                        ? "ProgressText" : "ProgressPercent";
+                    return "<" + match.Groups["element"].Value + match.Groups["attributes"].Value +
+                        " " + match.Groups["property"].Value + "=\"{Binding " + path + "}\">";
+                });
+            content = Regex.Replace(content, @"\{playAchProgress:Ps5TrophyProgress Counter=(?<counter>True|False)\}",
+                match => { count++; return "{Binding " + (match.Groups["counter"].Value == "True" ? "ProgressText" : "ProgressPercent") + "}"; });
+            content = Regex.Replace(content, @"\s+xmlns:playAchProgress=""[^""]*""",
+                match => { count++; return string.Empty; });
+            content = Regex.Replace(content, @"<ListBox\b[\s\S]*?</ListBox>", match =>
+            {
+                if (!match.Value.Contains("AchievementsViewModel.Games") || !match.Value.Contains("Plugin=PS5Core") ||
+                    match.Value.Contains("Uid=\"PlayAch.Ps5TrophyProgress\"")) return match.Value;
+                // Do not overwrite a theme's own Tag value.
+                var opening = Regex.Match(match.Value, @"<ListBox\b[^>]*>").Value;
+                if (Regex.IsMatch(opening, @"\bUid\s*=")) return match.Value;
+                count++;
+                return match.Value.Insert("<ListBox".Length, " Uid=\"PlayAch.Ps5TrophyProgress\"");
+            });
+            replacements += count;
+            return content;
+        }
+
+
         private static bool NeedsLocalProviderCompatibility(string content)
         {
             if (string.IsNullOrWhiteSpace(content))
@@ -866,7 +1009,7 @@ namespace PlayniteAchievements.Services.ThemeMigration
             {
                 result = DuplicateMatchingBlock(
                     result,
-                    @"(?m)^[ \t]*<!-- List//HoyoverseGames -->\r?\n[ \t]*<ListView x:Name=""HoyoverseGames""[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*?/>",
+                    @"(?m)^[ \t]*<ListView x:Name=""HoyoverseGames""[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*?/>",
                     block => block
                         .Replace("List//HoyoverseGames", "List//LocalGames")
                         .Replace("x:Name=\"HoyoverseGames\"", "x:Name=\"LocalGames\"")
@@ -940,6 +1083,7 @@ namespace PlayniteAchievements.Services.ThemeMigration
             string content,
             MigrationMode mode,
             CustomMigrationSelection customSelection,
+            bool modernizeOnly,
             ref int controlReplacements,
             ref int bindingReplacements)
         {
@@ -950,7 +1094,10 @@ namespace PlayniteAchievements.Services.ThemeMigration
             foreach (var mapping in GetSelectedControlMappings(mode, customSelection))
             {
                 controlReplacements += ReplacePrefixedControlName(ref result, "PlayniteAchievements", mapping.Key, mapping.Value);
-                controlReplacements += ReplacePrefixedControlName(ref result, "SuccessStory", mapping.Key, mapping.Value);
+                if (!modernizeOnly)
+                {
+                    controlReplacements += ReplacePrefixedControlName(ref result, "SuccessStory", mapping.Key, mapping.Value);
+                }
                 controlReplacements += ReplaceStandaloneControlName(ref result, mapping.Key, mapping.Value);
             }
 
@@ -1173,6 +1320,34 @@ namespace PlayniteAchievements.Services.ThemeMigration
         /// <param name="themePath">Full path to the theme directory.</param>
         /// <returns>Migration result with status and details.</returns>
         public async Task<MigrationResult> RevertThemeAsync(string themePath)
+        {
+            var result = await RevertThemeCoreAsync(themePath);
+            await RefreshDiscoveredThemeAsync(themePath);
+            return result;
+        }
+
+        /// <summary>
+        /// Updates the shared discovery result for a theme this service may have changed, so the
+        /// theme lists match the files without a full rescan.
+        /// </summary>
+        private async Task RefreshDiscoveredThemeAsync(string themePath)
+        {
+            if (_discoveredThemes == null || string.IsNullOrWhiteSpace(themePath))
+            {
+                return;
+            }
+
+            try
+            {
+                await _discoveredThemes.RefreshThemeAsync(themePath);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error(ex, $"Failed to refresh the discovered theme: {themePath}");
+            }
+        }
+
+        private async Task<MigrationResult> RevertThemeCoreAsync(string themePath)
         {
             if (string.IsNullOrWhiteSpace(themePath))
             {

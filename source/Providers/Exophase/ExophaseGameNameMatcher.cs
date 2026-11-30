@@ -17,17 +17,22 @@ namespace PlayniteAchievements.Providers.Exophase
         public const int ExactMatchScore = 100;
 
         /// <summary>
-        /// Normalizes a game name for matching by trimming and removing a known edition suffix.
-        /// Case is preserved; downstream comparisons are case-insensitive.
+        /// Normalizes a game name for matching by removing trademark symbols (store titles such
+        /// as "Prince of Persia™: The Lost Crown" carry them; Exophase titles do not), collapsing
+        /// whitespace, and removing a known edition suffix. Case is preserved; downstream
+        /// comparisons are case-insensitive.
         /// </summary>
         public static string NormalizeGameName(string name)
         {
-            return GameNameNormalizer.StripEditionSuffix(name);
+            return GameNameNormalizer.StripEditionSuffix(
+                GameNameNormalizer.CollapseWhitespace(
+                    GameNameNormalizer.StripTrademarkSymbols(name)));
         }
 
         /// <summary>
-        /// Normalizes a game name for use in a slug: edition-stripped, lowercased, with
-        /// runs of non-alphanumeric characters collapsed to single hyphens.
+        /// Normalizes a game name for use in a slug: edition-stripped, lowercased, apostrophes
+        /// dropped ("Marvel’s" becomes "marvels", not "marvel-s"), with runs of other
+        /// non-alphanumeric characters collapsed to single hyphens.
         /// </summary>
         public static string NormalizeGameNameForSlug(string name)
         {
@@ -36,7 +41,7 @@ namespace PlayniteAchievements.Providers.Exophase
                 return null;
             }
 
-            var normalized = NormalizeGameName(name).ToLowerInvariant();
+            var normalized = GameNameNormalizer.StripApostrophes(NormalizeGameName(name)).ToLowerInvariant();
 
             var chars = new char[normalized.Length];
             var charIndex = 0;
@@ -101,9 +106,10 @@ namespace PlayniteAchievements.Providers.Exophase
             }
 
             var normalizedSearch = NormalizeGameName(gameName);
-            var targetPlatform = string.IsNullOrWhiteSpace(platformSlug)
+            var rawTarget = string.IsNullOrWhiteSpace(platformSlug)
                 ? null
                 : platformSlug.Trim().ToLowerInvariant();
+            var targetPlatform = ExophaseFriendPlatformMatcher.NormalizePlatformSlug(rawTarget);
 
             var candidates = new List<(ExophaseGame Game, int Score, string Slug, bool PlatformKnown, bool PlatformMatch)>();
             foreach (var game in games)
@@ -126,14 +132,14 @@ namespace PlayniteAchievements.Providers.Exophase
                 }
 
                 var platformSlugs = game.Platforms?
-                    .Select(platform => platform?.Slug?.Trim().ToLowerInvariant())
+                    .Select(platform => ExophaseFriendPlatformMatcher.NormalizePlatformSlug(platform?.Slug))
                     .Where(slug => !string.IsNullOrWhiteSpace(slug))
                     .ToList();
                 var platformKnown = platformSlugs != null && platformSlugs.Count > 0;
                 var platformMatch = targetPlatform != null &&
                     (platformKnown
                         ? platformSlugs.Contains(targetPlatform)
-                        : game.EndpointAwards.IndexOf($"-{targetPlatform}", StringComparison.OrdinalIgnoreCase) >= 0);
+                        : game.EndpointAwards.IndexOf($"-{rawTarget}", StringComparison.OrdinalIgnoreCase) >= 0);
 
                 var resolvedSlug = ExophaseApiClient.ExtractSlugFromUrl(game.EndpointAwards) ?? game.EndpointAwards;
                 candidates.Add((game, score, resolvedSlug, platformKnown, platformMatch));
@@ -151,7 +157,7 @@ namespace PlayniteAchievements.Providers.Exophase
                 {
                     return platformMatched
                         .OrderByDescending(candidate => candidate.Score)
-                        .ThenByDescending(candidate => RegionHintMatches(candidate.Game.Region, regionHint))
+                        .ThenByDescending(candidate => RegionHintMatches(candidate.Game.Regions, regionHint))
                         .ThenBy(candidate => candidate.Slug.Length)
                         .ThenBy(candidate => candidate.Slug, StringComparer.OrdinalIgnoreCase)
                         .First().Game;
@@ -196,6 +202,40 @@ namespace PlayniteAchievements.Providers.Exophase
         }
 
         /// <summary>
+        /// Maps a PS Vita title id to the Exophase region token its fourth letter encodes:
+        /// PCSA/PCSE -> na, PCSB/PCSF -> eu, PCSC/PCSG -> jp, PCSD/PCSH -> as.
+        /// Null for anything else.
+        /// </summary>
+        public static string MapVitaTitleIdToRegionHint(string titleId)
+        {
+            var normalized = titleId?.Trim();
+            if (string.IsNullOrWhiteSpace(normalized) ||
+                normalized.Length != 9 ||
+                !normalized.StartsWith("PCS", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            switch (char.ToUpperInvariant(normalized[3]))
+            {
+                case 'A':
+                case 'E':
+                    return "na";
+                case 'B':
+                case 'F':
+                    return "eu";
+                case 'C':
+                case 'G':
+                    return "jp";
+                case 'D':
+                case 'H':
+                    return "as";
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>
         /// Maps a PSN content id (e.g. UP9000-NPWR05784_00 or EP9000-CUSA00552_00,
         /// as PS4 trophy bindings carry) to the Exophase region token its first
         /// letter encodes: U -> na, E -> eu, J -> jp, H/A -> as, K -> kr.
@@ -228,22 +268,33 @@ namespace PlayniteAchievements.Providers.Exophase
             }
         }
 
-        private static bool RegionHintMatches(string rowRegion, string regionHint)
+        private static bool RegionHintMatches(IList<ExophaseRegion> rowRegions, string regionHint)
         {
-            if (string.IsNullOrWhiteSpace(rowRegion) || string.IsNullOrWhiteSpace(regionHint))
+            if (rowRegions == null || string.IsNullOrWhiteSpace(regionHint))
             {
                 return false;
             }
 
-            var row = rowRegion.Trim().ToLowerInvariant();
             var hint = regionHint.Trim().ToLowerInvariant();
-            if (string.Equals(row, hint, StringComparison.Ordinal))
-            {
-                return true;
-            }
+            return rowRegions.Any(region => string.Equals(MapRegionSlugToHint(region?.Slug), hint, StringComparison.Ordinal));
+        }
 
-            // Exophase renders the Americas region as NA; PSN serials encode it as U(S).
-            return (row == "us" && hint == "na") || (row == "na" && hint == "us");
+        /// <summary>
+        /// Maps an Exophase region slug to the hint token the PSN id mappers produce. Observed
+        /// slugs are north-america, europe and asia; japan and korea follow the same naming.
+        /// </summary>
+        internal static string MapRegionSlugToHint(string slug)
+        {
+            switch (slug?.Trim().ToLowerInvariant())
+            {
+                case "north-america": return "na";
+                case "europe": return "eu";
+                case "asia": return "as";
+                case "japan": return "jp";
+                case "korea":
+                case "south-korea": return "kr";
+                default: return null;
+            }
         }
     }
 }

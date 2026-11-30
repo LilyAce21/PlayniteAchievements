@@ -11,6 +11,7 @@ using Playnite.SDK.Events;
 using System.Windows.Threading;
 using Playnite.SDK;
 using PlayniteAchievements.Models;
+using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Providers;
 using PlayniteAchievements.Providers.Manual;
 using PlayniteAchievements.Services;
@@ -24,6 +25,7 @@ using PlayniteAchievements.ViewModels.ManageAchievements;
 using PlayniteAchievements.Views.Dialogs;
 using PlayniteAchievements.Views.Helpers;
 using PlayniteAchievements.Views.Settings.Notifications;
+using PlayniteAchievements.Services.UI.Controller;
 
 namespace PlayniteAchievements.Views.ManageAchievements
 {
@@ -34,6 +36,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
             ManageAchievementsTab.Overview,
             ManageAchievementsTab.Editor,
             ManageAchievementsTab.Category,
+            ManageAchievementsTab.Tags,
             ManageAchievementsTab.Notifications,
             ManageAchievementsTab.CustomSchema,
             ManageAchievementsTab.LocalOverrides
@@ -59,7 +62,9 @@ namespace PlayniteAchievements.Views.ManageAchievements
         private System.Windows.Threading.DispatcherTimer _iconOverridesChangedDebounce;
         private readonly HashSet<string> _pendingIconOverrideApiNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool _pendingIconOverridesFromEditor;
+        private bool _pendingIconOverridesEditorRowsStale;
         private bool _selfWriteMarkerClearQueued;
+        private int _editorIconAppliesInFlight;
         private bool _librarySuspensionHeld;
         private ManageAchievementsEditorViewModel _editorViewModel;
         private ManageAchievementsCategoryViewModel _categoryViewModel;
@@ -68,6 +73,9 @@ namespace PlayniteAchievements.Views.ManageAchievements
         private bool _notificationsRefreshPending;
         private bool _notificationsRefreshDiscardPending;
         private bool _selectManageCategoriesSubTab;
+        // The Notifications tab's surface to show once its section exists: true for the frame.
+        private NotificationSurface? _pendingNotificationsSurface;
+        private ManageAchievementsTagsTab _tagsControl;
         private bool _ensureTabContentQueued;
         private bool _categoryEditsPendingPropagation;
 
@@ -83,7 +91,8 @@ namespace PlayniteAchievements.Views.ManageAchievements
             ILogger logger,
             PlayniteAchievementsSettings settings,
             ManualSourceRegistry manualSourceRegistry,
-            bool selectManageCategoriesSubTab = false)
+            bool selectManageCategoriesSubTab = false,
+            NotificationSurface? notificationsSurface = null)
         {
             _refreshService = refreshRuntime ?? throw new ArgumentNullException(nameof(refreshRuntime));
             _cacheManager = cacheManager ?? throw new ArgumentNullException(nameof(cacheManager));
@@ -97,6 +106,8 @@ namespace PlayniteAchievements.Views.ManageAchievements
             _gameDataSnapshotProvider = new ManageAchievementsDataSnapshotProvider(gameId, _achievementDataService, logger);
             _selectManageCategoriesSubTab =
                 initialTab == ManageAchievementsTab.Category && selectManageCategoriesSubTab;
+            _pendingNotificationsSurface =
+                initialTab == ManageAchievementsTab.Notifications ? notificationsSurface : null;
 
             _viewModel = new ManageAchievementsViewModel(
                 gameId,
@@ -113,9 +124,11 @@ namespace PlayniteAchievements.Views.ManageAchievements
             DataContext = _viewModel;
             InitializeComponent();
 
+            _viewModel.AttachLinkedFileDialog(ShowLinkedFileDialog);
             _viewModel.PropertyChanged += ViewModel_PropertyChanged;
             _refreshService.GameCacheUpdated += RefreshService_GameCacheUpdated;
             _refreshService.CacheDeltaUpdated += RefreshService_CacheDeltaUpdated;
+            OpenEditorRegistry.BackgroundWritten += OpenEditorRegistry_BackgroundWritten;
             Loaded += ManageAchievementsControl_Loaded;
 
             // A window per game visited, each holding that game's rows and resolved art. If
@@ -140,7 +153,8 @@ namespace PlayniteAchievements.Views.ManageAchievements
             }
         }
 
-        internal void SelectTab(ManageAchievementsTab tab, bool selectManageCategoriesSubTab = false)
+        /// <param name="notificationsSurface">On the Notifications tab, the Styles tab to show; null keeps it.</param>
+        internal void SelectTab(ManageAchievementsTab tab, bool selectManageCategoriesSubTab = false, NotificationSurface? notificationsSurface = null)
         {
             if (_viewModel == null)
             {
@@ -150,6 +164,11 @@ namespace PlayniteAchievements.Views.ManageAchievements
             if (tab == ManageAchievementsTab.Category && selectManageCategoriesSubTab)
             {
                 _selectManageCategoriesSubTab = true;
+            }
+
+            if (tab == ManageAchievementsTab.Notifications && notificationsSurface.HasValue)
+            {
+                _pendingNotificationsSurface = notificationsSurface;
             }
 
             _viewModel.SelectedTab = tab;
@@ -200,6 +219,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
             if (_viewModel != null)
             {
                 _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
+                _viewModel.DetachWorkshopSource();
             }
             if (_refreshService != null)
             {
@@ -207,8 +227,11 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 _refreshService.CacheDeltaUpdated -= RefreshService_CacheDeltaUpdated;
             }
 
+            OpenEditorRegistry.BackgroundWritten -= OpenEditorRegistry_BackgroundWritten;
+
             CleanupEditor();
             CleanupCategory();
+            CleanupTags();
             CleanupNotifications();
             CleanupCustomSchema();
             CleanupLocalOverrides();
@@ -341,10 +364,20 @@ namespace PlayniteAchievements.Views.ManageAchievements
                     _categoryRefreshPending = false;
                 }
             }
+            else if (_viewModel.SelectedTab == ManageAchievementsTab.Tags)
+            {
+                EnsureTagsControl();
+            }
             else if (_viewModel.SelectedTab == ManageAchievementsTab.Notifications)
             {
                 var hadNotificationsControl = _notificationsControl != null;
                 EnsureNotificationsControl(forceRecreate: false);
+                if (_pendingNotificationsSurface.HasValue && _notificationsControl != null)
+                {
+                    _notificationsControl.Preselect(null, _pendingNotificationsSurface.Value);
+                    _pendingNotificationsSurface = null;
+                }
+
                 if (_notificationsRefreshPending)
                 {
                     if (hadNotificationsControl)
@@ -364,6 +397,10 @@ namespace PlayniteAchievements.Views.ManageAchievements
             {
                 EnsureLocalOverridesControl();
             }
+
+            // The editor holds back background capstone writes only while it shows; on another
+            // tab they land at once, and the editor reloads from them when it shows again.
+            _editorViewModel?.SetVisible(_viewModel.SelectedTab == ManageAchievementsTab.Editor);
 
             // Tabs stay lazy: only the selected one is built. Building the editor with the
             // window was tried and rejected - it put its construction and layout into every
@@ -525,6 +562,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
                     OverviewTabButton,
                     EditorTabButton,
                     CategoryTabButton,
+                    TagsTabButton,
                     NotificationsTabButton,
                     CustomSchemaTabButton,
                     LocalOverridesTabButton
@@ -566,6 +604,9 @@ namespace PlayniteAchievements.Views.ManageAchievements
                     return _editorControl?.GetControllerElements() ?? new List<UIElement>();
                 case ManageAchievementsTab.Category:
                     return _categoryControl?.GetControllerElements() ?? new List<UIElement>();
+                case ManageAchievementsTab.Tags:
+                    root = _tagsControl ?? (DependencyObject)TagsHost;
+                    break;
                 case ManageAchievementsTab.Notifications:
                     root = _notificationsControl ?? (DependencyObject)NotificationsHost;
                     break;
@@ -671,7 +712,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
             Tuple.Create(Models.Settings.ManageSidebarStatGroups.Goals, "LOCPlayAch_ManageAchievements_Editor_Goal"),
             Tuple.Create(Models.Settings.ManageSidebarStatGroups.Categorized, "LOCPlayAch_ManageAchievements_Overview_Categorized"),
             Tuple.Create(Models.Settings.ManageSidebarStatGroups.Filtered, "LOCPlayAch_Menu_Filters"),
-            Tuple.Create(Models.Settings.ManageSidebarStatGroups.Notes, "LOCPlayAch_ManageAchievements_Tab_Notes")
+            Tuple.Create(Models.Settings.ManageSidebarStatGroups.Notes, "LOCPlayAch_Common_Notes")
         };
 
         private void SidebarStatsHost_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -799,7 +840,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
             control.UnlinkCommand = _viewModel.UnlinkManualTrackingCommand;
 
             var window = PlayniteUiProvider.CreateExtensionWindow(
-                ResourceProvider.GetString("LOCPlayAch_ManageAchievements_Tab_ManualTracking"),
+                ResourceProvider.GetString("LOCPlayAch_ManageAchievements_LinkDefinitions"),
                 control,
                 new WindowOptions
                 {
@@ -842,6 +883,85 @@ namespace PlayniteAchievements.Views.ManageAchievements
             return linked;
         }
 
+        /// <summary>
+        /// Opens the Link File window for this game. Settings are stored as they are entered;
+        /// returns true when the window stored, applied or removed a link.
+        /// </summary>
+        private bool ShowLinkedFileDialog()
+        {
+            var plugin = PlayniteAchievementsPlugin.Instance;
+            var store = plugin?.GameCustomDataStore;
+            var gameId = _viewModel.GameId;
+            if (store == null || gameId == Guid.Empty)
+            {
+                return false;
+            }
+
+            string L(string key) => ResourceProvider.GetString(key);
+            var title = L("LOCPlayAch_Title_PluginName");
+            var refreshAfterClose = false;
+            var services = new LinkedFileMappingServices
+            {
+                LoadRecord = () => store.LoadOrDefault(gameId),
+                UpdateRecord = change => store.Update(gameId, change, affectsSummaryData: false),
+                LoadAchievements = () => _achievementDataService?.GetGameAchievementData(gameId)?.Achievements,
+                Spoilers = SpoilerSettings.From(_settings?.Persisted),
+                SchemaStore = plugin.LinkedFileSchemaStore,
+                // Apply runs the game's ordinary refresh once the window has closed, so the file
+                // is read the way every refresh reads it and what follows a refresh runs too.
+                ApplyNow = () =>
+                {
+                    refreshAfterClose = true;
+                    return null;
+                },
+                BrowseFile = current =>
+                {
+                    var dialog = new System.Windows.Forms.OpenFileDialog
+                    {
+                        Filter = L("LOCPlayAch_LinkedFile_Format_SupportedFiles") +
+                                 " (*.csv;*.tsv;*.txt;*.json;*.toml;*.xlsx;*.xml;*.ini;*.bin;*.dat;*.sav)|*.csv;*.tsv;*.txt;*.json;*.toml;*.xlsx;*.xml;*.ini;*.bin;*.dat;*.sav|" +
+                                 L("LOCPlayAch_Showcase_AllFiles") + " (*.*)|*.*",
+                        // A file some programs write only at the first unlock can be named before it exists.
+                        CheckFileExists = false,
+                        CheckPathExists = true,
+                        Multiselect = false
+                    };
+                    try
+                    {
+                        if (!string.IsNullOrWhiteSpace(current))
+                        {
+                            dialog.InitialDirectory = System.IO.Path.GetDirectoryName(current);
+                            dialog.FileName = System.IO.Path.GetFileName(current);
+                        }
+                    }
+                    catch (ArgumentException)
+                    {
+                    }
+
+                    return dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dialog.FileName : null;
+                },
+                Confirm = message => _playniteApi?.Dialogs?.ShowMessage(message, title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes,
+                ShowMessage = message => _playniteApi?.Dialogs?.ShowMessage(message, title, MessageBoxButton.OK, MessageBoxImage.Information),
+                AskName = defaultName => PresetNamePrompt.TryAsk(
+                    plugin,
+                    defaultName,
+                    LinkedFileSchema.SanitizeName,
+                    LinkedFileSchema.MaxNameLength,
+                    out var name,
+                    L("LOCPlayAch_LinkedFile_SaveMappingTitle"))
+                    ? name
+                    : null
+            };
+
+            var changed = LinkedFileMappingDialog.Show(Window.GetWindow(this), new LinkedFileMappingViewModel(services));
+            if (refreshAfterClose && _viewModel.RefreshGameCommand?.CanExecute(null) == true)
+            {
+                _viewModel.RefreshGameCommand.Execute(null);
+            }
+
+            return changed;
+        }
+
         private void EnsureEditorControl(bool forceRecreate)
         {
             if (_editorControl != null && !forceRecreate)
@@ -880,14 +1000,21 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 showManualLinkDialog: ShowManualLinkDialog,
                 unlinkManualTracking: () => _viewModel.UnlinkManualTrackingCommand?.Execute(null),
                 exportAllCustomData: _viewModel.ExportCustomCommand,
-                importPortable: (mergeCustomAchievements, beforeReplace) =>
-                    _viewModel.ImportPortable(mergeCustomAchievements, beforeReplace));
+                importFromWorkshop: _viewModel.ImportFromWorkshopCommand,
+                shareToWorkshop: _viewModel.ShareToWorkshopCommand,
+                importPortable: (mergeCustomAchievements, mergeCsv, beforeReplace) =>
+                    _viewModel.ImportPortable(mergeCustomAchievements, mergeCsv, beforeReplace));
+            _editorViewModel.ShowLinkedFileDialog = ShowLinkedFileDialog;
             _editorViewModel.CustomAchievementsSaved += CustomViewModel_CustomAchievementsSaved;
             _editorViewModel.AssignmentsChanged += EditorViewModel_CustomizationPersisted;
             _editorViewModel.IconOverridesSaved += EditorViewModel_IconOverridesSaved;
             _editorViewModel.CapstoneChanged += CustomViewModel_CapstoneChanged;
+            _editorViewModel.CategoryFilterSelectionChanged += EditorViewModel_CategoryFilterSelectionChanged;
             _editorControl = new ManageAchievementsEditorTab(_editorViewModel);
             EditorHost.Content = _editorControl;
+            _viewModel.RegisterSidebarCategoryScopeSource(
+                ManageAchievementsTab.Editor,
+                () => _editorViewModel?.SelectedCategoryFilterLabels);
 
             Common.LeakWatch.Track("ManageAchievementsEditorViewModel", _editorViewModel);
             Common.LeakWatch.Track("ManageAchievementsEditorTab", _editorControl);
@@ -912,6 +1039,16 @@ namespace PlayniteAchievements.Views.ManageAchievements
             _editorRefreshPending = false;
         }
 
+        private void EditorViewModel_CategoryFilterSelectionChanged(object sender, EventArgs e)
+        {
+            _viewModel?.NotifySidebarCategoryScopeChanged(ManageAchievementsTab.Editor);
+        }
+
+        private void CategoryControl_SidebarCategoryScopeChanged(object sender, EventArgs e)
+        {
+            _viewModel?.NotifySidebarCategoryScopeChanged(ManageAchievementsTab.Category);
+        }
+
         private void CleanupEditor()
         {
             if (_iconOverridesChangedDebounce?.IsEnabled == true)
@@ -930,11 +1067,13 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 _editorViewModel.AssignmentsChanged -= EditorViewModel_CustomizationPersisted;
                 _editorViewModel.IconOverridesSaved -= EditorViewModel_IconOverridesSaved;
                 _editorViewModel.CapstoneChanged -= CustomViewModel_CapstoneChanged;
+                _editorViewModel.CategoryFilterSelectionChanged -= EditorViewModel_CategoryFilterSelectionChanged;
                 _editorViewModel.Detach();
             }
 
             _editorControl = null;
             _editorViewModel = null;
+            _viewModel?.RegisterSidebarCategoryScopeSource(ManageAchievementsTab.Editor, null);
 
             if (EditorHost != null)
             {
@@ -962,6 +1101,10 @@ namespace PlayniteAchievements.Views.ManageAchievements
             _categoryViewModel.DeferredLibraryRefreshRequired += CategoryViewModel_DeferredLibraryRefreshRequired;
             _categoryControl = new ManageAchievementsCategoryTab(_categoryViewModel);
             CategoryHost.Content = _categoryControl;
+            _categoryControl.SidebarCategoryScopeChanged += CategoryControl_SidebarCategoryScopeChanged;
+            _viewModel.RegisterSidebarCategoryScopeSource(
+                ManageAchievementsTab.Category,
+                () => _categoryControl?.GetSidebarCategoryScope());
             Common.LeakWatch.Track("ManageAchievementsCategoryTab", _categoryControl);
             Common.LeakWatch.Track("ManageAchievementsCategoryTabViewModel", _categoryViewModel);
         }
@@ -975,6 +1118,27 @@ namespace PlayniteAchievements.Views.ManageAchievements
 
             _selectManageCategoriesSubTab = false;
             _categoryControl.SelectManageCategoriesSubTab();
+        }
+
+        private void EnsureTagsControl()
+        {
+            var store = PlayniteAchievementsPlugin.Instance?.GameCustomDataStore;
+            if (_tagsControl != null || store == null)
+            {
+                return;
+            }
+
+            _tagsControl = new ManageAchievementsTagsTab(_viewModel.GameId, store, _settings, SaveSettings);
+            TagsHost.Content = _tagsControl;
+        }
+
+        private void CleanupTags()
+        {
+            _tagsControl = null;
+            if (TagsHost != null)
+            {
+                TagsHost.Content = null;
+            }
         }
 
         private void EnsureNotificationsControl(bool forceRecreate)
@@ -1064,7 +1228,18 @@ namespace PlayniteAchievements.Views.ManageAchievements
         /// </summary>
         private void EditorViewModel_IconOverridesSaved(object sender, IconOverridesSavedEventArgs e)
         {
-            _pendingIconOverridesFromEditor = true;
+            // A reset reloaded the editor's rows before the provider icons were written back, so
+            // the flush must not suppress the editor's refresh; it wins over an icon edit queued
+            // in the same debounce window.
+            if (e?.EditorRowsStale == true)
+            {
+                _pendingIconOverridesEditorRowsStale = true;
+            }
+            else
+            {
+                _pendingIconOverridesFromEditor = true;
+            }
+
             HandleIconOverridesSaved(sender, e);
         }
 
@@ -1108,16 +1283,24 @@ namespace PlayniteAchievements.Views.ManageAchievements
             var changedApiNames = _pendingIconOverrideApiNames.ToList();
             _pendingIconOverrideApiNames.Clear();
 
+            var editorRowsStale = _pendingIconOverridesEditorRowsStale;
+            _pendingIconOverridesEditorRowsStale = false;
+            var editorSelfWrite = false;
             if (_pendingIconOverridesFromEditor)
             {
                 _pendingIconOverridesFromEditor = false;
-                if (_editorViewModel != null)
+                if (_editorViewModel != null && !editorRowsStale)
                 {
                     _editorViewModel.SuppressExternalRefresh = true;
+                    editorSelfWrite = true;
                 }
             }
 
-            _viewModel?.NotifyIconOverridesChanged(changedApiNames);
+            var apply = _viewModel?.NotifyIconOverridesChanged(changedApiNames);
+            if (editorSelfWrite && apply != null)
+            {
+                HoldEditorSelfWriteUntil(apply);
+            }
 
             // Custom achievement icons are written into their definitions, which the Custom
             // tab edits; it reloads on its next visit unless it holds unsaved edits.
@@ -1132,6 +1315,18 @@ namespace PlayniteAchievements.Views.ManageAchievements
             if (_viewModel == null ||
                 !Guid.TryParse(e?.GameId, out var updatedGameId) ||
                 updatedGameId != _viewModel.GameId)
+            {
+                return;
+            }
+
+            DispatchHandleStateChanged();
+        }
+
+        // A platinum labelled or a capstone authored after a refresh lands after that refresh's
+        // reload, so it shows only through this one.
+        private void OpenEditorRegistry_BackgroundWritten(Guid gameId)
+        {
+            if (_viewModel == null || gameId != _viewModel.GameId)
             {
                 return;
             }
@@ -1179,6 +1374,11 @@ namespace PlayniteAchievements.Views.ManageAchievements
         /// </remarks>
         private bool ConsumeEditorSelfWrite()
         {
+            if (_editorIconAppliesInFlight > 0)
+            {
+                return true;
+            }
+
             if (_editorViewModel?.SuppressExternalRefresh != true)
             {
                 return false;
@@ -1186,6 +1386,39 @@ namespace PlayniteAchievements.Views.ManageAchievements
 
             ScheduleSelfWriteMarkerClear();
             return true;
+        }
+
+        /// <summary>
+        /// Keeps the editor's icon apply counted as its own write until the apply has finished.
+        /// </summary>
+        /// <remarks>
+        /// The apply writes the cache from a worker thread, seconds after the edit, so its
+        /// cache-updated event lands well after the cascade the Background-priority clear is
+        /// scoped to. Any other leg consuming the marker first -- a second icon burst, or another
+        /// edit's assignment flush -- cleared it before that event arrived, which then reloaded
+        /// the editor as if something outside had changed the game. Released at Background after
+        /// the apply completes on the dispatcher, behind the event it raised, and clearing the
+        /// marker then too, so an apply that never wrote cannot leave it set.
+        /// </remarks>
+        private async void HoldEditorSelfWriteUntil(System.Threading.Tasks.Task apply)
+        {
+            _editorIconAppliesInFlight++;
+            try
+            {
+                await apply;
+            }
+            catch
+            {
+                // Logged by the apply itself.
+            }
+
+            _ = Dispatcher.BeginInvoke(
+                new Action(() =>
+                {
+                    _editorIconAppliesInFlight--;
+                    ScheduleSelfWriteMarkerClear();
+                }),
+                DispatcherPriority.Background);
         }
 
         private void ScheduleSelfWriteMarkerClear()
@@ -1259,10 +1492,18 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 _categoryViewModel.FlushDeferredLibraryRefresh();
                 _categoryViewModel.CategoryMetadataPersisted -= CategoryViewModel_CategoryMetadataPersisted;
                 _categoryViewModel.DeferredLibraryRefreshRequired -= CategoryViewModel_DeferredLibraryRefreshRequired;
+                _categoryViewModel.Detach();
+            }
+
+            if (_categoryControl != null)
+            {
+                _categoryControl.SidebarCategoryScopeChanged -= CategoryControl_SidebarCategoryScopeChanged;
+                _categoryControl.Cleanup();
             }
 
             _categoryControl = null;
             _categoryViewModel = null;
+            _viewModel?.RegisterSidebarCategoryScopeSource(ManageAchievementsTab.Category, null);
 
             if (CategoryHost != null)
             {

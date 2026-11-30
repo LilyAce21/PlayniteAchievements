@@ -20,6 +20,7 @@ using PlayniteAchievements.ViewModels;
 using PlayniteAchievements.Views.Controls;
 using PlayniteAchievements.Views.Helpers;
 using Playnite.SDK;
+using PlayniteAchievements.Services.UI.Controller;
 
 namespace PlayniteAchievements.Views
 {
@@ -277,7 +278,8 @@ namespace PlayniteAchievements.Views
                 ViewModel.CurrentSortDirection,
                 _settings?.Persisted,
                 AchievementSortSurface.SingleGame,
-                e.Column?.SortDirection);
+                e.Column?.SortDirection,
+                e);
             if (sortAction.Kind == AchievementGridSortActionKind.None)
             {
                 return;
@@ -335,25 +337,11 @@ namespace PlayniteAchievements.Views
 
         private DataGridRow _pendingSummaryRightClickRow;
 
-        private void GameSummaryRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            if (TryResolveContextMenuRow(sender, e, out var row))
-            {
-                e.Handled = true;
-                _pendingSummaryRightClickRow = row;
-            }
-        }
+        private void GameSummaryRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e) =>
+            DataGridRowInteraction.BeginRowRightClick(DataGridRowInteraction.ResolveRow(sender, e), e, ref _pendingSummaryRightClickRow);
 
-        private void GameSummaryRow_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
-        {
-            if (TryResolveContextMenuRow(sender, e, out var row))
-            {
-                e.Handled = true;
-                var targetRow = _pendingSummaryRightClickRow ?? row;
-                _pendingSummaryRightClickRow = null;
-                OpenGameSummaryContextMenu(targetRow);
-            }
-        }
+        private void GameSummaryRow_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e) =>
+            DataGridRowInteraction.CompleteRowRightClick(DataGridRowInteraction.ResolveRow(sender, e), e, ref _pendingSummaryRightClickRow, OpenGameSummaryContextMenu);
 
         private void OpenGameSummaryContextMenu(DataGridRow row)
         {
@@ -370,7 +358,6 @@ namespace PlayniteAchievements.Views
                 gameId => PlayniteAchievementsPlugin.Instance?.OpenManageAchievementsView(gameId),
                 _playniteApi,
                 _achievementOverridesService,
-                _cacheManager,
                 _logger,
                 includeViewCaptures: true,
                 menuSource: row);
@@ -415,33 +402,11 @@ namespace PlayniteAchievements.Views
                 ViewModels.ManageAchievements.ManageAchievementsTab.Editor);
         }
 
-        private void AchievementRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            if (TryResolveContextMenuRow(sender, e, out var row))
-            {
-                e.Handled = true;
-                _pendingRightClickRow = row;
-            }
-        }
+        private void AchievementRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e) =>
+            DataGridRowInteraction.BeginRowRightClick(DataGridRowInteraction.ResolveRow(sender, e), e, ref _pendingRightClickRow);
 
-        private void AchievementRow_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
-        {
-            if (TryResolveContextMenuRow(sender, e, out var row))
-            {
-                e.Handled = true;
-                var targetRow = _pendingRightClickRow ?? row;
-                _pendingRightClickRow = null;
-                OpenContextMenuForRow(targetRow);
-            }
-        }
-
-        private static bool TryResolveContextMenuRow(object sender, MouseButtonEventArgs e, out DataGridRow row)
-        {
-            row = sender as DataGridRow
-                  ?? e?.Source as DataGridRow
-                  ?? VisualTreeHelpers.FindVisualParent<DataGridRow>(e?.OriginalSource as DependencyObject);
-            return row != null;
-        }
+        private void AchievementRow_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e) =>
+            DataGridRowInteraction.CompleteRowRightClick(DataGridRowInteraction.ResolveRow(sender, e), e, ref _pendingRightClickRow, row => OpenContextMenuForRow(row));
 
         private bool TryOpenSelectedAchievementContextMenu()
         {

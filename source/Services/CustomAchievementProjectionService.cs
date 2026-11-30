@@ -74,6 +74,49 @@ namespace PlayniteAchievements.Services
             return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
         }
 
+        /// <summary>
+        /// Merges imported definitions into existing ones by ID: a matching ID is replaced in
+        /// place, keeping the local unlock state and progress, and anything else is appended.
+        /// Returns a new list holding the existing definitions and clones of the imported ones;
+        /// neither input nor any existing definition is modified.
+        /// </summary>
+        public static List<CustomAchievementDefinition> MergeDefinitionsById(
+            IEnumerable<CustomAchievementDefinition> existing,
+            IEnumerable<CustomAchievementDefinition> imported,
+            out int added,
+            out int updated)
+        {
+            added = 0;
+            updated = 0;
+            var merged = (existing ?? Enumerable.Empty<CustomAchievementDefinition>())
+                .Where(definition => definition != null)
+                .ToList();
+            foreach (var definition in (imported ?? Enumerable.Empty<CustomAchievementDefinition>()).Where(definition => definition != null))
+            {
+                var id = NormalizeId(definition.Id);
+                var index = string.IsNullOrWhiteSpace(id)
+                    ? -1
+                    : merged.FindIndex(candidate => string.Equals(
+                        NormalizeId(candidate.Id),
+                        id,
+                        StringComparison.OrdinalIgnoreCase));
+                if (index >= 0)
+                {
+                    var replacement = definition.Clone();
+                    GameCustomData.PortablePersonalState.CarryLocal(merged[index], replacement);
+                    merged[index] = replacement;
+                    updated++;
+                }
+                else
+                {
+                    merged.Add(definition.Clone());
+                    added++;
+                }
+            }
+
+            return merged;
+        }
+
         public static string GenerateId(string displayName, ISet<string> existingIds = null)
         {
             var baseId = Slugify(displayName);
@@ -138,12 +181,14 @@ namespace PlayniteAchievements.Services
                     LockedIconPath = ResolveIconPath(definition.LockedIconPath, gameIdText, managedCustomIconService),
                     Points = NormalizeNonNegative(definition.Points),
                     ScaledPoints = NormalizeNonNegative(definition.ScaledPoints),
-                    Category = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(definition.Category),
-                    CategoryType = AchievementCategoryTypeHelper.NormalizeOrDefault(definition.CategoryType),
+                    Category = AchievementCategoryHelper.NormalizeCategoryOrDefault(definition.Category),
+                    Tags = AchievementTagHelper.Normalize(definition.Tags),
+                    CategoryKind = CategoryKindHelper.Normalize(definition.CategoryKind),
                     TrophyType = NormalizeTrophyType(definition.TrophyType),
                     Hidden = definition.Hidden,
                     IsCapstone = definition.IsCapstone,
                     Rarity = ParseRarity(definition.Rarity),
+                    IsAutoCapstone = definition.IsAutoCapstone,
                     GlobalPercentUnlocked = NormalizePercent(definition.GlobalPercentUnlocked),
                     ProgressNum = NormalizeProgressNum(definition.ProgressNum, definition.ProgressDenom),
                     ProgressDenom = NormalizeProgressDenom(definition.ProgressNum, definition.ProgressDenom),
@@ -179,6 +224,11 @@ namespace PlayniteAchievements.Services
                 ProviderKey = ProviderKey,
                 ProviderPlatformKey = NormalizeText(providerPlatformKey),
                 LibrarySourceName = game?.Source?.Name,
+                RaritySource = ResolveRaritySource(definitions) ?? RaritySource.None,
+                // Every achievement here is the user's own, so no platform or metadata source
+                // supplied anything: known, not waiting for a refresh.
+                PlatformFields = Models.Tagging.CustomizationArea.None,
+                MetadataFields = Models.Tagging.CustomizationArea.None,
                 HasAchievements = true,
                 GameName = game?.Name,
                 PlayniteGameId = playniteGameId,
@@ -238,15 +288,70 @@ namespace PlayniteAchievements.Services
                 : null;
         }
 
+        /// <summary>
+        /// A count of 0 or more, kept without a total so a file or the editor can record progress
+        /// before a total is known; with a total, a count above it is dropped.
+        /// </summary>
         private static int? NormalizeProgressNum(int? num, int? denom)
         {
-            return denom.HasValue &&
-                   denom.Value > 0 &&
-                   num.HasValue &&
-                   num.Value >= 0 &&
-                   num.Value <= denom.Value
-                ? num
-                : null;
+            if (!num.HasValue || num.Value < 0)
+            {
+                return null;
+            }
+
+            if (!denom.HasValue || denom.Value <= 0)
+            {
+                return num;
+            }
+
+            return num.Value <= denom.Value ? num : null;
+        }
+
+        /// <summary>
+        /// The rarity source custom definitions establish: Percent when any sets a percent, Tier
+        /// when any names a tier, null when none sets rarity.
+        /// </summary>
+        public static RaritySource? ResolveRaritySource(IEnumerable<CustomAchievementDefinition> definitions)
+        {
+            RaritySource? result = null;
+            foreach (var definition in definitions ?? Enumerable.Empty<CustomAchievementDefinition>())
+            {
+                if (definition == null)
+                {
+                    continue;
+                }
+
+                if (NormalizePercent(definition.GlobalPercentUnlocked).HasValue)
+                {
+                    return RaritySource.Percent;
+                }
+
+                if (RarityTierExtensions.TryParse(definition.Rarity, out _))
+                {
+                    result = RaritySource.Tier;
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// The stronger of two rarity sources, Percent over Tier over None, keeping null only
+        /// when both are null.
+        /// </summary>
+        public static RaritySource? CombineRaritySource(RaritySource? first, RaritySource? second)
+        {
+            if (!first.HasValue)
+            {
+                return second;
+            }
+
+            if (!second.HasValue)
+            {
+                return first;
+            }
+
+            return (RaritySource)Math.Max((int)first.Value, (int)second.Value);
         }
 
         private static RarityTier ParseRarity(string value)

@@ -27,7 +27,7 @@ namespace PlayniteAchievements.Services.Tests
                 items,
                 new PersistedSettings
                 {
-                    OverviewGameSummariesGridSortMode = GameSummariesSortMode.RecentUnlock,
+                    OverviewGameSummariesGridSortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.RecentUnlock),
                     OverviewGameSummariesGridSortDescending = true
                 });
 
@@ -50,7 +50,7 @@ namespace PlayniteAchievements.Services.Tests
                 items,
                 new PersistedSettings
                 {
-                    OverviewGameSummariesGridSortMode = GameSummariesSortMode.RecentUnlock,
+                    OverviewGameSummariesGridSortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.RecentUnlock),
                     OverviewGameSummariesGridSortDescending = false
                 });
 
@@ -73,7 +73,7 @@ namespace PlayniteAchievements.Services.Tests
                 items,
                 new PersistedSettings
                 {
-                    OverviewGameSummariesGridSortMode = GameSummariesSortMode.LastPlayed,
+                    OverviewGameSummariesGridSortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.LastPlayed),
                     OverviewGameSummariesGridSortDescending = true
                 });
 
@@ -96,7 +96,7 @@ namespace PlayniteAchievements.Services.Tests
                 items,
                 new PersistedSettings
                 {
-                    OverviewGameSummariesGridSortMode = GameSummariesSortMode.TotalAchievements,
+                    OverviewGameSummariesGridSortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.TotalAchievements),
                     OverviewGameSummariesGridSortDescending = true
                 });
 
@@ -119,7 +119,7 @@ namespace PlayniteAchievements.Services.Tests
                 items,
                 new PersistedSettings
                 {
-                    OverviewGameSummariesGridSortMode = GameSummariesSortMode.Progress,
+                    OverviewGameSummariesGridSortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.Progress),
                     OverviewGameSummariesGridSortDescending = true
                 });
 
@@ -142,7 +142,7 @@ namespace PlayniteAchievements.Services.Tests
                 items,
                 new PersistedSettings
                 {
-                    OverviewGameSummariesGridSortMode = GameSummariesSortMode.Alphabetical,
+                    OverviewGameSummariesGridSortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.Alphabetical),
                     OverviewGameSummariesGridSortDescending = false
                 });
 
@@ -156,7 +156,7 @@ namespace PlayniteAchievements.Services.Tests
         {
             var settings = new PersistedSettings
             {
-                OverviewGameSummariesGridSortMode = GameSummariesSortMode.RecentUnlock,
+                OverviewGameSummariesGridSortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.RecentUnlock),
                 OverviewGameSummariesGridSortDescending = true
             };
 
@@ -188,7 +188,7 @@ namespace PlayniteAchievements.Services.Tests
         {
             var settings = new PersistedSettings
             {
-                OverviewGameSummariesGridSortMode = GameSummariesSortMode.LastPlayed,
+                OverviewGameSummariesGridSortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.LastPlayed),
                 OverviewGameSummariesGridSortDescending = true
             };
 
@@ -256,7 +256,7 @@ namespace PlayniteAchievements.Services.Tests
         }
 
         [TestMethod]
-        public void ApplySortIndicator_RecentUnlockDefault_DoesNotReturnVisibleColumn()
+        public void ApplySortIndicator_RecentUnlockDefault_MarksTheLastUnlockColumn()
         {
             string indicatorPath = "seed";
             ListSortDirection? indicatorDirection = ListSortDirection.Ascending;
@@ -266,7 +266,7 @@ namespace PlayniteAchievements.Services.Tests
                 null,
                 new PersistedSettings
                 {
-                    OverviewGameSummariesGridSortMode = GameSummariesSortMode.RecentUnlock,
+                    OverviewGameSummariesGridSortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.RecentUnlock),
                     OverviewGameSummariesGridSortDescending = true
                 },
                 (path, direction) =>
@@ -275,8 +275,8 @@ namespace PlayniteAchievements.Services.Tests
                     indicatorDirection = direction;
                 });
 
-            Assert.IsNull(indicatorPath);
-            Assert.IsNull(indicatorDirection);
+            Assert.AreEqual("LastUnlockUtc", indicatorPath);
+            Assert.AreEqual(ListSortDirection.Descending, indicatorDirection);
         }
 
         [TestMethod]
@@ -379,11 +379,86 @@ namespace PlayniteAchievements.Services.Tests
                 items.Select(item => item.GameName).ToArray());
         }
 
+        [DataTestMethod]
+        [DataRow(ListSortDirection.Descending, new[] { "Beta", "Gamma", "Alpha" })]
+        [DataRow(ListSortDirection.Ascending, new[] { "Alpha", "Gamma", "Beta" })]
+        public void Sort_DateAdded_UsesAddedDateWithMissingDatesAsOldest(
+            ListSortDirection direction,
+            string[] expected)
+        {
+            var items = new List<GameSummaryItem>
+            {
+                CreateItem("Alpha", added: null),
+                CreateItem("Beta", added: Utc(2026, 4, 8)),
+                CreateItem("Gamma", added: Utc(2026, 4, 4))
+            };
+
+            GameSummariesSortHelper.Sort(items, GameSummariesSortMode.DateAdded, direction);
+
+            CollectionAssert.AreEqual(expected, items.Select(item => item.GameName).ToArray());
+        }
+
+        [DataTestMethod]
+        [DataRow(ListSortDirection.Descending, new[] { "Gamma", "Alpha", "Beta" })]
+        [DataRow(ListSortDirection.Ascending, new[] { "Beta", "Alpha", "Gamma" })]
+        public void Sort_ReleaseDate_UsesReleaseDateWithMissingDatesAsOldest(
+            ListSortDirection direction,
+            string[] expected)
+        {
+            var items = new List<GameSummaryItem>
+            {
+                CreateItem("Alpha", releaseDate: new DateTime(1998, 11, 21)),
+                CreateItem("Beta", releaseDate: null),
+                CreateItem("Gamma", releaseDate: new DateTime(2017, 3, 3))
+            };
+
+            GameSummariesSortHelper.Sort(items, GameSummariesSortMode.ReleaseDate, direction);
+
+            CollectionAssert.AreEqual(expected, items.Select(item => item.GameName).ToArray());
+        }
+
+        [DataTestMethod]
+        [DataRow(ListSortDirection.Descending, new[] { "Beta", "Gamma", "Alpha" })]
+        [DataRow(ListSortDirection.Ascending, new[] { "Alpha", "Gamma", "Beta" })]
+        public void Sort_Playtime_UsesPlaytimeSeconds(ListSortDirection direction, string[] expected)
+        {
+            var items = new List<GameSummaryItem>
+            {
+                CreateItem("Alpha", playtimeSeconds: 0),
+                CreateItem("Beta", playtimeSeconds: 90000),
+                CreateItem("Gamma", playtimeSeconds: 3600)
+            };
+
+            GameSummariesSortHelper.Sort(items, GameSummariesSortMode.Playtime, direction);
+
+            CollectionAssert.AreEqual(expected, items.Select(item => item.GameName).ToArray());
+        }
+
+        [DataTestMethod]
+        [DataRow(ListSortDirection.Ascending, new[] { "Beta", "Gamma", "Alpha" })]
+        [DataRow(ListSortDirection.Descending, new[] { "Alpha", "Gamma", "Beta" })]
+        public void Sort_Remaining_UsesLockedCount(ListSortDirection direction, string[] expected)
+        {
+            var items = new List<GameSummaryItem>
+            {
+                CreateItem("Alpha", totalAchievements: 50, unlockedAchievements: 10),
+                CreateItem("Beta", totalAchievements: 20, unlockedAchievements: 20),
+                CreateItem("Gamma", totalAchievements: 100, unlockedAchievements: 97)
+            };
+
+            GameSummariesSortHelper.Sort(items, GameSummariesSortMode.Remaining, direction);
+
+            CollectionAssert.AreEqual(expected, items.Select(item => item.GameName).ToArray());
+        }
+
         private static GameSummaryItem CreateItem(
             string gameName,
             string sortingName = null,
             DateTime? lastUnlockUtc = null,
             DateTime? lastPlayed = null,
+            DateTime? added = null,
+            DateTime? releaseDate = null,
+            ulong playtimeSeconds = 0,
             int totalAchievements = 10,
             int unlockedAchievements = 5,
             int collectionScore = 0,
@@ -397,6 +472,9 @@ namespace PlayniteAchievements.Services.Tests
                 SortingName = sortingName ?? gameName,
                 LastUnlockUtc = lastUnlockUtc,
                 LastPlayed = lastPlayed,
+                Added = added,
+                ReleaseDate = releaseDate,
+                PlaytimeSeconds = playtimeSeconds,
                 TotalAchievements = totalAchievements,
                 UnlockedAchievements = unlockedAchievements,
                 CollectionScore = collectionScore,

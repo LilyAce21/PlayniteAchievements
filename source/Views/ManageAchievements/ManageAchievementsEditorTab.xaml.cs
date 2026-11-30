@@ -4,6 +4,7 @@ using Microsoft.Win32;
 using Playnite.SDK.Events;
 using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Services.Achievements;
+using PlayniteAchievements.Services.Database;
 using PlayniteAchievements.Services.Images;
 using PlayniteAchievements.Services.UI;
 using PlayniteAchievements.ViewModels;
@@ -12,6 +13,7 @@ using PlayniteAchievements.ViewModels.ManageAchievements;
 using PlayniteAchievements.Views.Helpers;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -22,23 +24,13 @@ using System.Windows.Data;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
+using PlayniteAchievements.Services.UI.Controller;
 
 namespace PlayniteAchievements.Views.ManageAchievements
 {
     public partial class ManageAchievementsEditorTab : UserControl, IFullscreenControllerNavigable
     {
         private static readonly Regex HttpUrlRegex = new Regex(@"https?://[^\s""'<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly string[] SupportedImageExtensions =
-        {
-            ".png",
-            ".jpg",
-            ".jpeg",
-            ".bmp",
-            ".gif",
-            ".tif",
-            ".tiff"
-        };
-
         private const string DragDataFormat = "PlayniteAchievements.ManageAchievementsEditorRows";
 
         /// <summary>
@@ -54,9 +46,13 @@ namespace PlayniteAchievements.Views.ManageAchievements
         /// on read, so a column added later appears at its default without a migration while an
         /// explicit hide still persists.
         /// </summary>
+        /// <summary>The library editor's Game column, which the Manage window's editor never has.</summary>
+        private const string GameColumnKey = "EditorGameIcon";
+
         private static readonly Dictionary<string, bool> DefaultColumnVisibility =
             new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
             {
+                [GameColumnKey] = true,
                 ["EditorIcon"] = true,
                 ["EditorName"] = true,
                 ["EditorDescription"] = true,
@@ -67,6 +63,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 // description column under its minimum and put a horizontal scrollbar on every
                 // install. A key left out of this map keeps whatever the markup declared, which
                 // for these is visible - so they have to be named here, not merely omitted.
+                ["EditorApiName"] = false,
                 ["EditorHidden"] = false,
                 ["EditorGoal"] = false,
                 ["EditorCapstone"] = false,
@@ -87,9 +84,11 @@ namespace PlayniteAchievements.Views.ManageAchievements
         private static readonly Dictionary<string, double> DefaultColumnWidthSeeds =
             new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
             {
+                [GameColumnKey] = 58,
                 ["EditorIcon"] = 58,
                 ["EditorName"] = 240,
                 ["EditorDescription"] = 320,
+                ["EditorApiName"] = 180,
                 ["EditorUnlockTime"] = 320,
                 ["EditorHidden"] = 64,
                 ["EditorGoal"] = 64,
@@ -131,6 +130,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
             // what this window is for, so it should not depend on which control was clicked last.
             Loaded += AchievementNavigation_Loaded;
             Unloaded += AchievementNavigation_Unloaded;
+            ObserveTagIconLayout();
 
             // Dragging artwork in from outside: hovering a row selects it, so the details pane is
             // showing that achievement's icon slots by the time the pointer reaches them. On the
@@ -139,6 +139,11 @@ namespace PlayniteAchievements.Views.ManageAchievements
             PreviewDragOver += EditorTab_PreviewDragOver;
             PreviewDrop += EditorTab_EndArtworkDrag;
             DragLeave += EditorTab_EndArtworkDrag;
+
+            // Text commits on keyboard focus loss, not logical focus loss: switching to another
+            // window keeps logical focus in the box, and the cell's EditOnClickPresenter then
+            // swaps the box out for its display face, so a LostFocus commit never ran.
+            AddHandler(LostKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(EditorTab_LostKeyboardFocus), true);
             CategoryPicker.CreateRequested += CategoryPicker_CreateRequested;
             SeedCategoryPicker();
 
@@ -150,7 +155,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 DropIndicator = DropInsertLine,
                 DragCountPopup = DragCountPopup,
                 DragCountText = DragCountText,
-                IsReorderableItem = item => item is AchievementEditorRow,
+                IsReorderableItem = item => item is AchievementEditorRow && ViewModel?.IsPagedMode != true,
                 ExtractDragKeys = items => AchievementOrderHelper.NormalizeApiNames(
                     items.OfType<AchievementEditorRow>().Select(item => item.OriginalApiName)),
                 MoveItemsRelativeToTarget = (apiNames, target, insertAfter) =>
@@ -160,6 +165,13 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 RestoreSelection = RestoreSelectionByApiNames,
                 RowPressOutsideDragHandle = NormalizeSelectionForRoutedCell
             });
+            CustomAchievementsGrid.AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler(AchievementsGrid_SelectionInput), true);
+            CustomAchievementsGrid.AddHandler(PreviewKeyDownEvent, new KeyEventHandler(AchievementsGrid_SelectionInput), true);
+
+            if (!viewModel.IsLibraryScope)
+            {
+                CustomAchievementsGrid.Columns.Remove(EditorGameColumn);
+            }
 
             AttachColumnPersistence();
 
@@ -204,6 +216,11 @@ namespace PlayniteAchievements.Views.ManageAchievements
         /// </remarks>
         public void Cleanup()
         {
+            // A box can still hold an uncommitted edit when the window closes without a focus
+            // change reaching it.
+            FlushFocusedEditorText();
+            RemoveHandler(LostKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(EditorTab_LostKeyboardFocus));
+
             // First, while the grid, the view model and the settings object are all still alive:
             // disposing flushes the pending width writes, which needs all three.
             _columnPersistence?.Dispose();
@@ -282,9 +299,9 @@ namespace PlayniteAchievements.Views.ManageAchievements
             ApplyCategoryFromPicker();
         }
 
-        private void CategoryPicker_CreateRequested(object sender, EventArgs e)
+        private void CategoryPicker_CreateRequested(object sender, string name)
         {
-            PromptAndCreateCategory();
+            CreateCategory(name);
         }
 
         /// <summary>
@@ -302,6 +319,11 @@ namespace PlayniteAchievements.Views.ManageAchievements
         /// </remarks>
         private void AttachFilter()
         {
+            if (ViewModel?.IsPagedMode == true)
+            {
+                return;
+            }
+
             var view = CollectionViewSource.GetDefaultView(ViewModel?.AchievementRows);
             if (view == null)
             {
@@ -309,6 +331,15 @@ namespace PlayniteAchievements.Views.ManageAchievements
             }
 
             view.Filter = candidate => ViewModel?.MatchesFilter(candidate as AchievementEditorRow) != false;
+
+            // Live filtering on the retest token, so a filter change can move only the rows whose
+            // match changed instead of resetting the grid. See ViewModel_FilterChanged.
+            if (view is ICollectionViewLiveShaping live && live.CanChangeLiveFiltering)
+            {
+                live.LiveFilteringProperties.Clear();
+                live.LiveFilteringProperties.Add(nameof(AchievementEditorRow.FilterRetestToken));
+                live.IsLiveFiltering = true;
+            }
         }
 
         private void DetachFilter()
@@ -317,12 +348,73 @@ namespace PlayniteAchievements.Views.ManageAchievements
             if (view != null)
             {
                 view.Filter = null;
+                if (view is ICollectionViewLiveShaping live && live.CanChangeLiveFiltering)
+                {
+                    live.IsLiveFiltering = false;
+                    live.LiveFilteringProperties.Clear();
+                }
             }
         }
 
         private void ViewModel_FilterChanged(object sender, EventArgs e)
         {
-            CollectionViewSource.GetDefaultView(ViewModel?.AchievementRows)?.Refresh();
+            SyncFilteredRows();
+        }
+
+        // Moved rows times total rows past which a reset is cheaper; see SyncFilteredRows.
+        private const long FilterSyncWorkBudget = 250000;
+
+        /// <summary>
+        /// Brings the view in line with the filter by retesting only the rows whose match changed.
+        /// A reset would rebuild every visible row, including the ones that stay; this leaves those
+        /// containers in place, so only rows entering the view are realized.
+        /// </summary>
+        /// <remarks>
+        /// Each moved row costs time in proportion to the list's length, so the switch to a reset is
+        /// on moved rows times total rows rather than on a count. Measured: on 642 rows, moving 582
+        /// out took 38 ms against 160 ms for a reset; on 5,000 rows, moving 4,940 took 2,087 ms
+        /// against 288 ms, and even 120 lost (216 ms against 148 ms).
+        /// </remarks>
+        private void SyncFilteredRows()
+        {
+            if (ViewModel?.IsPagedMode == true)
+            {
+                return;
+            }
+
+            var rows = ViewModel?.AchievementRows;
+            var view = CollectionViewSource.GetDefaultView(rows);
+            if (view == null)
+            {
+                return;
+            }
+
+            if (!(view is ICollectionViewLiveShaping live) || live.IsLiveFiltering != true)
+            {
+                view.Refresh();
+                return;
+            }
+
+            var shown = new HashSet<AchievementEditorRow>(view.OfType<AchievementEditorRow>());
+            var changed = new List<AchievementEditorRow>();
+            foreach (var row in rows)
+            {
+                if (row != null && ViewModel.MatchesFilter(row) != shown.Contains(row))
+                {
+                    changed.Add(row);
+                }
+            }
+
+            if ((long)changed.Count * rows.Count > FilterSyncWorkBudget)
+            {
+                view.Refresh();
+                return;
+            }
+
+            foreach (var row in changed)
+            {
+                row.RequestFilterRetest();
+            }
         }
 
         private void ToggleDetailsPaneButton_Click(object sender, RoutedEventArgs e)
@@ -355,13 +447,53 @@ namespace PlayniteAchievements.Views.ManageAchievements
         /// </summary>
         private void SelectAllButton_Click(object sender, RoutedEventArgs e)
         {
-            CustomAchievementsGrid.SelectAll();
+            SelectAllRows();
             CustomAchievementsGrid.Focus();
+        }
+
+        /// <summary>
+        /// Selects every row. Across games the grid marks the rows it has loaded, and the view
+        /// model selects every row the filters match from the database, which selecting the
+        /// grid's items would do only by loading every page.
+        /// </summary>
+        private void SelectAllRows()
+        {
+            if (ViewModel?.GridRows is IPartiallyLoadedRows paged)
+            {
+                CustomAchievementsGrid.SelectedItems.Clear();
+                foreach (var row in paged.LoadedItems.OfType<AchievementEditorRow>().Where(row => !row.IsPlaceholder).ToList())
+                {
+                    CustomAchievementsGrid.SelectedItems.Add(row);
+                }
+
+                ViewModel.SelectAllMatching();
+                return;
+            }
+
+            CustomAchievementsGrid.SelectAll();
         }
 
         private void DeselectAllButton_Click(object sender, RoutedEventArgs e)
         {
             CustomAchievementsGrid.UnselectAll();
+            ViewModel?.SetSelectedRows(Array.Empty<AchievementEditorRow>());
+        }
+
+        // Set while a click or a key in the grid is being handled, so its selection report is the
+        // user's and replaces a selection of every match; cleared once the input has run.
+        private bool _gridSelectionInput;
+
+        private void AchievementsGrid_SelectionInput(object sender, RoutedEventArgs e)
+        {
+            if (_gridSelectionInput)
+            {
+                return;
+            }
+
+            _gridSelectionInput = true;
+            _ = Dispatcher.BeginInvoke(
+                new Action(() => _gridSelectionInput = false),
+                System.Windows.Threading.DispatcherPriority.Background);
         }
 
         private int _realizedRowCount;
@@ -400,6 +532,12 @@ namespace PlayniteAchievements.Views.ManageAchievements
             if (e?.Row?.Item is AchievementEditorRow realized)
             {
                 _realizedRows.Add(realized);
+            }
+
+            // The paged rows load the pages around the rows the grid realizes.
+            if (CustomAchievementsGrid.ItemsSource is IRealizedRows paged && e?.Row != null)
+            {
+                paged.Realized(e.Row.GetIndex());
             }
 
             if (!Common.PerfScope.PerfTracingEnabled)
@@ -527,7 +665,11 @@ namespace PlayniteAchievements.Views.ManageAchievements
             }
 
             var wanted = new HashSet<string>(apiNames, StringComparer.OrdinalIgnoreCase);
-            var rows = CustomAchievementsGrid.Items.OfType<AchievementEditorRow>().ToList();
+
+            // The loaded rows only across games: the grid's items would read every page.
+            var rows = ViewModel?.GridRows is IPartiallyLoadedRows paged
+                ? paged.LoadedItems.OfType<AchievementEditorRow>().ToList()
+                : CustomAchievementsGrid.Items.OfType<AchievementEditorRow>().ToList();
             var matches = rows
                 .Where(row => !string.IsNullOrWhiteSpace(row.OriginalApiName) &&
                               wanted.Contains(row.OriginalApiName))
@@ -547,7 +689,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
             // SelectAll goes through the Selector's own batched selection change instead, which
             // is one operation whatever the row count -- and "everything was selected" is
             // exactly the case those three produce.
-            if (matches.Count == rows.Count && rows.Count > 0)
+            if (matches.Count == rows.Count && rows.Count > 0 && ViewModel?.IsPagedMode != true)
             {
                 CustomAchievementsGrid.SelectAll();
                 return;
@@ -568,6 +710,13 @@ namespace PlayniteAchievements.Views.ManageAchievements
         /// </summary>
         private void AchievementsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            // A selection of every match holds rows the grid has not loaded: its own reports, as
+            // pages load and the list resets, are not the user's and would shrink it.
+            if (ViewModel?.IsAllMatchingSelected == true && !_gridSelectionInput)
+            {
+                return;
+            }
+
             ViewModel?.SetSelectedRows(CustomAchievementsGrid.SelectedItems.OfType<AchievementEditorRow>());
         }
 
@@ -762,6 +911,12 @@ namespace PlayniteAchievements.Views.ManageAchievements
         /// </summary>
         private void MoveAchievementSelection(int delta)
         {
+            if (ViewModel?.GridRows is IPartiallyLoadedRows && ViewModel.GridRows is System.Collections.IList pagedRows)
+            {
+                MovePagedSelection(pagedRows, delta);
+                return;
+            }
+
             var view = CollectionViewSource.GetDefaultView(ViewModel?.AchievementRows);
             if (view == null)
             {
@@ -804,6 +959,30 @@ namespace PlayniteAchievements.Views.ManageAchievements
             ScrollRowIntoView(rows[next]);
         }
 
+        /// <summary>Steps through the paged rows by index, reading only the row stepped onto.</summary>
+        private void MovePagedSelection(System.Collections.IList rows, int delta)
+        {
+            if (rows.Count == 0)
+            {
+                return;
+            }
+
+            var index = CustomAchievementsGrid.SelectedItem == null ? -1 : rows.IndexOf(CustomAchievementsGrid.SelectedItem);
+            var next = index < 0 ? (delta > 0 ? 0 : rows.Count - 1) : index + delta;
+            if (next < 0 || next >= rows.Count || !(rows[next] is AchievementEditorRow row))
+            {
+                return;
+            }
+
+            if (CustomAchievementsGrid.SelectedItems.Count > 1)
+            {
+                CustomAchievementsGrid.SelectedItems.Clear();
+            }
+
+            CustomAchievementsGrid.SelectedItem = row;
+            CustomAchievementsGrid.ScrollIntoView(row);
+        }
+
         /// <summary>
         /// Brings a row the editor picked into view, after the grid has had a chance to realize it:
         /// a row added a moment ago has no container yet, and scrolling to one that does not exist
@@ -833,6 +1012,13 @@ namespace PlayniteAchievements.Views.ManageAchievements
 
         private void ViewModel_PropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
+            if (e?.PropertyName == nameof(ManageAchievementsEditorViewModel.GridRows))
+            {
+                DetachFilter();
+                AttachFilter();
+                _realizedRows.Clear();
+            }
+
             if (e?.PropertyName == nameof(ManageAchievementsEditorViewModel.SelectedRow) ||
                 e?.PropertyName == nameof(ManageAchievementsEditorViewModel.EditTarget))
             {
@@ -894,9 +1080,9 @@ namespace PlayniteAchievements.Views.ManageAchievements
         /// Names and creates a category, filing the selection in it. Reached from the create row at
         /// the top of the picker and from the row menu, so both gestures share one set of rules.
         /// </summary>
-        private void PromptAndCreateCategory()
+        private void CreateCategory(string name)
         {
-            if (ViewModel == null || !CategoryCreationPrompt.TryPrompt(out var leafName))
+            if (ViewModel == null || !CategoryCreationPrompt.TryValidate(name, out var leafName))
             {
                 return;
             }
@@ -1035,10 +1221,12 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 return;
             }
 
+            SelectorSearch.SetCreateAction(TypeSelectionContextMenu, name => ViewModel?.CreateAndAssignTag(name));
             SelectorContextMenuHelper.OpenCategoryTypeMenu(
                 TypeSelectionButton,
                 TypeSelectionContextMenu,
-                ViewModel.TypeSelectionOptions);
+                ViewModel.TagSelectionOptions,
+                ViewModel.GameId);
         }
 
         public void RefreshData()
@@ -1141,6 +1329,25 @@ namespace PlayniteAchievements.Views.ManageAchievements
             }
         }
 
+        /// <summary>Reveals a masked rarity by clicking it.</summary>
+        private void MaskedRarity_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is AchievementEditorRow row)
+            {
+                row.RevealRarity();
+                e.Handled = true;
+            }
+        }
+
+        /// <summary>Reveals or re-masks one row's rarity.</summary>
+        private void ToggleRarityRevealButton_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is AchievementEditorRow row)
+            {
+                row.ToggleRarityReveal();
+            }
+        }
+
         private void IconImage_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (!((sender as FrameworkElement)?.DataContext is AchievementEditorRow row) || !row.CanReveal)
@@ -1179,7 +1386,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
 
             var dialog = new OpenFileDialog
             {
-                Filter = "Image Files (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff|All Files (*.*)|*.*",
+                Filter = ImageFormats.BuildOpenFileDialogFilter(includeAllFiles: true),
                 CheckFileExists = true,
                 Multiselect = false
             };
@@ -1201,6 +1408,15 @@ namespace PlayniteAchievements.Views.ManageAchievements
 
             SetIconPath(row, variant, null);
             e.Handled = true;
+        }
+
+        // An image dropped on or pasted into a details-pane icon slot.
+        private void IconPickTarget_Picked(object sender, FilePickedEventArgs e)
+        {
+            if (TryResolveRowAndVariant(sender as FrameworkElement, out var row, out var variant))
+            {
+                SetIconPath(row, variant, e.PickedSource);
+            }
         }
 
         private void IconDropTarget_PreviewDragOver(object sender, DragEventArgs e)
@@ -1236,6 +1452,67 @@ namespace PlayniteAchievements.Views.ManageAchievements
             {
                 e.Handled = true;
             }
+        }
+
+        /// <summary>
+        /// Accepts dropped text on a resting Name or Description cell. A cell open for editing is
+        /// left to its text box, which inserts the text at the drop point itself.
+        /// </summary>
+        private void TextDropCell_PreviewDragOver(object sender, DragEventArgs e)
+        {
+            if (sender is Controls.EditOnClickPresenter presenter && presenter.IsEditing)
+            {
+                return;
+            }
+
+            e.Effects = ReadDroppedCellText(e.Data) != null ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// Replaces the cell's field with the dropped text, on the row it was dropped on.
+        /// </summary>
+        private void TextDropCell_Drop(object sender, DragEventArgs e)
+        {
+            if (!(sender is Controls.EditOnClickPresenter presenter) || presenter.IsEditing)
+            {
+                return;
+            }
+
+            e.Handled = true;
+            var row = EditorCellRouting.ResolveRow(presenter);
+            var field = EditorCellRouting.GetField(presenter);
+            var text = ReadDroppedCellText(e.Data);
+            if (row == null || string.IsNullOrEmpty(field) || text == null)
+            {
+                return;
+            }
+
+            // A name is a single line; a description keeps its line breaks.
+            if (field == nameof(AchievementEditorRow.DisplayName))
+            {
+                text = Regex.Replace(text, @"\s*[\r\n]+\s*", " ");
+            }
+
+            if (!string.Equals(text, ReadRoutedCellText(row, field), StringComparison.Ordinal))
+            {
+                WriteRoutedCellText(row, field, text);
+            }
+        }
+
+        /// <summary>
+        /// The trimmed plain text a drag carries, or null for a file drop or a drag without text.
+        /// </summary>
+        private static string ReadDroppedCellText(IDataObject data)
+        {
+            if (data == null || data.GetDataPresent(DataFormats.FileDrop))
+            {
+                return null;
+            }
+
+            var text = (ReadDroppedText(data, DataFormats.UnicodeText) ??
+                        ReadDroppedText(data, DataFormats.Text))?.Trim();
+            return string.IsNullOrEmpty(text) ? null : text;
         }
 
         private void NumericTextBox_PreviewTextInput(object sender, TextCompositionEventArgs e)
@@ -1372,19 +1649,21 @@ namespace PlayniteAchievements.Views.ManageAchievements
             // Category and type, the same two the Category tab's row menu offers.
             var categoryMenu = new MenuItem
             {
-                Header = ResourceProvider.GetString("LOCPlayAch_Common_Label_Category"),
+                Header = ResourceProvider.GetString("LOCPlayAch_Common_Category"),
                 IsEnabled = selection.All(row => row.CanEditAssignments)
             };
 
             AppendCategoryItems(categoryMenu.Items, selection);
+            CategoryMenuSearch.Attach(categoryMenu, CreateCategory);
             menu.Items.Add(categoryMenu);
 
             var typeMenu = new MenuItem
             {
-                Header = ResourceProvider.GetString("LOCPlayAch_Common_Label_Type"),
+                Header = ResourceProvider.GetString("LOCPlayAch_Common_Tags"),
                 IsEnabled = selection.All(row => row.CanEditAssignments)
             };
-            AppendCategoryTypeItems(typeMenu.Items, selection);
+            AppendTagItems(typeMenu.Items, selection);
+            SelectorSearch.SetCreateAction(typeMenu, name => ViewModel?.CreateAndAssignTag(name));
             menu.Items.Add(typeMenu);
 
             menu.Items.Add(CreateMenuItem(
@@ -1401,7 +1680,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 ResourceProvider.GetString("LOCPlayAch_ManageAchievements_Editor_Revert"),
                 viewModel.RevertCommand));
             menu.Items.Add(CreateCommandMenuItem(
-                ResourceProvider.GetString("LOCPlayAch_Button_Delete"),
+                ResourceProvider.GetString("LOCPlayAch_Common_Delete"),
                 viewModel.DeleteCommand));
 
             return menu;
@@ -1447,12 +1726,46 @@ namespace PlayniteAchievements.Views.ManageAchievements
         }
 
         /// <summary>
-        /// Commits a routed cell's text box on focus loss, which is when every editable box in
-        /// this tab commits.
+        /// Commits a text box in this tab when keyboard focus leaves it, which is when every
+        /// editable box here commits, including when the window itself is deactivated.
         /// </summary>
-        private void RoutedCellTextBox_Commit(object sender, RoutedEventArgs e)
+        private void EditorTab_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
-            CommitRoutedCellTextBox(sender as TextBox);
+            CommitEditorTextBox(e.OriginalSource as TextBox);
+        }
+
+        private void FlushFocusedEditorText()
+        {
+            var focused = FocusManager.GetFocusedElement(FocusManager.GetFocusScope(this)) as TextBox;
+            if (focused != null && IsAncestorOf(focused))
+            {
+                CommitEditorTextBox(focused);
+            }
+        }
+
+        /// <summary>
+        /// Routed grid cells write through their routed target; the details pane's boxes push
+        /// their two-way binding.
+        /// </summary>
+        private void CommitEditorTextBox(TextBox textBox)
+        {
+            if (textBox == null)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(EditorCellRouting.GetField(textBox)))
+            {
+                CommitRoutedCellTextBox(textBox);
+                return;
+            }
+
+            var binding = textBox.GetBindingExpression(TextBox.TextProperty);
+            var mode = binding?.ParentBinding.Mode;
+            if (mode == BindingMode.TwoWay || mode == BindingMode.OneWayToSource)
+            {
+                binding.UpdateSource();
+            }
         }
 
         /// <summary>
@@ -1509,45 +1822,66 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 return;
             }
 
-            var target = EditorCellRouting.ResolveTarget(ViewModel, row);
+            // Guarded against the cell's own row, as the date cell is: a focus loss with nothing
+            // typed, such as switching windows, must not stamp this row's text across a selection.
             var value = textBox.Text;
-            switch (field)
+            if (string.Equals(value, ReadRoutedCellText(row, field), StringComparison.Ordinal))
             {
-                case nameof(AchievementEditorRow.DisplayName):
-                    target.DisplayName = value;
-                    break;
+                return;
+            }
 
-                case nameof(AchievementEditorRow.Description):
-                    target.Description = value;
-                    break;
-
-                case nameof(AchievementEditorRow.TimeText):
-                    target.TimeText = value;
-                    break;
-
-                case nameof(AchievementEditorRow.RarityInput):
-                    target.RarityInput = value;
-                    break;
-
-                case nameof(AchievementEditorRow.PointsText):
-                    target.PointsText = value;
-                    break;
-
-                case nameof(AchievementEditorRow.ProgressNumText):
-                    target.ProgressNumText = value;
-                    break;
-
-                case nameof(AchievementEditorRow.ProgressDenomText):
-                    target.ProgressDenomText = value;
-                    break;
-
-                default:
-                    return;
+            var target = EditorCellRouting.ResolveTarget(ViewModel, row);
+            if (!WriteRoutedCellText(target, field, value))
+            {
+                return;
             }
 
             // The setters normalize and can refuse, so the box shows what was stored rather than
             // what was typed.
             textBox.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+        }
+
+        /// <summary>
+        /// Writes a routed cell's text to <paramref name="target"/> through the row's own setter.
+        /// False when the field is not a text field.
+        /// </summary>
+        private static bool WriteRoutedCellText(AchievementEditorRow target, string field, string value)
+        {
+            switch (field)
+            {
+                case nameof(AchievementEditorRow.DisplayName): target.DisplayName = value; return true;
+                case nameof(AchievementEditorRow.Description): target.Description = value; return true;
+                case nameof(AchievementEditorRow.ApiNameText): target.ApiNameText = value; return true;
+                case nameof(AchievementEditorRow.TimeText): target.TimeText = value; return true;
+                case nameof(AchievementEditorRow.RarityInput): target.RarityInput = value; return true;
+                case nameof(AchievementEditorRow.PointsText): target.PointsText = value; return true;
+                case nameof(AchievementEditorRow.ProgressNumText): target.ProgressNumText = value; return true;
+                case nameof(AchievementEditorRow.ProgressDenomText): target.ProgressDenomText = value; return true;
+                default: return false;
+            }
+        }
+
+        /// <summary>
+        /// The text a routed cell shows for its own row, as the box's one-way binding reads it.
+        /// </summary>
+        private static string ReadRoutedCellText(AchievementEditorRow row, string field)
+        {
+            string text;
+            switch (field)
+            {
+                case nameof(AchievementEditorRow.DisplayName): text = row.DisplayName; break;
+                case nameof(AchievementEditorRow.Description): text = row.Description; break;
+                case nameof(AchievementEditorRow.ApiNameText): text = row.ApiNameText; break;
+                case nameof(AchievementEditorRow.TimeText): text = row.TimeText; break;
+                case nameof(AchievementEditorRow.RarityInput): text = row.RarityInput; break;
+                case nameof(AchievementEditorRow.PointsText): text = row.PointsText; break;
+                case nameof(AchievementEditorRow.ProgressNumText): text = row.ProgressNumText; break;
+                case nameof(AchievementEditorRow.ProgressDenomText): text = row.ProgressDenomText; break;
+                default: return null;
+            }
+
+            // A null source renders as an empty box.
+            return text ?? string.Empty;
         }
 
         /// <summary>
@@ -1687,7 +2021,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
 
         private void TypeCell_Click(object sender, RoutedEventArgs e)
         {
-            OpenCellMenu(sender, AppendCategoryTypeItems);
+            OpenCellMenu(sender, AppendTagItems);
         }
 
         private void NoteCell_Click(object sender, RoutedEventArgs e)
@@ -1830,8 +2164,9 @@ namespace PlayniteAchievements.Views.ManageAchievements
         }
 
         /// <summary>
-        /// The category choices for a selection, with creating one above the list and clearing
-        /// below it. Shared by the row menu and the Category column's cell menu.
+        /// The category choices for a selection: clicking the ticked one clears it, and a category
+        /// is created from the menu's search. Shared by the row menu and the Category column's cell
+        /// menu.
         /// </summary>
         private void AppendCategoryItems(ItemCollection items, IReadOnlyList<AchievementEditorRow> selection)
         {
@@ -1841,48 +2176,23 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 return;
             }
 
-            // Creating one sits above the categories that exist, the same place the picker offers
-            // it, so the gesture is in reach without going to the Categories tab.
-            items.Add(CreateMenuItem(
-                ResourceProvider.GetString("LOCPlayAch_ManageAchievements_Category_NewCategoryEllipsis"),
-                PromptAndCreateCategory));
-            items.Add(new Separator());
-
-            foreach (var option in viewModel.AssignableCategoryPickerOptions.Where(option => option.IsSelectable))
-            {
-                var label = option.Label;
-                if (string.IsNullOrWhiteSpace(label))
-                {
-                    continue;
-                }
-
-                var categoryItem = new MenuItem
-                {
-                    Header = option.LeafDisplay,
-                    ToolTip = option.PathDisplay,
-                    IsCheckable = true,
-                    IsChecked = selection.All(row =>
-                        string.Equals(row.EffectiveCategoryLabel, label, StringComparison.OrdinalIgnoreCase))
-                };
-                categoryItem.Click += (_, __) => viewModel.SetCategoryForSelection(label);
-                items.Add(categoryItem);
-            }
-
-            if (!(items[items.Count - 1] is Separator))
-            {
-                items.Add(new Separator());
-            }
-
-            items.Add(CreateMenuItem(
-                ResourceProvider.GetString("LOCPlayAch_Button_Clear"),
-                () => viewModel.SetCategoryForSelection(null)));
+            // Unticking the category every selected row is in takes them out of it.
+            var options = viewModel.AssignableCategoryOptions.ToList();
+            CategoryFilterMenuBuilder.AppendSingleChoice(
+                this,
+                items,
+                options,
+                label => selection.All(row =>
+                    string.Equals(row.EffectiveCategoryLabel, label, CategoryPathHelper.LabelComparison)),
+                viewModel.SetCategoryForSelection,
+                options);
         }
 
         /// <summary>
         /// The category-type ticks for a selection. Shared by the row menu and the Type column's
         /// cell menu.
         /// </summary>
-        private void AppendCategoryTypeItems(ItemCollection items, IReadOnlyList<AchievementEditorRow> selection)
+        private void AppendTagItems(ItemCollection items, IReadOnlyList<AchievementEditorRow> selection)
         {
             var viewModel = ViewModel;
             if (items == null || viewModel == null || selection == null)
@@ -1893,12 +2203,13 @@ namespace PlayniteAchievements.Views.ManageAchievements
             // Kept so a click can read every tick, not just its own: the menu stays open, and the
             // set the user leaves it in is what the whole selection takes.
             var typeItems = new List<MenuItem>();
-            foreach (var categoryType in AchievementCategoryTypeHelper.AssignableCategoryTypes)
+            var tags = AchievementTagRegistry.GetAssignableKeys(viewModel.GameId);
+            var iconKeys = SelectorContextMenuHelper.TagIconKeys(tags, viewModel.GameId);
+            for (var i = 0; i < tags.Count; i++)
             {
-                var captured = categoryType;
+                var captured = tags[i];
                 var typeItem = new MenuItem
                 {
-                    Header = ManageAchievementsCategoryViewModel.GetCategoryTypeDisplayName(captured),
                     IsCheckable = true,
                     StaysOpenOnClick = true,
                     Tag = captured,
@@ -1906,10 +2217,12 @@ namespace PlayniteAchievements.Views.ManageAchievements
                     // pane: reading the override alone left a provider-typed row showing the type
                     // unticked here and ticked there.
                     IsChecked = selection.All(row =>
-                        AchievementCategoryTypeHelper.ParseValues(row.EffectiveCategoryTypeValue)
+                        AchievementTagHelper.Parse(row.EffectiveTagsValue)
                             .Any(value => string.Equals(value, captured, StringComparison.OrdinalIgnoreCase)))
                 };
-                typeItem.Click += (_, __) => viewModel.SetCategoryTypesForSelection(
+                SelectorContextMenuHelper.SetTagHeader(
+                    typeItem, iconKeys, i, ManageAchievementsCategoryViewModel.GetTagDisplayName(captured, viewModel.GameId));
+                typeItem.Click += (_, __) => viewModel.SetTagsForSelection(
                     typeItems.Where(item => item.IsChecked).Select(item => item.Tag as string));
                 typeItems.Add(typeItem);
                 items.Add(typeItem);
@@ -2104,7 +2417,7 @@ namespace PlayniteAchievements.Views.ManageAchievements
                 }
 
                 var files = data.GetData(DataFormats.FileDrop) as string[];
-                imagePath = files?.FirstOrDefault(IsSupportedImageFile);
+                imagePath = files?.FirstOrDefault(ImageDropHelper.IsSupportedImageFile);
                 return !string.IsNullOrWhiteSpace(imagePath);
             }
             catch
@@ -2168,33 +2481,6 @@ namespace PlayniteAchievements.Views.ManageAchievements
             }
         }
 
-        private static bool IsSupportedImageFile(string path)
-        {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            {
-                return false;
-            }
-
-            var extension = Path.GetExtension(path) ?? string.Empty;
-            if (!SupportedImageExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            try
-            {
-                using (var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                {
-                    BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-                    return true;
-                }
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
         private static string TrimTrailingUrlPunctuation(string value)
         {
             return (value ?? string.Empty).Trim().TrimEnd('.', ',', ';', ')', ']', '}');
@@ -2246,6 +2532,10 @@ namespace PlayniteAchievements.Views.ManageAchievements
 
                 case Key.Y:
                     Execute(viewModel.RedoCommand);
+                    break;
+
+                case Key.A when viewModel.IsPagedMode:
+                    SelectAllRows();
                     break;
 
                 default:
@@ -2326,7 +2616,11 @@ namespace PlayniteAchievements.Views.ManageAchievements
                     }
                 },
                 saveSettings: SaveColumnSettings,
-                defaultWidthSeeds: DefaultColumnWidthSeeds,
+                defaultWidthSeeds: ViewModel?.IsLibraryScope == true
+                    ? DefaultColumnWidthSeeds
+                    : DefaultColumnWidthSeeds
+                        .Where(pair => !string.Equals(pair.Key, GameColumnKey, StringComparison.OrdinalIgnoreCase))
+                        .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
                 getOrder: () => GetColumnLayout()?.Order,
                 setOrder: map =>
                 {
@@ -2344,6 +2638,15 @@ namespace PlayniteAchievements.Views.ManageAchievements
                     {
                         columns.Locked = map;
                     }
+                },
+                getHiddenHeaders: () => GetColumnLayout()?.HiddenHeaders,
+                setHiddenHeaders: map =>
+                {
+                    var columns = GetColumnLayout();
+                    if (columns != null)
+                    {
+                        columns.HiddenHeaders = map;
+                    }
                 });
 
             _columnPersistence.PinnedLeadingKeys = PinnedColumnKeys;
@@ -2358,7 +2661,9 @@ namespace PlayniteAchievements.Views.ManageAchievements
         private GridColumnLayoutOptions GetColumnLayout()
         {
             return ViewModel?.Settings?.Persisted?.GridOptions
-                ?.GetManageAchievements(GridOptionKeys.ManageAchievements.Editor)
+                ?.GetManageAchievements(ViewModel.IsLibraryScope
+                    ? GridOptionKeys.ManageAchievements.LibraryEditor
+                    : GridOptionKeys.ManageAchievements.Editor)
                 ?.Columns;
         }
 
@@ -2384,6 +2689,13 @@ namespace PlayniteAchievements.Views.ManageAchievements
 
             foreach (var pair in DefaultColumnVisibility)
             {
+                // The Manage window's settings say nothing of a column it never has.
+                if (ViewModel?.IsLibraryScope != true &&
+                    string.Equals(pair.Key, GameColumnKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 if (!map.ContainsKey(pair.Key))
                 {
                     map[pair.Key] = pair.Value;

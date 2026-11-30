@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -16,7 +17,6 @@ using PlayniteAchievements.Services.GameCustomData;
 using PlayniteAchievements.Services.UI;
 using PlayniteAchievements.Providers;
 using PlayniteAchievements.Providers.Local;
-using PlayniteAchievements.Services.Local;
 
 namespace PlayniteAchievements.Services.Recording
 {
@@ -128,6 +128,8 @@ namespace PlayniteAchievements.Services.Recording
         // Resolves the started process id for a game (null game id: most recently started game).
         private readonly Func<Guid?, int?> _getGameProcessId;
         private readonly Func<string, bool> _isProviderRecordingEnabled;
+        // A game's custom data, for its own capture settings; null when not wired in.
+        private readonly Func<Guid, GameCustomDataFile> _loadGameData;
         // Whether any enabled provider can service a game. A delegate, since the plugin owns the
         // registry, so capture is never started for a game that can never report an unlock.
         private readonly Func<Playnite.SDK.Models.Game, bool> _isAnyProviderCapable;
@@ -195,9 +197,11 @@ namespace PlayniteAchievements.Services.Recording
             ActiveGameWindowTracker windowTracker = null,
             Func<Playnite.SDK.Models.Game, bool> isAnyProviderCapable = null,
             Func<int?> getSoundHostProcessId = null,
-            Func<int, DateTime?> getSoundAudibleOnsetUtc = null)
+            Func<int, DateTime?> getSoundAudibleOnsetUtc = null,
+            Func<Guid, GameCustomDataFile> loadGameData = null)
         {
             _api = api;
+            _loadGameData = loadGameData;
             _settings = settings;
             _logger = logger;
             _pluginUserDataPath = pluginUserDataPath;
@@ -230,8 +234,6 @@ namespace PlayniteAchievements.Services.Recording
             public Guid OwnerGameId;
             public string GameName;
             public PersistedSettings EffectiveSettings;
-            public bool UsesCustomSettings;
-            public LocalSettings CustomSettings;
             public DateTime CaptureStartUtc;
             // The WGC + Media Foundation capture engine: occlusion-independent, HDR-correct,
             // GPU-resident. Writes .mp4 segments the Media Foundation export/prune consume.
@@ -266,6 +268,8 @@ namespace PlayniteAchievements.Services.Recording
             public Guid PlayniteGameId;
             public string ProviderKey;
             public string GameName;
+            // The game's own capture folder, written into as is; null uses the global layout.
+            public string GameDirectory;
             public string AchievementName;
             public int AchievementNumber;
             public int TotalCount;
@@ -331,6 +335,18 @@ namespace PlayniteAchievements.Services.Recording
             /// </summary>
             public double TotalDelaySeconds => NotificationDelaySeconds + CaptureDelaySeconds;
 
+            /// <summary>
+            /// Snapshotted at unlock: this unlock produces two clips, the one a capture delay of
+            /// zero would produce and then the delayed one. Only set with a capture delay.
+            /// </summary>
+            public bool CaptureAtUnlockAndAfterDelay;
+
+            /// <summary>
+            /// The instant the wave's unlock capture set is aimed at, stamped under the gate when
+            /// the wave reports its display instant. Null keeps the unlock clip unlock-anchored.
+            /// </summary>
+            public DateTime? UnlockCaptureUtc;
+
             /// <summary>The clip variants this unlock produces, resolved at unlock; never none.</summary>
             public ScreenshotVariants Variants;
 
@@ -355,6 +371,9 @@ namespace PlayniteAchievements.Services.Recording
             public TaskCompletionSource<ToastOverlayTrack> TrackTcs;
         }
 
+        private GameCustomDataFile LoadGameData(Guid gameId) =>
+            gameId != Guid.Empty ? _loadGameData?.Invoke(gameId) : null;
+
         // === Session lifecycle ===
 
         public void OnGameStarted(Playnite.SDK.Models.Game game)
@@ -368,11 +387,11 @@ namespace PlayniteAchievements.Services.Recording
             // A single capture session exists at a time; the most recently started game owns it.
             StopCurrentSession();
 
-            var persisted = ResolveEffectiveRecordingSettings(
-                out var usesCustomSettings, out var customSettings);
-            if (persisted?.EnableUnlockRecordings != true)
+            var persisted = _settings?.Persisted;
+            var gameData = LoadGameData(game?.Id ?? Guid.Empty);
+            if (!ProviderNotificationPolicy.Resolve(persisted, null, gameData).RecordingsEnabled)
             {
-                _logger?.Info($"[Recording] Capture not started for '{game?.Name}': unlock recordings are disabled.");
+                ForkLog.Wrap(_logger)?.Info($"[Recording] Capture not started for '{game?.Name}': unlock recordings are disabled.");
                 return;
             }
 
@@ -381,7 +400,8 @@ namespace PlayniteAchievements.Services.Recording
                 return;
             }
 
-            var outputDir = ResolveOutputDirectory(persisted);
+            // A game with its own capture folder needs no global one.
+            var outputDir = gameData?.CaptureOverride?.CaptureDirectory ?? ResolveOutputDirectory(persisted);
             if (string.IsNullOrWhiteSpace(outputDir))
             {
                 _logger?.Warn("[Recording] Unlock recordings are enabled but the output folder is missing/invalid; skipping this session.");
@@ -408,8 +428,6 @@ namespace PlayniteAchievements.Services.Recording
                 OwnerGameId = game?.Id ?? Guid.Empty,
                 GameName = game?.Name,
                 EffectiveSettings = persisted,
-                UsesCustomSettings = usesCustomSettings,
-                CustomSettings = customSettings,
                 Cts = new CancellationTokenSource()
             };
 
@@ -424,8 +442,8 @@ namespace PlayniteAchievements.Services.Recording
 
         /// <summary>
         /// Whether a game may be captured at all. Mirrors the gates the rest of the plugin applies
-        /// before it acts on a game: a user exclusion, and at least one enabled provider able to
-        /// service it. Capturing a game that can report no unlock is pure background cost - video,
+        /// before it acts on a game: a user exclusion, and at least one enabled provider or a
+        /// linked file able to service it. Capturing a game that can report no unlock is pure background cost - video,
         /// audio and a rolling buffer maintained for a clip that can never be requested.
         /// </summary>
         private bool ShouldCaptureGame(
@@ -452,7 +470,7 @@ namespace PlayniteAchievements.Services.Recording
             {
                 if (logReason)
                 {
-                    _logger?.Debug($"[Recording] Skipped: no effective provider for {game.Name}.");
+                    _logger?.Debug($"[Recording] Skipped: no effective provider or linked file for {game.Name}.");
                 }
 
                 return false;
@@ -606,7 +624,7 @@ namespace PlayniteAchievements.Services.Recording
                 System.Drawing.Rectangle? bounds = null;
                 while (!token.IsCancellationRequested)
                 {
-                    var trackedHwnd = _windowTracker?.TryGetWindowHandle(session.OwnerGameId) ?? IntPtr.Zero;
+                    var trackedHwnd = _windowTracker?.ResolvePresentationWindow(session.OwnerGameId, focusFirst: false) ?? IntPtr.Zero;
                     var processId = _getGameProcessId?.Invoke(session.OwnerGameId);
                     mainWindowResolved = trackedHwnd != IntPtr.Zero ||
                                          (processId.HasValue && ProcessHasMainWindow(processId.Value));
@@ -666,7 +684,10 @@ namespace PlayniteAchievements.Services.Recording
                     return;
                 }
 
-                if (persisted.RecordingIncludeAudio)
+                // The owner game's own record-sound choice when it has capture settings.
+                var includeAudio = LoadGameData(session.OwnerGameId)?.CaptureOverride?.RecordingIncludeAudio
+                    ?? persisted.RecordingIncludeAudio;
+                if (includeAudio)
                 {
                     var recorder = new AudioLoopbackRecorder(
                         session.BufferDirectory,
@@ -725,7 +746,7 @@ namespace PlayniteAchievements.Services.Recording
                 // a captured snapshot, so a foreground switch to another running game redirects the
                 // per-window capture without a restart) — never a foreground fallback, so it follows
                 // the actual game once known instead of whatever window is on top at capture start.
-                Func<IntPtr> resolveHwnd = () => _windowTracker?.TryGetWindowHandle(session.OwnerGameId) ?? IntPtr.Zero;
+                Func<IntPtr> resolveHwnd = () => _windowTracker?.ResolvePresentationWindow(session.OwnerGameId, focusFirst: false) ?? IntPtr.Zero;
 
                 var recorder = new WgcVideoRecorder(
                     resolveHwnd, session.BufferDirectory, persisted.RecordingFps, SegmentSeconds,
@@ -793,6 +814,8 @@ namespace PlayniteAchievements.Services.Recording
                 if (drained)
                 {
                     TryDeleteDirectory(session.BufferDirectory);
+                    var bufferRoot = Path.GetDirectoryName(session.BufferDirectory);
+                    Common.EmptyFolders.RemoveUpTo(bufferRoot, bufferRoot);
                 }
                 else
                 {
@@ -857,6 +880,7 @@ namespace PlayniteAchievements.Services.Recording
                 return ClipEligibility.NotRecordable;
             }
 
+            var gameData = LoadGameData(e.PlayniteGameId);
             lock (_gate)
             {
                 session = _session;
@@ -869,21 +893,20 @@ namespace PlayniteAchievements.Services.Recording
             }
 
             var persisted = session.EffectiveSettings;
-            if (persisted?.EnableUnlockRecordings != true)
+            if (!ProviderNotificationPolicy.Resolve(persisted, e.ProviderKey, gameData).RecordingsEnabled)
             {
                 return ClipEligibility.NotRecordable;
             }
 
-            if (!session.UsesCustomSettings && _isProviderRecordingEnabled?.Invoke(e.ProviderKey) == false)
+            if (gameData?.CaptureOverride == null &&
+                _isProviderRecordingEnabled?.Invoke(e.ProviderKey) == false)
             {
-                _logger?.Debug(
-                    $"[Recording] Unlock '{e.DisplayName}' ignored; recording is disabled for provider '{e.ProviderKey}'.");
                 return ClipEligibility.ProviderDisabled;
             }
 
             // Each variant has its own rarity threshold and per-platform switch; no variant left
             // means no clip.
-            var resolved = UnlockClipVariantPolicy.Resolve(e, persisted);
+            var resolved = UnlockClipVariantPolicy.Resolve(e, persisted, gameData);
             if (resolved == ScreenshotVariants.None)
             {
                 return ClipEligibility.BelowRarity;
@@ -1133,12 +1156,16 @@ namespace PlayniteAchievements.Services.Recording
 
             // A retrigger is never delayed, so it never waits on a display instant — its clip
             // anchors on the retrigger moment, which observation already is.
+            // Timing follows the game's own behavior and capture settings when it has them, so the
+            // clip agrees with the wave the toast service shows for the same game.
+            var gameData = LoadGameData(e.PlayniteGameId);
+            var effective = ProviderNotificationPolicy.Resolve(persisted, e.ProviderKey, gameData);
             var notificationDelaySeconds = e.IsTestFire
                 ? 0
-                : Math.Max(0, persisted.NotificationDelaySeconds);
+                : Math.Max(0, effective.Behavior.NotificationDelaySeconds);
             var captureDelaySeconds = e.IsTestFire
                 ? 0
-                : Math.Max(0, persisted.CaptureDelaySeconds);
+                : Math.Max(0, effective.Captures.CaptureDelaySeconds);
 
             var request = new ClipRequest
             {
@@ -1147,6 +1174,7 @@ namespace PlayniteAchievements.Services.Recording
                 PlayniteGameId = e.PlayniteGameId,
                 ProviderKey = e.ProviderKey,
                 GameName = e.GameName,
+                GameDirectory = effective.Captures.CaptureDirectory,
                 // Resolved through the shared helper so completion notifications (no
                 // DisplayName) get the same name the toast wave reports, letting the clip
                 // match its wave's overlay track and carry a sensible filename.
@@ -1162,8 +1190,10 @@ namespace PlayniteAchievements.Services.Recording
                     ?? Math.Max(2, persisted.ToastDurationSeconds),
                 NotificationDelaySeconds = notificationDelaySeconds,
                 CaptureDelaySeconds = captureDelaySeconds,
+                CaptureAtUnlockAndAfterDelay =
+                    captureDelaySeconds > 0 && effective.Captures.CaptureAtUnlockAndAfterDelay,
                 Variants = variants,
-                FramedSeconds = persisted.UnlockRecordingFramedSeconds,
+                FramedSeconds = effective.Captures.UnlockRecordingFramedSeconds,
                 TrackTcs = new TaskCompletionSource<ToastOverlayTrack>(
                     TaskCreationOptions.RunContinuationsAsynchronously),
                 DisplayTcs = notificationDelaySeconds + captureDelaySeconds > 0
@@ -1184,7 +1214,7 @@ namespace PlayniteAchievements.Services.Recording
                 _awaitingTrack.Add(request);
             }
 
-            _logger?.Info(
+            ForkLog.Wrap(_logger)?.Info(
                 $"[Recording] Queued unlock clip for '{request.AchievementName}' in '{request.GameName}'.");
 
             // Production starts immediately. With no delay configured the clip window is
@@ -1241,7 +1271,11 @@ namespace PlayniteAchievements.Services.Recording
                         r.DisplayTcs != null &&
                         !r.DisplayTcs.Task.IsCompleted &&
                         r.CaptureCorrelationId == vm.CaptureCorrelationId);
-                    displayMatch?.DisplayTcs.TrySetResult(e.SurfaceCaptureUtc);
+                    if (displayMatch != null)
+                    {
+                        displayMatch.UnlockCaptureUtc = e.UnlockCaptureUtc;
+                        displayMatch.DisplayTcs.TrySetResult(e.SurfaceCaptureUtc);
+                    }
                 }
             }
         }
@@ -1317,9 +1351,17 @@ namespace PlayniteAchievements.Services.Recording
         /// appeared, so that instant has to be waited for before the window exists — the one thing
         /// that runs ahead of the base extraction. It falls back to the unlock anchor rather than
         /// blocking indefinitely, so base-first still holds for every outcome.
+        ///
+        /// A request that captures both at the unlock and after the capture delay produces two
+        /// clips. The unlock clip is the one a capture delay of zero would produce: unlock-anchored
+        /// with no notification delay (its base is then extracted at once, ahead of any wait), and
+        /// anchored on the wave start with one. The delayed clip is the usual one. Both bases are
+        /// extracted before the track wait, and the unlock clip's variants are placed first, so
+        /// they take the normal file names and the delayed ones the duplicate names.
         /// </summary>
         private async Task ProduceClipAsync(ClipRequest request)
         {
+            var bases = new List<ClipBase>();
             try
             {
                 var session = request.Session;
@@ -1330,129 +1372,262 @@ namespace PlayniteAchievements.Services.Recording
                     return;
                 }
 
-                var pollInterval = Math.Max(10, persisted.InGamePollIntervalSeconds);
                 var toastSlotSeconds = request.EffectiveToastSeconds + SlideAllowanceSeconds;
+                var both = request.CaptureAtUnlockAndAfterDelay;
+                if (both && request.NotificationDelaySeconds <= 0)
+                {
+                    AddBase(bases, await ExportClipBaseAsync(
+                            request, persisted, toastSlotSeconds, displayAnchorUtc: null, keepHeld: true)
+                        .ConfigureAwait(false));
+                }
+
                 var displayAnchorUtc = await WaitForDisplayAsync(request).ConfigureAwait(false);
-                var window = SegmentTimeline.ComputeClipWindow(
-                    request.VideoAnchorUtc,
-                    request.ObservedUtc,
-                    session.CaptureStartUtc,
-                    oldestSegmentStartUtc: null,
-                    pollIntervalSeconds: pollInterval,
-                    preRollSeconds: persisted.RecordingClipSeconds,
-                    toastSlotSeconds: toastSlotSeconds,
-                    tailSeconds: ToastTailSeconds,
-                    displayAnchorUtc: displayAnchorUtc);
-
-                if ((window.EndUtc - window.StartUtc).TotalSeconds < SegmentTimeline.MinimumWindowSeconds)
+                if (both && request.NotificationDelaySeconds > 0)
                 {
-                    _logger?.Debug(
-                        $"[Recording] Clip window for '{request.AchievementName}' collapsed below {SegmentTimeline.MinimumWindowSeconds}s; skipping.");
-                    AbandonTrackWait(request);
-                    return;
-                }
-
-                var outputPaths = BuildOutputPaths(persisted, request);
-                if (outputPaths == null)
-                {
-                    AbandonTrackWait(request);
-                    return;
-                }
-
-                // Base extraction: prune suspension covers only this span — once the base exists,
-                // the buffer no longer owes this clip anything, even if its toast is queued far
-                // behind other waves.
-                string basePath;
-                double videoLeadSeconds;
-                DateTime clipStartUtc;
-                lock (_outstandingGate)
-                {
-                    _outstandingWindowStarts.Add(window.StartUtc);
-                }
-
-                try
-                {
-                    (basePath, videoLeadSeconds, clipStartUtc) = await ExportBaseClipAsync(session, request, window)
-                        .ConfigureAwait(false);
-                }
-                finally
-                {
-                    lock (_outstandingGate)
-                    {
-                        _outstandingWindowStarts.Remove(window.StartUtc);
-                    }
-                }
-
-                if (basePath == null)
-                {
-                    AbandonTrackWait(request);
-                    return;
-                }
-
-                try
-                {
-                    var track = await WaitForTrackAsync(request).ConfigureAwait(false);
+                    DateTime? unlockAnchorUtc;
                     lock (_gate)
                     {
-                        // A clean-only request's wait resolved at once and was never matched.
-                        _awaitingTrack.Remove(request);
+                        unlockAnchorUtc = request.UnlockCaptureUtc;
                     }
 
-                    var composition = ResolveComposition(
-                        session, request, track, window, toastSlotSeconds, videoLeadSeconds, clipStartUtc);
-                    var cleanWanted = (request.Variants & ScreenshotVariants.Clean) != 0;
-
-                    // The notification clip first: it is the one most setups ask for, and the others
-                    // re-encode more. A clip whose composite fails is saved without its notification,
-                    // unless a clean clip is being saved anyway.
-                    if ((request.Variants & ScreenshotVariants.WithToast) != 0)
-                    {
-                        var toast = MediaFoundationOverlayReencoder.CreateToastSource(
-                            track, composition.ToastStartSeconds, toastSlotSeconds);
-                        var composited = toast == null
-                            ? null
-                            : await EncodeVariantAsync(
-                                    session, basePath, new[] { toast }, videoLeadSeconds, composition, withChime: true)
-                                .ConfigureAwait(false);
-                        if (composited == null)
-                        {
-                            _logger?.Warn(
-                                $"[Recording] Toast composite failed for '{request.AchievementName}'" +
-                                (cleanWanted ? "; the clean clip is still saved." : "; saving the clip without a toast."));
-                        }
-
-                        PlaceClip(request, composited ?? (cleanWanted ? null : basePath), outputPaths.WithToast,
-                            fromBase: composited == null);
-                    }
-
-                    if (cleanWanted)
-                    {
-                        // Cut to the same span as the composited variants; the base itself starts a
-                        // keyframe lead early and runs out the worst-case tail.
-                        var trimmed = await EncodeVariantAsync(
-                                session, basePath, new IFrameOverlaySource[0], videoLeadSeconds, composition,
-                                withChime: false)
-                            .ConfigureAwait(false);
-                        PlaceClip(request, trimmed ?? basePath, outputPaths.Clean, fromBase: trimmed == null);
-                    }
-
-                    if ((request.Variants & ScreenshotVariants.Framed) != 0)
-                    {
-                        var framed = await EncodeFramedAsync(
-                                session, request, basePath, track, videoLeadSeconds, composition, toastSlotSeconds)
-                            .ConfigureAwait(false);
-                        PlaceClip(request, framed, outputPaths.Framed, fromBase: false);
-                    }
+                    AddBase(bases, await ExportClipBaseAsync(
+                            request, persisted, toastSlotSeconds, unlockAnchorUtc, keepHeld: true)
+                        .ConfigureAwait(false));
                 }
-                finally
+
+                // Without a display instant the delayed clip of a pair would fall back to the
+                // unlock anchor and repeat the unlock clip, so it is left out.
+                if (!both || displayAnchorUtc.HasValue)
                 {
-                    TryDeleteFile(basePath);
+                    AddBase(bases, await ExportClipBaseAsync(
+                            request, persisted, toastSlotSeconds, displayAnchorUtc, keepHeld: false)
+                        .ConfigureAwait(false));
+                }
+
+                if (bases.Count == 0)
+                {
+                    AbandonTrackWait(request);
+                    return;
+                }
+
+                var track = await WaitForTrackAsync(request).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    // A clean-only request's wait resolved at once and was never matched.
+                    _awaitingTrack.Remove(request);
+                }
+
+                foreach (var clipBase in bases)
+                {
+                    await EncodeAndPlaceVariantsAsync(session, request, clipBase, track, toastSlotSeconds)
+                        .ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
             {
                 AbandonTrackWait(request);
                 _logger?.Debug(ex, $"[Recording] Clip production failed for '{request?.AchievementName}'.");
+            }
+            finally
+            {
+                foreach (var clipBase in bases)
+                {
+                    TryDeleteFile(clipBase.BasePath);
+                    if (clipBase.HeldWindowStartUtc.HasValue)
+                    {
+                        lock (_outstandingGate)
+                        {
+                            _outstandingWindowStarts.Remove(clipBase.HeldWindowStartUtc.Value);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>One extracted toastless base clip with the window and paths it was cut for.</summary>
+        private sealed class ClipBase
+        {
+            public SegmentTimeline.ClipWindow Window;
+            public ClipOutputPaths OutputPaths;
+            public string BasePath;
+            public double VideoLeadSeconds;
+            public DateTime ClipStartUtc;
+
+            /// <summary>The request's fallback-track flag as this base's own audio selection left it.</summary>
+            public bool UsedFallbackTrack;
+
+            /// <summary>
+            /// Set when this base's window start is still registered against pruning, which the
+            /// producer releases once every base of the request has been extracted and encoded.
+            /// </summary>
+            public DateTime? HeldWindowStartUtc;
+        }
+
+        private static void AddBase(List<ClipBase> bases, ClipBase clipBase)
+        {
+            if (clipBase != null)
+            {
+                bases.Add(clipBase);
+            }
+        }
+
+        /// <summary>
+        /// Computes the clip window for <paramref name="displayAnchorUtc"/> (null anchors on the
+        /// unlock) and extracts its toastless base. Null when the window collapsed, no output path
+        /// could be built, or the extraction failed.
+        ///
+        /// Pruning is suspended back to the window start for the extraction. With
+        /// <paramref name="keepHeld"/> a successful extraction leaves that suspension in place:
+        /// the request's later window starts after this one, so holding the earlier start keeps
+        /// the later window's footage until it has been extracted too.
+        /// </summary>
+        private async Task<ClipBase> ExportClipBaseAsync(
+            ClipRequest request, PersistedSettings persisted, double toastSlotSeconds,
+            DateTime? displayAnchorUtc, bool keepHeld)
+        {
+            var session = request.Session;
+            var window = SegmentTimeline.ComputeClipWindow(
+                request.VideoAnchorUtc,
+                request.ObservedUtc,
+                session.CaptureStartUtc,
+                oldestSegmentStartUtc: null,
+                pollIntervalSeconds: Math.Max(10, persisted.InGamePollIntervalSeconds),
+                preRollSeconds: persisted.RecordingClipSeconds,
+                toastSlotSeconds: toastSlotSeconds,
+                tailSeconds: ToastTailSeconds,
+                displayAnchorUtc: displayAnchorUtc);
+
+            if ((window.EndUtc - window.StartUtc).TotalSeconds < SegmentTimeline.MinimumWindowSeconds)
+            {
+                _logger?.Debug(
+                    $"[Recording] Clip window for '{request.AchievementName}' collapsed below {SegmentTimeline.MinimumWindowSeconds}s; skipping.");
+                return null;
+            }
+
+            var outputPaths = BuildOutputPaths(persisted, request);
+            if (outputPaths == null)
+            {
+                return null;
+            }
+
+            // Each base's audio selection sets the request's fallback flag for itself.
+            lock (_gate)
+            {
+                request.UsedFallbackTrack = false;
+            }
+
+            // Base extraction: prune suspension covers only this span — once the base exists,
+            // the buffer no longer owes this clip anything, even if its toast is queued far
+            // behind other waves.
+            string basePath = null;
+            double videoLeadSeconds;
+            DateTime clipStartUtc;
+            lock (_outstandingGate)
+            {
+                _outstandingWindowStarts.Add(window.StartUtc);
+            }
+
+            try
+            {
+                (basePath, videoLeadSeconds, clipStartUtc) = await ExportBaseClipAsync(session, request, window)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                if (!keepHeld || basePath == null)
+                {
+                    lock (_outstandingGate)
+                    {
+                        _outstandingWindowStarts.Remove(window.StartUtc);
+                    }
+                }
+            }
+
+            if (basePath == null)
+            {
+                return null;
+            }
+
+            bool usedFallbackTrack;
+            lock (_gate)
+            {
+                usedFallbackTrack = request.UsedFallbackTrack;
+            }
+
+            return new ClipBase
+            {
+                Window = window,
+                OutputPaths = outputPaths,
+                BasePath = basePath,
+                VideoLeadSeconds = videoLeadSeconds,
+                ClipStartUtc = clipStartUtc,
+                UsedFallbackTrack = usedFallbackTrack,
+                HeldWindowStartUtc = keepHeld ? window.StartUtc : (DateTime?)null,
+            };
+        }
+
+        /// <summary>
+        /// Encodes every requested variant from one base and places each at its output path.
+        /// </summary>
+        private async Task EncodeAndPlaceVariantsAsync(
+            CaptureSession session, ClipRequest request, ClipBase clipBase, ToastOverlayTrack track,
+            double toastSlotSeconds)
+        {
+            var basePath = clipBase.BasePath;
+            var videoLeadSeconds = clipBase.VideoLeadSeconds;
+            var outputPaths = clipBase.OutputPaths;
+
+            // The composition's chime decision reads the flag this base's own extraction set.
+            lock (_gate)
+            {
+                request.UsedFallbackTrack = clipBase.UsedFallbackTrack;
+            }
+
+            var composition = ResolveComposition(
+                session, request, track, clipBase.Window, toastSlotSeconds, videoLeadSeconds,
+                clipBase.ClipStartUtc);
+            var cleanWanted = (request.Variants & ScreenshotVariants.Clean) != 0;
+
+            // The notification clip first: it is the one most setups ask for, and the others
+            // re-encode more. A clip whose composite fails is saved without its notification,
+            // unless a clean clip is being saved anyway.
+            if ((request.Variants & ScreenshotVariants.WithToast) != 0)
+            {
+                var toast = MediaFoundationOverlayReencoder.CreateToastSource(
+                    track, composition.ToastStartSeconds, toastSlotSeconds);
+                var composited = toast == null
+                    ? null
+                    : await EncodeVariantAsync(
+                            session, basePath, new[] { toast }, videoLeadSeconds, composition, withChime: true)
+                        .ConfigureAwait(false);
+                if (composited == null)
+                {
+                    _logger?.Warn(
+                        $"[Recording] Toast composite failed for '{request.AchievementName}'" +
+                        (cleanWanted ? "; the clean clip is still saved." : "; saving the clip without a toast."));
+                }
+
+                PlaceClip(request, composited ?? (cleanWanted ? null : basePath), outputPaths.WithToast,
+                    fromBase: composited == null);
+            }
+
+            if (cleanWanted)
+            {
+                // Cut to the same span as the composited variants; the base itself starts a
+                // keyframe lead early and runs out the worst-case tail.
+                var trimmed = await EncodeVariantAsync(
+                        session, basePath, new IFrameOverlaySource[0], videoLeadSeconds, composition,
+                        withChime: false)
+                    .ConfigureAwait(false);
+                PlaceClip(request, trimmed ?? basePath, outputPaths.Clean, fromBase: trimmed == null);
+            }
+
+            if ((request.Variants & ScreenshotVariants.Framed) != 0)
+            {
+                var framed = await EncodeFramedAsync(
+                        session, request, basePath, track, videoLeadSeconds, composition, toastSlotSeconds)
+                    .ConfigureAwait(false);
+                PlaceClip(request, framed, outputPaths.Framed, fromBase: false);
             }
         }
 
@@ -1795,13 +1970,22 @@ namespace PlayniteAchievements.Services.Recording
             var hold = request.FramedSeconds.HasValue ? (double?)request.FramedSeconds.Value : null;
             var frameStart = videoLeadSeconds;
             var frameEnd = FramedClipTiming.EndSeconds(hold, frameStart, composition.EndSeconds);
+            // A frame with animated images plays them from its first moment; a still frame is
+            // converted once.
             var overlays = new List<IFrameOverlaySource>
             {
-                new FrameChromeOverlaySource(
-                    chrome,
-                    MediaFoundationOverlayReencoder.ToTicks(frameStart),
-                    MediaFoundationOverlayReencoder.ToTicks(frameEnd),
-                    hold),
+                track.FrameChromeAnimation != null
+                    ? (IFrameOverlaySource)new AnimatedFrameChromeOverlaySource(
+                        track.FrameChromeAnimation,
+                        chrome,
+                        MediaFoundationOverlayReencoder.ToTicks(frameStart),
+                        MediaFoundationOverlayReencoder.ToTicks(frameEnd),
+                        hold)
+                    : new FrameChromeOverlaySource(
+                        chrome,
+                        MediaFoundationOverlayReencoder.ToTicks(frameStart),
+                        MediaFoundationOverlayReencoder.ToTicks(frameEnd),
+                        hold),
             };
 
             var includesToast = FramedClipTiming.IncludesToast(hold, frameStart, composition.ToastStartSeconds);
@@ -2472,44 +2656,9 @@ namespace PlayniteAchievements.Services.Recording
         {
             try
             {
-                var custom = request?.Session?.CustomSettings;
-                if (request?.Session?.UsesCustomSettings == true && custom != null)
-                {
-                    var game = _api?.Database?.Games?.Get(request.PlayniteGameId);
-                    var timestamp = DateTime.Now;
-                    var directoryTemplate = string.IsNullOrWhiteSpace(custom.RecordingSaveFolder)
-                        ? custom.EffectiveScreenshotSaveFolder
-                        : custom.RecordingSaveFolder;
-                    var customBaseDir = LocalAchievementScreenshotService.ReplaceTokens(
-                        directoryTemplate,
-                        game,
-                        request.AchievementName,
-                        timestamp,
-                        Math.Max(1, request.AchievementNumber),
-                        Math.Max(1, request.TotalCount),
-                        sanitizeValues: true,
-                        providerName: request.ProviderKey);
-                    if (string.IsNullOrWhiteSpace(customBaseDir))
-                    {
-                        return null;
-                    }
-
-                    var filename = LocalAchievementScreenshotService.ReplaceTokens(
-                        custom.RecordingFilenameTemplate,
-                        game,
-                        request.AchievementName,
-                        timestamp,
-                        Math.Max(1, request.AchievementNumber),
-                        Math.Max(1, request.TotalCount),
-                        sanitizeValues: false,
-                        providerName: request.ProviderKey);
-                    filename = LocalAchievementScreenshotService.SanitizeFileName(filename);
-                    Directory.CreateDirectory(customBaseDir);
-                    return LocalAchievementScreenshotService.BuildUniquePath(customBaseDir, filename, ".mp4");
-                }
-
                 var baseDir = ResolveOutputDirectory(persisted);
-                if (string.IsNullOrWhiteSpace(baseDir))
+                var gameDir = request.GameDirectory;
+                if (string.IsNullOrWhiteSpace(baseDir) && string.IsNullOrWhiteSpace(gameDir))
                 {
                     return null;
                 }
@@ -2520,7 +2669,10 @@ namespace PlayniteAchievements.Services.Recording
                 // never land in different places.
                 if (request.IsTestFire && persisted.EnableCaptureTestFolder)
                 {
-                    baseDir = Path.Combine(baseDir, UnlockScreenshotService.TestFolderName);
+                    baseDir = Path.Combine(
+                        string.IsNullOrWhiteSpace(baseDir) ? gameDir : baseDir,
+                        UnlockScreenshotService.TestFolderName);
+                    gameDir = null;
                 }
 
                 var relative = UnlockScreenshotService.BuildRelativePath(
@@ -2531,7 +2683,7 @@ namespace PlayniteAchievements.Services.Recording
                     request.TotalCount,
                     variantSuffix: string.IsNullOrWhiteSpace(variantSuffix) ? null : variantSuffix.Trim(),
                     extension: ".mp4");
-                var folder = Path.Combine(baseDir, relative.Folder);
+                var folder = UnlockScreenshotService.ResolveTargetFolder(baseDir, gameDir, relative.Folder);
                 Directory.CreateDirectory(folder);
                 return UnlockScreenshotService.EnsureUniquePath(Path.Combine(folder, relative.FileName));
             }
@@ -2843,6 +2995,8 @@ namespace PlayniteAchievements.Services.Recording
                     _logger?.Debug($"[Recording] Removing stale recording buffer: {directory}");
                     TryDeleteDirectory(directory);
                 }
+
+                Common.EmptyFolders.RemoveUpTo(bufferRoot, bufferRoot);
             }
             catch (Exception ex)
             {
@@ -2851,43 +3005,6 @@ namespace PlayniteAchievements.Services.Recording
         }
 
         // === Helpers ===
-
-        private PersistedSettings ResolveEffectiveRecordingSettings(
-            out bool usesCustomSettings, out LocalSettings customSettings)
-        {
-            usesCustomSettings = false;
-            var custom = ProviderRegistry.Settings<LocalSettings>();
-            if (custom?.EnableUnlockRecordings == true)
-            {
-                // Memories is a complete, independent recorder configuration. When explicitly
-                // enabled it owns the session even if the main feature is also enabled.
-                usesCustomSettings = true;
-                customSettings = custom.Clone() as LocalSettings ?? custom;
-                var effective = _settings?.Persisted?.Clone() ?? new PersistedSettings();
-                effective.EnableUnlockRecordings = true;
-                effective.UnlockRecordingDirectory = customSettings.RecordingSaveFolder;
-                effective.UnlockScreenshotDirectory = customSettings.EffectiveScreenshotSaveFolder;
-                effective.RecordingClipSeconds = customSettings.RecordingClipSeconds;
-                effective.RecordingFps = customSettings.RecordingFps;
-                effective.RecordingResolution = customSettings.RecordingResolution;
-                effective.RecordingIncludeAudio = customSettings.RecordingIncludeAudio;
-                effective.RecordingAudioSource = customSettings.RecordingAudioSource;
-                effective.RecordingIncludeMicrophone = customSettings.RecordingIncludeMicrophone;
-                effective.UnlockRecordingRarities = customSettings.RecordingRarities;
-                effective.UnlockRecordingAlwaysCaptureCompletion = customSettings.RecordingAlwaysCaptureCompletion;
-                // Memories exposes one recording output rather than upstream's three clip
-                // variants. Preserve that contract by treating it as the with-notification
-                // variant regardless of unrelated choices in the upstream settings page.
-                effective.UnlockRecordingClean = false;
-                effective.UnlockRecordingWithToast = true;
-                effective.UnlockRecordingFramed = false;
-                return effective;
-            }
-
-            customSettings = null;
-            var main = _settings?.Persisted;
-            return main?.EnableUnlockRecordings == true ? main.Clone() : main;
-        }
 
         private static string ResolveOutputDirectory(PersistedSettings persisted)
         {

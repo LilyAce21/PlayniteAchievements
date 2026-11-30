@@ -54,6 +54,29 @@ namespace PlayniteAchievements.Views.Helpers
         public static void SetGray(DependencyObject element, bool value) => element.SetValue(GrayProperty, value);
         public static bool GetGray(DependencyObject element) => (bool)element.GetValue(GrayProperty);
 
+        /// <summary>
+        /// When true, the Image decodes at the file's native resolution and its MaxWidth/MaxHeight
+        /// are set to the loaded bitmap's pixel size, one pixel per DIP, so it can shrink to fit
+        /// its container but never grows past its own size. Bound to the
+        /// PlayAch.Image.CapAtOwnSize resource by the resizable grid columns.
+        /// </summary>
+        public static readonly DependencyProperty CapAtOwnSizeProperty = DependencyProperty.RegisterAttached(
+            "CapAtOwnSize",
+            typeof(bool),
+            typeof(AsyncImage),
+            new PropertyMetadata(false, OnCapAtOwnSizeChanged));
+
+        public static void SetCapAtOwnSize(DependencyObject element, bool value) => element.SetValue(CapAtOwnSizeProperty, value);
+        public static bool GetCapAtOwnSize(DependencyObject element) => (bool)element.GetValue(CapAtOwnSizeProperty);
+
+        // Whether UpdateOwnSizeCap wrote the current MaxWidth/MaxHeight, so clearing the cap
+        // never removes limits set by XAML.
+        private static readonly DependencyProperty OwnSizeCapAppliedProperty = DependencyProperty.RegisterAttached(
+            "OwnSizeCapApplied",
+            typeof(bool),
+            typeof(AsyncImage),
+            new PropertyMetadata(false));
+
         // When true (default), retained-frame WebP animations phase-lock to the process-wide epoch
         // so recreated elements resume mid-cycle. GIFs intentionally ignore this value and start at
         // frame one; the settings background preview preserves continuity by sharing one persistent
@@ -155,40 +178,207 @@ namespace PlayniteAchievements.Views.Helpers
         private static void SetNativeGifAnimation(DependencyObject element, NativeGifAnimation value) =>
             element?.SetValue(NativeGifAnimationProperty, value);
 
+        private static readonly DependencyProperty FrameClockProperty = DependencyProperty.RegisterAttached(
+            "FrameClock", typeof(AnimationClock), typeof(AsyncImage), new PropertyMetadata(null));
+
+        private static readonly DependencyProperty AnimationsPausedProperty = DependencyProperty.RegisterAttached(
+            "AnimationsPaused", typeof(bool), typeof(AsyncImage), new PropertyMetadata(false));
+
         /// <summary>
-        /// Pauses every native GIF decoder in <paramref name="root"/>'s visual tree for the
-        /// notification slide's span. Animated WebP is deliberately not paused: its frames are
-        /// discrete keyframe swaps of already-decoded frozen bitmaps, so it costs the slide
-        /// nothing, and re-stamping its animation would deep-copy every frame. UI thread only.
+        /// Pauses native GIF/WebM playback and WebP frame clocks in the visual subtree for a
+        /// notification slide. Even a predecoded frame swap invalidates the whole-card cache.
+        /// Keeping the clock lets WebP resume without cloning its retained bitmaps. UI thread only.
         /// </summary>
         public static void PauseGifAnimationsUnder(DependencyObject root)
         {
-            ForEachNativeGifAnimation(root, animation => animation.Pause());
+            ForEachImage(root, image =>
+            {
+                if ((bool)image.GetValue(AnimationsPausedProperty)) return;
+                image.SetValue(AnimationsPausedProperty, true);
+                GetNativeGifAnimation(image)?.Pause();
+                (image.GetValue(FrameClockProperty) as AnimationClock)?.Controller?.Pause();
+            });
         }
 
         /// <summary>Resumes the decoders <see cref="PauseGifAnimationsUnder"/> paused.</summary>
         public static void ResumeGifAnimationsUnder(DependencyObject root)
         {
-            ForEachNativeGifAnimation(root, animation => animation.Resume());
+            ForEachImage(root, image =>
+            {
+                if (!(bool)image.GetValue(AnimationsPausedProperty)) return;
+                image.ClearValue(AnimationsPausedProperty);
+                GetNativeGifAnimation(image)?.Resume();
+                (image.GetValue(FrameClockProperty) as AnimationClock)?.Controller?.Resume();
+            });
         }
 
-        private static void ForEachNativeGifAnimation(
-            DependencyObject root, Action<NativeGifAnimation> action)
+        /// <summary>
+        /// Shows a still in place of each image under <paramref name="root"/> that
+        /// <paramref name="stillFor"/> returns one for, keyed by the image's local file path,
+        /// until the returned scope is disposed; images it returns null for are left alone. For a
+        /// synchronous render such as a screenshot: both sides run inside one dispatcher callback,
+        /// so the screen never shows the swap. The change goes through SetCurrentValue so the
+        /// image's own value and bindings keep ownership, and a WebP frame clock is detached for
+        /// the span (an animation would override the still) and reattached where it left off.
+        /// UI thread only.
+        /// </summary>
+        internal static IDisposable HoldStills(DependencyObject root, Func<string, ImageSource> stillFor)
+        {
+            var restores = new List<Action>();
+            if (stillFor == null)
+            {
+                return new RestoreScope(restores);
+            }
+
+            ForEachImage(root, target =>
+            {
+                if (!(GetUri(target) is string uri) || !(target is IAnimatable animatable))
+                {
+                    return;
+                }
+
+                var path = AnimatedImageHelper.NormalizeSourceUri(uri);
+                var still = string.IsNullOrWhiteSpace(path) ? null : stillFor(path);
+                if (still == null)
+                {
+                    return;
+                }
+
+                var property = target is System.Windows.Controls.Image
+                    ? System.Windows.Controls.Image.SourceProperty
+                    : ImageBrush.ImageSourceProperty;
+                var clock = target.GetValue(FrameClockProperty) as AnimationClock;
+                if (clock != null)
+                {
+                    animatable.ApplyAnimationClock(property, null);
+                }
+
+                var previous = target.GetValue(property);
+                target.SetCurrentValue(property, still);
+                restores.Add(() =>
+                {
+                    target.SetCurrentValue(property, previous);
+                    if (clock != null)
+                    {
+                        animatable.ApplyAnimationClock(property, clock, HandoffBehavior.SnapshotAndReplace);
+                    }
+                });
+            });
+
+            return new RestoreScope(restores);
+        }
+
+        /// <summary>
+        /// Shows each animated image under <paramref name="root"/> as a still of the frame it is on,
+        /// until the returned scope is disposed, when it shows the live image again at whatever
+        /// frame that has reached. A decoder shared with other images keeps running for them
+        /// (pausing one Image does not stop a shared player), so the still is what stops this
+        /// root from being redrawn by every frame. UI thread only.
+        /// </summary>
+        internal static IDisposable HoldCurrentFrames(DependencyObject root)
+        {
+            var restores = new List<Action>();
+            ForEachImage(root, target =>
+            {
+                if (!(target is System.Windows.Controls.Image image))
+                {
+                    return;
+                }
+
+                if (image.GetValue(FrameClockProperty) is AnimationClock clock)
+                {
+                    // A clock-driven image owns its frames; pausing the clock holds the frame.
+                    if (clock.Controller != null && !clock.IsPaused)
+                    {
+                        clock.Controller.Pause();
+                        restores.Add(() => clock.Controller.Resume());
+                    }
+
+                    return;
+                }
+
+                if (!(image.Source is System.Windows.Media.Imaging.WriteableBitmap live))
+                {
+                    return;
+                }
+
+                var still = live.Clone();
+                still.Freeze();
+                image.SetCurrentValue(System.Windows.Controls.Image.SourceProperty, still);
+                restores.Add(() =>
+                {
+                    if (ReferenceEquals(image.Source, still))
+                    {
+                        image.SetCurrentValue(System.Windows.Controls.Image.SourceProperty, live);
+                    }
+                });
+            });
+
+            return new RestoreScope(restores);
+        }
+
+        /// <summary>
+        /// How many Images under <paramref name="root"/> that were given a Uri have a source. Two
+        /// trees built from the same template and data have loaded alike when the counts match;
+        /// a Uri that never resolves stays empty in both.
+        /// </summary>
+        internal static int LoadedCountUnder(DependencyObject root)
+        {
+            var loaded = 0;
+            ForEachImage(root, target =>
+            {
+                if (target is System.Windows.Controls.Image image && image.Source != null &&
+                    GetUri(image) != null)
+                {
+                    loaded++;
+                }
+            });
+            return loaded;
+        }
+
+        private sealed class RestoreScope : IDisposable
+        {
+            private List<Action> _restores;
+
+            internal RestoreScope(List<Action> restores)
+            {
+                _restores = restores;
+            }
+
+            public void Dispose()
+            {
+                var restores = _restores;
+                _restores = null;
+                if (restores == null)
+                {
+                    return;
+                }
+
+                for (var i = restores.Count - 1; i >= 0; i--)
+                {
+                    restores[i]();
+                }
+            }
+        }
+
+        private static void ForEachImage(
+            DependencyObject root, Action<DependencyObject> action)
         {
             if (root == null)
             {
                 return;
             }
 
-            if (GetNativeGifAnimation(root) is NativeGifAnimation animation)
+            if (root is System.Windows.Controls.Image || root is ImageBrush)
             {
-                action(animation);
+                action(root);
             }
 
+            if (!(root is Visual)) return;
             var count = VisualTreeHelper.GetChildrenCount(root);
             for (var i = 0; i < count; i++)
             {
-                ForEachNativeGifAnimation(VisualTreeHelper.GetChild(root, i), action);
+                ForEachImage(VisualTreeHelper.GetChild(root, i), action);
             }
         }
 
@@ -276,15 +466,11 @@ namespace PlayniteAchievements.Views.Helpers
                 return;
             }
 
-            // XamlAnimatedGif stops the animator when its Image unloads, but OnUnloaded deliberately
-            // leaves the wrapper attached (clearing it would flash on a visibility toggle). So a
-            // reloaded element carries an animation that is attached and stopped — which every restart
-            // guard reads as "already running", leaving the GIF on whichever frame it stopped on. The
-            // decoder, its stream and its bitmap all survived the unload, so resuming the clock is the
-            // whole fix; rebuilding would tear down a working decoder for nothing.
+            // OnUnloaded leaves the GIF attached (clearing it would flash on a visibility toggle) and
+            // only takes it out of playback, so a reload just counts it back in.
             if (GetNativeGifAnimation(d) is NativeGifAnimation reloaded)
             {
-                reloaded.Resume();
+                reloaded.SetOffscreen(!(d is FrameworkElement reloadedElement) || !reloadedElement.IsVisible);
                 return;
             }
 
@@ -338,6 +524,9 @@ namespace PlayniteAchievements.Views.Helpers
         {
             if (sender is DependencyObject d)
             {
+                // A recycled/reparented image can leave the paused subtree before Resume walks
+                // it. Its next attachment must not inherit that old slide's pause.
+                d.ClearValue(AnimationsPausedProperty);
                 // Cancel any pending load but don't clear the source.
                 // The image is cached by ImageService, so clearing causes
                 // unnecessary visual flash during visibility toggles
@@ -348,7 +537,16 @@ namespace PlayniteAchievements.Views.Helpers
 
         private static void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
-            if (!(sender is FrameworkElement fe) || !fe.IsLoaded)
+            if (!(sender is FrameworkElement fe))
+            {
+                return;
+            }
+
+            // A hidden GIF keeps its frame and position but stops counting toward playback, so a
+            // collapsed panel or an inactive tab costs no decoding.
+            GetNativeGifAnimation(fe)?.SetOffscreen(!fe.IsLoaded || !fe.IsVisible);
+
+            if (!fe.IsLoaded)
             {
                 return;
             }
@@ -360,9 +558,6 @@ namespace PlayniteAchievements.Views.Helpers
                 // subsequent hide, leaving a static frame). Only (re)start when nothing is running.
                 if (GetActiveAnimationSource(fe) != null)
                 {
-                    // Attached does not imply running: an unload in between stopped the animator
-                    // (see OnLoaded). Resume rather than rebuild, and no-op when it never stopped.
-                    GetNativeGifAnimation(fe)?.Resume();
                     return;
                 }
 
@@ -370,11 +565,9 @@ namespace PlayniteAchievements.Views.Helpers
                 return;
             }
 
-            // The element (or its window) was hidden — e.g. the toast's focus-hiding loop toggling
-            // window visibility while a game is foreground. Cancel a pending async load so a late
-            // static frame cannot overwrite the animation, but leave any running animation in
-            // place: its timeline keeps advancing and resumes rendering when the element reappears,
-            // instead of restarting from scratch on every focus flip.
+            // The element (or its window) was hidden. Cancel a pending async load so a late static
+            // frame cannot overwrite the animation, but leave any attached animation in place: it
+            // continues from its frame when the element reappears instead of restarting.
             CancelPendingLoad(fe);
         }
 
@@ -473,6 +666,18 @@ namespace PlayniteAchievements.Views.Helpers
 
                 var decode = ResolveDecodePixel(d);
                 SetLastRequestedDecodePixel(d, decode);
+                var applyGray = GetGray(d) || AnimatedImageHelper.HasGrayPrefix(uriString);
+                var image = d as System.Windows.Controls.Image;
+
+                // A GIF already on disk plays straight from its file: the player shows its own
+                // first frame, so no static still is decoded or cached for it. The still is only
+                // loaded if playback fails (OnNativeGifFailed).
+                if (image != null &&
+                    await TryStartNativeGifAsync(image, uriString, fallback: null, applyGray, cts.Token))
+                {
+                    LogGifPath(uriString, "native");
+                    return;
+                }
 
                 // Resume on the UI thread: StartLoadAsync is only entered from dispatcher
                 // contexts, and the whole tail below (ApplySource, animation start, finally
@@ -483,12 +688,10 @@ namespace PlayniteAchievements.Views.Helpers
                     return;
                 }
 
-                // XamlAnimatedGif clears Image.Source while it initializes. Do not first publish
-                // the static frame for a GIF and create a visible static -> blank -> live flash;
-                // keep it blank until the live bitmap is attached, retaining bmp only as the
-                // corrupt/unsupported fallback.
-                var applyGray = GetGray(d) || AnimatedImageHelper.HasGrayPrefix(uriString);
-                if (d is System.Windows.Controls.Image image)
+                // A remote GIF reaches disk through the load above, so it can play natively now.
+                // Do not publish the still first: keep it blank until the live bitmap is attached,
+                // retaining bmp only as the corrupt/unsupported fallback.
+                if (image != null)
                 {
                     if (await TryStartNativeGifAsync(image, uriString, bmp,
                         applyGray,
@@ -588,10 +791,10 @@ namespace PlayniteAchievements.Views.Helpers
             bool applyGray,
             CancellationToken cancellationToken)
         {
+            if (ForkUiPerformance.StaticArtwork) return false;
             var localPath = AnimatedImageHelper.NormalizeSourceUri(uriString);
             if (string.IsNullOrWhiteSpace(localPath) ||
-                !Services.Images.ImageFormats.IsGifExtension(
-                    Services.Images.ImageFormats.GetExtension(localPath)) ||
+                !Services.Images.ImageFormats.UsesNativePlayer(localPath) ||
                 !System.IO.Path.IsPathRooted(localPath) ||
                 !System.IO.File.Exists(localPath))
             {
@@ -615,15 +818,38 @@ namespace PlayniteAchievements.Views.Helpers
                 animation.Failed += OnNativeGifFailed;
                 SetNativeGifAnimation(image, animation);
                 SetActiveAnimationSource(image, localPath);
+                if ((bool)image.GetValue(AnimationsPausedProperty)) animation.Pause();
                 animation.Start();
                 return true;
             }
-            catch
+            catch (Exception ex)
             {
                 if (animation != null)
                 {
                     animation.Failed -= OnNativeGifFailed;
                     animation.Dispose();
+                }
+
+                // A cancelled load was superseded by a newer one that owns the image now. Player
+                // creation can outlast the newer load (a WebM opens its decoders first), so writing
+                // the fallback here would blank the source the newer load already attached.
+                if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+
+                // Without a still in hand the caller loads one itself, so an unreadable GIF just
+                // takes the normal image path.
+                if (fallback == null && !(ex is OperationCanceledException))
+                {
+                    if (ReferenceEquals(GetNativeGifAnimation(image), animation))
+                    {
+                        SetNativeGifAnimation(image, null);
+                        SetActiveAnimationSource(image, null);
+                    }
+
+                    Logger?.Debug(ex, $"Native GIF playback unavailable for '{uriString}'.");
+                    return false;
                 }
 
                 image.Source = fallback;
@@ -645,6 +871,42 @@ namespace PlayniteAchievements.Views.Helpers
             {
                 SetNativeGifAnimation(image, null);
                 SetActiveAnimationSource(image, null);
+            }
+
+            if (image.Source == null)
+            {
+                _ = ApplyStaticFallbackAsync(image, animation.SourceIdentity);
+            }
+        }
+
+        /// <summary>
+        /// Loads the still for a GIF whose playback failed after it started without one. Applied
+        /// only if the element still shows nothing for the same source.
+        /// </summary>
+        private static async Task ApplyStaticFallbackAsync(
+            System.Windows.Controls.Image image, string uriString)
+        {
+            var service = PlayniteAchievementsPlugin.Instance?.ImageService;
+            if (service == null || string.IsNullOrWhiteSpace(uriString))
+            {
+                return;
+            }
+
+            var identity = GetLastEffectiveSourceIdentity(image);
+            try
+            {
+                var bmp = await service.GetAsync(uriString, GetLastRequestedDecodePixel(image), CancellationToken.None);
+                if (bmp != null &&
+                    image.Source == null &&
+                    GetNativeGifAnimation(image) == null &&
+                    Equals(identity, GetLastEffectiveSourceIdentity(image)))
+                {
+                    ApplySource(image, bmp);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger?.Debug(ex, $"GIF still fallback failed for '{uriString}'.");
             }
         }
 
@@ -696,7 +958,40 @@ namespace PlayniteAchievements.Views.Helpers
 
         private static void RaiseSourceReady(System.Windows.Controls.Image image)
         {
+            UpdateOwnSizeCap(image);
             image?.RaiseEvent(new RoutedEventArgs(SourceReadyEvent, image));
+        }
+
+        private static void OnCapAtOwnSizeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            UpdateOwnSizeCap(d as System.Windows.Controls.Image);
+
+            // Reload through the Uri path so the decode moves between the capped size and native
+            // resolution. A native GIF already plays at native size and ignores the reload.
+            OnUriChanged(d, e);
+        }
+
+        private static void UpdateOwnSizeCap(System.Windows.Controls.Image image)
+        {
+            if (image == null)
+            {
+                return;
+            }
+
+            if (GetCapAtOwnSize(image) && image.Source is BitmapSource bitmap && bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0)
+            {
+                image.MaxWidth = bitmap.PixelWidth;
+                image.MaxHeight = bitmap.PixelHeight;
+                image.SetValue(OwnSizeCapAppliedProperty, true);
+                return;
+            }
+
+            if ((bool)image.GetValue(OwnSizeCapAppliedProperty))
+            {
+                image.ClearValue(FrameworkElement.MaxWidthProperty);
+                image.ClearValue(FrameworkElement.MaxHeightProperty);
+                image.ClearValue(OwnSizeCapAppliedProperty);
+            }
         }
 
         // GIF-candidate URIs whose chosen playback path has already been reported, so the line is
@@ -716,15 +1011,14 @@ namespace PlayniteAchievements.Views.Helpers
             {
                 var normalized = AnimatedImageHelper.NormalizeSourceUri(uriString);
                 if (string.IsNullOrWhiteSpace(normalized) ||
-                    !Services.Images.ImageFormats.IsGifExtension(
-                        Services.Images.ImageFormats.GetExtension(normalized)) ||
+                    !Services.Images.ImageFormats.UsesNativePlayer(normalized) ||
                     !LoggedGifPaths.Add(normalized + "|" + path))
                 {
                     return;
                 }
 
                 Logger?.Info(
-                    $"[Image] GIF '{normalized}' plays via the {path} path " +
+                    $"[Image] '{normalized}' plays via the {path} path " +
                     $"(rooted={System.IO.Path.IsPathRooted(normalized)}, " +
                     $"exists={System.IO.File.Exists(normalized)}).");
             }
@@ -768,11 +1062,11 @@ namespace PlayniteAchievements.Views.Helpers
         private static int ResolveDecodePixel(DependencyObject d)
         {
             var explicitDecode = GetDecodePixel(d);
-            if (explicitDecode < 0)
+            if (explicitDecode < 0 || GetCapAtOwnSize(d))
             {
-                // Negative opt-out: decode at native resolution (no DecodePixelWidth
-                // downscale and no size-inferred reloads). Passed through negative so
-                // MemoryImageService can distinguish it from "unset".
+                // Negative opt-out, or an image capped at its own size: decode at native
+                // resolution (no DecodePixelWidth downscale and no size-inferred reloads).
+                // Passed through negative so MemoryImageService can distinguish it from "unset".
                 return -1;
             }
 
@@ -805,23 +1099,28 @@ namespace PlayniteAchievements.Views.Helpers
             // clone it to adjust BeginTime here: Freezable.Clone on a frozen animation deep-copies
             // every key frame's bitmap through CachedBitmap.CloneCore, which reallocates every
             // decoded frame per attach and exhausts memory on long animations.
+            var clock = animation.CreateClock();
+            target.SetValue(FrameClockProperty, clock);
+            if ((bool)target.GetValue(AnimationsPausedProperty)) clock.Controller?.Pause();
             if (target is System.Windows.Controls.Image image)
             {
                 image.Source = firstFrame;
-                image.BeginAnimation(System.Windows.Controls.Image.SourceProperty, animation, HandoffBehavior.SnapshotAndReplace);
+                image.ApplyAnimationClock(System.Windows.Controls.Image.SourceProperty, clock, HandoffBehavior.SnapshotAndReplace);
+                UpdateOwnSizeCap(image);
                 return;
             }
 
             if (target is System.Windows.Media.ImageBrush brush)
             {
                 brush.ImageSource = firstFrame;
-                brush.BeginAnimation(System.Windows.Media.ImageBrush.ImageSourceProperty, animation, HandoffBehavior.SnapshotAndReplace);
+                brush.ApplyAnimationClock(System.Windows.Media.ImageBrush.ImageSourceProperty, clock, HandoffBehavior.SnapshotAndReplace);
             }
         }
 
         private static void StopAnimation(DependencyObject target)
         {
             SetActiveAnimationSource(target, null);
+            target.ClearValue(FrameClockProperty);
 
             if (target is System.Windows.Controls.Image image)
             {

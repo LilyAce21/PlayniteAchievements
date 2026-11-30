@@ -96,43 +96,34 @@ namespace PlayniteAchievements.Providers.Xbox
                     return new RebuildPayload { Summary = new RebuildSummary(), AuthRequired = true };
                 }
 
-                var rarityEnricher = await CreateRarityEnricherAsync(cancel).ConfigureAwait(false);
-
                 var rateLimiter = new RateLimiter(
                     _settings.Persisted.ScanDelayMs,
                     _settings.Persisted.MaxRetryAttempts);
 
-                try
-                {
-                    return await ProviderRefreshExecutor.RunProviderGamesAsync(
-                        gamesToRefresh,
-                        onGameStarting,
-                        async (game, token) =>
-                        {
-                            var data = await rateLimiter.ExecuteWithRetryAsync(
-                                () => FetchGameDataAsync(game, authData, xuid, rarityEnricher, token),
-                                IsTransientError,
-                                token).ConfigureAwait(false);
+                return await ProviderRefreshExecutor.RunProviderGamesAsync(
+                    gamesToRefresh,
+                    onGameStarting,
+                    async (game, token) =>
+                    {
+                        var data = await rateLimiter.ExecuteWithRetryAsync(
+                            () => FetchGameDataAsync(game, authData, xuid, token),
+                            IsTransientError,
+                            token).ConfigureAwait(false);
 
-                            return new ProviderRefreshExecutor.ProviderGameResult
-                            {
-                                Data = data
-                            };
-                        },
-                        onGameCompleted,
-                        isAuthRequiredException: ex => ex is XboxAuthRequiredException,
-                        onGameError: (game, ex, consecutiveErrors) =>
+                        return new ProviderRefreshExecutor.ProviderGameResult
                         {
-                            _logger?.Warn($"[XboxAch] Skipping game after retries: {game?.Name}. Consecutive errors={consecutiveErrors}. {ex.GetType().Name}: {ex.Message}");
-                        },
-                        delayBetweenGamesAsync: null,
-                        delayAfterErrorAsync: (consecutiveErrors, token) => rateLimiter.DelayAfterErrorAsync(consecutiveErrors, token),
-                        cancel).ConfigureAwait(false);
-                }
-                finally
-                {
-                    rarityEnricher?.Dispose();
-                }
+                            Data = data
+                        };
+                    },
+                    onGameCompleted,
+                    isAuthRequiredException: ex => ex is XboxAuthRequiredException,
+                    onGameError: (game, ex, consecutiveErrors) =>
+                    {
+                        _logger?.Warn($"[XboxAch] Skipping game after retries: {game?.Name}. Consecutive errors={consecutiveErrors}. {ex.GetType().Name}: {ex.Message}");
+                    },
+                    delayBetweenGamesAsync: null,
+                    delayAfterErrorAsync: (consecutiveErrors, token) => rateLimiter.DelayAfterErrorAsync(consecutiveErrors, token),
+                    cancel).ConfigureAwait(false);
             }
             catch (XboxAuthRequiredException)
             {
@@ -157,7 +148,6 @@ namespace PlayniteAchievements.Providers.Xbox
             Game game,
             AuthorizationData authData,
             string xuid,
-            ExophaseMetadataEnricher rarityEnricher,
             CancellationToken cancel)
         {
             cancel.ThrowIfCancellationRequested();
@@ -176,6 +166,7 @@ namespace PlayniteAchievements.Providers.Xbox
 
             // Try fetching achievements - Xbox 360 first if platform matches, otherwise Xbox One first
             List<AchievementDetail> achievements = null;
+            string xboxTitleName = null;
             var achievementSource = XboxAchievementSource.Unknown;
 
             if (isXbox360)
@@ -188,7 +179,7 @@ namespace PlayniteAchievements.Providers.Xbox
 
                 if (achievements == null || achievements.Count == 0)
                 {
-                    achievements = await TryGetXboxOneAchievementsAsync(xuid, titleId, game.Name, authData, cancel).ConfigureAwait(false);
+                    (achievements, xboxTitleName) = await TryGetXboxOneAchievementsAsync(xuid, titleId, game.Name, authData, cancel).ConfigureAwait(false);
                     if (achievements != null && achievements.Count > 0)
                     {
                         achievementSource = XboxAchievementSource.Modern;
@@ -197,7 +188,7 @@ namespace PlayniteAchievements.Providers.Xbox
             }
             else
             {
-                achievements = await TryGetXboxOneAchievementsAsync(xuid, titleId, game.Name, authData, cancel).ConfigureAwait(false);
+                (achievements, xboxTitleName) = await TryGetXboxOneAchievementsAsync(xuid, titleId, game.Name, authData, cancel).ConfigureAwait(false);
                 if (achievements != null && achievements.Count > 0)
                 {
                     achievementSource = XboxAchievementSource.Modern;
@@ -225,6 +216,7 @@ namespace PlayniteAchievements.Providers.Xbox
                 AppId = appId,
                 GameName = game.Name,
                 ProviderKey = "Xbox",
+                RaritySource = RaritySource.Tier,
                 LibrarySourceName = game?.Source?.Name,
                 LastUpdatedUtc = DateTime.UtcNow,
                 HasAchievements = achievements != null && achievements.Count > 0,
@@ -232,35 +224,52 @@ namespace PlayniteAchievements.Providers.Xbox
                 Achievements = achievements ?? new List<AchievementDetail>()
             };
 
-            await EnrichRarityAsync(game, data, rarityEnricher, achievementSource, cancel).ConfigureAwait(false);
+            // Xbox's own name for the title (the 360 endpoints carry none) and which Exophase
+            // platform its achievements are on, for the metadata sources that find its page.
+            data.MetadataHints = new MetadataHints
+            {
+                SearchName = xboxTitleName,
+                PlatformSlug = ResolveExophasePlatformSlug(game, achievementSource)
+            };
             return data;
         }
 
-        private async Task<ExophaseMetadataEnricher> CreateRarityEnricherAsync(CancellationToken cancel)
+        /// <summary>
+        /// The title's achievements read again with the en-US locale from the endpoint the last refresh
+        /// used (the platform slug it recorded), mapped by the refresh's own converters. Null on any miss.
+        /// </summary>
+        public async Task<List<AchievementDetail>> GetEnglishAchievementsAsync(Game game, GameAchievementData data, CancellationToken cancel)
         {
-            if (_providerSettings?.UseExophaseForRarity != true)
+            if (game == null)
             {
                 return null;
             }
 
-            var enricher = new ExophaseMetadataEnricher(_playniteApi, _logger, _settings, _pluginUserDataPath);
-            await enricher.InitializeAsync(cancel).ConfigureAwait(false);
-            return enricher;
-        }
-
-        private static async Task EnrichRarityAsync(
-            Game game,
-            GameAchievementData data,
-            ExophaseMetadataEnricher rarityEnricher,
-            XboxAchievementSource achievementSource,
-            CancellationToken cancel)
-        {
-            if (rarityEnricher == null || data?.Achievements == null || data.Achievements.Count == 0)
+            var authData = await _sessionManager.GetAuthorizationAsync(cancel).ConfigureAwait(false);
+            var xuid = authData?.DisplayClaims?.xui?.FirstOrDefault()?.xid;
+            if (string.IsNullOrWhiteSpace(xuid))
             {
-                return;
+                return null;
             }
 
-            await rarityEnricher.EnrichAsync(game, data.Achievements, ResolveExophasePlatformSlug(game, achievementSource), "Xbox", cancel).ConfigureAwait(false);
+            var titleId = data != null && data.AppId > 0
+                ? data.AppId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : await ResolveTitleIdAsync(game, authData, cancel).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(titleId))
+            {
+                return null;
+            }
+
+            var platformSlug = data?.MetadataHints?.PlatformSlug;
+            var isXbox360 = string.IsNullOrWhiteSpace(platformSlug)
+                ? IsXbox360Game(game)
+                : string.Equals(platformSlug, "xbox-360", StringComparison.OrdinalIgnoreCase);
+
+            const string englishLocale = "en-US";
+            var achievements = isXbox360
+                ? await TryGetXbox360AchievementsAsync(xuid, titleId, authData, cancel, englishLocale).ConfigureAwait(false)
+                : (await TryGetXboxOneAchievementsAsync(xuid, titleId, game.Name, authData, cancel, englishLocale).ConfigureAwait(false)).Achievements;
+            return achievements != null && achievements.Count > 0 ? achievements : null;
         }
 
         private async Task<string> ResolveTitleIdAsync(Game game, AuthorizationData authData, CancellationToken cancel)
@@ -331,20 +340,25 @@ namespace PlayniteAchievements.Providers.Xbox
             }
         }
 
-        private async Task<List<AchievementDetail>> TryGetXboxOneAchievementsAsync(
+        /// <summary>
+        /// The modern achievements for a title, with the title's name as Xbox lists it (null when
+        /// the response carries none).
+        /// </summary>
+        private async Task<(List<AchievementDetail> Achievements, string TitleName)> TryGetXboxOneAchievementsAsync(
             string xuid,
             string titleId,
             string gameName,
             AuthorizationData authData,
-            CancellationToken cancel)
+            CancellationToken cancel,
+            string locale = null)
         {
             try
             {
-                var response = await _apiClient.GetXboxOneAchievementsAsync(xuid, titleId, authData, cancel).ConfigureAwait(false);
+                var response = await _apiClient.GetXboxOneAchievementsAsync(xuid, titleId, authData, cancel, locale).ConfigureAwait(false);
 
                 if (response?.achievements == null || response.achievements.Count == 0)
                 {
-                    return null;
+                    return (null, null);
                 }
 
                 // Filter by game name if no title ID was provided
@@ -356,26 +370,45 @@ namespace PlayniteAchievements.Providers.Xbox
                         .ToList();
                 }
 
-                return achievements.Select(ConvertToAchievementDetail).ToList();
+                return (achievements.Select(ConvertToAchievementDetail).ToList(), ResolveTitleName(achievements, titleId));
             }
             catch (Exception ex) when (!(ex is OperationCanceledException))
             {
                 _logger?.Debug(ex, $"[XboxAch] Failed to get Xbox One achievements for title {titleId}");
-                return null;
+                return (null, null);
             }
+        }
+
+        /// <summary>
+        /// The title name from the achievements' title associations: the association for
+        /// <paramref name="titleId"/> when present, otherwise the first named one.
+        /// </summary>
+        internal static string ResolveTitleName(IEnumerable<XboxOneAchievement> achievements, string titleId)
+        {
+            var associations = (achievements ?? Enumerable.Empty<XboxOneAchievement>())
+                .Where(achievement => achievement?.titleAssociations != null)
+                .SelectMany(achievement => achievement.titleAssociations)
+                .Where(association => association != null && !string.IsNullOrWhiteSpace(association.name))
+                .ToList();
+
+            var matching = int.TryParse(titleId, out var numericTitleId)
+                ? associations.FirstOrDefault(association => association.id == numericTitleId)
+                : null;
+            return (matching ?? associations.FirstOrDefault())?.name.Trim();
         }
 
         private async Task<List<AchievementDetail>> TryGetXbox360AchievementsAsync(
             string xuid,
             string titleId,
             AuthorizationData authData,
-            CancellationToken cancel)
+            CancellationToken cancel,
+            string locale = null)
         {
             try
             {
                 // Get both unlocked and all achievements in parallel
-                var unlockedTask = _apiClient.GetXbox360UnlockedAsync(xuid, titleId, authData, cancel);
-                var allTask = _apiClient.GetXbox360AllAsync(xuid, titleId, authData, cancel);
+                var unlockedTask = _apiClient.GetXbox360UnlockedAsync(xuid, titleId, authData, cancel, locale);
+                var allTask = _apiClient.GetXbox360AllAsync(xuid, titleId, authData, cancel, locale);
 
                 await Task.WhenAll(unlockedTask, allTask).ConfigureAwait(false);
 

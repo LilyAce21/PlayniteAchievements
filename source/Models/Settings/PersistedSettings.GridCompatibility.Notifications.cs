@@ -49,6 +49,12 @@ namespace PlayniteAchievements.Models.Settings
                     OnPropertyChanged(flatName);
                 }
             }
+            else if (!string.IsNullOrEmpty(memberName))
+            {
+                // Options without flat compatibility names still reach PropertyChanged
+                // listeners, under "GridOptions.<member>".
+                OnPropertyChanged(string.Concat(nameof(GridOptions), ".", memberName));
+            }
         }
 
         private static string FlatNameKey(string kindName, string surfaceKey, string memberName)
@@ -86,7 +92,7 @@ namespace PlayniteAchievements.Models.Settings
             Add(A, GridOptionKeys.Achievement.Default, nameof(AchievementGridOptions.ShowRarityGlow), nameof(ModernDataGridShowRarityGlow));
             Add(A, GridOptionKeys.Achievement.Default, nameof(AchievementGridOptions.ColorNamesByRarity), nameof(ModernDataGridColorNamesByRarity));
             Add(A, GridOptionKeys.Achievement.Default, nameof(AchievementGridOptions.ColorRarityColumnsByRarity), nameof(ModernDataGridColorRarityColumnsByRarity));
-            Add(A, GridOptionKeys.Achievement.Default, nameof(AchievementGridOptions.SortMode), nameof(AchievementDataGridSortMode));
+            Add(A, GridOptionKeys.Achievement.Default, nameof(AchievementGridOptions.SortColumn), nameof(AchievementDataGridSortColumn));
             Add(A, GridOptionKeys.Achievement.Default, nameof(AchievementGridOptions.SortDescending), nameof(AchievementDataGridSortDescending));
             Add(A, GridOptionKeys.Achievement.Default, nameof(AchievementGridOptions.MaxHeight), nameof(AchievementDataGridMaxHeight));
             Add(A, GridOptionKeys.Achievement.Default, nameof(AchievementGridOptions.Columns),
@@ -101,7 +107,7 @@ namespace PlayniteAchievements.Models.Settings
             Add(A, GridOptionKeys.Achievement.SingleGame, nameof(AchievementGridOptions.HideCategorySummaryRow), nameof(ViewAchievementsAchievementGridHideCategorySummaryRow));
             Add(A, GridOptionKeys.Achievement.SingleGame, nameof(AchievementGridOptions.ShowControlBar), nameof(ShowViewAchievementsAchievementGridControlBar));
             Add(A, GridOptionKeys.Achievement.SingleGame, nameof(AchievementGridOptions.UnlockDateMode), nameof(ViewAchievementsAchievementsUnlockDateMode));
-            Add(A, GridOptionKeys.Achievement.SingleGame, nameof(AchievementGridOptions.SortMode), nameof(SingleGameGridSortMode));
+            Add(A, GridOptionKeys.Achievement.SingleGame, nameof(AchievementGridOptions.SortColumn), nameof(SingleGameGridSortColumn));
             Add(A, GridOptionKeys.Achievement.SingleGame, nameof(AchievementGridOptions.SortDescending), nameof(SingleGameGridSortDescending));
             Add(A, GridOptionKeys.Achievement.SingleGame, nameof(AchievementGridOptions.RowHeight), nameof(SingleGameGridRowHeight));
             Add(A, GridOptionKeys.Achievement.SingleGame, nameof(AchievementGridOptions.MaxRows), nameof(SingleGameGridMaxRows));
@@ -119,6 +125,8 @@ namespace PlayniteAchievements.Models.Settings
             Add(A, GridOptionKeys.Achievement.OverviewRecent, nameof(AchievementGridOptions.UnlockDateMode), nameof(OverviewRecentAchievementsUnlockDateMode));
             Add(A, GridOptionKeys.Achievement.OverviewRecent, nameof(AchievementGridOptions.RowHeight), nameof(OverviewRecentAchievementsGridRowHeight));
             Add(A, GridOptionKeys.Achievement.OverviewRecent, nameof(AchievementGridOptions.MaxRows), nameof(OverviewRecentAchievementsGridMaxRows));
+            Add(A, GridOptionKeys.Achievement.OverviewRecent, nameof(AchievementGridOptions.SortColumn), nameof(OverviewRecentAchievementsGridSortColumn));
+            Add(A, GridOptionKeys.Achievement.OverviewRecent, nameof(AchievementGridOptions.SortDescending), nameof(OverviewRecentAchievementsGridSortDescending));
             Add(A, GridOptionKeys.Achievement.OverviewRecent, nameof(AchievementGridOptions.Columns),
                 nameof(OverviewRecentAchievementColumnVisibility), nameof(OverviewRecentAchievementColumnWidths), nameof(OverviewRecentAchievementColumnOrder),
                 nameof(OverviewRecentAchievementColumnAlignments), nameof(OverviewRecentAchievementColumnVerticalAlignments), nameof(OverviewRecentAchievementColumnHeaderAlignments));
@@ -132,7 +140,7 @@ namespace PlayniteAchievements.Models.Settings
             Add(A, GridOptionKeys.Achievement.OverviewSelectedGame, nameof(AchievementGridOptions.ShowControlBar), nameof(ShowOverviewSelectedGameGridControlBar));
             Add(A, GridOptionKeys.Achievement.OverviewSelectedGame, nameof(AchievementGridOptions.ShowColumnHeaders), nameof(ShowOverviewSelectedGameGridColumnHeaders));
             Add(A, GridOptionKeys.Achievement.OverviewSelectedGame, nameof(AchievementGridOptions.UnlockDateMode), nameof(OverviewSelectedGameAchievementsUnlockDateMode));
-            Add(A, GridOptionKeys.Achievement.OverviewSelectedGame, nameof(AchievementGridOptions.SortMode), nameof(OverviewSelectedGameGridSortMode));
+            Add(A, GridOptionKeys.Achievement.OverviewSelectedGame, nameof(AchievementGridOptions.SortColumn), nameof(OverviewSelectedGameGridSortColumn));
             Add(A, GridOptionKeys.Achievement.OverviewSelectedGame, nameof(AchievementGridOptions.SortDescending), nameof(OverviewSelectedGameGridSortDescending));
             Add(A, GridOptionKeys.Achievement.OverviewSelectedGame, nameof(AchievementGridOptions.RowHeight), nameof(OverviewSelectedGameGridRowHeight));
             Add(A, GridOptionKeys.Achievement.OverviewSelectedGame, nameof(AchievementGridOptions.MaxRows), nameof(OverviewSelectedGameGridMaxRows));
@@ -147,7 +155,7 @@ namespace PlayniteAchievements.Models.Settings
             Add(A, GridOptionKeys.Achievement.FriendsOverviewRecent, nameof(AchievementGridOptions.ColorRarityColumnsByRarity), nameof(FriendsOverviewAchievementsColorRarityColumnsByRarity));
             Add(A, GridOptionKeys.Achievement.FriendsOverviewRecent, nameof(AchievementGridOptions.StartInCategoryMode), nameof(FriendsOverviewAchievementsStartInCategoryMode));
             Add(A, GridOptionKeys.Achievement.FriendsOverviewRecent, nameof(AchievementGridOptions.HideCategorySummaryRow), nameof(FriendsOverviewAchievementsHideCategorySummaryRow));
-            Add(A, GridOptionKeys.Achievement.FriendsOverviewRecent, nameof(AchievementGridOptions.SortMode), nameof(FriendsOverviewAchievementsGridSortMode));
+            Add(A, GridOptionKeys.Achievement.FriendsOverviewRecent, nameof(AchievementGridOptions.SortColumn), nameof(FriendsOverviewAchievementsGridSortColumn));
             Add(A, GridOptionKeys.Achievement.FriendsOverviewRecent, nameof(AchievementGridOptions.SortDescending), nameof(FriendsOverviewAchievementsGridSortDescending));
             Add(A, GridOptionKeys.Achievement.FriendsOverviewRecent, nameof(AchievementGridOptions.ShowColumnHeaders), nameof(ShowFriendsOverviewAchievementsGridColumnHeaders));
             Add(A, GridOptionKeys.Achievement.FriendsOverviewRecent, nameof(AchievementGridOptions.ShowControlBar), nameof(ShowFriendsOverviewAchievementsGridControlBar));
@@ -205,13 +213,14 @@ namespace PlayniteAchievements.Models.Settings
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.ColorRarityColumnsByRarity), nameof(OverviewGameSummariesColorRarityColumnsByRarity));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.ShowNameAboveProgress), nameof(OverviewGameSummariesShowNameAboveProgress));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.ShowRarityBadgesBelowProgress), nameof(OverviewGameSummariesShowRarityBadgesBelowProgress));
+            Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.ShowCompletionFrame), nameof(OverviewGameSummariesShowCompletionFrame));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.ShowMetadataPlatform), nameof(ShowOverviewGameMetadataPlatform));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.ShowMetadataPlaytime), nameof(ShowOverviewGameMetadataPlaytime));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.ShowMetadataRegion), nameof(ShowOverviewGameMetadataRegion));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.ShowColumnHeaders), nameof(ShowOverviewGameSummariesGridColumnHeaders));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.ShowControlBar), nameof(ShowOverviewGameSummariesGridControlBar));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.LastPlayedDateMode), nameof(OverviewGameSummariesLastPlayedDateMode));
-            Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.SortMode), nameof(OverviewGameSummariesGridSortMode));
+            Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.SortColumn), nameof(OverviewGameSummariesGridSortColumn));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.SortDescending), nameof(OverviewGameSummariesGridSortDescending));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.RowHeight), nameof(OverviewGameSummariesGridRowHeight));
             Add(G, GridOptionKeys.GameSummaries.Overview, nameof(GameSummaryGridOptions.MaxRows), nameof(OverviewGameSummariesGridMaxRows));
@@ -224,6 +233,7 @@ namespace PlayniteAchievements.Models.Settings
             Add(G, GridOptionKeys.GameSummaries.StartPage, nameof(GameSummaryGridOptions.ColorRarityColumnsByRarity), nameof(StartPageGameSummariesColorRarityColumnsByRarity));
             Add(G, GridOptionKeys.GameSummaries.StartPage, nameof(GameSummaryGridOptions.ShowNameAboveProgress), nameof(StartPageGameSummariesShowNameAboveProgress));
             Add(G, GridOptionKeys.GameSummaries.StartPage, nameof(GameSummaryGridOptions.ShowRarityBadgesBelowProgress), nameof(StartPageGameSummariesShowRarityBadgesBelowProgress));
+            Add(G, GridOptionKeys.GameSummaries.StartPage, nameof(GameSummaryGridOptions.ShowCompletionFrame), nameof(StartPageGameSummariesShowCompletionFrame));
             Add(G, GridOptionKeys.GameSummaries.StartPage, nameof(GameSummaryGridOptions.RowHeight), nameof(StartPageGameSummariesGridRowHeight));
             Add(G, GridOptionKeys.GameSummaries.StartPage, nameof(GameSummaryGridOptions.MaxRows), nameof(StartPageGameSummariesGridMaxRows));
             Add(G, GridOptionKeys.GameSummaries.StartPage, nameof(GameSummaryGridOptions.Columns),
@@ -239,6 +249,7 @@ namespace PlayniteAchievements.Models.Settings
             Add(G, GridOptionKeys.GameSummaries.ViewAchievements, nameof(GameSummaryGridOptions.ColorRarityColumnsByRarity), nameof(ViewAchievementsGameSummariesColorRarityColumnsByRarity));
             Add(G, GridOptionKeys.GameSummaries.ViewAchievements, nameof(GameSummaryGridOptions.ShowNameAboveProgress), nameof(ViewAchievementsGameSummariesShowNameAboveProgress));
             Add(G, GridOptionKeys.GameSummaries.ViewAchievements, nameof(GameSummaryGridOptions.ShowRarityBadgesBelowProgress), nameof(ViewAchievementsGameSummariesShowRarityBadgesBelowProgress));
+            Add(G, GridOptionKeys.GameSummaries.ViewAchievements, nameof(GameSummaryGridOptions.ShowCompletionFrame), nameof(ViewAchievementsGameSummariesShowCompletionFrame));
             Add(G, GridOptionKeys.GameSummaries.ViewAchievements, nameof(GameSummaryGridOptions.ShowColumnHeaders), nameof(ShowViewAchievementsGameSummariesGridColumnHeaders));
             Add(G, GridOptionKeys.GameSummaries.ViewAchievements, nameof(GameSummaryGridOptions.LastPlayedDateMode), nameof(ViewAchievementsGameSummariesLastPlayedDateMode));
             Add(G, GridOptionKeys.GameSummaries.ViewAchievements, nameof(GameSummaryGridOptions.RowHeight), nameof(ViewAchievementsGameSummariesGridRowHeight));
@@ -255,10 +266,11 @@ namespace PlayniteAchievements.Models.Settings
             Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.ColorRarityColumnsByRarity), nameof(FriendsOverviewGameSummariesColorRarityColumnsByRarity));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.ShowNameAboveProgress), nameof(FriendsOverviewGameSummariesShowNameAboveProgress));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.ShowRarityBadgesBelowProgress), nameof(FriendsOverviewGameSummariesShowRarityBadgesBelowProgress));
+            Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.ShowCompletionFrame), nameof(FriendsOverviewGameSummariesShowCompletionFrame));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.ShowColumnHeaders), nameof(ShowFriendsOverviewGameSummariesGridColumnHeaders));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.ShowControlBar), nameof(ShowFriendsOverviewGameSummariesGridControlBar));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.LastPlayedDateMode), nameof(FriendsOverviewGameSummariesLastPlayedDateMode));
-            Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.SortMode), nameof(FriendsOverviewGameSummariesGridSortMode));
+            Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.SortColumn), nameof(FriendsOverviewGameSummariesGridSortColumn));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.SortDescending), nameof(FriendsOverviewGameSummariesGridSortDescending));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.RowHeight), nameof(FriendsOverviewGameSummariesGridRowHeight));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverview, nameof(GameSummaryGridOptions.MaxRows), nameof(FriendsOverviewGameSummariesGridMaxRows));
@@ -270,6 +282,7 @@ namespace PlayniteAchievements.Models.Settings
             Add(G, GridOptionKeys.GameSummaries.FriendsOverviewSelectedFriend, nameof(GameSummaryGridOptions.ColorRarityColumnsByRarity), nameof(FriendsOverviewSelectedFriendGameSummariesColorRarityColumnsByRarity));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverviewSelectedFriend, nameof(GameSummaryGridOptions.ShowNameAboveProgress), nameof(FriendsOverviewSelectedFriendGameSummariesShowNameAboveProgress));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverviewSelectedFriend, nameof(GameSummaryGridOptions.ShowRarityBadgesBelowProgress), nameof(FriendsOverviewSelectedFriendGameSummariesShowRarityBadgesBelowProgress));
+            Add(G, GridOptionKeys.GameSummaries.FriendsOverviewSelectedFriend, nameof(GameSummaryGridOptions.ShowCompletionFrame), nameof(FriendsOverviewSelectedFriendGameSummariesShowCompletionFrame));
             Add(G, GridOptionKeys.GameSummaries.FriendsOverviewSelectedFriend, nameof(GameSummaryGridOptions.Columns),
                 nameof(FriendsOverviewSelectedFriendGameSummariesColumnVisibility), nameof(FriendsOverviewSelectedFriendGameSummariesColumnWidths), nameof(FriendsOverviewSelectedFriendGameSummariesColumnOrder),
                 nameof(FriendsOverviewSelectedFriendGameSummariesColumnAlignments), nameof(FriendsOverviewSelectedFriendGameSummariesColumnVerticalAlignments), nameof(FriendsOverviewSelectedFriendGameSummariesColumnHeaderAlignments));
@@ -278,6 +291,7 @@ namespace PlayniteAchievements.Models.Settings
             Add(G, GridOptionKeys.GameSummaries.ViewFriendsAchievements, nameof(GameSummaryGridOptions.ColorRarityColumnsByRarity), nameof(ViewFriendsAchievementsGameSummariesColorRarityColumnsByRarity));
             Add(G, GridOptionKeys.GameSummaries.ViewFriendsAchievements, nameof(GameSummaryGridOptions.ShowNameAboveProgress), nameof(ViewFriendsAchievementsGameSummariesShowNameAboveProgress));
             Add(G, GridOptionKeys.GameSummaries.ViewFriendsAchievements, nameof(GameSummaryGridOptions.ShowRarityBadgesBelowProgress), nameof(ViewFriendsAchievementsGameSummariesShowRarityBadgesBelowProgress));
+            Add(G, GridOptionKeys.GameSummaries.ViewFriendsAchievements, nameof(GameSummaryGridOptions.ShowCompletionFrame), nameof(ViewFriendsAchievementsGameSummariesShowCompletionFrame));
 
             // GameSummaries / DesktopTheme
             Add(G, GridOptionKeys.GameSummaries.DesktopTheme, nameof(GameSummaryGridOptions.UseCoverImages), nameof(DesktopThemeGameSummariesUseCoverImages));
@@ -288,6 +302,7 @@ namespace PlayniteAchievements.Models.Settings
             Add(G, GridOptionKeys.GameSummaries.DesktopTheme, nameof(GameSummaryGridOptions.ColorRarityColumnsByRarity), nameof(DesktopThemeGameSummariesColorRarityColumnsByRarity));
             Add(G, GridOptionKeys.GameSummaries.DesktopTheme, nameof(GameSummaryGridOptions.ShowNameAboveProgress), nameof(DesktopThemeGameSummariesShowNameAboveProgress));
             Add(G, GridOptionKeys.GameSummaries.DesktopTheme, nameof(GameSummaryGridOptions.ShowRarityBadgesBelowProgress), nameof(DesktopThemeGameSummariesShowRarityBadgesBelowProgress));
+            Add(G, GridOptionKeys.GameSummaries.DesktopTheme, nameof(GameSummaryGridOptions.ShowCompletionFrame), nameof(DesktopThemeGameSummariesShowCompletionFrame));
             Add(G, GridOptionKeys.GameSummaries.DesktopTheme, nameof(GameSummaryGridOptions.ShowColumnHeaders), nameof(ShowDesktopThemeGameSummariesGridColumnHeaders));
             Add(G, GridOptionKeys.GameSummaries.DesktopTheme, nameof(GameSummaryGridOptions.LastPlayedDateMode), nameof(DesktopThemeGameSummariesLastPlayedDateMode));
             Add(G, GridOptionKeys.GameSummaries.DesktopTheme, nameof(GameSummaryGridOptions.RowHeight), nameof(DesktopThemeGameSummariesGridRowHeight));
@@ -299,6 +314,7 @@ namespace PlayniteAchievements.Models.Settings
             Add(G, GridOptionKeys.GameSummaries.ViewFriendsAchievementsSelectedFriend, nameof(GameSummaryGridOptions.ColorRarityColumnsByRarity), nameof(ViewFriendsAchievementsSelectedFriendGameSummariesColorRarityColumnsByRarity));
             Add(G, GridOptionKeys.GameSummaries.ViewFriendsAchievementsSelectedFriend, nameof(GameSummaryGridOptions.ShowNameAboveProgress), nameof(ViewFriendsAchievementsSelectedFriendGameSummariesShowNameAboveProgress));
             Add(G, GridOptionKeys.GameSummaries.ViewFriendsAchievementsSelectedFriend, nameof(GameSummaryGridOptions.ShowRarityBadgesBelowProgress), nameof(ViewFriendsAchievementsSelectedFriendGameSummariesShowRarityBadgesBelowProgress));
+            Add(G, GridOptionKeys.GameSummaries.ViewFriendsAchievementsSelectedFriend, nameof(GameSummaryGridOptions.ShowCompletionFrame), nameof(ViewFriendsAchievementsSelectedFriendGameSummariesShowCompletionFrame));
 
             // FriendSummaries / FriendsOverview
             Add(F, GridOptionKeys.FriendSummaries.FriendsOverview, nameof(FriendSummaryGridOptions.ShowColumnHeaders), nameof(ShowFriendsOverviewFriendSummariesGridColumnHeaders));

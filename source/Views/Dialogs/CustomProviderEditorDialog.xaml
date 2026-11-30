@@ -44,7 +44,7 @@
                 <Border Grid.Column="0"
                         Width="88"
                         Height="88"
-                        CornerRadius="6"
+                        CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                         Margin="0,0,16,0"
                         VerticalAlignment="Top"
                         BorderBrush="{DynamicResource NormalBorderBrush}"
@@ -56,7 +56,7 @@
                 </Border>
 
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="{DynamicResource LOCPlayAch_Column_Name}"
+                    <TextBlock Text="{DynamicResource LOCPlayAch_Common_Name}"
                                Style="{StaticResource FieldLabelStyle}" />
                     <TextBox x:Name="NameTextBox"
                              Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -94,7 +94,7 @@
                                 Margin="8,0,0,0" />
                     </Grid>
 
-                    <TextBlock Text="{DynamicResource LOCPlayAch_Column_Icon}"
+                    <TextBlock Text="{DynamicResource LOCPlayAch_Common_Icon}"
                                Style="{StaticResource FieldLabelStyle}"
                                Margin="0,12,0,4" />
                     <Grid>
@@ -111,12 +111,13 @@
                                  Text="{Binding IconSource, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                  KeyDown="IconSourceTextBox_KeyDown" />
                         <Button Grid.Column="1"
-                                Content="{DynamicResource LOCPlayAch_Button_Browse}"
+                                Content="..."
+                                ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
                                 Command="{Binding BrowseCommand}"
                                 Padding="{StaticResource PlayAch.Thickness.ButtonPadding}"
                                 Margin="8,0,0,0" />
                         <Button Grid.Column="2"
-                                Content="{DynamicResource LOCPlayAch_Button_Clear}"
+                                Content="{DynamicResource LOCPlayAch_Common_Clear}"
                                 Command="{Binding ClearIconCommand}"
                                 Padding="{StaticResource PlayAch.Thickness.ButtonPadding}"
                                 Margin="8,0,0,0" />
@@ -144,14 +145,14 @@
                         MinWidth="80"
                         Visibility="{Binding IsNew, Converter={StaticResource InverseBoolToVis}}" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="{DynamicResource LOCPlayAch_Button_Ok}"
+                    <Button Content="{DynamicResource LOCPlayAch_Common_OK}"
                             Click="OkButton_Click"
                             IsEnabled="{Binding CanConfirm}"
                             Padding="{StaticResource PlayAch.Thickness.ButtonPadding}"
                             MinWidth="80"
                             Margin="{StaticResource PlayAch.Thickness.Right.Sm}"
                             IsDefault="True" />
-                    <Button Content="{DynamicResource LOCPlayAch_Button_Cancel}"
+                    <Button Content="{DynamicResource LOCPlayAch_Common_Cancel}"
                             Click="CancelButton_Click"
                             Padding="{StaticResource PlayAch.Thickness.ButtonPadding}"
                             MinWidth="80"

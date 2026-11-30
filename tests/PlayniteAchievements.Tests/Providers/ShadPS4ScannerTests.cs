@@ -25,6 +25,21 @@ namespace PlayniteAchievements.Providers.Tests
         // shadPS4's s_language_xml_names index for Italian (TROP_05.XML).
         private const int ItalianTropIndex = 5;
 
+        [DataTestMethod]
+        [DataRow("<trophyconf version=\"1.1\"><npcommid>NPWR00001_00</npcommid><title-name> Bloodborne </title-name><trophy id=\"0\"/></trophyconf>", "Bloodborne")]
+        [DataRow("<trophyconf version=\"1.1\"><npcommid>NPWR00001_00</npcommid><title-name>  </title-name></trophyconf>", null)]
+        [DataRow("<trophyconf version=\"1.1\"><npcommid>NPWR00001_00</npcommid></trophyconf>", null)]
+        public void ReadTrophySetTitle_ReadsRootTitleName(string xml, string expected)
+        {
+            Assert.AreEqual(expected, ShadPS4Scanner.ReadTrophySetTitle(System.Xml.Linq.XDocument.Parse(xml)));
+        }
+
+        [TestMethod]
+        public void ReadTrophySetTitle_NullDocument_ReturnsNull()
+        {
+            Assert.IsNull(ShadPS4Scanner.ReadTrophySetTitle(null));
+        }
+
         [TestMethod]
         public async Task RefreshAsync_NpwrOverride_BeatsNpbindDetection()
         {
@@ -112,6 +127,50 @@ namespace PlayniteAchievements.Providers.Tests
                 Assert.IsNotNull(data);
                 Assert.IsTrue(data.HasAchievements);
                 Assert.AreEqual("Override Legacy Trophy", data.Achievements[0].DisplayName);
+            }
+            finally
+            {
+                PlayniteAchievementsPlugin.Instance = previousPlugin;
+                DeleteDirectory(tempDir);
+            }
+        }
+
+        [TestMethod]
+        public async Task RefreshAsync_TitleIdOverrideWithoutLegacyData_FallsBackToNpbind()
+        {
+            var tempDir = CreateTempDirectory();
+            var appDataRoot = Path.Combine(tempDir, "shadps4");
+            var installDir = Path.Combine(tempDir, "game");
+            var gameId = Guid.NewGuid();
+            var previousPlugin = PlayniteAchievementsPlugin.Instance;
+
+            try
+            {
+                CreateNewFormatTrophyData(appDataRoot, "1000", "NPWR22222_00", "Detected Trophy");
+                CreateNpbindFile(installDir, "NPWR22222_00");
+
+                var store = new GameCustomDataStore(Path.Combine(tempDir, "store"));
+                store.Save(gameId, new GameCustomDataFile
+                {
+                    PlayniteGameId = gameId,
+                    ShadPS4MatchIdOverride = "CUSA01623"
+                });
+
+                PlayniteAchievementsPlugin.Instance = new PlayniteAchievementsPlugin
+                {
+                    GameCustomDataStore = store
+                };
+
+                var provider = CreateProvider(appDataRoot);
+                var data = await RefreshSingleGameAsync(provider, new Game
+                {
+                    Id = gameId,
+                    Name = "Title Override Game",
+                    InstallDirectory = installDir
+                }).ConfigureAwait(false);
+
+                Assert.IsNotNull(data);
+                Assert.AreEqual("Detected Trophy", data.Achievements.Single().DisplayName);
             }
             finally
             {
@@ -441,7 +500,7 @@ namespace PlayniteAchievements.Providers.Tests
                 Assert.IsTrue(trophy.Hidden);
                 Assert.IsFalse(trophy.Unlocked);
                 Assert.IsNull(trophy.UnlockTimeUtc);
-                Assert.AreEqual("DLC", trophy.CategoryType);
+                Assert.AreEqual("DLC", trophy.CategoryKind);
                 Assert.AreEqual("Shared DLC", trophy.Category);
                 Assert.IsFalse(string.IsNullOrWhiteSpace(trophy.UnlockedIconPath));
                 Assert.AreEqual(trophy.UnlockedIconPath, trophy.LockedIconPath);

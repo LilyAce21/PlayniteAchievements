@@ -9,8 +9,10 @@
 
     <converters:BooleanConverter x:Key="BoolToVis" Mode="ToVisibility"/>
     <converters:ResourceKeyToImageSourceConverter x:Key="ShowcaseResourceKeyToImage"/>
+    <converters:PlatinumIconTransformConverter x:Key="ShowcasePlatinumIconTransform"/>
     <converters:RaritySelectionIncludesCompletedConverter x:Key="RaritySelectionIncludesCompleted"/>
     <converters:ProviderIconConverter x:Key="ShowcaseProviderIcon"/>
+    <converters:UniformImageInsetConverter x:Key="UniformImageInset"/>
 
     <!-- Mosaics can hold 64 tiles, each carrying artwork, a glow effect, and a ray burst that
          redraws while it is on screen. A plain ItemsControl in a ScrollViewer realizes all of
@@ -31,14 +33,15 @@
         </Setter>
     </Style>
 
-    <!-- Value/label tile used by the Statistics widget. -->
+    <!-- Value/label tile shared by the Statistics widget and the Profile stat strip. The border
+         fills its cell; the stack follows the block's vertical alignment within it. -->
     <DataTemplate x:Key="ShowcaseStatTileTemplate">
         <Border Background="{DynamicResource PlayAch.Brush.Overlay.Tint.08}"
-                CornerRadius="{StaticResource PlayAch.Radius.Card}"
+                CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                 Margin="3"
                 Padding="8,6"
                 ClipToBounds="True">
-            <StackPanel>
+            <StackPanel VerticalAlignment="{Binding DataContext.ItemVerticalAlignment, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
                 <TextBlock Text="{Binding Value}"
                            Foreground="{DynamicResource PlayAch.Brush.Text}"
                            FontWeight="SemiBold"
@@ -51,6 +54,23 @@
                            TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
+    </DataTemplate>
+
+    <!-- A StatBlockViewModel's tiles: full rows of up to four, a short last row centered under
+         them. TextBlock.TextAlignment inherits, so every tile's value and label follow it. -->
+    <DataTemplate x:Key="ShowcaseStatBlockTemplate">
+        <ItemsControl ItemsSource="{Binding Tiles}"
+                      ItemTemplate="{StaticResource ShowcaseStatTileTemplate}"
+                      Focusable="False"
+                      TextBlock.TextAlignment="{Binding TextAlignment}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <showcase:ShowcaseStatGridPanel Columns="{Binding Columns}"
+                                                    CenterLastRow="True"
+                                                    StretchRows="{Binding StretchRows}"/>
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+        </ItemsControl>
     </DataTemplate>
 
     <!-- Implicit templates: the widget host sets BodyHost.Content to a per-kind view model and
@@ -86,14 +106,21 @@
             </Image>
             <Grid Margin="{Binding ContentPadding}">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
+                <!-- Platform, game, tag and progress filters over the games the medals and stats
+                     count; inside the padded foreground so a full-bleed banner still reaches the
+                     card edge. -->
+                <controls:GridControlBarControl Margin="0,0,0,8"
+                                                ControlBar="{Binding ControlBar}"
+                                                ShowControlBar="{Binding ShowControlBar}"/>
                 <!-- Beside (default): avatar left, text right. Centered: avatar stacked over the
                      text, both spanning the width. Layout properties the triggers change live in
                      style setters, since a local attribute would outrank the trigger. -->
                 <!-- Centered layout: the same row, sized to its content and centered. -->
-                <Grid VerticalAlignment="Center">
+                <Grid Grid.Row="1" VerticalAlignment="Center">
                     <Grid.Style>
                         <Style TargetType="Grid">
                             <Style.Triggers>
@@ -132,8 +159,8 @@
                                IsHitTestVisible="False"
                                helpers:AsyncImage.Uri="{Binding AvatarPath}"
                                helpers:AsyncImage.DecodePixel="{Binding AvatarDecodePixel}"/>
-                        <Border Width="{Binding AvatarSize}"
-                                Height="{Binding AvatarSize}"
+                        <Border Width="{Binding AvatarWidth}"
+                                Height="{Binding AvatarHeight}"
                                 CornerRadius="{Binding AvatarCornerRadius}"
                                 SnapsToDevicePixels="True">
                             <Border.Background>
@@ -171,7 +198,8 @@
                                    FontWeight="Bold"
                                    FontSize="{DynamicResource PlayAch.FontSize.SectionHeader}"
                                    TextAlignment="{Binding TextAlignment}"
-                                   TextWrapping="Wrap"/>
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding ShowDisplayName, Converter={StaticResource BoolToVis}}"/>
                         <TextBlock Text="{Binding Subtitle}"
                                    TextAlignment="{Binding TextAlignment}"
                                    Foreground="{DynamicResource PlayAch.Brush.Text}"
@@ -211,8 +239,8 @@
                                                 <Border x:Name="LinkBorder"
                                                         Background="Transparent"
                                                         Opacity="0.85">
-                                                    <Image Width="18"
-                                                           Height="18"
+                                                    <Image Width="{Binding DataContext.LinkIconSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                           Height="{Binding DataContext.LinkIconSize, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                            SnapsToDevicePixels="True"
                                                            RenderOptions.BitmapScalingMode="HighQuality">
                                                         <Image.Source>
@@ -266,10 +294,32 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </StackPanel.Style>
-                                        <Image Source="{Binding IconKey, Converter={StaticResource ShowcaseResourceKeyToImage}}"
-                                               Width="16"
+                                        <!-- A provider medal (Points mode) draws the platform icon
+                                             the Links row uses, tinted in the platform color. -->
+                                        <Image Width="16"
                                                Height="16"
-                                               VerticalAlignment="Center"/>
+                                               RenderTransformOrigin="0.5,1"
+                                               RenderTransform="{Binding IconKey, Converter={StaticResource ShowcasePlatinumIconTransform}}"
+                                               ToolTip="{Binding ToolTip}"
+                                               VerticalAlignment="Center">
+                                            <Image.Style>
+                                                <Style TargetType="Image">
+                                                    <Setter Property="Source" Value="{Binding IconKey, Converter={StaticResource ShowcaseResourceKeyToImage}}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsProvider}" Value="True">
+                                                            <Setter Property="Source">
+                                                                <Setter.Value>
+                                                                    <MultiBinding Converter="{StaticResource ShowcaseProviderIcon}">
+                                                                        <Binding Path="ProviderIconKey"/>
+                                                                        <Binding Path="ProviderColorHex"/>
+                                                                    </MultiBinding>
+                                                                </Setter.Value>
+                                                            </Setter>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Image.Style>
+                                        </Image>
                                         <TextBlock Text="{Binding CountText}"
                                                    Foreground="{DynamicResource PlayAch.Brush.Text}"
                                                    FontSize="{DynamicResource PlayAch.FontSize.Caption}"
@@ -281,62 +331,12 @@
                         </ItemsControl>
                     </StackPanel>
                 </Grid>
-                <!-- Open value/label columns under a hairline, instead of the Statistics widget's
-                     boxed tiles, so the strip reads as part of the card. -->
-                <StackPanel Grid.Row="1"
-                            Margin="0,8,0,0"
-                            Visibility="{Binding ShowStatStrip, Converter={StaticResource BoolToVis}}">
-                    <StackPanel.Effect>
-                        <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.6"/>
-                    </StackPanel.Effect>
-                    <Rectangle Height="1"
-                               Fill="{DynamicResource PlayAch.Brush.Border}"
-                               Opacity="0.4"
-                               SnapsToDevicePixels="True"/>
-                    <ItemsControl ItemsSource="{Binding Stats}" Margin="0,6,0,0">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <showcase:ShowcaseStatGridPanel Columns="{Binding StatColumns}"
-                                                                CenterLastRow="{Binding CenterStats}"/>
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel>
-                                    <StackPanel.Style>
-                                        <Style TargetType="StackPanel">
-                                            <Setter Property="Margin" Value="3,2,10,2"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding DataContext.IsStacked, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True">
-                                                    <Setter Property="Margin" Value="6,2,6,2"/>
-                                                </DataTrigger>
-                                                <!-- Centered: the strip keeps its equal columns across the card and
-                                                     each stat centers within its own column (centering the whole
-                                                     strip shrank the columns together). -->
-                                                <DataTrigger Binding="{Binding DataContext.IsCenteredRow, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True">
-                                                    <Setter Property="Margin" Value="6,2,6,2"/>
-                                                    <Setter Property="HorizontalAlignment" Value="Center"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </StackPanel.Style>
-                                    <TextBlock Text="{Binding Value}"
-                                               Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                               FontWeight="SemiBold"
-                                               FontSize="{DynamicResource PlayAch.FontSize.SectionHeader}"
-                                               TextAlignment="{Binding DataContext.TextAlignment, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                               TextWrapping="Wrap"/>
-                                    <TextBlock Text="{Binding Label}"
-                                               Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                               Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                                               FontSize="{DynamicResource PlayAch.FontSize.Caption}"
-                                               TextAlignment="{Binding DataContext.TextAlignment, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                               TextWrapping="Wrap"/>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
+                <!-- The same stat tiles as the Statistics widget, so the two read as one family. -->
+                <ContentPresenter Grid.Row="2"
+                                  Margin="0,8,0,0"
+                                  Content="{Binding Stats}"
+                                  ContentTemplate="{StaticResource ShowcaseStatBlockTemplate}"
+                                  Visibility="{Binding ShowStatStrip, Converter={StaticResource BoolToVis}}"/>
             </Grid>
         </Grid>
     </DataTemplate>
@@ -345,17 +345,16 @@
          cumulative score-over-time line under each card outside compact. -->
     <DataTemplate DataType="{x:Type widgets:ScoresWidgetViewModel}">
       <Grid>
-        <!-- One info affordance for the widget. The cards themselves carry none: with both the
-             collection and prestige card on screen, a per-card glyph appeared twice and competed
-             with the label that tells the two cards apart. -->
-        <Button Style="{DynamicResource PlayAch.Button.InfoGlyphStyle}"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Top"
-                Panel.ZIndex="1"
-                Margin="0,2,4,0"
-                ToolTip="{DynamicResource LOCPlayAch_Score_Info_ButtonTooltip}"
-                showcase:ScoreCardInfoBehavior.Enabled="True"/>
-        <ItemsControl ItemsSource="{Binding Cards}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <!-- A points card's platform, game and progress filters over the games it sums. -->
+        <controls:GridControlBarControl Margin="0,0,0,8"
+                                        ControlBar="{Binding ControlBar}"
+                                        ShowControlBar="{Binding ShowControlBar}"/>
+        <ItemsControl Grid.Row="1"
+                      ItemsSource="{Binding Cards}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                     <UniformGrid Rows="{Binding Rows}"
@@ -389,6 +388,7 @@
                         <controls:ScoreCardControl
                             ScoreCard="{Binding Card}"
                             IsFeatured="{Binding DataContext.IsFeatured, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                            BadgePosition="{Binding BadgePosition}"
                             Flat="True"
                             MinWidth="0"
                             HorizontalAlignment="Stretch"/>
@@ -482,6 +482,7 @@
                                         ShowControlBar="{Binding ShowControlBar}"/>
         <ListBox ItemsSource="{Binding Items}"
                  showcase:ShowcaseMosaicClickBehavior.IsEnabled="True"
+                 helpers:DataGridHoverScrollBarBehavior.IsEnabled="True"
                  Cursor="Hand"
                  Background="Transparent"
                  BorderThickness="0"
@@ -492,6 +493,11 @@
                  ScrollViewer.CanContentScroll="True"
                  VirtualizingPanel.IsVirtualizing="True"
                  VirtualizingPanel.VirtualizationMode="Recycling">
+            <ListBox.Resources>
+                <!-- Reaches the ScrollViewer inside the ListBox template: the bar floats over
+                     the tiles and the hover behavior hides it until needed. -->
+                <Style TargetType="ScrollViewer" BasedOn="{StaticResource PlayAch.ScrollViewer.OverlayStyle}"/>
+            </ListBox.Resources>
             <ListBox.ItemsPanel>
                 <ItemsPanelTemplate>
                     <!-- Packs the tiles at the spacing option's gap and centers them. -->
@@ -516,61 +522,99 @@
       </DockPanel>
     </DataTemplate>
 
-    <!-- Pie: reuses PieChartWithRadialIcons with an optional legend on the right; the pair is centered. -->
+    <!-- Pie: reuses PieChartWithRadialIcons, which also draws the optional legend on either side.
+         The optional control bar filters the games the pie's totals come from. -->
     <DataTemplate DataType="{x:Type widgets:PieWidgetViewModel}">
-        <showcase:ShowcasePieLegendPanel>
-            <controls:PieChartWithRadialIcons
-                PieSeries="{Binding Chart.PieSeries}"
-                LegendItems="{Binding Chart.LegendItems}"
-                HighlightedLabels="{Binding Chart.HighlightedLabels}"
-                ExactUnlockedCount="{Binding Chart.ExactUnlockedCount}"
-                ExactTotalCount="{Binding Chart.ExactTotalCount}"
-                ShowCenterPercentage="{Binding Chart.ShowCenterPercentage}"
-                PieMargin="23"
-                MinHeight="70"/>
-            <ItemsControl ItemsSource="{Binding LegendRows}"
-                          VerticalAlignment="Center"
-                          Margin="16,0,0,0"
-                          Visibility="{Binding ShowLegend, Converter={StaticResource BoolToVis}}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Grid Margin="0,3">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <Border Width="8"
-                                    Height="8"
-                                    CornerRadius="4"
-                                    Margin="0,0,7,0"
-                                    VerticalAlignment="Center"
-                                    Background="{Binding Swatch}"/>
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding Label}"
-                                       Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                       Opacity="{StaticResource PlayAch.Opacity.Hint}"
-                                       FontSize="{DynamicResource PlayAch.FontSize.Caption}"
-                                       TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center"/>
-                            <TextBlock Grid.Column="2"
-                                       Text="{Binding CountText}"
-                                       Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                       FontWeight="SemiBold"
-                                       FontSize="{DynamicResource PlayAch.FontSize.Caption}"
-                                       Margin="8,0,0,0"
-                                       VerticalAlignment="Center"/>
-                        </Grid>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </showcase:ShowcasePieLegendPanel>
+      <DockPanel>
+        <controls:GridControlBarControl DockPanel.Dock="Top"
+                                        Margin="0,0,0,8"
+                                        ControlBar="{Binding ControlBar}"
+                                        ShowControlBar="{Binding ShowControlBar}"/>
+        <controls:PieChartWithRadialIcons
+            PieSeries="{Binding Chart.PieSeries}"
+            LegendItems="{Binding Chart.LegendItems}"
+            HighlightedLabels="{Binding Chart.HighlightedLabels}"
+            ExactUnlockedCount="{Binding Chart.ExactUnlockedCount}"
+            ExactTotalCount="{Binding Chart.ExactTotalCount}"
+            ShowCenterPercentage="{Binding Chart.ShowCenterPercentage}"
+            ShowIcons="{Binding Chart.ShowIcons}"
+            IsFilled="{Binding Chart.IsFilled}"
+            ShowLegend="{Binding Chart.ShowLegend}"
+            LegendPosition="{Binding Chart.LegendPosition}"
+            MinHeight="70">
+            <!-- The margin holds the radial icons; without them only the hover push-out needs room. -->
+            <controls:PieChartWithRadialIcons.Style>
+                <Style TargetType="controls:PieChartWithRadialIcons">
+                    <Setter Property="PieMargin" Value="23"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding Chart.ShowIcons}" Value="False">
+                            <Setter Property="PieMargin" Value="10"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </controls:PieChartWithRadialIcons.Style>
+        </controls:PieChartWithRadialIcons>
+      </DockPanel>
     </DataTemplate>
 
     <!-- Timeline: the reused LiveCharts column chart with range buttons, identical at every size. -->
     <DataTemplate DataType="{x:Type widgets:TimelineWidgetViewModel}">
-        <!-- The window and granularity are widget settings (the Range and Granularity options);
-             the widget itself is only the chart. -->
+        <!-- The window, bar width and split are widget settings; the controls the widget's
+             settings show also set them here, below the chart, and save them back. -->
+        <DockPanel>
+        <DockPanel DockPanel.Dock="Bottom"
+                   LastChildFill="True"
+                   Margin="0,8,0,0"
+                   Visibility="{Binding ShowControls, Converter={StaticResource BoolToVis}}">
+            <!-- IcoFont "layers": stacked segments, drawn as vector geometry like the plugin's
+                 other icon glyphs, in the button's own foreground. A click opens the split menu;
+                 the button shows checked while the bars are split. -->
+            <ToggleButton DockPanel.Dock="Right"
+                          Style="{DynamicResource PlayAch.ToggleButton.BaseStyle}"
+                          IsChecked="{Binding IsSplit, Mode=OneWay}"
+                          helpers:ContextMenuButtonBehavior.OpensMenu="True"
+                          Visibility="{Binding ShowSplitControl, Converter={StaticResource BoolToVis}}"
+                          Width="34"
+                          Padding="0"
+                          Margin="{DynamicResource PlayAch.Thickness.Left.Xs}"
+                          VerticalAlignment="Center"
+                          ToolTip="{DynamicResource LOCPlayAch_Timeline_SplitBy}">
+                <ToggleButton.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="{Binding SplitChoices[0].Label}"
+                                  IsChecked="{Binding SplitChoices[0].IsSelected, Mode=OneWay}"
+                                  IsEnabled="{Binding SplitChoices[0].IsEnabled}"
+                                  Command="{Binding SplitChoices[0].PickCommand}"/>
+                        <MenuItem Header="{Binding SplitChoices[1].Label}"
+                                  IsChecked="{Binding SplitChoices[1].IsSelected, Mode=OneWay}"
+                                  IsEnabled="{Binding SplitChoices[1].IsEnabled}"
+                                  Command="{Binding SplitChoices[1].PickCommand}"/>
+                        <MenuItem Header="{Binding SplitChoices[2].Label}"
+                                  IsChecked="{Binding SplitChoices[2].IsSelected, Mode=OneWay}"
+                                  IsEnabled="{Binding SplitChoices[2].IsEnabled}"
+                                  Command="{Binding SplitChoices[2].PickCommand}"/>
+                    </ContextMenu>
+                </ToggleButton.ContextMenu>
+                <controls:GlyphIcon Glyph="&#xEF5C;"
+                                    Size="16"
+                                    FontFamily="{DynamicResource PlayAch.FontFamily.Icon}"
+                                    Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    SnapsToDevicePixels="True"/>
+            </ToggleButton>
+            <controls:TimeWindowPicker Window="{Binding Timeline.Window, Mode=TwoWay}"
+                                       Granularity="{Binding Timeline.Granularity, Mode=TwoWay}"
+                                       UnavailableGranularities="{Binding Timeline.UnavailableGranularities}"
+                                       ShowGranularity="True"
+                                       MinDate="{Binding Timeline.EarliestDate}"
+                                       Visibility="{Binding ShowTimeWindowControl, Converter={StaticResource BoolToVis}}"/>
+        </DockPanel>
+        <!-- Platform, game and progress filters over the games the bars count. -->
+        <controls:GridControlBarControl DockPanel.Dock="Top"
+                                        Margin="0,0,0,8"
+                                        ControlBar="{Binding ControlBar}"
+                                        ShowControlBar="{Binding ShowControlBar}"/>
         <controls:UnlockTimelineChart Series="{Binding Timeline.TimelineSeries}"
                                       Labels="{Binding Timeline.TimelineLabels}"
                                       TooltipLabels="{Binding Timeline.TooltipLabels}"
@@ -581,21 +625,85 @@
                                       IsEmpty="{Binding Timeline.IsEmpty}"
                                       MaxTickCount="{Binding Timeline.MaxTickCount, Mode=OneWayToSource}"
                                       MaxBarCount="{Binding Timeline.MaxBarCount, Mode=OneWayToSource}"
-                                      RenderRevision="{Binding Timeline.RenderRevision}"/>
+                                      RenderRevision="{Binding Timeline.RenderRevision}"
+                                      HighlightedIndex="{Binding Timeline.HighlightedIndex}"/>
+        </DockPanel>
     </DataTemplate>
 
-    <!-- Statistics: scrolling grid of value/label tiles. -->
+    <!-- Statistics: scrolling grid of value/label tiles, under platform, game, tag and progress
+         filters over the games they count. -->
     <DataTemplate DataType="{x:Type widgets:StatisticsWidgetViewModel}">
+      <DockPanel>
+        <controls:GridControlBarControl DockPanel.Dock="Top"
+                                        Margin="0,0,0,8"
+                                        ControlBar="{Binding ControlBar}"
+                                        ShowControlBar="{Binding ShowControlBar}"/>
         <ScrollViewer VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding Tiles}"
-                          ItemTemplate="{StaticResource ShowcaseStatTileTemplate}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <UniformGrid Columns="{Binding Columns}"/>
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-            </ItemsControl>
+            <ContentPresenter Content="{Binding Stats}"
+                              ContentTemplate="{StaticResource ShowcaseStatBlockTemplate}"/>
+        </ScrollViewer>
+      </DockPanel>
+    </DataTemplate>
+
+    <!-- Image: one stored picture across the whole card (the host drops its inset and clips to
+         the rounded corners). The alignment places a fitted picture, and for a filled one picks
+         the part that stays in view: the overflow falls off the far side, cut by ClipToBounds. -->
+    <DataTemplate DataType="{x:Type widgets:ImageWidgetViewModel}">
+        <Grid ClipToBounds="True">
+            <Image Stretch="{Binding Stretch}"
+                   HorizontalAlignment="{Binding HorizontalAlignment}"
+                   VerticalAlignment="{Binding VerticalAlignment}"
+                   IsHitTestVisible="False"
+                   Visibility="{Binding HasImage, Converter={StaticResource BoolToVis}}"
+                   helpers:AsyncImage.Uri="{Binding ImagePath}"
+                   helpers:AsyncImage.DecodePixel="{Binding DecodePixel}"/>
+        </Grid>
+    </DataTemplate>
+
+    <!-- Text: the widget's text with inline markdown (bold, italic, underline, strikethrough,
+         links). Sizes map onto the theme's font sizes; Huge scales the title size so it keeps
+         following the theme. A long text scrolls; the grid fills the viewport while the text is
+         shorter, so vertical alignment still places it. -->
+    <DataTemplate DataType="{x:Type widgets:TextWidgetViewModel}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <Grid MinHeight="{Binding ViewportHeight, RelativeSource={RelativeSource AncestorType=ScrollViewer}}">
+                <TextBlock HorizontalAlignment="{Binding HorizontalAlignment}"
+                           VerticalAlignment="{Binding VerticalAlignment}"
+                           TextAlignment="{Binding TextAlignment}"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource PlayAch.Brush.Text}"
+                           helpers:InlineMarkdownFormatter.FormattedText="{Binding Text}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="FontSize" Value="{DynamicResource PlayAch.FontSize.Body}"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding TextSize}" Value="Small">
+                                    <Setter Property="FontSize" Value="{DynamicResource PlayAch.FontSize.Caption}"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding TextSize}" Value="Large">
+                                    <Setter Property="FontSize" Value="{DynamicResource PlayAch.FontSize.Title}"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding TextSize}" Value="Custom">
+                                    <Setter Property="FontSize" Value="{Binding PixelSize}"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding TextSize}" Value="Huge">
+                                    <Setter Property="FontSize" Value="{DynamicResource PlayAch.FontSize.Title}"/>
+                                    <Setter Property="LayoutTransform">
+                                        <Setter.Value>
+                                            <ScaleTransform ScaleX="2" ScaleY="2"/>
+                                        </Setter.Value>
+                                    </Setter>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding HasFontFamily}" Value="True">
+                                    <Setter Property="FontFamily" Value="{Binding FontFamily}"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Grid>
         </ScrollViewer>
     </DataTemplate>
 
@@ -607,7 +715,7 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <Border Background="{DynamicResource PlayAch.Brush.Overlay.Tint.08}"
-                                CornerRadius="{StaticResource PlayAch.Radius.Card}"
+                                CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                                 Margin="0,1,0,5"
                                 Padding="8,5"
                                 ClipToBounds="True">
@@ -673,14 +781,14 @@
                                                  ColumnSettingsKey="{Binding ColumnSettingsKey}"
                                                  PinCollectionId="{Binding PinCollectionId}"
                                                  ControlBar="{Binding ControlBar}"
-                                                 ShowControlBar="{Binding GridOptions.ShowControlBar, FallbackValue=False}"
+                                                 ShowControlBar="{Binding ShowControlBar}"
                                                  EnablePinReorder="True"
                                                  ShowColumnHeaders="{Binding GridOptions.ShowColumnHeaders, FallbackValue=True}"
                                                  FixedRowHeight="{Binding GridOptions.RowHeight, FallbackValue={x:Null}}"
                                                  UseCoverImages="{Binding GridOptions.UseCoverImages, FallbackValue=False}"
                                                  ShowRarityGlow="{Binding GridOptions.ShowRarityGlow, FallbackValue=True}"
-                                                 ColorNamesByRarity="{Binding GridOptions.ColorNamesByRarity, FallbackValue=False}"
-                                                 ColorRarityColumnsByRarity="{Binding GridOptions.ColorRarityColumnsByRarity, FallbackValue=False}"/>
+                                                 ColorRarityColumnsByRarity="{Binding GridOptions.ColorRarityColumnsByRarity, FallbackValue=False}"
+                                                 AppearanceOptions="{Binding GridOptions, FallbackValue={x:Null}}"/>
     </DataTemplate>
 
     <!-- Pinned games: the shared game-summaries grid over pinned (or favorite) games. -->
@@ -689,7 +797,7 @@
                                           ColumnSettingsKey="{Binding ColumnSettingsKey}"
                                           PinCollectionId="{Binding PinCollectionId}"
                                           ControlBar="{Binding ControlBar}"
-                                          ShowControlBar="{Binding GridOptions.ShowControlBar, FallbackValue=False}"
+                                          ShowControlBar="{Binding ShowControlBar}"
                                           EnablePinReorder="{Binding PinReorderEnabled}"
                                           ShowColumnHeaders="{Binding GridOptions.ShowColumnHeaders, FallbackValue=True}"
                                           FixedRowHeight="{Binding GridOptions.RowHeight, FallbackValue={x:Null}}"
@@ -703,15 +811,93 @@
     <!-- RecentAchievements: the shared achievement grid over the latest unlocks. -->
     <DataTemplate DataType="{x:Type widgets:RecentAchievementsWidgetViewModel}">
         <showcase:ShowcaseAchievementGridControl ItemsSource="{Binding Items}"
+                                                 CategoryItemsSource="{Binding CategoryItems}"
+                                                 CategoryOptions="{Binding CategoryGridOptions}"
                                                  ColumnSettingsKey="{Binding ColumnSettingsKey}"
                                                  ControlBar="{Binding ControlBar}"
-                                                 ShowControlBar="{Binding GridOptions.ShowControlBar, FallbackValue=False}"
+                                                 ShowControlBar="{Binding ShowControlBar}"
                                                  ShowColumnHeaders="{Binding GridOptions.ShowColumnHeaders, FallbackValue=True}"
                                                  FixedRowHeight="{Binding GridOptions.RowHeight, FallbackValue={x:Null}}"
                                                  UseCoverImages="{Binding GridOptions.UseCoverImages, FallbackValue=False}"
                                                  ShowRarityGlow="{Binding GridOptions.ShowRarityGlow, FallbackValue=True}"
-                                                 ColorNamesByRarity="{Binding GridOptions.ColorNamesByRarity, FallbackValue=False}"
-                                                 ColorRarityColumnsByRarity="{Binding GridOptions.ColorRarityColumnsByRarity, FallbackValue=False}"/>
+                                                 ColorRarityColumnsByRarity="{Binding GridOptions.ColorRarityColumnsByRarity, FallbackValue=False}"
+                                                 AppearanceOptions="{Binding GridOptions, FallbackValue={x:Null}}"/>
+    </DataTemplate>
+
+    <!-- FriendUnlocks: the shared achievement grid over the picked friends' unlocks. -->
+    <DataTemplate DataType="{x:Type widgets:FriendUnlocksWidgetViewModel}">
+        <Grid>
+            <showcase:ShowcaseAchievementGridControl ItemsSource="{Binding Items}"
+                                                     ShowFriendColumn="True"
+                                                     ColumnSettingsKey="{Binding ColumnSettingsKey}"
+                                                     ControlBar="{Binding ControlBar}"
+                                                     ShowControlBar="{Binding ShowControlBar}"
+                                                     ShowColumnHeaders="{Binding GridOptions.ShowColumnHeaders, FallbackValue=True}"
+                                                     FixedRowHeight="{Binding GridOptions.RowHeight, FallbackValue={x:Null}}"
+                                                     UseCoverImages="{Binding GridOptions.UseCoverImages, FallbackValue=False}"
+                                                     ShowRarityGlow="{Binding GridOptions.ShowRarityGlow, FallbackValue=True}"
+                                                     ColorRarityColumnsByRarity="{Binding GridOptions.ColorRarityColumnsByRarity, FallbackValue=False}"
+                                                     AppearanceOptions="{Binding GridOptions, FallbackValue={x:Null}}"/>
+            <TextBlock Text="{DynamicResource LOCPlayAch_FriendsOverview_NoData}"
+                       Visibility="{Binding HasNoFriendData, Converter={StaticResource BoolToVis}}"
+                       Foreground="{DynamicResource PlayAch.Brush.Text}"
+                       FontSize="12"
+                       Opacity="0.62"
+                       TextWrapping="Wrap"
+                       TextAlignment="Center"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       IsHitTestVisible="False"/>
+        </Grid>
+    </DataTemplate>
+
+    <!-- FriendLeaderboard: the shared friend summaries grid over the picked friends and the user. -->
+    <DataTemplate DataType="{x:Type widgets:FriendLeaderboardWidgetViewModel}">
+        <Grid>
+            <showcase:ShowcaseFriendSummariesGridControl ItemsSource="{Binding Items}"
+                                                         ColumnSettingsKey="{Binding ColumnSettingsKey}"
+                                                         ControlBar="{Binding ControlBar}"
+                                                         ShowControlBar="{Binding ShowControlBar}"
+                                                         ShowColumnHeaders="{Binding GridOptions.ShowColumnHeaders, FallbackValue=True}"
+                                                         FixedRowHeight="{Binding GridOptions.RowHeight, FallbackValue={x:Null}}"/>
+            <TextBlock Text="{DynamicResource LOCPlayAch_FriendsOverview_NoData}"
+                       Visibility="{Binding HasNoFriendData, Converter={StaticResource BoolToVis}}"
+                       Foreground="{DynamicResource PlayAch.Brush.Text}"
+                       FontSize="12"
+                       Opacity="0.62"
+                       TextWrapping="Wrap"
+                       TextAlignment="Center"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       IsHitTestVisible="False"/>
+        </Grid>
+    </DataTemplate>
+
+    <!-- FriendGames: the shared game-summaries grid over the picked friends' games. -->
+    <DataTemplate DataType="{x:Type widgets:FriendGamesWidgetViewModel}">
+        <Grid>
+            <showcase:ShowcaseGameGridControl ItemsSource="{Binding Items}"
+                                              ColumnSettingsKey="{Binding ColumnSettingsKey}"
+                                              ControlBar="{Binding ControlBar}"
+                                              ShowControlBar="{Binding ShowControlBar}"
+                                              ShowColumnHeaders="{Binding GridOptions.ShowColumnHeaders, FallbackValue=True}"
+                                              FixedRowHeight="{Binding GridOptions.RowHeight, FallbackValue={x:Null}}"
+                                              UseCoverImages="{Binding GridOptions.UseCoverImages, FallbackValue=False}"
+                                              ShowCompletionGlow="{Binding GridOptions.ShowCompletionGlow, FallbackValue=True}"
+                                              ShowMetadataPlatform="{Binding GridOptions.ShowMetadataPlatform, FallbackValue=True}"
+                                              ShowMetadataPlaytime="{Binding GridOptions.ShowMetadataPlaytime, FallbackValue=True}"
+                                              ShowMetadataRegion="{Binding GridOptions.ShowMetadataRegion, FallbackValue=True}"/>
+            <TextBlock Text="{DynamicResource LOCPlayAch_FriendsOverview_NoData}"
+                       Visibility="{Binding HasNoFriendData, Converter={StaticResource BoolToVis}}"
+                       Foreground="{DynamicResource PlayAch.Brush.Text}"
+                       FontSize="12"
+                       Opacity="0.62"
+                       TextWrapping="Wrap"
+                       TextAlignment="Center"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       IsHitTestVisible="False"/>
+        </Grid>
     </DataTemplate>
 
     <!-- GameSummaries: the shared game-summaries grid over the whole library. -->
@@ -719,7 +905,7 @@
         <showcase:ShowcaseGameGridControl ItemsSource="{Binding Items}"
                                           ColumnSettingsKey="{Binding ColumnSettingsKey}"
                                           ControlBar="{Binding ControlBar}"
-                                          ShowControlBar="{Binding GridOptions.ShowControlBar, FallbackValue=False}"
+                                          ShowControlBar="{Binding ShowControlBar}"
                                           ShowColumnHeaders="{Binding GridOptions.ShowColumnHeaders, FallbackValue=True}"
                                           FixedRowHeight="{Binding GridOptions.RowHeight, FallbackValue={x:Null}}"
                                           UseCoverImages="{Binding GridOptions.UseCoverImages, FallbackValue=False}"
@@ -740,6 +926,7 @@
                                         ShowControlBar="{Binding ShowControlBar}"/>
         <ListBox ItemsSource="{Binding Tiles}"
                  showcase:ShowcaseMosaicClickBehavior.IsEnabled="True"
+                 helpers:DataGridHoverScrollBarBehavior.IsEnabled="True"
                  Cursor="Hand"
                  Background="Transparent"
                  BorderThickness="0"
@@ -750,6 +937,11 @@
                  ScrollViewer.CanContentScroll="True"
                  VirtualizingPanel.IsVirtualizing="True"
                  VirtualizingPanel.VirtualizationMode="Recycling">
+            <ListBox.Resources>
+                <!-- Reaches the ScrollViewer inside the ListBox template: the bar floats over
+                     the tiles and the hover behavior hides it until needed. -->
+                <Style TargetType="ScrollViewer" BasedOn="{StaticResource PlayAch.ScrollViewer.OverlayStyle}"/>
+            </ListBox.Resources>
             <ListBox.ItemsPanel>
                 <ItemsPanelTemplate>
                     <!-- Packs the tiles at the spacing option's gap and centers them. Covers keep
@@ -794,6 +986,7 @@
                             <controls:RarityRayBurst UseCompletedColors="True"
                                                      BurstScale="1.55"
                                                      CornerRadiusRatio="0.14"
+                                                     CornerRadiusPx="{DynamicResource PlayAch.Radius.Art}"
                                                      SubjectUri="{Binding CoverPath}">
                                 <controls:RarityRayBurst.Style>
                                     <Style TargetType="controls:RarityRayBurst">
@@ -859,9 +1052,12 @@
                                             <BlurEffect Radius="14"/>
                                         </Rectangle.Effect>
                                     </Rectangle>
-                                    <Image Effect="{DynamicResource PlayAch.Effect.CompletedGlowEdge}">
-                                        <Image.Style>
-                                            <Style TargetType="Image" BasedOn="{StaticResource MosaicTileArtStyle}">
+                                    <!-- The edge glow sits on this wrapper and the rounding clip on
+                                         the art inside, so the edge follows the tile's rounded corners
+                                         and the clip never cuts the blur. -->
+                                    <Border Effect="{DynamicResource PlayAch.Effect.CompletedGlowEdge}">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
                                                 <Setter Property="Visibility" Value="Collapsed"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding RayGlowTiers, RelativeSource={RelativeSource AncestorType=showcase:ShowcaseWidgetControl}, Converter={StaticResource RaritySelectionIncludesCompleted}}" Value="True">
@@ -869,24 +1065,40 @@
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
-                                        </Image.Style>
-                                    </Image>
+                                        </Border.Style>
+                                        <Image>
+                                            <Image.Style>
+                                                <Style TargetType="Image" BasedOn="{StaticResource MosaicTileArtStyle}">
+                                                    <Setter Property="helpers:RoundedClip.Radius" Value="{DynamicResource PlayAch.Radius.Art}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSeamless}" Value="True">
+                                                            <Setter Property="helpers:RoundedClip.Radius" Value="0"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Image.Style>
+                                        </Image>
+                                    </Border>
                                 </Grid>
                             </Border>
                             <Border Background="{DynamicResource PlayAch.Brush.Overlay.Tint.08}"
                                     ClipToBounds="True">
                                 <Border.Style>
                                     <Style TargetType="Border">
-                                        <Setter Property="CornerRadius" Value="{StaticResource PlayAch.Radius.Small}"/>
+                                        <Setter Property="CornerRadius" Value="{DynamicResource PlayAch.Radius.Layout}"/>
+                                        <!-- Clips the art, tint and rarity bar together; seamless
+                                             tiles stay square so they keep butting edge to edge. -->
+                                        <Setter Property="helpers:RoundedClip.Radius" Value="{DynamicResource PlayAch.Radius.Art}"/>
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsSeamless}" Value="True">
                                                 <Setter Property="CornerRadius" Value="0"/>
+                                                <Setter Property="helpers:RoundedClip.Radius" Value="0"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </Border.Style>
                                 <Grid>
-                                    <Image Style="{StaticResource MosaicTileArtStyle}"/>
+                                    <Image x:Name="TileArtImage" Style="{StaticResource MosaicTileArtStyle}"/>
                                     <!-- Capstone rarity: the shared rarity bar over the cover's
                                          bottom edge, on completed games only. -->
                                     <ProgressBar Style="{StaticResource PlayAch.ProgressBar.RarityBar}"
@@ -894,6 +1106,26 @@
                                                  Visibility="{Binding ShowRarityBar, Converter={StaticResource BoolToVis}}"/>
                                 </Grid>
                             </Border>
+                            <!-- Completion frame: the game summaries grid's cover frame at tile
+                                 size, drawn on the art over the rarity bar. It binds the tile's
+                                 summary row, so it makes the same badge choice and shows the same
+                                 capstone count. Icon tiles letterbox their art, so the frame
+                                 insets to the picture actually drawn. -->
+                            <Control Template="{StaticResource CompletionFrameTemplate}"
+                                     DataContext="{Binding Game}"
+                                     Focusable="False"
+                                     IsTabStop="False"
+                                     helpers:CompletionBadge.FrameBadgeSize="16"
+                                     Visibility="{Binding DataContext.ShowCompletionFrame, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={StaticResource BoolToVis}}">
+                                <Control.Margin>
+                                    <MultiBinding Converter="{StaticResource UniformImageInset}">
+                                        <Binding ElementName="TileArtImage" Path="Source"/>
+                                        <Binding ElementName="TileArtImage" Path="ActualWidth"/>
+                                        <Binding ElementName="TileArtImage" Path="ActualHeight"/>
+                                        <Binding ElementName="TileArtImage" Path="Stretch"/>
+                                    </MultiBinding>
+                                </Control.Margin>
+                            </Control>
                         </Grid>
                     </DataTemplate>
             </ListBox.ItemTemplate>
@@ -902,32 +1134,6 @@
     </DataTemplate>
 
     <!-- ActivityCalendar: contributions-style heatmap of unlocks per day. -->
-    <!-- Legend swatches only; the calendar grid itself is drawn by ActivityCalendarHeatmap,
-         which owns the matching intensity ramp. -->
-    <DataTemplate x:Key="ShowcaseActivityCellTemplate" DataType="{x:Type widgets:ActivityCalendarDayViewModel}">
-        <Border Width="10" Height="10" CornerRadius="2" Margin="1">
-            <Border.Style>
-                <Style TargetType="Border">
-                    <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Accent}"/>
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding Intensity}" Value="0">
-                            <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Overlay.Tint.08}"/>
-                        </DataTrigger>
-                        <DataTrigger Binding="{Binding Intensity}" Value="1">
-                            <Setter Property="Opacity" Value="0.30"/>
-                        </DataTrigger>
-                        <DataTrigger Binding="{Binding Intensity}" Value="2">
-                            <Setter Property="Opacity" Value="0.55"/>
-                        </DataTrigger>
-                        <DataTrigger Binding="{Binding Intensity}" Value="3">
-                            <Setter Property="Opacity" Value="0.78"/>
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Border.Style>
-        </Border>
-    </DataTemplate>
-
     <!-- Rows of the day popup: a text list, so unlike the mosaic tiles the container keeps a
          hover highlight; the heatmap's mosaic click behavior resolves rows through this
          container's DataContext. -->
@@ -942,7 +1148,7 @@
                 <ControlTemplate TargetType="ListBoxItem">
                     <Border x:Name="Bd"
                             Background="Transparent"
-                            CornerRadius="{StaticResource PlayAch.Radius.Small}"
+                            CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                             Padding="{TemplateBinding Padding}"
                             SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -967,7 +1173,7 @@
         <Border Background="{DynamicResource PlayAch.Brush.PopupSurface}"
                 BorderBrush="{DynamicResource PlayAch.Brush.PopupBorder}"
                 BorderThickness="1"
-                CornerRadius="4"
+                CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                 Padding="8"
                 MinWidth="260"
                 MaxWidth="380">
@@ -1005,7 +1211,8 @@
                                        SnapsToDevicePixels="True"
                                        RenderOptions.BitmapScalingMode="HighQuality"
                                        helpers:AsyncImage.Uri="{Binding DisplayIcon, Mode=OneWay}"
-                                       helpers:AsyncImage.DecodePixel="64"/>
+                                       helpers:AsyncImage.DecodePixel="64"
+                                       helpers:RoundedClip.Radius="{DynamicResource PlayAch.Radius.AchievementIcon}"/>
                                 <StackPanel Grid.Column="1"
                                             Margin="8,0"
                                             VerticalAlignment="Center">
@@ -1040,10 +1247,14 @@
     <DataTemplate DataType="{x:Type widgets:ActivityCalendarWidgetViewModel}">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
-            <TextBlock Grid.RowSpan="2"
+            <!-- Platform, game and progress filters over the games whose unlocks fill the days. -->
+            <controls:GridControlBarControl Margin="0,0,0,8"
+                                            ControlBar="{Binding ControlBar}"
+                                            ShowControlBar="{Binding ShowControlBar}"/>
+            <TextBlock Grid.Row="1"
                        Text="{DynamicResource LOCPlayAch_Showcase_NoData}"
                        Foreground="{DynamicResource PlayAch.Brush.Text}"
                        Opacity="{StaticResource PlayAch.Opacity.Placeholder}"
@@ -1057,55 +1268,71 @@
                  with the mouse wheel mapped to horizontal scrolling. The weekday gutter
                  and the legend sit outside the scroll area so they stay put while the
                  calendar scrolls, and the gutter shares the heatmap's metrics so its
-                 rows line up. -->
-            <Grid TextElement.FontSize="{DynamicResource PlayAch.FontSize.Title}"
+                 rows line up. The calendar and its legend line center as one group, so
+                 spare height never opens a gap between them. -->
+            <Grid Grid.Row="1"
                   VerticalAlignment="Center">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <showcase:ActivityCalendarDayGutter Labels="{Binding WeekdayLabels}"
-                                                    ShowMonthBand="True"
-                                                    VerticalAlignment="Top"/>
-                <ScrollViewer Grid.Column="1"
-                              HorizontalScrollBarVisibility="Auto"
-                              VerticalScrollBarVisibility="Disabled"
-                              showcase:ActivityCalendarScrollBehavior.Enabled="True">
-                    <!-- Single custom-drawn visual: one element for the whole grid of cells,
-                         with tooltips and the day popup (ShowcaseActivityDayPopupTemplate)
-                         served from hit tests. -->
-                    <showcase:ActivityCalendarHeatmap Weeks="{Binding Weeks}"
-                                                      ShowMonthLabels="True"
-                                                      HorizontalAlignment="Left"
-                                                      VerticalAlignment="Top"/>
-                </ScrollViewer>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid TextElement.FontSize="{DynamicResource PlayAch.FontSize.Title}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <showcase:ActivityCalendarDayGutter Labels="{Binding WeekdayLabels}"
+                                                        ShowMonthBand="True"
+                                                        VerticalAlignment="Top"/>
+                    <!-- The default template keeps the bar in its own row under the cells, so it
+                         never covers the bottom row; the hover behavior still hides it at rest. -->
+                    <ScrollViewer Grid.Column="1"
+                                  HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Disabled"
+                                  helpers:DataGridHoverScrollBarBehavior.IsEnabled="True"
+                                  showcase:ActivityCalendarScrollBehavior.Enabled="True">
+                        <!-- Single custom-drawn visual: one element for the whole grid of cells,
+                             with tooltips and the day popup (ShowcaseActivityDayPopupTemplate)
+                             served from hit tests. -->
+                        <showcase:ActivityCalendarHeatmap Weeks="{Binding Weeks}"
+                                                          SelectsDays="{Binding IsLinked}"
+                                                          HighlightedDay="{Binding HighlightedDay}"
+                                                          CellColor="{Binding CellColor}"
+                                                          ShowMonthLabels="True"
+                                                          HorizontalAlignment="Left"
+                                                          VerticalAlignment="Top"/>
+                    </ScrollViewer>
+                </Grid>
+                <!-- When the widget's settings show it, the calendar's window is set here, on the
+                     legend's line, and saved back to the widget. -->
+                <controls:TimeWindowPicker Grid.Row="1"
+                                           Margin="0,4,8,0"
+                                           HorizontalAlignment="Left"
+                                           VerticalAlignment="Center"
+                                           Window="{Binding Window, Mode=TwoWay}"
+                                           Visibility="{Binding ShowControls, Converter={StaticResource BoolToVis}}"/>
+                <StackPanel Grid.Row="1"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Margin="0,4,0,0"
+                            Visibility="{Binding ShowLegend, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{DynamicResource LOCPlayAch_Showcase_ActivityLegend_Less}"
+                               Foreground="{DynamicResource PlayAch.Brush.Text}"
+                               Opacity="{StaticResource PlayAch.Opacity.Subtle}"
+                               FontSize="{DynamicResource PlayAch.FontSize.Caption}"
+                               Margin="0,0,4,0"
+                               VerticalAlignment="Center"/>
+                    <showcase:ActivityCalendarLegendSwatches CellColor="{Binding CellColor}"
+                                                             VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource LOCPlayAch_Showcase_ActivityLegend_More}"
+                               Foreground="{DynamicResource PlayAch.Brush.Text}"
+                               Opacity="{StaticResource PlayAch.Opacity.Subtle}"
+                               FontSize="{DynamicResource PlayAch.FontSize.Caption}"
+                               Margin="4,0,0,0"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
             </Grid>
-            <StackPanel Grid.Row="1"
-                        Orientation="Horizontal"
-                        HorizontalAlignment="Right"
-                        Margin="0,4,0,0">
-                <TextBlock Text="{DynamicResource LOCPlayAch_Showcase_ActivityLegend_Less}"
-                           Foreground="{DynamicResource PlayAch.Brush.Text}"
-                           Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                           FontSize="{DynamicResource PlayAch.FontSize.Caption}"
-                           Margin="0,0,4,0"
-                           VerticalAlignment="Center"/>
-                <ItemsControl ItemsSource="{Binding LegendCells}"
-                              ItemTemplate="{StaticResource ShowcaseActivityCellTemplate}"
-                              VerticalAlignment="Center">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal"/>
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                </ItemsControl>
-                <TextBlock Text="{DynamicResource LOCPlayAch_Showcase_ActivityLegend_More}"
-                           Foreground="{DynamicResource PlayAch.Brush.Text}"
-                           Opacity="{StaticResource PlayAch.Opacity.Subtle}"
-                           FontSize="{DynamicResource PlayAch.FontSize.Caption}"
-                           Margin="4,0,0,0"
-                           VerticalAlignment="Center"/>
-            </StackPanel>
         </Grid>
     </DataTemplate>
 

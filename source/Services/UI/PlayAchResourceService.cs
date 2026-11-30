@@ -64,14 +64,21 @@ namespace PlayniteAchievements.Services.UI
         {
             Brush("PlayAch.Brush.Text", "LOCPlayAch_Settings_Appearance_Resource_Text", "TextBrush"),
             Brush("PlayAch.Brush.Text.Secondary", "LOCPlayAch_Settings_Appearance_Resource_TextSecondary", "TextBrushDarker", "TextBrush"),
-            Brush("PlayAch.Brush.Text.Tertiary", "LOCPlayAch_Settings_Appearance_Resource_TextTertiary", "TextBrushDark", "TextBrushDarker", "TextBrush"),
-            Brush("PlayAch.Brush.Surface", "LOCPlayAch_Settings_Appearance_Resource_Surface", "ControlBackgroundBrush"),
-            Brush("PlayAch.Brush.Panel", "LOCPlayAch_Settings_Appearance_Resource_Panel", "PanelBackgroundBrush", "ControlBackgroundBrush"),
+            // TextBrushDark is pure black in Playnite's default theme (it is the brush for text on light accents), so a muted-text token must not fall to it.
+            Brush("PlayAch.Brush.Text.Tertiary", "LOCPlayAch_Settings_Appearance_Resource_TextTertiary", "TextBrushDarker", "TextBrush"),
+            // Inputs: the brush each theme's own TextBox fills with (Helium names it
+            // TextBlockBackgroundBrush; the default theme and most others use ControlBackgroundBrush).
+            Brush("PlayAch.Brush.Surface", "LOCPlayAch_Settings_Appearance_Resource_Surface", "TextBlockBackgroundBrush", "ControlBackgroundBrush"),
+            // Cards and containers: a theme's panel or card brush, else transparent so containers
+            // never take the input fill.
+            Brush("PlayAch.Brush.Panel", "LOCPlayAch_Settings_Appearance_Resource_Panel", "PanelBackgroundBrush", "CardBackgroundBrush"),
             Brush("PlayAch.Brush.WindowSurface", "LOCPlayAch_Settings_Appearance_Resource_WindowSurface", "WindowBackgourndBrush", "ControlBackgroundBrush"),
             Brush("PlayAch.Brush.GridSurface", "LOCPlayAch_Settings_Appearance_Resource_GridSurface", "GridItemBackgroundBrush", "ControlBackgroundBrush"),
-            Brush("PlayAch.Brush.Border", "LOCPlayAch_Settings_Appearance_Resource_Border", "NormalBorderBrush", "ControlBackgroundBrush"),
+            // Card outlines and dividers: the theme's panel separator. NormalBorderBrush is the
+            // control border, which FusionX, Helium and others leave transparent.
+            Brush("PlayAch.Brush.Border", "LOCPlayAch_Settings_Appearance_Resource_Border", "PanelSeparatorBrush", "NormalBorderBrush", "ControlBackgroundBrush"),
             Brush("PlayAch.Brush.ControlBorder", "LOCPlayAch_Settings_Appearance_Resource_ControlBorder", "NormalBrush", "SelectionLightBrush"),
-            Brush("PlayAch.Brush.Glyph", "LOCPlayAch_Settings_Appearance_Resource_Glyph", "GlyphBrush"),
+            Brush("PlayAch.Brush.Glyph", "LOCPlayAch_ManageAchievements_Tab_CustomIcons", "GlyphBrush"),
             Brush("PlayAch.Brush.Accent", "LOCPlayAch_Settings_Appearance_Resource_Accent", "HighlightGlyphBrush", "GlyphBrush"),
             Brush("PlayAch.Brush.Selection", "LOCPlayAch_Settings_Appearance_Resource_Selection", "SelectionLightBrush", "GlyphBrush"),
             Brush("PlayAch.Brush.ControlSurface", "LOCPlayAch_Settings_Appearance_Resource_ControlSurface", "ButtonBackgroundBrush", "ControlBackgroundBrush"),
@@ -130,6 +137,14 @@ namespace PlayniteAchievements.Services.UI
                 .ToList()
                 .AsReadOnly();
 
+        /// <summary>Applies the tokens at application scope as one resource change.</summary>
+        public static void ApplyToApplication(
+            IDictionary<string, ResourceOverrideSetting> overrides,
+            PersistedSettings settings = null)
+        {
+            PlayAchRuntimeResources.Update(resources => Apply(resources, overrides, settings));
+        }
+
         public static void Apply(
             ResourceDictionary resources,
             IDictionary<string, ResourceOverrideSetting> overrides,
@@ -150,10 +165,103 @@ namespace PlayniteAchievements.Services.UI
                 resources[alias.ResourceKey] = ResolveAlias(resources, alias);
             }
 
+            resources[WindowFrameResourceKey] = ResolveWindowFrame(resources);
+
             RarityAppearanceHelper.ApplyCompletedGameBrushResource(resources, settings);
             RarityAppearanceHelper.ApplyCompletedGlowEffectResources(resources, settings);
             RarityAppearanceHelper.ApplyCompletedProgressFillResource(resources, settings);
-            RarityAppearanceHelper.ApplyMissableLockResource(resources, settings);
+            ApplyIconScaleResource(resources, settings);
+            ApplyCornerRoundingResources(resources, settings);
+        }
+
+        /// <summary>
+        /// Resource key for whether column art stops at its own pixel size, consumed through
+        /// AsyncImage.CapAtOwnSize. Left unwritten without settings, so a staged pass keeps the
+        /// last value and an unresolved reference falls back to the property's false default.
+        /// </summary>
+        public const string CapAtOwnSizeResourceKey = "PlayAch.Image.CapAtOwnSize";
+
+        /// <summary>Publishes the icon scale mode at application scope.</summary>
+        public static void ApplyIconScaleToApplication(PersistedSettings settings)
+        {
+            if (settings == null)
+            {
+                return;
+            }
+
+            PlayAchRuntimeResources.Update(resources => ApplyIconScaleResource(resources, settings));
+        }
+
+        private static void ApplyIconScaleResource(ResourceDictionary resources, PersistedSettings settings)
+        {
+            if (resources == null || settings == null)
+            {
+                return;
+            }
+
+            resources[CapAtOwnSizeResourceKey] = settings.IconScaleMode == IconScaleMode.OwnSizeMax;
+        }
+
+        /// <summary>
+        /// Resource keys for the corner radius (a double, in pixels) of game and category art and of
+        /// achievement icons, consumed through RoundedClip.Radius. 0 when that kind is not rounded.
+        /// Left unwritten without settings, so an unresolved reference falls back to 0.
+        /// </summary>
+        public const string ArtCornerRadiusResourceKey = "PlayAch.Radius.Art";
+        public const string AchievementIconCornerRadiusResourceKey = "PlayAch.Radius.AchievementIcon";
+
+        /// <summary>
+        /// The same radii as CornerRadius values, for Borders drawn over the art (frames, scrims)
+        /// so their corners follow the clipped picture.
+        /// </summary>
+        public const string ArtCornerRadiusShapeResourceKey = "PlayAch.CornerRadius.Art";
+        public const string AchievementIconCornerRadiusShapeResourceKey = "PlayAch.CornerRadius.AchievementIcon";
+
+        /// <summary>
+        /// Resource keys for the corner radius of layout surfaces (inputs, buttons, cards, menus):
+        /// all four corners, the left or right pair for the halves of a joined group, and the
+        /// radius as a double for code that derives from it. All 0 when layout rounding is off.
+        /// The keys exist only at runtime, so no merged static dictionary can hold one.
+        /// </summary>
+        public const string LayoutCornerRadiusResourceKey = "PlayAch.Radius.Layout";
+        public const string LayoutCornerRadiusLeftResourceKey = "PlayAch.Radius.Layout.Left";
+        public const string LayoutCornerRadiusRightResourceKey = "PlayAch.Radius.Layout.Right";
+        public const string LayoutCornerRadiusValueResourceKey = "PlayAch.Radius.Layout.Value";
+
+        /// <summary>Publishes the corner rounding settings at application scope.</summary>
+        public static void ApplyCornerRoundingToApplication(PersistedSettings settings)
+        {
+            if (settings == null)
+            {
+                return;
+            }
+
+            PlayAchRuntimeResources.Update(resources => ApplyCornerRoundingResources(resources, settings));
+        }
+
+        /// <summary>The published radius for one kind of image: the shared radius when enabled, else 0.</summary>
+        public static double ResolveCornerRadius(bool enabled, int radius) =>
+            enabled ? Math.Max(0, radius) : 0d;
+
+        private static void ApplyCornerRoundingResources(ResourceDictionary resources, PersistedSettings settings)
+        {
+            if (resources == null || settings == null)
+            {
+                return;
+            }
+
+            var art = ResolveCornerRadius(settings.RoundGameArtCorners, settings.CornerRoundingRadius);
+            var icon = ResolveCornerRadius(settings.RoundAchievementIconCorners, settings.AchievementIconCornerRadius);
+            resources[ArtCornerRadiusResourceKey] = art;
+            resources[AchievementIconCornerRadiusResourceKey] = icon;
+            resources[ArtCornerRadiusShapeResourceKey] = new CornerRadius(art);
+            resources[AchievementIconCornerRadiusShapeResourceKey] = new CornerRadius(icon);
+
+            var layout = ResolveCornerRadius(settings.RoundLayoutCorners, settings.LayoutCornerRadius);
+            resources[LayoutCornerRadiusResourceKey] = new CornerRadius(layout);
+            resources[LayoutCornerRadiusLeftResourceKey] = new CornerRadius(layout, 0, 0, layout);
+            resources[LayoutCornerRadiusRightResourceKey] = new CornerRadius(0, layout, layout, 0);
+            resources[LayoutCornerRadiusValueResourceKey] = layout;
         }
 
         private static TokenDefinition Brush(
@@ -275,8 +383,20 @@ namespace PlayniteAchievements.Services.UI
                 }
             }
 
+            if (value == null && TransparentWhenMissingTokens.Contains(token.ResourceKey))
+            {
+                return CreateBrush(TransparentValue);
+            }
+
             return value;
         }
+
+        // Tokens whose fallback chain ends in transparent rather than an unset resource, so a
+        // container with no theme brush stays hit-testable and draws only its border.
+        private static readonly HashSet<string> TransparentWhenMissingTokens = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "PlayAch.Brush.Panel"
+        };
 
         // Surfaces that float over other content (dropdown popups, context menus) must be opaque
         // to stay readable. Themes often define their panel/surface brushes as transparent so they
@@ -288,6 +408,13 @@ namespace PlayniteAchievements.Services.UI
             "PlayAch.Brush.PopupSurface"
         };
 
+        // Outlines that exist only to be seen: a transparent theme brush moves on to the next key in
+        // the chain instead of hiding the edge.
+        private static readonly HashSet<string> VisibleRequiredTokens = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "PlayAch.Brush.Border"
+        };
+
         private static bool IsUsableResource(TokenDefinition token, object value)
         {
             if (value == null)
@@ -295,7 +422,8 @@ namespace PlayniteAchievements.Services.UI
                 return false;
             }
 
-            if (OpaqueRequiredTokens.Contains(token.ResourceKey) && IsFullyTransparent(value as Brush))
+            if ((OpaqueRequiredTokens.Contains(token.ResourceKey) || VisibleRequiredTokens.Contains(token.ResourceKey)) &&
+                IsFullyTransparent(value as Brush))
             {
                 return false;
             }
@@ -316,6 +444,25 @@ namespace PlayniteAchievements.Services.UI
             }
 
             return brush is SolidColorBrush solid && solid.Color.A == 0;
+        }
+
+        /// <summary>
+        /// Resource key for a popout window's own background, which Playnite's window template also
+        /// paints behind the title bar. It is the Window background setting, so the title bar and
+        /// the content match; a transparent setting uses the opaque popup surface instead, because a
+        /// window has nothing behind it to show through.
+        /// </summary>
+        public const string WindowFrameResourceKey = "PlayAch.Brush.Window.Frame";
+
+        private static object ResolveWindowFrame(ResourceDictionary resources)
+        {
+            var surface = resources["PlayAch.Brush.WindowSurface"] as Brush;
+            if (surface != null && !IsFullyTransparent(surface))
+            {
+                return surface;
+            }
+
+            return resources["PlayAch.Brush.PopupSurface"] ?? surface;
         }
 
         private static object ResolveAlias(ResourceDictionary resources, AliasDefinition alias)

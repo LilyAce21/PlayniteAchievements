@@ -93,7 +93,7 @@ namespace PlayniteAchievements.Common
 
             try
             {
-                toDispose.Dispose();
+                PlayniteAchievements.Services.Logging.CefDebugTrace.Run<object>("dispose-leased-offscreen", () => { toDispose.Dispose(); return null; });
             }
             catch (Exception ex)
             {
@@ -120,14 +120,14 @@ namespace PlayniteAchievements.Common
                 {
                     if (_leasedView == null)
                     {
-                        _leasedView = _api.WebViews.CreateOffscreenView();
+                        _leasedView = PlayniteAchievements.Services.Logging.CefDebugTrace.Run("create-offscreen", () => _api.WebViews.CreateOffscreenView());
                     }
 
                     return (_leasedView, false);
                 }
             }
 
-            return (_api.WebViews.CreateOffscreenView(), true);
+            return (PlayniteAchievements.Services.Logging.CefDebugTrace.Run("create-offscreen", () => _api.WebViews.CreateOffscreenView()), true);
         }
 
         /// <summary>
@@ -159,7 +159,7 @@ namespace PlayniteAchievements.Common
 
             try
             {
-                view.Dispose();
+                PlayniteAchievements.Services.Logging.CefDebugTrace.Run<object>("dispose-offscreen", () => { view.Dispose(); return null; });
             }
             catch (Exception ex)
             {
@@ -204,7 +204,18 @@ namespace PlayniteAchievements.Common
         /// Navigations on the shared leased view are serialized through a gate; per-call
         /// views run unguarded. An exception from the work marks the view faulted.
         /// </summary>
-        public async Task<T> WithNavigableViewAsync<T>(Func<IWebView, Task<T>> work, CancellationToken ct)
+        public Task<T> WithNavigableViewAsync<T>(Func<IWebView, Task<T>> work, CancellationToken ct) =>
+            RunOnViewAsync<T>(async view => (await work(view).ConfigureAwait(false), false), ct);
+
+        /// <summary>
+        /// Like <see cref="WithNavigableViewAsync{T}"/>, for work that can tell the view must not
+        /// be reused, such as one still loading after a navigation timed out: it returns its result
+        /// with Discard set, and the view is replaced as after an exception.
+        /// </summary>
+        public Task<T> WithDiscardableViewAsync<T>(Func<IWebView, Task<(T Result, bool Discard)>> work, CancellationToken ct) =>
+            RunOnViewAsync(work, ct);
+
+        private async Task<T> RunOnViewAsync<T>(Func<IWebView, Task<(T Result, bool Discard)>> work, CancellationToken ct)
         {
             var (view, owned) = AcquireView();
             if (!owned)
@@ -215,7 +226,10 @@ namespace PlayniteAchievements.Common
             var faulted = false;
             try
             {
-                return await work(view).ConfigureAwait(false);
+                using var browserOperation = PlayniteAchievements.Services.Logging.CefDebugTrace.Begin("offscreen-work " + work.Method.DeclaringType?.Name + "." + work.Method.Name);
+                var (result, discard) = await work(view).ConfigureAwait(false);
+                faulted = discard;
+                return result;
             }
             catch
             {

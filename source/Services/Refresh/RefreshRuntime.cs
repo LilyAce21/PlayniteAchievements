@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using PlayniteAchievements.Models;
 using PlayniteAchievements.Providers;
 using Playnite.SDK;
@@ -23,6 +24,7 @@ using PlayniteAchievements.Services.Friends;
 using Playnite.SDK.Models;
 using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Friends;
+using PlayniteAchievements.Models.Tagging;
 
 namespace PlayniteAchievements.Services.Refresh
 {
@@ -75,6 +77,27 @@ namespace PlayniteAchievements.Services.Refresh
         private readonly RefreshProgressReporter _refreshProgressReporter;
         private readonly PlayniteAchievements.Providers.ProviderRegistry _providerRegistry;
         private readonly Action<RebuildPayload> _onRefreshCompleted;
+
+        /// <summary>
+        /// Copies metadata from secondary sources onto each refreshed game before it is cached.
+        /// Null leaves provider data as fetched.
+        /// </summary>
+        internal Metadata.MetadataOverlay MetadataOverlay { get; set; }
+
+        /// <summary>
+        /// Reads the linked files of the games a refresh covers, after its provider work. Runs
+        /// for every current-user refresh request, including one no provider had work for, so a
+        /// game tracked only by you is read by the refreshes that name it. Null skips it.
+        /// </summary>
+        internal Func<LinkedFiles.LinkedFilePassScope, CancellationToken, Task<IReadOnlyList<Guid>>> LinkedFilePass { get; set; }
+
+        /// <summary>
+        /// Receives the text of a refresh that could not run: no authenticated platform, or no
+        /// enabled and authenticated platform for the requested games. The plugin publishes it
+        /// as a Playnite notification. Null drops the notice.
+        /// </summary>
+        internal Action<string> UserNotice { get; set; }
+
         private int _savedGamesInCurrentRun;
 
         // A refresh that saves many games or scrapes many friend rows fetches many provider web
@@ -90,12 +113,15 @@ namespace PlayniteAchievements.Services.Refresh
 
         public ICacheManager Cache => _cacheService;
 
+        /// <summary>The icon pipeline refreshes download achievement icons through.</summary>
+        internal AchievementIconService IconService => _achievementIconService;
+
         /// <summary>
         /// Gets the provider registry for checking/modifying provider enabled state.
         /// </summary>
         public PlayniteAchievements.Providers.ProviderRegistry ProviderRegistry => _providerRegistry;
 
-        internal virtual async Task<RefreshAuthContext> GetRefreshAuthContextOrShowDialogAsync(
+        internal virtual async Task<RefreshAuthContext> GetRefreshAuthContextOrNotifyAsync(
             RefreshRequest request,
             CancellationToken ct = default)
         {
@@ -105,24 +131,27 @@ namespace PlayniteAchievements.Services.Refresh
                 return authContext;
             }
 
+            if (_refreshRequestPlanner?.NamesOnlyLinkedGames(request) == true)
+            {
+                _logger.Info("No platforms are authenticated; the requested games read linked files, so the refresh continues without a provider.");
+                authContext.CoveredByLinkedFiles = true;
+                return authContext;
+            }
+
             if (HasSteamTransientAuthFailure(authContext))
             {
-                _logger.Warn("Refresh skipped because Steam web authentication could not be verified; suppressing generic authentication modal.");
+                _logger.Warn("Refresh skipped because Steam web authentication could not be verified; suppressing generic authentication notice.");
                 return authContext;
             }
 
             _logger.Info("Refresh attempted but no platforms are authenticated.");
-            PostToUi(() => _api.Dialogs.ShowMessage(
-                ResourceProvider.GetString("LOCPlayAch_Error_NoAuthenticatedProviders"),
-                ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning));
+            RaiseUserNotice(ResourceProvider.GetString("LOCPlayAch_Error_NoAuthenticatedProviders"));
             return authContext;
         }
 
-        internal virtual async Task<IReadOnlyList<IDataProvider>> GetAuthenticatedProvidersOrShowDialogAsync(CancellationToken ct = default)
+        internal virtual async Task<IReadOnlyList<IDataProvider>> GetAuthenticatedProvidersOrNotifyAsync(CancellationToken ct = default)
         {
-            var authContext = await GetRefreshAuthContextOrShowDialogAsync(null, ct).ConfigureAwait(false);
+            var authContext = await GetRefreshAuthContextOrNotifyAsync(null, ct).ConfigureAwait(false);
             return authContext?.AuthenticatedProviders ?? Array.Empty<IDataProvider>();
         }
 
@@ -231,24 +260,6 @@ namespace PlayniteAchievements.Services.Refresh
         {
             add => _cacheService.CacheInvalidated += value;
             remove => _cacheService.CacheInvalidated -= value;
-        }
-
-        public event EventHandler<FriendCacheInvalidatedEventArgs> FriendCacheInvalidated
-        {
-            add
-            {
-                if (_cacheService is IFriendCacheManager friendCache)
-                {
-                    friendCache.FriendCacheInvalidated += value;
-                }
-            }
-            remove
-            {
-                if (_cacheService is IFriendCacheManager friendCache)
-                {
-                    friendCache.FriendCacheInvalidated -= value;
-                }
-            }
         }
 
         public RefreshRuntime(
@@ -449,6 +460,19 @@ namespace PlayniteAchievements.Services.Refresh
                 out cts,
                 out var activeContext))
             {
+                if (_refreshStateManager.IsReservedExclusive)
+                {
+                    _logger.Info("Refresh skipped while the icon cache moves.");
+                    Report(
+                        ResourceProvider.GetString("LOCPlayAch_Settings_IconCache_MoveInProgress"),
+                        0,
+                        1,
+                        operationId: operationId,
+                        mode: mode,
+                        currentGameId: singleGameId);
+                    return false;
+                }
+
                 _logger.Info("Refresh already in progress.");
                 Report(
                     _progressReportingService.GetLastStatus() ?? ResourceProvider.GetString("LOCPlayAch_Status_UpdatingCache"),
@@ -462,7 +486,7 @@ namespace PlayniteAchievements.Services.Refresh
 
             if (!RealtimePollingLogScope.IsActive)
             {
-                _logger.Info("Starting new refresh.");
+                ForkLog.Wrap(_logger).Info("Starting new refresh.");
             }
             return true;
         }
@@ -471,7 +495,7 @@ namespace PlayniteAchievements.Services.Refresh
         {
             if (!RealtimePollingLogScope.IsActive)
             {
-                _logger.Info("Refresh ended.");
+                ForkLog.Wrap(_logger).Info("Refresh ended.");
             }
             _refreshStateManager.EndRun();
         }
@@ -795,6 +819,9 @@ namespace PlayniteAchievements.Services.Refresh
         {
             var context = new RefreshAuthContext(Guid.NewGuid());
             var enabledProviders = GetEnabledProviders();
+            enabledProviders = RestrictSantodanPollingAuthProviders(request, enabledProviders,
+                PlayniteAchievements.Providers.ProviderRegistry.Settings<PlayniteAchievements.Providers.Local.LocalSettings>()
+                    ?.RestrictCustomPollingAuthentication == true);
             if (enabledProviders.Count == 0)
             {
                 return context;
@@ -814,7 +841,7 @@ namespace PlayniteAchievements.Services.Refresh
                 filterTimer.Stop();
                 if (!RealtimePollingLogScope.IsActive)
                 {
-                    _logger?.Debug(
+                    ForkLog.Wrap(_logger)?.Debug(
                         $"[RefreshPerf] phase=auth.preflight.filter enabled={enabledProviders.Count} candidates={probeCandidates.Count} ms={filterTimer.ElapsedMilliseconds}");
                 }
             }
@@ -835,7 +862,7 @@ namespace PlayniteAchievements.Services.Refresh
                     .ToList();
                 if (!RealtimePollingLogScope.IsActive)
                 {
-                    _logger?.Debug(
+                    ForkLog.Wrap(_logger)?.Debug(
                         $"[RefreshPerf] phase=auth.preflight.secondchance remaining={remaining.Count}");
                 }
                 await ProbeProvidersForAuthContextAsync(remaining, context, ct).ConfigureAwait(false);
@@ -922,7 +949,7 @@ namespace PlayniteAchievements.Services.Refresh
                 context.SetProbeResult(provider?.ProviderKey, result, timer.ElapsedMilliseconds, artifact);
                 if (!RealtimePollingLogScope.IsActive)
                 {
-                    _logger?.Debug(
+                    ForkLog.Wrap(_logger)?.Debug(
                         $"[RefreshPerf] phase=auth.preflight provider={provider?.ProviderKey ?? "unknown"} ms={timer.ElapsedMilliseconds} outcome={result?.Outcome.ToString() ?? "null"} success={result?.IsSuccess == true}");
                 }
                 gate.Release();
@@ -975,7 +1002,7 @@ namespace PlayniteAchievements.Services.Refresh
 
             if (!RealtimePollingLogScope.IsActive)
             {
-                _logger.Debug(string.Format(
+                ForkLog.Wrap(_logger).Debug(string.Format(
                     "Games to refresh: {0}, Platforms: {1}, Grouped platforms: {2}",
                     refreshTargets.Count,
                     _providers.Count,
@@ -994,7 +1021,8 @@ namespace PlayniteAchievements.Services.Refresh
             bool forceIconRefresh = false,
             IReadOnlyList<IDataProvider> providerScope = null,
             bool? runProvidersInParallelOverride = null,
-            TargetSelectionCache targetSelectionCache = null)
+            TargetSelectionCache targetSelectionCache = null,
+            bool preferCachedDefinitions = false)
         {
             var providers = providerScope == null
                 ? MaterializeProviderScope(await GetAuthenticatedProvidersAsync(cancel).ConfigureAwait(false))
@@ -1021,7 +1049,8 @@ namespace PlayniteAchievements.Services.Refresh
                 singleGameId,
                 forceIconRefresh,
                 runProvidersInParallelOverride,
-                initializeProgress: true).ConfigureAwait(false);
+                initializeProgress: true,
+                preferCachedDefinitions: preferCachedDefinitions).ConfigureAwait(false);
         }
 
         private async Task<RebuildPayload> ExecuteCurrentProviderPlansAsync(
@@ -1033,7 +1062,8 @@ namespace PlayniteAchievements.Services.Refresh
             Guid? singleGameId = null,
             bool forceIconRefresh = false,
             bool? runProvidersInParallelOverride = null,
-            bool initializeProgress = true)
+            bool initializeProgress = true,
+            bool preferCachedDefinitions = false)
         {
             var plans = providerPlans?
                 .Where(plan => plan?.Provider != null && plan.Games?.Count > 0)
@@ -1062,20 +1092,24 @@ namespace PlayniteAchievements.Services.Refresh
             var timer = Stopwatch.StartNew();
             if (!RealtimePollingLogScope.IsActive)
             {
-                _logger?.Debug(
+                ForkLog.Wrap(_logger)?.Debug(
                     $"[RefreshPerf] phase=current.start mode={mode} providers={plans.Count} games={totalGames} parallel={runProvidersInParallel}");
             }
-            var providerResults = await ProviderRefreshExecutor.ExecuteProvidersAsync(
-                plans,
-                runProvidersInParallel,
-                plan => ExecuteCurrentProviderPlanAsync(plan, progressScope, forceIconRefresh, cancel),
-                cancel).ConfigureAwait(false);
+            IReadOnlyList<ProviderRefreshExecutor.ProviderExecutionResult> providerResults;
+            using (var metadataRun = MetadataOverlay?.BeginRun(keepStored: preferCachedDefinitions))
+            {
+                providerResults = await ProviderRefreshExecutor.ExecuteProvidersAsync(
+                    plans,
+                    runProvidersInParallel,
+                    plan => ExecuteCurrentProviderPlanAsync(plan, progressScope, forceIconRefresh, metadataRun, cancel),
+                    cancel).ConfigureAwait(false);
+            }
 
             var payload = CreateCurrentRefreshPayload(providerResults);
             timer.Stop();
             if (!RealtimePollingLogScope.IsActive)
             {
-                _logger?.Debug(
+                ForkLog.Wrap(_logger)?.Debug(
                     $"[RefreshPerf] phase=current.total mode={mode} ms={timer.ElapsedMilliseconds} providers={plans.Count} games={totalGames} refreshed={payload.Summary.GamesRefreshed} withAchievements={payload.Summary.GamesWithAchievements} withoutAchievements={payload.Summary.GamesWithoutAchievements}");
             }
             return payload;
@@ -1085,6 +1119,7 @@ namespace PlayniteAchievements.Services.Refresh
             ProviderRefreshExecutor.ProviderExecutionPlan plan,
             RefreshProgressScope progressScope,
             bool forceIconRefresh,
+            Metadata.MetadataOverlayRun metadataRun,
             CancellationToken cancel)
         {
             if (plan?.Provider == null || plan.Games == null || plan.Games.Count == 0)
@@ -1098,18 +1133,16 @@ namespace PlayniteAchievements.Services.Refresh
             var providerMemBaseline = MemoryDiagnostics.Capture();
             try
             {
-                return await plan.Provider.RefreshAsync(
-                    plan.Games,
-                    game => _refreshProgressReporter.ReportGameStarting(game, progressScope),
-                    (game, data) => _refreshProgressReporter.OnProviderGameCompletedAsync(
-                        plan.Provider,
-                        game,
-                        data,
-                        progressScope,
-                        cancel,
-                        (provider, refreshedGame, refreshedData, scope, token) =>
-                            OnGameRefreshed(provider, refreshedGame, refreshedData, scope, forceIconRefresh, token)),
-                    cancel).ConfigureAwait(false);
+                Action<Game> onGameStarting = game => _refreshProgressReporter.ReportGameStarting(game, progressScope);
+                Func<Game, GameAchievementData, Task> onGameCompleted = (game, data) => _refreshProgressReporter.OnProviderGameCompletedAsync(
+                    plan.Provider,
+                    game,
+                    data,
+                    progressScope,
+                    cancel,
+                    (provider, refreshedGame, refreshedData, scope, token) =>
+                        OnGameRefreshed(provider, refreshedGame, refreshedData, scope, forceIconRefresh, metadataRun, token));
+                return await plan.Provider.RefreshAsync(plan.Games, onGameStarting, onGameCompleted, cancel).ConfigureAwait(false);
             }
             finally
             {
@@ -1330,6 +1363,7 @@ namespace PlayniteAchievements.Services.Refresh
             var currentOptions = resolved.CurrentUserOptions;
             var friendOptions = resolved.FriendOptions;
             var forceIconRefresh = resolved.Options?.ForceIconRefresh == true;
+            var preferCachedDefinitions = resolved.Options?.PreferCachedDefinitions == true;
 
             if (currentOptions == null)
             {
@@ -1352,7 +1386,8 @@ namespace PlayniteAchievements.Services.Refresh
                     forceIconRefresh,
                     resolved.CurrentProviderScope,
                     resolved.RunProvidersInParallelOverride,
-                    targetSelectionCache).ConfigureAwait(false);
+                    targetSelectionCache,
+                    preferCachedDefinitions).ConfigureAwait(false);
             }
 
             var currentProviders = MaterializeProviderScope(resolved.CurrentProviderScope);
@@ -1389,7 +1424,8 @@ namespace PlayniteAchievements.Services.Refresh
                     forceIconRefresh,
                     resolved.CurrentProviderScope,
                     resolved.RunProvidersInParallelOverride,
-                    targetSelectionCache).ConfigureAwait(false);
+                    targetSelectionCache,
+                    preferCachedDefinitions).ConfigureAwait(false);
             }
 
             if (!hasCurrentWork)
@@ -1453,6 +1489,7 @@ namespace PlayniteAchievements.Services.Refresh
             var friendPerf = new FriendRefreshCoordinator.FriendRefreshPerfSession(_logger, friendOptions, friendProviders.Count, "combined");
             var friendPrepareTimer = Stopwatch.StartNew();
 
+            using (var metadataRun = MetadataOverlay?.BeginRun(keepStored: preferCachedDefinitions))
             using (var friendInvalidationBatch = hasFriendWork ? _friendCache?.BeginFriendCacheInvalidationBatch() : null)
             {
                 try
@@ -1483,6 +1520,7 @@ namespace PlayniteAchievements.Services.Refresh
                                     currentPlan,
                                     progressScope,
                                     forceIconRefresh,
+                                    metadataRun,
                                     cancel).ConfigureAwait(false);
                                 FriendRefreshCoordinator.Merge(providerPayload, currentPayload);
                                 FriendRefreshCoordinator.MarkAuthFailure(providerPayload, provider.ProviderKey, currentPayload?.AuthRequired == true);
@@ -1591,6 +1629,7 @@ namespace PlayniteAchievements.Services.Refresh
             GameAchievementData data,
             RefreshProgressScope progressScope,
             bool forceIconRefresh,
+            Metadata.MetadataOverlayRun metadataRun,
             CancellationToken cancel = default)
         {
             if (data?.PlayniteGameId == null) return;
@@ -1630,6 +1669,9 @@ namespace PlayniteAchievements.Services.Refresh
                 customData.PreserveCachedUnlocksOnRefreshOverride.HasValue)
                 preserveCachedUnlocks = customData.PreserveCachedUnlocksOnRefreshOverride.Value;
 
+            if (PlayniteAchievements.Providers.Local.NativeSourceIdentity.IsNewSelection(data.ProviderKey, data.ProviderGameKey, previous?.ProviderGameKey))
+                preserveCachedUnlocks = false;
+
             if (AchievementWriteGuard.ShouldRejectWrite(previous, data, out var rejectionReason, preserveCachedUnlocks))
             {
                 var incomingTotal = data.Achievements?.Count ?? 0;
@@ -1654,7 +1696,7 @@ namespace PlayniteAchievements.Services.Refresh
             var preservedUnlocks = preserveCachedUnlocks ? AchievementWriteGuard.PreserveCachedUnlocks(previous, data) : 0;
             if (!preserveCachedUnlocks)
             {
-                _logger?.Info($"Refresh for '{game?.Name}' accepts provider unlock states; cached-unlock protection is disabled.");
+                ForkLog.Wrap(_logger)?.Info($"Refresh for '{game?.Name}' accepts provider unlock states; cached-unlock protection is disabled.");
             }
             if (preservedUnlocks > 0)
             {
@@ -1676,22 +1718,54 @@ namespace PlayniteAchievements.Services.Refresh
                 _logger?.Info($"Provider source for '{game?.Name}' changed from '{previous.ProviderGameKey ?? "(none)"}' to '{data.ProviderGameKey}'; overwriting cached achievement icons.");
             }
 
-            var unlockedIconOverrides = GameCustomDataLookup.GetAchievementUnlockedIconOverrides(data.PlayniteGameId.Value);
-            var lockedIconOverrides = GameCustomDataLookup.GetAchievementLockedIconOverrides(data.PlayniteGameId.Value);
-
+            // The platform's own icons are saved first, so its layer holds files whatever a metadata
+            // source shows over them.
             await _achievementIconService.PopulateAchievementIconCacheAsync(
                 data,
-                unlockedIconOverrides,
-                lockedIconOverrides,
                 cancel,
                 (downloaded, total) => _refreshProgressReporter.ReportIconProgress(game, data, downloaded, total, progressScope),
                 forceRefreshExistingTargets: forceRefreshExistingTargets)
                 .ConfigureAwait(false);
 
+            // Secondary sources build the metadata layer and the payload is resolved over it, so the
+            // cache, the icon cache and the memory cache all see one result. A refresh while the
+            // game is played, or one rebuilt without the network, asks no source: the game keeps its
+            // saved metadata layer.
+            if (metadataRun != null && data.HasAchievements)
+            {
+                await metadataRun
+                    .ApplyAsync(game, data, cancel, forceIcons: forceIconRefresh, keepStored: data.KeepStoredMetadata)
+                    .ConfigureAwait(false);
+            }
+
+            data.PlatformFields = AchievementLayers.AreasFrom(data.Achievements, DataLayer.Platform) |
+                (Metadata.DataLayers.HasCapstone(data.Achievements) ? CustomizationArea.Capstones : CustomizationArea.None);
+            data.MetadataFields = AchievementLayers.AreasFrom(data.Achievements, DataLayer.Metadata) |
+                (metadataRun?.HasBorrowedCapstone(data.PlayniteGameId.Value) == true ? CustomizationArea.Capstones : CustomizationArea.None);
+            data.RaritySource = RaritySourceResolver.ResolveRefreshed(data.RaritySource, data.Achievements);
+
+            // The user's own icons go over the resolved payload; they are custom data, never stored
+            // in a layer of the cache.
+            var unlockedIconOverrides = GameCustomDataLookup.GetAchievementUnlockedIconOverrides(data.PlayniteGameId.Value);
+            var lockedIconOverrides = GameCustomDataLookup.GetAchievementLockedIconOverrides(data.PlayniteGameId.Value);
+            if (unlockedIconOverrides?.Count > 0 || lockedIconOverrides?.Count > 0)
+            {
+                await _achievementIconService.PopulateAchievementIconCacheAsync(
+                    data,
+                    unlockedIconOverrides,
+                    lockedIconOverrides,
+                    cancel,
+                    forceRefreshExistingTargets: forceRefreshExistingTargets,
+                    onlyApiNames: new HashSet<string>(
+                        (unlockedIconOverrides?.Keys ?? Enumerable.Empty<string>()).Concat(lockedIconOverrides?.Keys ?? Enumerable.Empty<string>()),
+                        StringComparer.OrdinalIgnoreCase))
+                    .ConfigureAwait(false);
+            }
+
             if (!string.IsNullOrWhiteSpace(key))
             {
-                // Persist provider payload as-is. Runtime overlays (capstone/category/order/game reference)
-                // are applied on read and are not written back to cache.
+                // Persist the platform and metadata layers. Custom data (capstones, categories, order,
+                // overrides) is applied on read and never written back to the cache.
 
                 // Canary on the provider payload: once saved, only the bounded in-memory game
                 // cache should hold it. A live count that climbs with each run means the
@@ -1721,6 +1795,9 @@ namespace PlayniteAchievements.Services.Refresh
                 // The persisted icon paths now point at original-resolution files, so the game's
                 // retired compressed 128px folder (if any) is no longer referenced and can go.
                 _achievementIconService.DeleteLegacyCompressedIconFolder(key);
+
+                // Identical images the game's icons reuse become one file with a name each.
+                await _achievementIconService.LinkIdenticalIconFilesAsync(key, cancel).ConfigureAwait(false);
 
                 FriendRefresh.PromoteMatchingProviderOnlyFriendGame(provider, data);
 
@@ -2004,18 +2081,21 @@ namespace PlayniteAchievements.Services.Refresh
                 Math.Max(0, GamesRefreshed));
         }
 
-        private void ShowCustomRefreshMessage(string message)
+        private void RaiseUserNotice(string message)
         {
             if (string.IsNullOrWhiteSpace(message))
             {
                 return;
             }
 
-            _api?.Dialogs?.ShowMessage(
-                message,
-                ResourceProvider.GetString("LOCPlayAch_Title_PluginName"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            try
+            {
+                UserNotice?.Invoke(message);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, "Refresh user notice callback failed.");
+            }
         }
 
         private static bool HasSteamTransientAuthFailure(RefreshAuthContext authContext)
@@ -2095,20 +2175,22 @@ namespace PlayniteAchievements.Services.Refresh
                     if (request?.SurfaceUserNotices != true)
                     {
                         // Only refreshes of a selected game opt in to the no-capable-provider
-                        // modal. Polling, background, import, and bulk refreshes leave the flag
+                        // notice. Polling, background, import, and bulk refreshes leave the flag
                         // false and fail silently rather than interrupting the user.
-                        _logger.Info("Refresh selection produced no targets; suppressing no-target modal for non-targeted refresh.");
+                        _logger.Info("Refresh selection produced no targets; suppressing no-target notice for non-targeted refresh.");
                     }
                     else if (HasSteamTransientAuthFailure(effectiveAuthContext))
                     {
-                        _logger.Warn("Refresh selection produced no targets because Steam web authentication could not be verified; suppressing generic no-target modal.");
+                        _logger.Warn("Refresh selection produced no targets because Steam web authentication could not be verified; suppressing generic no-target notice.");
                     }
                     else
                     {
-                        ShowCustomRefreshMessage(resolved.UserMessage);
+                        RaiseUserNotice(resolved.UserMessage);
                     }
                 }
 
+                var linkedOnly = await RunLinkedFilePassAsync(request, resolved, externalToken).ConfigureAwait(false);
+                RaiseRequestCompleted(linkedOnly);
                 return;
             }
 
@@ -2119,6 +2201,64 @@ namespace PlayniteAchievements.Services.Refresh
                     targetSelectionCache,
                     externalToken)
                 .ConfigureAwait(false);
+            var linkedChanged = await RunLinkedFilePassAsync(request, resolved, externalToken).ConfigureAwait(false);
+            RaiseRequestCompleted((LastRefreshedGameIds ?? new List<Guid>()).Concat(linkedChanged));
+        }
+
+        /// <summary>
+        /// Raised once every refresh request has run, whoever started it and whether or not a
+        /// provider had work: the games the refresh saved plus the games their linked files
+        /// changed. What has to follow a refresh (capstones, tags) keys off this one event.
+        /// </summary>
+        public event Action<List<Guid>> RequestCompleted;
+
+        private void RaiseRequestCompleted(IEnumerable<Guid> gameIds)
+        {
+            try
+            {
+                RequestCompleted?.Invoke((gameIds ?? Enumerable.Empty<Guid>()).Where(id => id != Guid.Empty).Distinct().ToList());
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, "RequestCompleted handler failed.");
+            }
+        }
+
+        /// <summary>Reads the linked files the request covers; returns the games whose data they changed.</summary>
+        private async Task<IReadOnlyList<Guid>> RunLinkedFilePassAsync(
+            RefreshRequest request,
+            RefreshRequestPlanner.ResolvedRequest resolved,
+            CancellationToken externalToken)
+        {
+            var pass = LinkedFilePass;
+            if (pass == null || resolved == null || externalToken.IsCancellationRequested)
+            {
+                return Array.Empty<Guid>();
+            }
+
+            var scope = LinkedFiles.LinkedFilePassScope.FromRequest(
+                resolved.Mode,
+                resolved.SingleGameId ?? request?.SingleGameId,
+                resolved.Options ?? request?.Options,
+                request?.GameIds);
+            if (scope == null)
+            {
+                return Array.Empty<Guid>();
+            }
+
+            try
+            {
+                return await pass(scope, externalToken).ConfigureAwait(false) ?? Array.Empty<Guid>();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "[LinkedFile] The refresh pass failed.");
+            }
+
+            return Array.Empty<Guid>();
         }
 
         public Task ExecuteRefreshForGamesAsync(IEnumerable<Guid> gameIds, CancellationToken externalToken = default)
@@ -2171,6 +2311,20 @@ namespace PlayniteAchievements.Services.Refresh
             }
 
             return FormatRefreshCompletionWithModeAndCount(resolved.Mode, payload?.Summary?.GamesRefreshed ?? 0);
+        }
+
+        /// <summary>
+        /// Holds off every refresh, for an operation that must not run beside one. False while a
+        /// refresh runs.
+        /// </summary>
+        public bool TryReserveExclusive()
+        {
+            return _refreshStateManager.TryReserveExclusive();
+        }
+
+        public void ReleaseExclusive()
+        {
+            _refreshStateManager.ReleaseExclusive();
         }
 
         public void CancelCurrentRebuild()
@@ -2375,9 +2529,7 @@ namespace PlayniteAchievements.Services.Refresh
                 total,
                 friendName,
                 "LOCPlayAch_FriendsRefresh_Progress_Libraries",
-                "Refreshing friend libraries {0}/{1}",
-                "LOCPlayAch_FriendsRefresh_Progress_LibrariesNamed",
-                "Refreshing friend libraries {0}/{1}: {2}");
+                "Refreshing friend libraries {0}/{1}");
         }
 
         public void InitializeDefinitionChecksTotal(int total)
@@ -2445,9 +2597,7 @@ namespace PlayniteAchievements.Services.Refresh
                 total,
                 detail,
                 "LOCPlayAch_FriendsRefresh_Progress_GameChecks",
-                "Refreshing friend games {0}/{1}",
-                "LOCPlayAch_FriendsRefresh_Progress_GameChecksNamed",
-                "Refreshing friend games {0}/{1}: {2}");
+                "Refreshing friend games {0}/{1}");
         }
 
         // Achievement-icon and game-image downloads are sub-steps of the game-definition check for a given
@@ -2478,9 +2628,7 @@ namespace PlayniteAchievements.Services.Refresh
                 total,
                 detail,
                 "LOCPlayAch_FriendsRefresh_Progress_GameChecks",
-                "Refreshing friend games {0}/{1}",
-                "LOCPlayAch_FriendsRefresh_Progress_GameChecksNamed",
-                "Refreshing friend games {0}/{1}: {2}");
+                "Refreshing friend games {0}/{1}");
         }
 
         private void ReportImageProgress(int completed, int total, string detail)
@@ -2509,8 +2657,6 @@ namespace PlayniteAchievements.Services.Refresh
             var message = FormatCount(
                 "LOCPlayAch_FriendsRefresh_Progress_GameChecks",
                 "Refreshing friend games {0}/{1}",
-                "LOCPlayAch_FriendsRefresh_Progress_GameChecksNamed",
-                "Checking friend games {0}/{1}: {2}",
                 definitionsCompleted,
                 definitionTotal,
                 detail);
@@ -2524,14 +2670,12 @@ namespace PlayniteAchievements.Services.Refresh
             int total,
             string detail,
             string resourceKey,
-            string fallback,
-            string namedResourceKey,
-            string namedFallback)
+            string fallback)
         {
             total = Math.Max(1, total);
             completed = Math.Max(0, Math.Min(completed, total));
             var localUnits = start + (int)((long)(end - start) * completed / total);
-            var message = FormatCount(resourceKey, fallback, namedResourceKey, namedFallback, completed, total, detail);
+            var message = FormatCount(resourceKey, fallback, completed, total, detail);
             ReportAt(localUnits, message);
         }
 
@@ -2569,18 +2713,14 @@ namespace PlayniteAchievements.Services.Refresh
         private static string FormatCount(
             string resourceKey,
             string fallback,
-            string namedResourceKey,
-            string namedFallback,
             int current,
             int total,
             string detail)
         {
-            if (!string.IsNullOrWhiteSpace(detail))
-            {
-                return Format(namedResourceKey, namedFallback, current, total, detail.Trim());
-            }
-
-            return Format(resourceKey, fallback, current, total);
+            var count = Format(resourceKey, fallback, current, total);
+            return string.IsNullOrWhiteSpace(detail)
+                ? count
+                : Format("LOCPlayAch_Format_Pair", "{0} · {1}", count, detail.Trim());
         }
 
         private static string Format(string resourceKey, string fallback, params object[] args)

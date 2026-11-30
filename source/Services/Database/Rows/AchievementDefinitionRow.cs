@@ -12,13 +12,15 @@ namespace PlayniteAchievements.Services.Database.Rows
         public int? Points { get; set; }
         public int? ScaledPoints { get; set; }
         public string Category { get; set; }
-        public string CategoryType { get; set; }
+        public string Tags { get; set; }
+        public string CategoryKind { get; set; }
         public string TrophyType { get; set; }
         public long Hidden { get; set; }
         public long IsCapstone { get; set; }
         public double? GlobalPercentUnlocked { get; set; }
         public string Rarity { get; set; }
         public int? ProgressMax { get; set; }
+        public int? MetadataOrder { get; set; }
         public string CreatedUtc { get; set; }
         public string UpdatedUtc { get; set; }
     }

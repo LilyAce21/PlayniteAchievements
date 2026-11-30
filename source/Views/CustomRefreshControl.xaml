@@ -73,7 +73,7 @@
                                 Margin="{StaticResource PlayAch.Thickness.Right.Compact}" />
 
                         <Button Grid.Column="2"
-                                Content="{DynamicResource LOCPlayAch_Button_Save}"
+                                Content="{DynamicResource LOCPlayAch_Common_Save}"
                                 Click="SavePresetButton_Click"
                                 IsEnabled="{Binding CanSavePreset}"
                                 Padding="{StaticResource PlayAch.Thickness.ButtonPadding}"
@@ -88,7 +88,7 @@
                                 Margin="{StaticResource PlayAch.Thickness.Right.Compact}" />
 
                         <Button Grid.Column="4"
-                                Content="{DynamicResource LOCPlayAch_Button_Delete}"
+                                Content="{DynamicResource LOCPlayAch_Common_Delete}"
                                 Click="DeletePresetButton_Click"
                                 IsEnabled="{Binding CanDeletePreset}"
                                 Padding="{StaticResource PlayAch.Thickness.ButtonPadding}"
@@ -97,7 +97,7 @@
                 </GroupBox>
 
                 <GroupBox Grid.Row="1"
-                          Header="{DynamicResource LOCPlayAch_CustomRefresh_ProvidersHeader}"
+                          Header="{DynamicResource LOCPlayAch_Common_Platforms}"
                           Foreground="{DynamicResource PlayAch.Brush.Text}"
                           BorderBrush="{DynamicResource PlayAch.Brush.Border}"
                           Margin="0,0,0,10">
@@ -158,8 +158,8 @@
                                      Margin="{StaticResource PlayAch.Thickness.Left.Sm}"
                                      Text="{Binding RecentLimitOverrideText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                     Background="{DynamicResource PlayAch.Brush.Surface}"
-                                     BorderBrush="{DynamicResource PlayAch.Brush.Border}"
+                                     Background="{DynamicResource PlayAch.Brush.Input.Background}"
+                                     BorderBrush="{DynamicResource PlayAch.Brush.Input.Border}"
                                      IsEnabled="{Binding UseRecentLimitOverride}" />
                         </StackPanel>
 
@@ -268,7 +268,7 @@
                 </GroupBox>
 
                 <Border Grid.Row="5"
-                        Background="{DynamicResource PlayAch.Brush.Surface}"
+                        Background="{DynamicResource PlayAch.Brush.Panel}"
                         BorderThickness="{StaticResource PlayAch.Thickness.Border}"
                         BorderBrush="{DynamicResource PlayAch.Brush.Border}"
                         Padding="8">
@@ -290,7 +290,7 @@
                     MinWidth="100"
                     Margin="{StaticResource PlayAch.Thickness.Right.Sm}"
                     IsDefault="True" />
-            <Button Content="{DynamicResource LOCPlayAch_Button_Cancel}"
+            <Button Content="{DynamicResource LOCPlayAch_Common_Cancel}"
                     Click="CancelButton_Click"
                     Padding="{StaticResource PlayAch.Thickness.ButtonPadding}"
                     MinWidth="100"

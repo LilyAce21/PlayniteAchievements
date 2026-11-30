@@ -10,41 +10,30 @@ using PlayniteAchievements.Services.GameCustomData;
 namespace PlayniteAchievements.Services.Hydration
 {
     /// <summary>
-    /// Hydrates AchievementDetail with non-persisted properties derived from plugin settings.
+    /// Hydrates AchievementDetail with non-persisted properties derived from custom data.
     /// </summary>
-    public class AchievementDetailHydrator
+    public static class AchievementDetailHydrator
     {
-        // The settings wrapper, not its PersistedSettings: CancelEdit replaces the
-        // Persisted instance, and this hydrator outlives a settings dialog.
-        private readonly PlayniteAchievementsSettings _settingsHost;
-
-        public AchievementDetailHydrator(PlayniteAchievementsSettings settings)
-        {
-            _settingsHost = settings ?? throw new ArgumentNullException(nameof(settings));
-        }
-
-        private PersistedSettings Persisted => _settingsHost.Persisted;
-
         /// <summary>
-        /// Hydrates multiple AchievementDetail instances and applies manual capstone
-        /// override from settings.
+        /// Applies one game's resolved custom data to its achievements: default order index,
+        /// per-achievement overrides, category and category type, filters, note, goal state and
+        /// capstones. Store-free, for callers that already hold the resolved record, such as a
+        /// package preview.
         /// </summary>
-        internal void HydrateAllWithCapstoneOverride(
+        internal static void ApplyOverlays(
             IEnumerable<AchievementDetail> details,
-            Guid playniteGameId,
             string providerKey,
-            ResolvedGameCustomData customData = null)
+            ResolvedGameCustomData customData)
         {
-            if (details == null)
+            if (details == null || customData == null)
             {
                 return;
             }
 
             var detailList = details as IList<AchievementDetail> ?? details.ToList();
 
-            customData ??= GameCustomDataLookup.ResolveGameCustomData(playniteGameId, Persisted);
-
-            // The incoming list is provider-ordered (cache reads sort by definition rowid), so its
+            // The incoming list is in source order (cache reads sort by the metadata order source's
+            // positions, then definition rowid), so its
             // position under the custom-order overlay is the game's default order. Unlock-time
             // sorts and toast emission tie-break on this index.
             var orderedForIndex = AchievementOrderHelper.ApplyOrder(
@@ -62,7 +51,7 @@ namespace PlayniteAchievements.Services.Hydration
             // One record per achievement carries category, category type, note, the icon paths and
             // the user-editable provider fields, so a row needs a single lookup rather than one per
             // facet.
-            var overridesByApiName = customData.ResolveAchievementOverrides();
+            var overridesByApiName = customData.AchievementOverrides;
             var hasOverrides = overridesByApiName != null && overridesByApiName.Count > 0;
 
             var filteredApiNames = customData.FilteredAchievementApiNames ??
@@ -95,40 +84,34 @@ namespace PlayniteAchievements.Services.Hydration
                 detail.ProviderKey = providerKey;
 
                 var apiName = (detail.ApiName ?? string.Empty).Trim();
-                // Prefer the previously captured provider label: re-hydrating an instance whose
-                // Category was already overwritten by a rename override must not lose it.
-                var providerCategory = NormalizeCategory(detail.ProviderCategory ?? detail.Category);
-                detail.ProviderCategory = providerCategory;
-                var providerCategoryType = AchievementCategoryTypeHelper.Normalize(detail.CategoryType);
-
                 AchievementOverride userOverride = null;
                 if (hasOverrides && !string.IsNullOrWhiteSpace(apiName))
                 {
                     overridesByApiName.TryGetValue(apiName, out userOverride);
                 }
 
+                // The platform and metadata values are what the user's customization sits on: the
+                // provider category keys default category art and is what an edit compares against.
+                detail.CustomLayer = null;
+                var below = AchievementLayers.Resolve(detail).Values;
+                detail.ProviderCategory = NormalizeCategory(below.Category);
+                detail.ProviderTags = AchievementTagHelper.Normalize(below.Tags) ?? string.Empty;
+                detail.ProviderCategoryKind = CategoryKindHelper.Normalize(below.CategoryKind) ?? string.Empty;
+
                 if (userOverride != null)
                 {
-                    if (!string.IsNullOrWhiteSpace(userOverride.Category))
-                    {
-                        providerCategory = NormalizeCategory(userOverride.Category);
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(userOverride.CategoryType))
-                    {
-                        providerCategoryType = AchievementCategoryTypeHelper.Normalize(userOverride.CategoryType);
-                    }
-
-                    AchievementOverrideApplier.Apply(detail, userOverride, customData.HasManualLink);
+                    detail.CustomLayer = userOverride.ToLayer();
+                    AchievementLayers.Resolve(detail);
                 }
 
-                // NormalizePath, not NormalizeCategoryOrDefault: a provider may now supply a nested
-                // path, and this is the one place every provider label passes through, so the depth
-                // cap and empty-segment rules apply to provider input as they do to user input.
-                // Blank still resolves to the Default label, so a provider that supplies nothing is
-                // unaffected.
-                detail.Category = CategoryPathHelper.NormalizePath(providerCategory);
-                detail.CategoryType = AchievementCategoryTypeHelper.NormalizeOrDefault(providerCategoryType);
+                userOverride?.ApplyUnlockTimeTo(detail, customData.HasManualLink);
+
+                // NormalizePath applies the depth cap and empty-segment rules to every label, the
+                // provider's and the user's alike.
+                detail.Category = CategoryPathHelper.NormalizePath(detail.Category);
+                detail.CategoryKind = CategoryKindHelper.ResolveEffective(
+                    customData.GetStoredCategoryKind(detail.Category),
+                    detail.CategoryKind);
                 detail.IsFiltered = !string.IsNullOrWhiteSpace(apiName) && filteredApiNames.Contains(apiName);
                 detail.IsFilteredFromSummaries = !string.IsNullOrWhiteSpace(apiName) &&
                                                  summaryFilteredApiNames.Contains(apiName);

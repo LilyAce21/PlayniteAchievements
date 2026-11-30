@@ -15,7 +15,8 @@ namespace PlayniteAchievements.Services.ThemeIntegration
             IEnumerable<string> keys,
             string selectedKey,
             ICommand applyCommand = null,
-            Func<string, object> commandParameterFactory = null)
+            Func<string, object> commandParameterFactory = null,
+            Func<string, string> getLabel = null)
         {
             var orderedKeys = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -36,7 +37,7 @@ namespace PlayniteAchievements.Services.ThemeIntegration
             return new ObservableCollection<DynamicThemeOption>(orderedKeys
                 .Select(key => new DynamicThemeOption(
                     key,
-                    DynamicThemeLabels.GetLabel(key, key),
+                    getLabel?.Invoke(key) ?? DynamicThemeLabels.GetLabel(key, key),
                     isSelected: IsSelected(key, selectedKey),
                     applyCommand: applyCommand,
                     commandParameter: commandParameterFactory?.Invoke(key)))
@@ -102,10 +103,10 @@ namespace PlayniteAchievements.Services.ThemeIntegration
                 .Where(item => item != null)
                 .ToList();
 
-            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var counts = new Dictionary<string, int>(CategoryPathHelper.LabelComparer);
             foreach (var item in items)
             {
-                var label = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(item.Category);
+                var label = AchievementCategoryHelper.NormalizeCategoryOrDefault(item.Category);
                 counts.TryGetValue(label, out var count);
                 counts[label] = count + 1;
             }
@@ -115,7 +116,7 @@ namespace PlayniteAchievements.Services.ThemeIntegration
             var preferredOrder = items
                 .Where(item => item.CategoryOrderIndex < int.MaxValue)
                 .OrderBy(item => item.CategoryOrderIndex)
-                .Select(item => AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(item.Category));
+                .Select(item => AchievementCategoryHelper.NormalizeCategoryOrDefault(item.Category));
             var orderedLabels = AchievementCategoryFilterOrderHelper.BuildOrderedCategoryLabels(
                 items,
                 item => item.Category,
@@ -138,21 +139,21 @@ namespace PlayniteAchievements.Services.ThemeIntegration
             // continues to target the exact category.
             options.AddRange(orderedLabels.Select(label => new DynamicThemeOption(
                 label,
-                AchievementCategoryTypeHelper.ToCategoryLeafDisplayText(label),
+                AchievementCategoryHelper.ToCategoryLeafDisplayText(label),
                 counts.TryGetValue(label, out var count) ? count : 0,
-                IsSelected(label, selectedKey),
+                IsSelected(label, selectedKey, CategoryPathHelper.LabelComparison),
                 applyCommand)));
 
             return new ObservableCollection<DynamicThemeOption>(options);
         }
 
-        public static ObservableCollection<DynamicThemeOption> CreateGameOptions(
-            IEnumerable<GameAchievementSummary> games,
-            string selectedKey,
-            ICommand applyCommand = null,
-            Func<string, object> commandParameterFactory = null)
+        /// <summary>
+        /// The games as the game options list them: one per game, in sorting-name order, none
+        /// selected. A library state's games never change in place, so callers keep this per state.
+        /// </summary>
+        public static List<DynamicThemeOption> SortGames(IEnumerable<GameAchievementSummary> games)
         {
-            var options = (games ?? Enumerable.Empty<GameAchievementSummary>())
+            return (games ?? Enumerable.Empty<GameAchievementSummary>())
                 .Where(game => game != null && game.GameId != Guid.Empty)
                 .GroupBy(game => game.GameId)
                 .Select(group =>
@@ -164,16 +165,30 @@ namespace PlayniteAchievements.Services.ThemeIntegration
                         Option = new DynamicThemeOption(
                             key,
                             !string.IsNullOrWhiteSpace(game.Name) ? game.Name : key,
-                            game.AchievementCount,
-                            IsSelected(key, selectedKey),
-                            applyCommand,
-                            commandParameterFactory?.Invoke(key)),
+                            game.AchievementCount),
                         SortName = string.IsNullOrWhiteSpace(game.SortingName) ? game.Name : game.SortingName
                     };
                 })
                 .OrderBy(item => item.SortName, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(item => item.Option.Label, StringComparer.CurrentCultureIgnoreCase)
                 .Select(item => item.Option)
+                .ToList();
+        }
+
+        public static ObservableCollection<DynamicThemeOption> CreateGameOptions(
+            IEnumerable<DynamicThemeOption> sortedGames,
+            string selectedKey,
+            ICommand applyCommand = null,
+            Func<string, object> commandParameterFactory = null)
+        {
+            var options = sortedGames
+                .Select(game => new DynamicThemeOption(
+                    game.Key,
+                    game.Label,
+                    game.Count,
+                    IsSelected(game.Key, selectedKey),
+                    applyCommand,
+                    commandParameterFactory?.Invoke(game.Key)))
                 .ToList();
 
             if (!string.IsNullOrWhiteSpace(selectedKey) &&
@@ -190,9 +205,12 @@ namespace PlayniteAchievements.Services.ThemeIntegration
             return new ObservableCollection<DynamicThemeOption>(options);
         }
 
-        private static bool IsSelected(string key, string selectedKey)
+        private static bool IsSelected(
+            string key,
+            string selectedKey,
+            StringComparison comparison = StringComparison.OrdinalIgnoreCase)
         {
-            return string.Equals(key ?? string.Empty, selectedKey ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(key ?? string.Empty, selectedKey ?? string.Empty, comparison);
         }
     }
 }

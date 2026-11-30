@@ -39,6 +39,7 @@ namespace PlayniteAchievements.Models.Settings
 
             // Friend Settings (Friends must be copied before FriendMergeGroups because the
             // merge-group setter normalizes against the current Friends collection)
+            target.PreserveCachedUnlocksOnRefresh = source.PreserveCachedUnlocksOnRefresh;
             target.EnableFriendsFeatures = source.EnableFriendsFeatures;
             target.IncludeUnownedFriendGames = source.IncludeUnownedFriendGames;
             target.AutoDiscoverFriendProviderKeys = source.AutoDiscoverFriendProviderKeys != null
@@ -59,25 +60,40 @@ namespace PlayniteAchievements.Models.Settings
             // Update and Refresh Settings
             target.EnablePeriodicUpdates = source.EnablePeriodicUpdates;
             target.IncludeHiddenGamesInBulkScans = source.IncludeHiddenGamesInBulkScans;
+            target.IncludeHiddenGamesInSummaries = source.IncludeHiddenGamesInSummaries;
+            target.RefreshExclusionFilterPresetIds = new HashSet<Guid>(source.RefreshExclusionFilterPresetIds);
+            target.SummaryExclusionFilterPresetIds = new HashSet<Guid>(source.SummaryExclusionFilterPresetIds);
             target.PeriodicUpdateHours = source.PeriodicUpdateHours;
             target.EnableFriendsPeriodicUpdates = source.EnableFriendsPeriodicUpdates;
             target.FriendsPeriodicUpdateHours = source.FriendsPeriodicUpdateHours;
             target.EnableInGamePolling = source.EnableInGamePolling;
             target.EnableAutoCapstoneGeneration = source.EnableAutoCapstoneGeneration;
+            target.HideLockedPlayStationAutoCapstones = source.HideLockedPlayStationAutoCapstones;
             target.AutoCapstoneGameNameTemplate = source.AutoCapstoneGameNameTemplate;
+            target.YearReviewDisplayName = source.YearReviewDisplayName;
+            target.YearReviewAvatarPath = source.YearReviewAvatarPath;
+            target.ShowYearReviewInOverview = source.ShowYearReviewInOverview;
             target.AutoCapstoneGameDescriptionTemplate = source.AutoCapstoneGameDescriptionTemplate;
             target.AutoCapstoneCategoryNameTemplate = source.AutoCapstoneCategoryNameTemplate;
             target.AutoCapstoneCategoryDescriptionTemplate = source.AutoCapstoneCategoryDescriptionTemplate;
             target.AutoCapstoneTemplateHistory = new List<string>(source.AutoCapstoneTemplateHistory ?? new List<string>());
             target.AutoCapstoneAppliedTemplates = source.AutoCapstoneAppliedTemplates;
+            target.AutoCapstoneGameTags = source.AutoCapstoneGameTags;
+            target.AutoCapstoneCategoryTags = source.AutoCapstoneCategoryTags;
+            target.AutoCapstoneAppliedTags = source.AutoCapstoneAppliedTags;
+            target.MetadataDefaults = (source.MetadataDefaults ?? MetadataChoices.CreateDefaults()).Clone();
+            target.MetadataPlatformChoices = PersistedSettings.ClonePlatformChoices(source.MetadataPlatformChoices);
+            target.MetadataChoicesSeeded = source.MetadataChoicesSeeded;
+            target.MetadataConsoleVersion = source.MetadataConsoleVersion;
             target.InGamePollIntervalSeconds = source.InGamePollIntervalSeconds;
             target.InGamePollRefreshFriends = source.InGamePollRefreshFriends;
             target.InGameFriendRefreshMultiplier = source.InGameFriendRefreshMultiplier;
             target.InGameFriendBatchSize = source.InGameFriendBatchSize;
             target.RecentRefreshGamesCount = source.RecentRefreshGamesCount;
             target.DefaultOverviewRefreshMode = source.DefaultOverviewRefreshMode;
+            target.AchievementTags = Services.Achievements.AchievementTagHelper.NormalizeDefinitions(source.AchievementTags, ensureSystemTags: true);
             target.CustomRefreshPresets = source.CustomRefreshPresets != null
-                ? new List<CustomRefreshPreset>(CustomRefreshPreset.NormalizePresets(source.CustomRefreshPresets, CustomRefreshPreset.MaxPresetCount))
+                ? new List<CustomRefreshPreset>(CustomRefreshPreset.NormalizePresets(source.CustomRefreshPresets))
                 : new List<CustomRefreshPreset>();
 
             // Hotkey Settings
@@ -89,12 +105,25 @@ namespace PlayniteAchievements.Models.Settings
             target.EnableOpenSettingsHotkey = source.EnableOpenSettingsHotkey;
             target.EnableCategoryModeHotkey = source.EnableCategoryModeHotkey;
             target.EnableTestUnlockHotkey = source.EnableTestUnlockHotkey;
+            target.EnableWorkshopHotkey = source.EnableWorkshopHotkey;
+            target.EnableAchievementEditorHotkey = source.EnableAchievementEditorHotkey;
             target.ViewAchievementsHotkey = source.ViewAchievementsHotkey;
             target.ManageAchievementsHotkey = source.ManageAchievementsHotkey;
             target.OverviewHotkey = source.OverviewHotkey;
             target.OpenSettingsHotkey = source.OpenSettingsHotkey;
             target.CategoryModeHotkey = source.CategoryModeHotkey;
             target.TestUnlockHotkey = source.TestUnlockHotkey;
+            target.WorkshopHotkey = source.WorkshopHotkey;
+            target.AchievementEditorHotkey = source.AchievementEditorHotkey;
+            target.EnableControllerHotkeys = source.EnableControllerHotkeys;
+            target.ViewAchievementsControllerHotkey = source.ViewAchievementsControllerHotkey;
+            target.ManageAchievementsControllerHotkey = source.ManageAchievementsControllerHotkey;
+            target.OverviewControllerHotkey = source.OverviewControllerHotkey;
+            target.OpenSettingsControllerHotkey = source.OpenSettingsControllerHotkey;
+            target.CategoryModeControllerHotkey = source.CategoryModeControllerHotkey;
+            target.TestUnlockControllerHotkey = source.TestUnlockControllerHotkey;
+            target.WorkshopControllerHotkey = source.WorkshopControllerHotkey;
+            target.AchievementEditorControllerHotkey = source.AchievementEditorControllerHotkey;
 
             target.HiddenManageSidebarStatGroups = source.HiddenManageSidebarStatGroups;
             target.EnableCaptureTestFolder = source.EnableCaptureTestFolder;
@@ -104,6 +133,8 @@ namespace PlayniteAchievements.Models.Settings
             target.EnableUnlockToasts = source.EnableUnlockToasts;
             target.EnableFriendUnlockToasts = source.EnableFriendUnlockToasts;
             target.EnableProgressToasts = source.EnableProgressToasts;
+            target.SkipCompletionNotificationAfterCapstone = source.SkipCompletionNotificationAfterCapstone;
+            target.ProgressToastIntervalPercent = source.ProgressToastIntervalPercent;
             target.NotificationStyle = source.NotificationStyle?.Clone() ?? NotificationStyleSettings.CreateDefault();
             target.ToastUseThemeStyling = source.ToastUseThemeStyling;
             target.FrameUseThemeStyling = source.FrameUseThemeStyling;
@@ -116,8 +147,19 @@ namespace PlayniteAchievements.Models.Settings
             target.ToastDurationSeconds = source.ToastDurationSeconds;
             target.NotificationDelaySeconds = source.NotificationDelaySeconds;
             target.CaptureDelaySeconds = source.CaptureDelaySeconds;
+            target.CaptureAtUnlockAndAfterDelay = source.CaptureAtUnlockAndAfterDelay;
             target.MaxConcurrentToasts = source.MaxConcurrentToasts;
+            target.SanStackCommon = source.SanStackCommon;
+            target.SanStackUncommon = source.SanStackUncommon;
+            target.SanStackRare = source.SanStackRare;
+            target.SanStackUltraRare = source.SanStackUltraRare;
+            target.SanStackCapstone = source.SanStackCapstone;
+            target.SanStackCompletion = source.SanStackCompletion;
+            target.SanSkipCompletionWithCapstone = source.SanSkipCompletionWithCapstone;
+            target.SingleCustomNotification = source.SingleCustomNotification;
             target.ToastPosition = source.ToastPosition;
+            target.CaptureNotificationPosition = source.CaptureNotificationPosition;
+            target.NotificationRenderMode = source.NotificationRenderMode;
             target.EnableControllerVibration = source.EnableControllerVibration;
             target.ControllerVibrationStrengthPercent = source.ControllerVibrationStrengthPercent;
             target.ControllerVibrationDurationMs = source.ControllerVibrationDurationMs;
@@ -126,6 +168,10 @@ namespace PlayniteAchievements.Models.Settings
             target.AllowThemeUnlockSounds = source.AllowThemeUnlockSounds;
             target.UnlockSoundVolumePercent = source.UnlockSoundVolumePercent;
             target.UnlockSounds = source.UnlockSounds?.Clone() ?? UnlockSoundSettings.CreateDefault();
+            target.ProviderUnlockSounds = source.ProviderUnlockSounds.ToDictionary(
+                kvp => kvp.Key,
+                kvp => kvp.Value?.Clone(),
+                StringComparer.OrdinalIgnoreCase);
             target.UnlockSoundsSeededFromUniPlaySong = source.UnlockSoundsSeededFromUniPlaySong;
             target.EnableUnlockScreenshots = source.EnableUnlockScreenshots;
             target.UnlockScreenshotClean = source.UnlockScreenshotClean;
@@ -135,6 +181,8 @@ namespace PlayniteAchievements.Models.Settings
             target.UnlockScreenshotSuffixWithToast = source.UnlockScreenshotSuffixWithToast;
             target.UnlockScreenshotSuffixFramed = source.UnlockScreenshotSuffixFramed;
             target.UnlockScreenshotDirectory = source.UnlockScreenshotDirectory;
+            target.IconCacheDirectory = source.IconCacheDirectory;
+            target.LibraryLinks = LibraryLink.CloneAll(source.LibraryLinks);
             target.ScreenshotResolution = source.ScreenshotResolution;
             target.UnlockScreenshotCleanRarities = source.UnlockScreenshotCleanRarities;
             target.UnlockScreenshotCleanAlwaysCaptureCompletion = source.UnlockScreenshotCleanAlwaysCaptureCompletion;
@@ -180,10 +228,9 @@ namespace PlayniteAchievements.Models.Settings
             target.ShowHiddenPoints = source.ShowHiddenPoints;
             target.ShowLockedTrophy = source.ShowLockedTrophy;
             target.ShowLockedPoints = source.ShowLockedPoints;
+            target.ShowHiddenRarity = source.ShowHiddenRarity;
+            target.ShowLockedRarity = source.ShowLockedRarity;
             target.UseSeparateLockedIconsWhenAvailable = source.UseSeparateLockedIconsWhenAvailable;
-            target.SeparateLockedIconEnabledGameIds = source.SeparateLockedIconEnabledGameIds != null
-                ? new HashSet<Guid>(source.SeparateLockedIconEnabledGameIds)
-                : new HashSet<Guid>();
             target.LockedFallbackIconPath = source.LockedFallbackIconPath;
             target.HiddenFallbackIconPath = source.HiddenFallbackIconPath;
             target.ModernCompactListShowRarityGlow = source.ModernCompactListShowRarityGlow;
@@ -199,33 +246,42 @@ namespace PlayniteAchievements.Models.Settings
             target.UseTrophiesForRarity = source.UseTrophiesForRarity;
             target.RoundRarityPercentages = source.RoundRarityPercentages;
             target.RarityColors = source.RarityColors?.Clone() ?? RarityColorSettings.CreateDefault();
+            target.RarityIconOverrides = source.RarityIconOverrides?.Clone() ?? RarityIconOverrideSettings.CreateDefault();
+            target.CapstonesUsePlatinumRarity = source.CapstonesUsePlatinumRarity;
+            target.PlatinumIconScalePercent = source.PlatinumIconScalePercent;
+            target.GoldIconScalePercent = source.GoldIconScalePercent;
+            target.SilverIconScalePercent = source.SilverIconScalePercent;
+            target.BronzeIconScalePercent = source.BronzeIconScalePercent;
+            target.UltraRareIconScalePercent = source.UltraRareIconScalePercent;
+            target.CommonIconScalePercent = source.CommonIconScalePercent;
+            target.UncommonIconScalePercent = source.UncommonIconScalePercent;
+            target.RareIconScalePercent = source.RareIconScalePercent;
+            target.CompletedIconScalePercent = source.CompletedIconScalePercent;
+            target.MythicIconScalePercent = source.MythicIconScalePercent;
+            target.CapstonePlatinumIconScalePercent = source.CapstonePlatinumIconScalePercent;
             target.ProviderColorOverrides = source.ProviderColorOverrides != null
                 ? new Dictionary<string, string>(
                     source.ProviderColorOverrides,
                     StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             target.IncludeUnplayedGames = source.IncludeUnplayedGames;
-            target.ShowOverviewCollectionScoreCard = source.ShowOverviewCollectionScoreCard;
-            target.ShowOverviewPrestigeScoreCard = source.ShowOverviewPrestigeScoreCard;
-            target.ShowOverviewPieCharts = source.ShowOverviewPieCharts;
-            target.ShowOverviewGamesPieChart = source.ShowOverviewGamesPieChart;
-            target.ShowOverviewProviderPieChart = source.ShowOverviewProviderPieChart;
-            target.ShowOverviewRarityPieChart = source.ShowOverviewRarityPieChart;
-            target.ShowOverviewTrophyPieChart = source.ShowOverviewTrophyPieChart;
-            target.ShowOverviewPiePercentages = source.ShowOverviewPiePercentages;
-            target.OverviewPieSmallSliceMode = source.OverviewPieSmallSliceMode;
-            target.OverviewPieIncludeLocked = source.OverviewPieIncludeLocked;
-            target.ShowOverviewBarCharts = source.ShowOverviewBarCharts;
+            target.OverviewScoreCard1 = source.OverviewScoreCard1?.Clone();
+            target.OverviewScoreCard2 = source.OverviewScoreCard2?.Clone();
+            target.ShowOverviewScoreCard1 = source.ShowOverviewScoreCard1;
+            target.ShowOverviewScoreCard2 = source.ShowOverviewScoreCard2;
             target.ShowTopMenuBarButton = source.ShowTopMenuBarButton;
+            target.ShowSidebarButton = source.ShowSidebarButton;
             target.ShowCompletedProgressColoring = source.ShowCompletedProgressColoring;
-            target.TintMissableLocks = source.TintMissableLocks;
             target.UseExophaseForSteamFriendOwnership = source.UseExophaseForSteamFriendOwnership;
             target.ShowFriendSpoilers = source.ShowFriendSpoilers;
             target.FriendsOverviewRecentUnlockLimit = source.FriendsOverviewRecentUnlockLimit;
             target.ShowCompactListRarityBar = source.ShowCompactListRarityBar;
+            target.ShowCompactLockedListRarityBar = source.ShowCompactLockedListRarityBar;
+            target.ShowCompactUnlockedListRarityBar = source.ShowCompactUnlockedListRarityBar;
             target.ProgressColumnAlignmentDefaulted = source.ProgressColumnAlignmentDefaulted;
             target.InlineSurfaceTransparencySeeded = source.InlineSurfaceTransparencySeeded;
             target.CommonGlowTierCleared = source.CommonGlowTierCleared;
+            target.SurfaceOverrideMovedToPanel = source.SurfaceOverrideMovedToPanel;
             target.CategoryProgressColumnAlignmentDefaulted = source.CategoryProgressColumnAlignmentDefaulted;
             target.GridColumnHeaderAlignment = source.GridColumnHeaderAlignment;
             target.GridCellAlignment = source.GridCellAlignment;
@@ -233,7 +289,17 @@ namespace PlayniteAchievements.Models.Settings
             target.UnlockDateDisplayMode = source.UnlockDateDisplayMode;
             target.PlaytimeDisplayMode = source.PlaytimeDisplayMode;
             target.CategoryCompletionBadgeMode = source.CategoryCompletionBadgeMode;
-            target.ProgressBadgeSource = source.ProgressBadgeSource;
+            target.IconScaleMode = source.IconScaleMode;
+            target.CornerRoundingRadius = source.CornerRoundingRadius;
+            target.AchievementIconCornerRadius = source.AchievementIconCornerRadius;
+            target.RoundGameArtCorners = source.RoundGameArtCorners;
+            target.RoundAchievementIconCorners = source.RoundAchievementIconCorners;
+            target.RoundLayoutCorners = source.RoundLayoutCorners;
+            target.LayoutCornerRadius = source.LayoutCornerRadius;
+            target.CategoryColumnDisplay = source.CategoryColumnDisplay;
+            target.ProgressDetails = ProgressDetailOrder.Normalize(source.ProgressDetails);
+            target.ProgressDetailShownCount = source.ProgressDetailShownCount;
+            target.ProgressTopDetail = source.ProgressTopDetail;
             target.FriendNameDisplayMode = source.FriendNameDisplayMode;
             target.EnableAchievementCompactListControl = source.EnableAchievementCompactListControl;
             target.EnableAchievementDataGridControl = source.EnableAchievementDataGridControl;
@@ -241,6 +307,8 @@ namespace PlayniteAchievements.Models.Settings
             target.EnableAchievementCompactLockedListControl = source.EnableAchievementCompactLockedListControl;
             target.EnableAchievementProgressBarControl = source.EnableAchievementProgressBarControl;
             target.EnableAchievementStatsControl = source.EnableAchievementStatsControl;
+            target.StatsControlShowRarity = source.StatsControlShowRarity;
+            target.StatsControlShowTags = source.StatsControlShowTags;
             target.EnableAchievementButtonControl = source.EnableAchievementButtonControl;
             target.EnableAchievementViewItemControl = source.EnableAchievementViewItemControl;
             target.EnableAchievementPieChartControl = source.EnableAchievementPieChartControl;
@@ -252,6 +320,10 @@ namespace PlayniteAchievements.Models.Settings
             target.CompactLockedListSortMode = source.CompactLockedListSortMode;
             target.CompactLockedListSortDescending = source.CompactLockedListSortDescending;
             target.Showcase = source.Showcase?.Clone();
+            target.OverviewMiniShowcase = source.OverviewMiniShowcase?.Clone();
+            target.OverviewMiniShowcaseHeight = source.OverviewMiniShowcaseHeight;
+            target.ShowOverviewMiniShowcase = source.ShowOverviewMiniShowcase;
+            target.ControlBarStates = source.ControlBarStates;
             target.GridOptions = source.GridOptions?.Clone() ?? new GridOptionsCatalog();
             target.StartPageActivityScope = source.StartPageActivityScope;
             target.StartPageProgressScope = source.StartPageProgressScope;
@@ -275,8 +347,6 @@ namespace PlayniteAchievements.Models.Settings
                     kvp => kvp.Value?.Clone(),
                     StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, WindowPlacementState>(StringComparer.OrdinalIgnoreCase);
-            target.OverviewTimeWindow = source.OverviewTimeWindow;
-            target.OverviewTimelineGranularity = source.OverviewTimelineGranularity;
             target.ViewAchievementsTimeWindow = source.ViewAchievementsTimeWindow;
             target.ViewAchievementsTimelineGranularity = source.ViewAchievementsTimelineGranularity;
             target.ViewAchievementsTimelineVisible = source.ViewAchievementsTimelineVisible;
@@ -285,6 +355,10 @@ namespace PlayniteAchievements.Models.Settings
             target.FirstTimeSetupCompleted = source.FirstTimeSetupCompleted;
             target.SeenThemeMigration = source.SeenThemeMigration;
             target.EnableAutomaticThemeMigration = source.EnableAutomaticThemeMigration;
+            target.ThemeMigrationUseScrollableAchievements = source.ThemeMigrationUseScrollableAchievements;
+            target.ThemeMigrationHighlightLatestAchievement = source.ThemeMigrationHighlightLatestAchievement;
+            target.ThemeMigrationMode = source.ThemeMigrationMode;
+            target.ThemeMigrationControlOptions = source.ThemeMigrationControlOptions;
             target.UsePlayniteContextMenuOnStartPage = source.UsePlayniteContextMenuOnStartPage;
             target.ThemeMigrationVersionCache = source.ThemeMigrationVersionCache != null
                 ? source.ThemeMigrationVersionCache.ToDictionary(
@@ -302,36 +376,6 @@ namespace PlayniteAchievements.Models.Settings
                 : new Dictionary<string, ThemeMigrationCacheEntry>(StringComparer.OrdinalIgnoreCase);
 
             // User Preferences (Survive Cache Clear)
-            target.ExcludedGameIds = source.ExcludedGameIds != null
-                ? new HashSet<Guid>(source.ExcludedGameIds)
-                : new HashSet<Guid>();
-            target.ExcludedFromSummariesGameIds = source.ExcludedFromSummariesGameIds != null
-                ? new HashSet<Guid>(source.ExcludedFromSummariesGameIds)
-                : new HashSet<Guid>();
-            target.ManualCapstones = source.ManualCapstones != null
-                ? new Dictionary<Guid, string>(source.ManualCapstones)
-                : new Dictionary<Guid, string>();
-            target.AchievementOrderOverrides = source.AchievementOrderOverrides != null
-                ? source.AchievementOrderOverrides.ToDictionary(
-                    kvp => kvp.Key,
-                    kvp => kvp.Value != null
-                        ? new List<string>(kvp.Value)
-                        : new List<string>())
-                : new Dictionary<Guid, List<string>>();
-            target.AchievementCategoryOverrides = source.AchievementCategoryOverrides != null
-                ? source.AchievementCategoryOverrides.ToDictionary(
-                    kvp => kvp.Key,
-                    kvp => kvp.Value != null
-                        ? new Dictionary<string, string>(kvp.Value, StringComparer.OrdinalIgnoreCase)
-                        : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
-                : new Dictionary<Guid, Dictionary<string, string>>();
-            target.AchievementCategoryTypeOverrides = source.AchievementCategoryTypeOverrides != null
-                ? source.AchievementCategoryTypeOverrides.ToDictionary(
-                    kvp => kvp.Key,
-                    kvp => kvp.Value != null
-                        ? new Dictionary<string, string>(kvp.Value, StringComparer.OrdinalIgnoreCase)
-                        : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
-                : new Dictionary<Guid, Dictionary<string, string>>();
 
             // Tagging Settings
             target.TaggingSettings = source.TaggingSettings?.Clone() ?? new TaggingSettings();
@@ -346,6 +390,22 @@ namespace PlayniteAchievements.Models.Settings
                 : new Dictionary<Guid, string>();
             target.ExtraLocalPaths = source.ExtraLocalPaths;
             target.ExcludedLocalPaths = source.ExcludedLocalPaths;
+            target.EstimatedValuesEnabled = source.EstimatedValuesEnabled;
+            target.NotificationsVisibleToScreenCapture = source.NotificationsVisibleToScreenCapture;
+            target.EstimatedValuesResearchEnabled = source.EstimatedValuesResearchEnabled;
+            target.EstimatedValuesResearchBatchSize = source.EstimatedValuesResearchBatchSize;
+            target.EstimatedValuesResearchModel = source.EstimatedValuesResearchModel;
+            target.EstimatedValuesResearchProvider = source.EstimatedValuesResearchProvider;
+            target.EstimatedValuesTavilyKey = source.EstimatedValuesTavilyKey;
+            target.EstimatedValuesSearchCreditsPerMonth = source.EstimatedValuesSearchCreditsPerMonth;
+            target.EstimatedValuesSearchesPerGame = source.EstimatedValuesSearchesPerGame;
+            target.EstimatedValuesGenerateTrophies = source.EstimatedValuesGenerateTrophies;
+            target.EstimatedValuesGenerateGamerscore = source.EstimatedValuesGenerateGamerscore;
+            target.EstimatedValuesBudgetPreset = source.EstimatedValuesBudgetPreset;
+            target.EstimatedValuesTrophyBudget = source.EstimatedValuesTrophyBudget;
+            target.EstimatedValuesGeminiModel = source.EstimatedValuesGeminiModel;
+            target.EstimatedValuesGeminiKey = source.EstimatedValuesGeminiKey;
+            target.EstimatedValuesRequestIntervalSeconds = source.EstimatedValuesRequestIntervalSeconds;
             target.LastAllGamesCollectorScore = source.LastAllGamesCollectorScore;
             target.LastAllGamesCollectorLevel = source.LastAllGamesCollectorLevel;
             target.LastAllGamesCollectorLevelProgress = source.LastAllGamesCollectorLevelProgress;

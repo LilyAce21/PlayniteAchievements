@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Playnite.SDK.Models;
 using PlayniteAchievements.Models;
+using PlayniteAchievements.Models.Achievements.Scoring;
 using Playnite.SDK;
 using PlayniteAchievements.Services;
 using PlayniteAchievements.Models.Settings;
@@ -25,9 +26,10 @@ namespace PlayniteAchievements
     {
         private readonly Dictionary<string, IDisposable> _startPageViewModels =
             new Dictionary<string, IDisposable>(StringComparer.Ordinal);
-        private StartPageDataCoordinator _startPageDataCoordinator;
+        private Services.Widgets.WidgetDataCoordinator _startPageDataCoordinator;
         private readonly object _startPageInvalidateSync = new object();
         private System.Threading.Timer _startPageInvalidateTimer;
+        private volatile string _startPageInvalidateReason;
         private const int StartPageInvalidateDelayMs = 2000;
 
         private readonly object _retentionDiagnosticsSync = new object();
@@ -38,18 +40,19 @@ namespace PlayniteAchievements
         {
             EnsureAchievementResourcesLoaded();
 
+            var friendsEnabled = Settings?.Persisted?.EnableFriendsFeatures == true;
             return new StartPageExtensionArgs
             {
                 ExtensionName = L("LOCPlayAch_Title_PluginName"),
                 Views = StartPageViewCatalog.Views
-                    .Where(view => !view.Hidden)
+                    .Where(view => view.IsOffered(friendsEnabled))
                     .Select(view => new StartPageViewArgsBase
                     {
                         ViewId = view.ViewId,
                         Name = L(view.NameKey, view.ViewId),
                         Description = string.Empty,
                         HasSettings = view.HasSettings,
-                        AllowMultipleInstances = view.AllowMultipleInstances
+                        AllowMultipleInstances = true
                     }).ToList()
             };
         }
@@ -63,13 +66,17 @@ namespace PlayniteAchievements
 
             EnsureAchievementResourcesLoaded();
 
-            var sharedSettings = definition.ShowcaseWidgetKind.HasValue
-                ? GetOrCreateStartPageWidgetSettings(
-                    viewId,
-                    instanceId,
-                    definition.ShowcaseWidgetKind.Value)
-                : null;
-            var viewModel = CreateStartPageViewModel(definition, sharedSettings);
+            // Seed the instance now; the view model re-resolves it per projection because a
+            // settings cancel replaces Persisted, and with it every StartPageInstances value.
+            Func<ShowcaseWidgetInstanceSettings> resolveSettings = null;
+            if (definition.ShowcaseWidgetKind.HasValue)
+            {
+                var kind = definition.ShowcaseWidgetKind.Value;
+                resolveSettings = () => GetOrCreateStartPageWidgetSettings(viewId, instanceId, kind);
+                resolveSettings();
+            }
+
+            var viewModel = CreateStartPageViewModel(definition, resolveSettings);
             if (viewModel == null)
             {
                 return null;
@@ -78,6 +85,20 @@ namespace PlayniteAchievements
             var view = CreateStartPageView(definition);
             Common.FormattingCulture.Apply(view);
             view.DataContext = viewModel;
+            if (resolveSettings != null)
+            {
+                // The widget's right-click opens the same settings dialog as on the Showcase.
+                ShowcaseWidgetSettingsMenu.SetOpener(view, _ =>
+                {
+                    var settings = resolveSettings();
+                    if (settings != null &&
+                        ShowcaseWidgetSettingsDialog.Show(settings, backgroundDefault: false))
+                    {
+                        PersistSettingsForUi();
+                        ShowcaseConfigurationEvents.RaiseChanged();
+                    }
+                });
+            }
 
             var key = GetStartPageInstanceKey(viewId, instanceId);
             DisposeStartPageViewModel(key);
@@ -103,27 +124,44 @@ namespace PlayniteAchievements
                 viewId,
                 instanceId,
                 definition.ShowcaseWidgetKind.Value);
-            if (settings.Kind != ShowcaseWidgetKind.Profile)
+            // The custom title and its alignment, then (for the profile card) its identity, then
+            // the display options, as in the Showcase widget dialog; each persists on edit.
+            var panel = new StackPanel { Margin = new Thickness(16) };
+            var titleBox = ShowcaseProfileSettingsEditor.AddTextBox(
+                panel,
+                L("LOCPlayAch_Showcase_CustomTitle"),
+                settings.CustomTitle,
+                value => settings.CustomTitle = value,
+                () =>
+                {
+                    PersistSettingsForUi();
+                    ShowcaseConfigurationEvents.RaiseChanged();
+                });
+            ShowcaseProfileSettingsEditor profileEditor = null;
+            if (settings.Kind == ShowcaseWidgetKind.Profile)
             {
-                return new ShowcaseWidgetOptionsControl(
-                    settings,
-                    PersistSettingsForUi);
+                var profile = settings.Profile ?? (settings.Profile = new ShowcaseProfileSettings());
+                profileEditor = new ShowcaseProfileSettingsEditor(profile, () =>
+                {
+                    PersistSettingsForUi();
+                    ShowcaseConfigurationEvents.RaiseChanged();
+                });
             }
 
-            // The profile card's identity (name, avatar, links) sits above its display options,
-            // as in the Showcase widget dialog; both persist on each edit.
-            var profile = settings.Profile ?? (settings.Profile = new ShowcaseProfileSettings());
-            var panel = new StackPanel { Margin = new Thickness(16) };
-            panel.Children.Add(new ShowcaseProfileSettingsEditor(profile, () =>
-            {
-                PersistSettingsForUi();
-                ShowcaseConfigurationEvents.RaiseChanged();
-            }));
-            panel.Children.Add(new ShowcaseWidgetOptionsControl(
+            var options = new ShowcaseWidgetOptionsControl(
                 settings,
-                PersistSettingsForUi,
+                () =>
+                {
+                    PersistSettingsForUi();
+                    ShowcaseConfigurationEvents.RaiseChanged();
+                },
                 margin: new Thickness(0),
-                loadStyles: false));
+                loadStyles: false,
+                backgroundDefault: false,
+                contentAfterSharedRows: profileEditor);
+            // The title alignment row follows the title box as it is typed in.
+            titleBox.TextChanged += (_, __) => options.SetHasTitle(!string.IsNullOrWhiteSpace(titleBox.Text));
+            panel.Children.Add(options);
             var host = new UserControl { Content = panel };
             host.Resources.MergedDictionaries.Add(new ResourceDictionary
             {
@@ -153,17 +191,19 @@ namespace PlayniteAchievements
             Action onChanged,
             DependencyObject menuSource)
         {
-            var menu = BuildStartPageBaseRowContextMenu(data, resourceOwner);
+            var menu = BuildStartPageBaseRowContextMenu(data, resourceOwner, menuSource);
+            // A game row's menu is the shared game menu, which ends with the settings entry.
+            var hasGameMenu = data is GameSummaryItem && menu.Items.Count > 0;
             var appendedAchievementOptions = AchievementRowOptionsMenuBuilder.AppendAchievementOptions(
                 menu,
                 data,
                 resourceOwner,
                 onChanged,
                 menuSource);
-            if (!appendedAchievementOptions)
+            if (!appendedAchievementOptions && !hasGameMenu)
             {
-                // Game rows get no achievement options, which is where display settings are
-                // appended for achievement rows; add the entry here so every grid row has it.
+                // Achievement options end with the settings entry; add it for any other row so
+                // every grid row has it.
                 GridDisplaySettingsMenuBuilder.Append(menu, resourceOwner, menuSource);
             }
 
@@ -172,26 +212,18 @@ namespace PlayniteAchievements
 
         private IDisposable CreateStartPageViewModel(
             StartPageViewDefinition definition,
-            ShowcaseWidgetInstanceSettings sharedSettings)
+            Func<ShowcaseWidgetInstanceSettings> resolveSettings)
         {
-            var widgetKind = definition.WidgetKind;
             if (definition.ShowcaseWidgetKind.HasValue)
             {
                 return new StartPageShowcaseWidgetViewModel(
-                    sharedSettings,
+                    resolveSettings,
                     GetStartPageDataCoordinator(),
                     Settings,
                     _logger);
             }
 
-            switch (widgetKind)
-            {
-                case StartPageWidgetKind.CollectionScoreCard:
-                case StartPageWidgetKind.PrestigeScoreCard:
-                    return new StartPageScoreCardWidgetViewModel(widgetKind, GetStartPageDataCoordinator(), Settings, _logger);
-                default:
-                    return null;
-            }
+            return null;
         }
 
         private static Control CreateStartPageView(StartPageViewDefinition definition)
@@ -201,25 +233,15 @@ namespace PlayniteAchievements
                 return new StartPageShowcaseWidgetView();
             }
 
-            var widgetKind = definition.WidgetKind;
-            switch (widgetKind)
-            {
-                case StartPageWidgetKind.CollectionScoreCard:
-                case StartPageWidgetKind.PrestigeScoreCard:
-                    return new StartPageScoreCardWidgetView();
-                default:
-                    return null;
-            }
+            return null;
         }
 
-        private StartPageDataCoordinator GetStartPageDataCoordinator()
+        private Services.Widgets.WidgetDataCoordinator GetStartPageDataCoordinator()
         {
             if (_startPageDataCoordinator == null)
             {
-                _startPageDataCoordinator = new StartPageDataCoordinator(
+                _startPageDataCoordinator = new Services.Widgets.WidgetDataCoordinator(
                     _achievementDataService,
-                    _libraryProjectionService,
-                    Providers,
                     PlayniteApi,
                     _logger,
                     Settings,
@@ -229,9 +251,9 @@ namespace PlayniteAchievements
             return _startPageDataCoordinator;
         }
 
-        private void InvalidateStartPageData()
+        private void InvalidateStartPageData(string reason = null)
         {
-            _startPageDataCoordinator?.Invalidate();
+            _startPageDataCoordinator?.Invalidate(reason);
         }
 
         // Reports what the process-lifetime caches still hold once a refresh has settled, so
@@ -265,10 +287,13 @@ namespace PlayniteAchievements
             var delayMs = Math.Max(1, delaySeconds) * 1000;
             lock (_retentionDiagnosticsSync)
             {
-                // Last writer wins. When a deliberate one-shot point ("manage.closed",
-                // "overview.closed") collides with a refresh.settled burst, that point is the
-                // later and more interesting event, so naming the report after it is correct.
-                _pendingRetentionPoint = point;
+                // One report names every distinct point it covers, so "overview.closed" is not
+                // lost to an "overview.opened" scheduled before the report ran.
+                _pendingRetentionPoint = _pendingRetentionPoint == null
+                    ? point
+                    : _pendingRetentionPoint.Split('+').Contains(point, StringComparer.Ordinal)
+                        ? _pendingRetentionPoint
+                        : _pendingRetentionPoint + "+" + point;
 
                 if (_retentionDiagnosticsTimer == null)
                 {
@@ -311,6 +336,12 @@ namespace PlayniteAchievements
 
         private void LogRetentionDiagnostics(string point)
         {
+            Common.MemoryDiagnostics.LogRetained(_logger, point, DescribeRetained);
+        }
+
+        // Runs after the forced collection, so the census counts only what is still rooted.
+        private string DescribeRetained()
+        {
             var detail = new System.Text.StringBuilder();
 
             try
@@ -341,51 +372,9 @@ namespace PlayniteAchievements
 
             try
             {
-                detail.Append($"projections={_libraryProjectionService?.DescribeCachedProjections() ?? "n/a"} ");
-            }
-            catch (Exception ex)
-            {
-                _logger?.Debug(ex, "Failed to read projection cache stats.");
-            }
-
-            try
-            {
-                if (_achievementDataService != null)
+                if (_themeIntegrationService != null)
                 {
-                    _achievementDataService.GetOverviewMemoStats(out var memoEntries, out var memoRows);
-                    detail.Append($"summaryMemo={memoEntries}/{memoRows}rows ");
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger?.Debug(ex, "Failed to read summary memo stats.");
-            }
-
-            try
-            {
-                if (_startPageDataCoordinator != null)
-                {
-                    _startPageDataCoordinator.GetRetentionStats(out var hasSnapshot, out var achRows, out var gameRows);
-                    detail.Append($"sharedSnapshot={(hasSnapshot ? "yes" : "no")}/{achRows}ach/{gameRows}games ");
-                }
-                else
-                {
-                    detail.Append("sharedSnapshot=none ");
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger?.Debug(ex, "Failed to read shared snapshot stats.");
-            }
-
-            try
-            {
-                var modern = _settingsViewModel?.Settings?.ModernTheme;
-                if (modern != null)
-                {
-                    detail.Append(
-                        $"themeLists={modern.AllAchievementsUnlockDesc?.Count ?? 0}ach/" +
-                        $"{modern.GameSummariesDesc?.Count ?? 0}games ");
+                    detail.Append($"themeLists={_themeIntegrationService.DescribeLoadedLibraryLists()} ");
                 }
             }
             catch (Exception ex)
@@ -432,8 +421,7 @@ namespace PlayniteAchievements
             // Live instance counts come last: they are the discriminator when every cache
             // above reads flat but the heap still grows.
             detail.Append($"live={Common.LeakWatch.DescribeLive()}");
-
-            Common.MemoryDiagnostics.LogRetained(_logger, point, detail.ToString().TrimEnd());
+            return detail.ToString().TrimEnd();
         }
 
         // Trailing coalescer for high-frequency invalidation sources: per-game refresh saves,
@@ -442,7 +430,7 @@ namespace PlayniteAchievements
         // library snapshot, so bursts must collapse into one. Invalidate() is thread-safe;
         // no dispatcher marshaling is needed. Low-frequency user-driven changes keep calling
         // InvalidateStartPageData() directly.
-        private void ScheduleStartPageInvalidate()
+        private void ScheduleStartPageInvalidate(string reason = null)
         {
             lock (_startPageInvalidateSync)
             {
@@ -451,10 +439,13 @@ namespace PlayniteAchievements
                     return;
                 }
 
+                // Stale now, so an Overview opened before the coalesced invalidate does not adopt it.
+                _startPageDataCoordinator.MarkStale(reason);
+                _startPageInvalidateReason = reason;
                 if (_startPageInvalidateTimer == null)
                 {
                     _startPageInvalidateTimer = new System.Threading.Timer(
-                        _ => InvalidateStartPageData(),
+                        _ => InvalidateStartPageData("coalesced " + _startPageInvalidateReason),
                         null,
                         StartPageInvalidateDelayMs,
                         System.Threading.Timeout.Infinite);
@@ -466,9 +457,9 @@ namespace PlayniteAchievements
             }
         }
 
-        internal void InvalidateStartPageDataForUi()
+        internal void InvalidateStartPageDataForUi(string reason = null)
         {
-            InvalidateStartPageData();
+            InvalidateStartPageData(reason);
         }
 
         private void DisposeStartPageViews()
@@ -535,7 +526,10 @@ namespace PlayniteAchievements
             }
         }
 
-        private ContextMenu BuildStartPageBaseRowContextMenu(object data, FrameworkElement resourceOwner)
+        private ContextMenu BuildStartPageBaseRowContextMenu(
+            object data,
+            FrameworkElement resourceOwner,
+            DependencyObject menuSource)
         {
             var menu = new ContextMenu();
             if (!TryGetStartPageGameId(data, out var gameId))
@@ -545,86 +539,50 @@ namespace PlayniteAchievements
 
             if (data is GameSummaryItem)
             {
-                AddStartPageGameRowMenuItems(
-                    menu,
-                    gameId,
+                // The same game menu as the Overview's game rows.
+                return GameRowContextMenuBuilder.BuildGameMenu(
+                    data,
                     resourceOwner,
-                    includeShowcasePin: !(data is FriendGameSummaryItem));
-                return menu;
+                    new PlayniteAchievements.Common.RelayCommand(
+                        _ => _ = StartMenuRefreshAsync(
+                            new RefreshRequest
+                            {
+                                Mode = RefreshModeType.Single,
+                                SingleGameId = gameId,
+                                SurfaceUserNotices = true
+                            },
+                            gameId),
+                        _ => !IsRefreshInProgress()),
+                    new PlayniteAchievements.Common.RelayCommand(_ => OpenGameInLibrary(gameId)),
+                    id => OpenManageAchievementsView(id),
+                    PlayniteApi,
+                    _achievementOverridesService,
+                    _logger,
+                    menuSource: menuSource,
+                    includeViewCaptures: true);
             }
 
             if (data is FriendAchievementDisplayItem)
             {
+                menu.Items.Add(CreateStartPageOpenMenu(resourceOwner, gameId));
+                menu.Items.Add(CreateStartPageMenuItem(resourceOwner, "LOCPlayAch_Common_View",
+                    () => OpenViewAchievementsWindow(gameId)));
                 if (Settings.Persisted.EnableFriendsFeatures)
                 {
-                    menu.Items.Add(CreateStartPageMenuItem(resourceOwner, "LOCPlayAch_Menu_ViewFriendsAchievements",
+                    menu.Items.Add(CreateStartPageMenuItem(resourceOwner, "LOCPlayAch_Settings_Friends",
                         () => OpenViewFriendsAchievementsWindow(gameId)));
                 }
-                menu.Items.Add(CreateStartPageMenuItem(resourceOwner, "LOCPlayAch_Menu_ViewAchievements",
-                    () => OpenViewAchievementsWindow(gameId)));
-                menu.Items.Add(CreateStartPageOpenMenu(resourceOwner, gameId));
                 return menu;
             }
 
             if (data is AchievementDisplayItem || data is RecentAchievementItem)
             {
-                menu.Items.Add(CreateStartPageMenuItem(resourceOwner, "LOCPlayAch_Menu_ViewAchievements",
-                    () => OpenViewAchievementsWindow(gameId)));
                 menu.Items.Add(CreateStartPageOpenMenu(resourceOwner, gameId));
+                menu.Items.Add(CreateStartPageMenuItem(resourceOwner, "LOCPlayAch_Common_View",
+                    () => OpenViewAchievementsWindow(gameId)));
             }
 
             return menu;
-        }
-
-        private void AddStartPageGameRowMenuItems(
-            ContextMenu menu,
-            Guid gameId,
-            FrameworkElement resourceOwner,
-            bool includeShowcasePin)
-        {
-            menu.Items.Add(CreateStartPageMenuItem(resourceOwner, "LOCPlayAch_Menu_ViewAchievements",
-                () => OpenViewAchievementsWindow(gameId)));
-
-            if (!IsRefreshInProgress())
-            {
-                menu.Items.Add(CreateStartPageMenuItem(resourceOwner, "LOCPlayAch_Menu_RefreshGame",
-                    () => _ = StartMenuRefreshAsync(
-                        new RefreshRequest
-                        {
-                            Mode = RefreshModeType.Single,
-                            SingleGameId = gameId,
-                            SurfaceUserNotices = true
-                        },
-                        gameId)));
-            }
-
-            menu.Items.Add(CreateStartPageOpenMenu(resourceOwner, gameId));
-            menu.Items.Add(CreateStartPageMenuItem(resourceOwner, "LOCPlayAch_Menu_ManageAchievements",
-                () => OpenManageAchievementsView(gameId)));
-
-            if (includeShowcasePin)
-            {
-                ShowcasePinMenuBuilder.AppendGameMenu(menu, resourceOwner, gameId);
-            }
-
-            menu.Items.Add(new Separator());
-
-            var game = PlayniteApi?.Database?.Games?.Get(gameId);
-            if (game != null)
-            {
-                // Same Maintenance grouping as the Overview's game rows.
-                menu.Items.Add(GameRowContextMenuBuilder.CreateMaintenanceMenu(
-                    resourceOwner,
-                    IsGameExcludedFromSummaries(gameId),
-                    IsGameExcluded(gameId),
-                    () => ClearSingleGameData(game),
-                    () => ToggleExcludedFromSummaries(new[] { game }),
-                    () => ToggleExcludedFromRefreshes(
-                        new[] { game },
-                        clearDataWhenExcluding: false,
-                        confirmWhenClearingData: false),
-                    () => ToggleExcludedFromRefreshesAndRefresh(new[] { game })));
-            }
         }
 
         private MenuItem CreateStartPageOpenMenu(FrameworkElement resourceOwner, Guid gameId)
@@ -730,12 +688,7 @@ namespace PlayniteAchievements
                     showcase.DefaultGamePinCollectionId);
             }
 
-            // The four pie views share the showcase Pie kind; each seeds the distribution
-            // its view id has always shown.
-            if (kind == ShowcaseWidgetKind.Pie)
-            {
-                ShowcaseWidgetOptions.SetPieMode(settings, ResolvePieModeForView(viewId));
-            }
+            StartPageViewCatalog.SeedViewOptions(viewId, settings);
 
             // Migration: StartPage-hosted grid widgets used to share the fixed StartPage
             // surfaces edited on the Display tab. Seed each new per-instance surface from
@@ -743,6 +696,10 @@ namespace PlayniteAchievements
             // display options and column layout.
             var catalog = Settings.Persisted.GridOptions;
             var surfaceKey = ShowcaseGridSurfaces.ResolveWidgetSurface(kind, settings.InstanceId);
+            _logger?.Info(
+                $"Start page widget {key}: no saved settings (stored {showcase.StartPageInstances.Count}, " +
+                $"kind match {(existing == null ? "n/a" : (existing.Kind == kind).ToString())}); " +
+                $"creating defaults, grid surface already present {catalog.GameSummaries?.ContainsKey(surfaceKey ?? string.Empty) == true}.");
             if (kind == ShowcaseWidgetKind.RecentAchievements)
             {
                 catalog.SeedAchievementFrom(surfaceKey, GridOptionKeys.Achievement.StartPageRecent);
@@ -755,21 +712,6 @@ namespace PlayniteAchievements
             showcase.StartPageInstances[key] = settings;
             PersistSettingsForUi();
             return settings;
-        }
-
-        private static ShowcasePieMode ResolvePieModeForView(string viewId)
-        {
-            switch (viewId)
-            {
-                case StartPageViewCatalog.ProviderPieViewId:
-                    return ShowcasePieMode.Provider;
-                case StartPageViewCatalog.RarityPieViewId:
-                    return ShowcasePieMode.Rarity;
-                case StartPageViewCatalog.TrophyPieViewId:
-                    return ShowcasePieMode.Trophy;
-                default:
-                    return ShowcasePieMode.CompletedGames;
-            }
         }
 
         private static string L(string key)

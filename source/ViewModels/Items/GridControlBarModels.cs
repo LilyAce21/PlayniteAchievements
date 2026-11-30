@@ -29,6 +29,29 @@ namespace PlayniteAchievements.ViewModels.Items
         // in category mode). Empty on most surfaces, so the leading zone collapses to nothing.
         public ObservableCollection<GridControlBarItem> LeadingItems { get; }
 
+        private IReadOnlyList<string> _itemOrder;
+        private bool _filtersInline;
+
+        /// <summary>
+        /// The saved order of the bar's items (ids, earliest first), for a bar whose host has no
+        /// grid options to hold it, such as a showcase widget's; null keeps the default order.
+        /// </summary>
+        public IReadOnlyList<string> ItemOrder
+        {
+            get => _itemOrder;
+            set => SetValue(ref _itemOrder, value);
+        }
+
+        /// <summary>
+        /// Whether the dropdown filters show on the bar itself rather than in the Filters panel,
+        /// for a bar whose host has no grid options to hide the Filters button with.
+        /// </summary>
+        public bool FiltersInline
+        {
+            get => _filtersInline;
+            set => SetValue(ref _filtersInline, value);
+        }
+
         public void Refresh()
         {
             Search?.Refresh();
@@ -55,15 +78,41 @@ namespace PlayniteAchievements.ViewModels.Items
         public bool ShowHidden { get; set; } = true;
         public List<string> CategoryTypeFilters { get; set; } = new List<string>();
         public List<string> CategoryLabelFilters { get; set; } = new List<string>();
+
+        /// <summary>The Rarity (tiers and Capstone) and Trophy picks; null means none.</summary>
+        public PlayniteAchievements.ViewModels.ControlBarFilterState Tiers { get; set; }
     }
 
-    public abstract class GridControlBarItem : PlayniteAchievements.Common.ObservableObject
+    /// <summary>
+    /// A control bar entry a widget can show or hide on its own: the search box or an item.
+    /// <see cref="Id"/> names its visibility option; <see cref="LabelKey"/> labels its row in
+    /// the widget settings.
+    /// </summary>
+    public interface IGridControlBarEntry
+    {
+        string Id { get; }
+
+        string LabelKey { get; }
+
+        /// <summary>Resets the entry to applying no filter: no text, no selection, no range.</summary>
+        void ClearSelection();
+    }
+
+    public abstract class GridControlBarItem : PlayniteAchievements.Common.ObservableObject, IGridControlBarEntry
     {
         private bool _isVisible = true;
         private bool _autoHideWhenUnavailable = true;
         private double _width = double.NaN;
         private double _minWidth = 0d;
         private string _toolTip;
+
+        /// <summary>Null for an item no widget shows or hides on its own.</summary>
+        public string Id { get; set; }
+
+        public string LabelKey { get; set; }
+
+        /// <summary>The item's name from <see cref="LabelKey"/>, as the Filters panel labels its row.</summary>
+        public string Label => string.IsNullOrWhiteSpace(LabelKey) ? string.Empty : GridControlBarText.Get(LabelKey, LabelKey);
 
         public bool IsVisible
         {
@@ -115,10 +164,24 @@ namespace PlayniteAchievements.ViewModels.Items
             OnPropertyChanged(nameof(EffectiveIsVisible));
         }
 
+        /// <summary>Resets the item to applying no filter; items that filter nothing do nothing.</summary>
+        public virtual void ClearSelection()
+        {
+        }
+
+        /// <summary>
+        /// Whether the item lives in the bar's Filters panel rather than on the bar itself: the
+        /// dropdown filters do; search, Sort By and the toggle buttons stay on the bar.
+        /// </summary>
+        public virtual bool IsPanelFilter => false;
+
+        /// <summary>Whether the item currently narrows the rows; the Filters button counts these.</summary>
+        public virtual bool HasSelection => false;
+
         protected virtual bool HasAvailableAction => true;
     }
 
-    public sealed class GridSearchControl : PlayniteAchievements.Common.ObservableObject
+    public sealed class GridSearchControl : PlayniteAchievements.Common.ObservableObject, IGridControlBarEntry
     {
         private readonly Func<string> _getText;
         private readonly Action<string> _setText;
@@ -167,6 +230,10 @@ namespace PlayniteAchievements.ViewModels.Items
 
         public string Placeholder { get; }
 
+        public string Id { get; set; }
+
+        public string LabelKey { get; set; }
+
         public double MinWidth
         {
             get => _minWidth;
@@ -191,6 +258,8 @@ namespace PlayniteAchievements.ViewModels.Items
         {
             OnPropertyChanged(nameof(Text));
         }
+
+        public void ClearSelection() => Clear();
 
         internal static void Subscribe(INotifyPropertyChanged source, string propertyName, Action refresh)
         {
@@ -294,6 +363,22 @@ namespace PlayniteAchievements.ViewModels.Items
         protected override bool HasAvailableAction =>
             _hasAvailableAction?.Invoke() ?? (CountUsableOptions() > 1 || HasSelectedOption());
 
+        /// <summary>
+        /// Whether the dropdown stays on the bar itself instead of joining the Filters panel, as
+        /// the Compare dropdown does.
+        /// </summary>
+        public bool StaysOnBar { get; set; }
+
+        public override bool IsPanelFilter => !StaysOnBar;
+
+        /// <summary>
+        /// Whether the filter narrows the rows, for a filter whose resting state has picks (the
+        /// overview's Progress default); null counts any pick.
+        /// </summary>
+        public Func<bool> IsFiltering { get; set; }
+
+        public override bool HasSelection => IsFiltering?.Invoke() ?? HasSelectedOption();
+
         public bool IsSelected(string option)
         {
             return _isSelected?.Invoke(option) == true;
@@ -321,11 +406,88 @@ namespace PlayniteAchievements.ViewModels.Items
             return _isMarked?.Invoke(option) == true;
         }
 
+        /// <summary>
+        /// Whether an option's label is drawn dimmed, as the Compare dropdown draws a friend
+        /// with nothing for the game; null dims none.
+        /// </summary>
+        public Func<string, bool> IsMutedOption { get; set; }
+
+        public bool IsMuted(string option)
+        {
+            return IsMutedOption?.Invoke(option) == true;
+        }
+
+        /// <summary>
+        /// The image resource key of an option's badge, or null for none. When set, the dropdown
+        /// shows each option's badge before its label, and the button shows the picked options'
+        /// badges in place of their names.
+        /// </summary>
+        public Func<string, string> IconKeyOf { get; set; }
+
+        public bool HasIcons => IconKeyOf != null;
+
+        /// <summary>
+        /// The badges of the picked options, in option order; none when any picked option has no
+        /// badge, so the button names them instead of leaving one out.
+        /// </summary>
+        public IReadOnlyList<string> SelectedIconKeys
+        {
+            get
+            {
+                if (IconKeyOf == null)
+                {
+                    return Array.Empty<string>();
+                }
+
+                var keys = (Options ?? Array.Empty<string>())
+                    .Where(IsSelected)
+                    .Select(IconKeyOf)
+                    .ToList();
+                return keys.Any(string.IsNullOrWhiteSpace) ? (IReadOnlyList<string>)Array.Empty<string>() : keys;
+            }
+        }
+
+        /// <summary>Whether the button shows badges rather than text.</summary>
+        public bool ShowsSelectedIcons => SelectedIconKeys.Count > 0;
+
+        /// <summary>The button's text: the selection's names, or nothing while badges stand in for them.</summary>
+        public string ButtonText => ShowsSelectedIcons ? string.Empty : DisplayText;
+
+        /// <summary>The button's tooltip, which names the picked options while badges stand in for them.</summary>
+        public string ButtonToolTip => ShowsSelectedIcons ? DisplayText : ToolTip;
+
+        /// <summary>
+        /// Clears every selection, for a filter that keeps selections its options do not list;
+        /// null unpicks the listed options.
+        /// </summary>
+        public Action ClearAll { get; set; }
+
+        public override void ClearSelection()
+        {
+            if (ClearAll != null)
+            {
+                ClearAll();
+            }
+            else
+            {
+                foreach (var option in (Options ?? Array.Empty<string>()).Where(IsSelected).ToList())
+                {
+                    _setSelection?.Invoke(option, false);
+                }
+            }
+
+            Refresh();
+        }
+
         public override void Refresh()
         {
             OnPropertyChanged(nameof(DisplayText));
             OnPropertyChanged(nameof(Options));
             OnPropertyChanged(nameof(EffectiveIsVisible));
+            OnPropertyChanged(nameof(SelectedIconKeys));
+            OnPropertyChanged(nameof(ShowsSelectedIcons));
+            OnPropertyChanged(nameof(ButtonText));
+            OnPropertyChanged(nameof(ButtonToolTip));
         }
 
         private void Subscribe(INotifyPropertyChanged source, string propertyName)
@@ -389,7 +551,20 @@ namespace PlayniteAchievements.ViewModels.Items
         // of the text Content; Content is surfaced as the tooltip. None keeps text rendering.
         public GridToggleFilterIcon Icon { get; }
 
-        protected override bool HasAvailableAction => (_getIsAvailable?.Invoke() ?? true) || !IsChecked;
+        // An unavailable toggle is hidden in either state: its owner stops filtering by it, and
+        // the value is remembered across grids, so an off toggle is not a reason to keep it shown.
+        protected override bool HasAvailableAction => _getIsAvailable?.Invoke() ?? true;
+
+        /// <summary>The state that filters nothing, which clearing the toggle restores; null leaves it as is.</summary>
+        public bool? ClearedValue { get; set; }
+
+        public override void ClearSelection()
+        {
+            if (ClearedValue.HasValue)
+            {
+                IsChecked = ClearedValue.Value;
+            }
+        }
 
         public bool IsChecked
         {
@@ -482,6 +657,133 @@ namespace PlayniteAchievements.ViewModels.Items
         }
     }
 
+    // A from-to day range in the control bar, always shown: a dropdown button like the other
+    // filters, reading the range (or the placeholder while there is none), whose popup holds the
+    // two date pickers. Either end may be left empty for an open range. The owner holds the
+    // dates, so a range set elsewhere (a timeline column clicked in the overview's
+    // mini-showcase) shows here too.
+    public sealed class GridDateRangeFilter : GridControlBarItem
+    {
+        private readonly Func<DateTime?> _getFrom;
+        private readonly Func<DateTime?> _getTo;
+        private readonly Action<DateTime?, DateTime?> _set;
+        private readonly string _placeholder;
+
+        public GridDateRangeFilter(
+            INotifyPropertyChanged source,
+            string sourcePropertyName,
+            Func<DateTime?> getFrom,
+            Func<DateTime?> getTo,
+            Action<DateTime?, DateTime?> set,
+            string placeholder)
+        {
+            _getFrom = getFrom;
+            _getTo = getTo;
+            _set = set;
+            _placeholder = placeholder;
+            GridSearchControl.Subscribe(source, sourcePropertyName, Refresh);
+        }
+
+        public string DisplayText
+        {
+            get
+            {
+                var from = From;
+                var to = To;
+                if (!from.HasValue && !to.HasValue)
+                {
+                    return _placeholder;
+                }
+
+                var culture = PlayniteAchievements.Common.FormattingCulture.Current;
+                if (from.HasValue && from == to)
+                {
+                    return from.Value.ToString("d", culture);
+                }
+
+                // One-way ranges read as such: everything from a day on, or everything up to one.
+                if (!to.HasValue)
+                {
+                    return string.Format(culture, ResourceProvider.GetString("LOCPlayAch_Filter_SinceDate"), from.Value.ToString("d", culture));
+                }
+
+                if (!from.HasValue)
+                {
+                    return string.Format(culture, ResourceProvider.GetString("LOCPlayAch_Filter_UntilDate"), to.Value.ToString("d", culture));
+                }
+
+                return from.Value.ToString("d", culture) + " – " + to.Value.ToString("d", culture);
+            }
+        }
+
+        public override void ClearSelection()
+        {
+            _set?.Invoke(null, null);
+            Refresh();
+        }
+
+        public bool HasFrom => From.HasValue;
+
+        public bool HasTo => To.HasValue;
+
+        public void ClearFrom() => From = null;
+
+        public void ClearTo() => To = null;
+
+        public DateTime? From
+        {
+            get => _getFrom?.Invoke();
+            set
+            {
+                if (Nullable.Equals(From, value?.Date))
+                {
+                    return;
+                }
+
+                _set?.Invoke(value?.Date, To);
+                Refresh();
+            }
+        }
+
+        public DateTime? To
+        {
+            get => _getTo?.Invoke();
+            set
+            {
+                if (Nullable.Equals(To, value?.Date))
+                {
+                    return;
+                }
+
+                _set?.Invoke(From, value?.Date);
+                Refresh();
+            }
+        }
+
+        public bool HasRange => From.HasValue || To.HasValue;
+
+        public override bool IsPanelFilter => true;
+
+        public override bool HasSelection => HasRange;
+
+        public void Clear()
+        {
+            _set?.Invoke(null, null);
+            Refresh();
+        }
+
+        public override void Refresh()
+        {
+            OnPropertyChanged(nameof(From));
+            OnPropertyChanged(nameof(To));
+            OnPropertyChanged(nameof(HasRange));
+            OnPropertyChanged(nameof(HasFrom));
+            OnPropertyChanged(nameof(HasTo));
+            OnPropertyChanged(nameof(DisplayText));
+            OnPropertyChanged(nameof(EffectiveIsVisible));
+        }
+    }
+
     // A momentary action button in the control bar (e.g. the category-mode Back button).
     public sealed class GridActionButton : GridControlBarItem
     {
@@ -541,9 +843,25 @@ namespace PlayniteAchievements.ViewModels.Items
 
         protected override bool HasAvailableAction => CountSelectableOptions() > 1 || HasSelectedOption();
 
+        public override bool IsPanelFilter => true;
+
+        public override bool HasSelection => HasSelectedOption();
+
         public void OnClosed()
         {
             _closed?.Invoke();
+        }
+
+        public override void ClearSelection()
+        {
+            foreach (var group in (Groups ?? new ObservableCollection<ProviderFilterGroup>())
+                         .Where(group => group?.HasAnySelected == true)
+                         .ToList())
+            {
+                group.SetAll(false);
+            }
+
+            Refresh();
         }
 
         public override void Refresh()
@@ -569,6 +887,207 @@ namespace PlayniteAchievements.ViewModels.Items
         {
             return (Groups ?? new ObservableCollection<ProviderFilterGroup>())
                 .Any(group => group?.HasAnySelected == true);
+        }
+    }
+
+    /// <summary>
+    /// The bar's Filters button, which opens the panel holding the bar's dropdown filters. It
+    /// reads "Filters", or "Filters (n)" while n of them narrow the rows, and shows while any
+    /// filter in the panel shows. The bar control owns it; it is not one of the bar's items.
+    /// Hiding it shows the dropdown filters on the bar itself.
+    /// </summary>
+    public sealed class GridFiltersButton : GridControlBarItem
+    {
+        private int _count;
+        private bool _available;
+
+        public GridFiltersButton()
+        {
+            Id = PlayniteAchievements.Models.ShowcaseControlBarItems.Filters;
+            LabelKey = "LOCPlayAch_Menu_Filters";
+        }
+
+        public int Count
+        {
+            get => _count;
+            set
+            {
+                if (SetValueAndReturn(ref _count, value))
+                {
+                    OnPropertyChanged(nameof(Text));
+                    OnPropertyChanged(nameof(ReservedText));
+                    OnPropertyChanged(nameof(IsFiltering));
+                }
+            }
+        }
+
+        public bool IsFiltering => _count > 0;
+
+        public string Text => _count > 0 ? FormatText(_count) : FormatText(null);
+
+        /// <summary>The widest text the button shows, which its layout reserves room for.</summary>
+        public string ReservedText => FormatText(Math.Max(_count, 0));
+
+        private static string FormatText(int? count)
+        {
+            var label = GridControlBarText.Get("LOCPlayAch_Menu_Filters", "Filters");
+            return count.HasValue
+                ? string.Format(PlayniteAchievements.Common.FormattingCulture.Current, "{0} ({1})", label, count.Value)
+                : label;
+        }
+
+        /// <summary>Whether any filter in the panel shows.</summary>
+        public bool Available
+        {
+            get => _available;
+            set
+            {
+                if (SetValueAndReturn(ref _available, value))
+                {
+                    OnPropertyChanged(nameof(EffectiveIsVisible));
+                }
+            }
+        }
+
+        protected override bool HasAvailableAction => _available;
+    }
+
+    /// <summary>One column (or sort key) the Sort By dropdown offers.</summary>
+    public sealed class GridSortOption
+    {
+        public GridSortOption(string key, string label)
+        {
+            Key = key;
+            Label = string.IsNullOrWhiteSpace(label) ? key : label;
+        }
+
+        /// <summary>The sort member path, or the sort mode name for a mosaic.</summary>
+        public string Key { get; }
+
+        public string Label { get; }
+    }
+
+    /// <summary>
+    /// The control bar's Sort By: a dropdown of the grid's sortable columns joined to a button
+    /// that flips the direction. It holds no sort of its own. Whoever sorts the rows sets
+    /// <see cref="Apply"/> and reports the sort back through <see cref="ShowState"/>, so a header
+    /// click and this item always show the same sort, the grid's starting sort included. No
+    /// selection means the rows are unsorted, as after a header's third click, and the dropdown
+    /// reads "Sort By".
+    /// </summary>
+    public sealed class GridSortSelector : GridControlBarItem
+    {
+        private IReadOnlyList<GridSortOption> _options = Array.Empty<GridSortOption>();
+        private string _selectedKey;
+        private ListSortDirection _direction = ListSortDirection.Ascending;
+
+        public GridSortSelector()
+        {
+            Id = PlayniteAchievements.Models.ShowcaseControlBarItems.Sort;
+            LabelKey = "LOCPlayAch_Common_SortBy";
+            Width = 170;
+        }
+
+        /// <summary>
+        /// Applies a sort: a key and direction, or a null key to remove the sort. Set by whoever
+        /// sorts the rows; the last to set it sorts.
+        /// </summary>
+        public Action<string, ListSortDirection?> Apply { get; set; }
+
+        /// <summary>Runs as the dropdown opens, so the owner can bring <see cref="Options"/> up to date.</summary>
+        public Action Opening { get; set; }
+
+        public IReadOnlyList<GridSortOption> Options
+        {
+            get => _options;
+            set
+            {
+                _options = value ?? Array.Empty<GridSortOption>();
+                OnPropertyChanged(nameof(Options));
+                OnPropertyChanged(nameof(ButtonText));
+                OnPropertyChanged(nameof(EffectiveIsVisible));
+            }
+        }
+
+        /// <summary>The sorted key, or null while the rows are unsorted.</summary>
+        public string SelectedKey => _selectedKey;
+
+        public ListSortDirection Direction => _direction;
+
+        public override bool HasSelection => _selectedKey != null;
+
+        public bool IsDescending => _direction == ListSortDirection.Descending;
+
+        public string ButtonText =>
+            _options.FirstOrDefault(option => string.Equals(option.Key, _selectedKey, StringComparison.Ordinal))?.Label
+            ?? GridControlBarText.Get("LOCPlayAch_Common_SortBy", "Sort By");
+
+        public string DirectionToolTip => IsDescending
+            ? GridControlBarText.Get("LOCPlayAch_Common_Descending", "Descending")
+            : GridControlBarText.Get("LOCPlayAch_Common_Ascending", "Ascending");
+
+        protected override bool HasAvailableAction => _options.Count > 0;
+
+        /// <summary>
+        /// Sorts by <paramref name="key"/> in the shown direction. Picking the sorted key again, or
+        /// null, removes the sort.
+        /// </summary>
+        public void Select(string key)
+        {
+            if (key == null || string.Equals(key, _selectedKey, StringComparison.Ordinal))
+            {
+                ClearSelection();
+                return;
+            }
+
+            Request(key, _direction);
+        }
+
+        /// <summary>Flips the direction of the sort; nothing while the rows are unsorted.</summary>
+        public void ToggleDirection()
+        {
+            if (_selectedKey == null)
+            {
+                return;
+            }
+
+            Request(
+                _selectedKey,
+                IsDescending ? ListSortDirection.Ascending : ListSortDirection.Descending);
+        }
+
+        /// <summary>Removes the sort.</summary>
+        public override void ClearSelection()
+        {
+            Request(null, null);
+        }
+
+        // Shows the choice at once, then applies it; the owner reports back where the sort
+        // settled, which only differs when the grid could not sort that way.
+        private void Request(string key, ListSortDirection? direction)
+        {
+            ShowState(key, direction);
+            Apply?.Invoke(key, direction);
+        }
+
+        /// <summary>Shows the grid's current sort without applying anything; a null key is unsorted.</summary>
+        public void ShowState(string key, ListSortDirection? direction)
+        {
+            var normalized = string.IsNullOrWhiteSpace(key) || !direction.HasValue ? null : key;
+            var newDirection = direction ?? _direction;
+            if (string.Equals(_selectedKey, normalized, StringComparison.Ordinal) && _direction == newDirection)
+            {
+                return;
+            }
+
+            _selectedKey = normalized;
+            _direction = newDirection;
+            OnPropertyChanged(nameof(SelectedKey));
+            OnPropertyChanged(nameof(HasSelection));
+            OnPropertyChanged(nameof(Direction));
+            OnPropertyChanged(nameof(IsDescending));
+            OnPropertyChanged(nameof(DirectionToolTip));
+            OnPropertyChanged(nameof(ButtonText));
         }
     }
 

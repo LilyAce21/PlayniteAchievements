@@ -62,6 +62,15 @@ namespace PlayniteAchievements.Providers.RetroAchievements
             return GetRawJsonAsync(uri, cancel);
         }
 
+        /// <summary>
+        /// The console's games with achievements, without their ROM hashes, for title lookups.
+        /// </summary>
+        public Task<string> GetGameTitleListAsync(int consoleId, CancellationToken cancel)
+        {
+            var uri = new Uri(ApiBase, $"API_GetGameList.php?y={Uri.EscapeDataString(_apiKey)}&i={consoleId}&f=1");
+            return GetRawJsonAsync(uri, cancel);
+        }
+
         public Task<Models.RaGameListWithTitleResponse> GetGameListAsync(int consoleId, CancellationToken cancel)
         {
             var uri = new Uri(ApiBase, $"API_GetGameList.php?y={Uri.EscapeDataString(_apiKey)}&i={consoleId}&h=1");
@@ -172,7 +181,7 @@ namespace PlayniteAchievements.Providers.RetroAchievements
                         if (resp.StatusCode == (HttpStatusCode)429)
                         {
                             var delay = GetRetryAfterDelay(resp) ?? backoff;
-                            _logger?.Warn($"[RA] 429 received. Backing off for {delay.TotalSeconds:0.0}s (attempt {attempt}/{MaxAttempts}).");
+                            _logger?.Debug($"[RA] 429 received. Backing off for {delay.TotalSeconds:0.0}s (attempt {attempt}/{MaxAttempts}).");
                             resp.Dispose();
                             await Task.Delay(delay, cancel).ConfigureAwait(false);
                             backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 30));

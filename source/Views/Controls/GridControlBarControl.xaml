@@ -4,6 +4,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:PlayniteAchievements.Views.Controls"
              xmlns:helpers="clr-namespace:PlayniteAchievements.Views.Helpers"
+             xmlns:converters="clr-namespace:PlayniteAchievements.Views.Converters"
              xmlns:vm="clr-namespace:PlayniteAchievements.ViewModels.Items"
              UseLayoutRounding="True"
              SnapsToDevicePixels="True">
@@ -16,6 +17,7 @@
             </ResourceDictionary.MergedDictionaries>
 
             <BooleanToVisibilityConverter x:Key="GridControlBarBoolToVis"/>
+            <converters:ControlBarItemWidthConverter x:Key="GridControlBarItemWidth"/>
 
             <!-- Toolbar mode toggle (category-summaries mode), rendered as the right half of a
                  segmented unit: a bordered, icon-only button that butts flush against the category
@@ -33,10 +35,10 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="ToggleButton">
                             <Border x:Name="Seg"
-                                    Background="{DynamicResource PlayAch.Brush.Button.Background}"
-                                    BorderBrush="{DynamicResource PlayAch.Brush.Button.Border}"
+                                    Background="{DynamicResource PlayAch.Brush.Input.Background}"
+                                    BorderBrush="{DynamicResource PlayAch.Brush.Input.Border}"
                                     BorderThickness="1"
-                                    CornerRadius="4"
+                                    CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                                     Padding="8,0"
                                     SnapsToDevicePixels="True">
                                 <Viewbox Width="15" Height="15" VerticalAlignment="Center">
@@ -51,7 +53,7 @@
                                     <Setter TargetName="Seg" Property="Background" Value="{DynamicResource PlayAch.Brush.Button.Background.Hover}"/>
                                 </Trigger>
                                 <DataTrigger Binding="{Binding Connected}" Value="True">
-                                    <Setter TargetName="Seg" Property="CornerRadius" Value="0,4,4,0"/>
+                                    <Setter TargetName="Seg" Property="CornerRadius" Value="{DynamicResource PlayAch.Radius.Layout.Right}"/>
                                 </DataTrigger>
                                 <Trigger Property="IsChecked" Value="True">
                                     <Setter TargetName="Seg" Property="Background" Value="{DynamicResource PlayAch.Brush.Button.Background.Selected}"/>
@@ -83,7 +85,7 @@
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="Transparent"
                                     BorderThickness="{StaticResource PlayAch.Thickness.Border}"
-                                    CornerRadius="3"
+                                    CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                                     SnapsToDevicePixels="True">
                                 <Grid Margin="4,5,10,5">
                                     <Grid.ColumnDefinitions>
@@ -96,7 +98,7 @@
                                                 Background="{DynamicResource PlayAch.Brush.Control.Background}"
                                                 BorderBrush="{DynamicResource PlayAch.Brush.Border}"
                                                 BorderThickness="1"
-                                                CornerRadius="3"/>
+                                                CornerRadius="{DynamicResource PlayAch.Radius.Layout}"/>
                                         <Path x:Name="CheckMark"
                                               Data="M 3.5 8 L 6.5 11 L 12.5 5"
                                               Stroke="{DynamicResource PlayAch.Brush.Accent}"
@@ -154,7 +156,7 @@
                         <ControlTemplate TargetType="ToggleButton">
                             <Border x:Name="ChevronBorder"
                                     Background="Transparent"
-                                    CornerRadius="3"
+                                    CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                                     SnapsToDevicePixels="True">
                                 <Path x:Name="Arrow"
                                       Width="8" Height="5"
@@ -230,7 +232,7 @@
                             <Border Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="1"
-                                    CornerRadius="5"
+                                    CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                                     Padding="4"
                                     SnapsToDevicePixels="True">
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="400">
@@ -278,22 +280,65 @@
             </DataTemplate>
 
             <DataTemplate DataType="{x:Type vm:GridMultiSelectFilter}">
-                <Button x:Name="FilterButton"
-                        Style="{StaticResource AchievementSelectorButtonStyle}"
-                        Content="{Binding DisplayText}"
-                        Click="MultiSelectFilter_Click"
-                        Width="{Binding Width}"
-                        MinWidth="{Binding MinWidth}"
-                        Height="{StaticResource PlayAch.Size.Control.Height}"
-                        Margin="{StaticResource PlayAch.Thickness.Left.Xs}"
-                        VerticalAlignment="Center"
-                        ToolTip="{Binding ToolTip}"
-                        Visibility="{Binding EffectiveIsVisible, Converter={StaticResource GridControlBarBoolToVis}}">
-                    <Button.ContextMenu>
-                        <ContextMenu Style="{StaticResource AchievementSelectorContextMenuStyle}"
-                                     ItemContainerStyle="{StaticResource AchievementMultiSelectMenuItemStyle}"/>
-                    </Button.ContextMenu>
-                </Button>
+                <Grid Margin="{StaticResource PlayAch.Thickness.Left.Xs}"
+                      VerticalAlignment="Center"
+                      Visibility="{Binding EffectiveIsVisible, Converter={StaticResource GridControlBarBoolToVis}}">
+                    <Button x:Name="FilterButton"
+                            Style="{StaticResource AchievementSelectorButtonStyle}"
+                            Content="{Binding ButtonText}"
+                            Click="MultiSelectFilter_Click"
+                            MinWidth="{Binding MinWidth}"
+                            Height="{StaticResource PlayAch.Size.Control.Height}"
+                            ToolTip="{Binding ButtonToolTip}">
+                        <Button.Width>
+                            <MultiBinding Converter="{StaticResource GridControlBarItemWidth}">
+                                <Binding Path="Width"/>
+                                <Binding Path="FillsWidth" ElementName="Root"/>
+                                <Binding Path="ActualWidth" ElementName="Root"/>
+                                <Binding Path="(controls:GridControlBarControl.PanelItemWidth)" RelativeSource="{RelativeSource Self}"/>
+                            </MultiBinding>
+                        </Button.Width>
+                        <Button.ContextMenu>
+                            <ContextMenu Style="{StaticResource AchievementSelectorContextMenuStyle}"
+                                         ItemContainerStyle="{StaticResource AchievementMultiSelectMenuItemStyle}"/>
+                        </Button.ContextMenu>
+                    </Button>
+                    <!-- The picked options' badges in place of their names, where the text sits. -->
+                    <ItemsControl ItemsSource="{Binding SelectedIconKeys}"
+                                  IsHitTestVisible="False"
+                                  Margin="10,0,20,0"
+                                  HorizontalAlignment="Left"
+                                  VerticalAlignment="Center"
+                                  ClipToBounds="True"
+                                  Visibility="{Binding ShowsSelectedIcons, Converter={StaticResource GridControlBarBoolToVis}}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <!-- A gap before every badge but the first. -->
+                                <Image helpers:ImageResourceKey.Key="{Binding}"
+                                       Width="16"
+                                       Height="16"
+                                       Stretch="Uniform"
+                                       VerticalAlignment="Center">
+                                    <Image.Style>
+                                        <Style TargetType="Image">
+                                            <Setter Property="Margin" Value="4,0,0,0"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding RelativeSource={RelativeSource PreviousData}}" Value="{x:Null}">
+                                                    <Setter Property="Margin" Value="0"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Image.Style>
+                                </Image>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Grid>
                 <DataTemplate.Triggers>
                     <!-- Segmented with the mode toggle on its right: flat right edge. The toggle
                          carries the 1px overlap that closes the seam. -->
@@ -307,13 +352,20 @@
                 <Button Style="{StaticResource AchievementSelectorButtonStyle}"
                         Content="{Binding DisplayText}"
                         Click="ProviderFilter_Click"
-                        Width="{Binding Width}"
                         MinWidth="{Binding MinWidth}"
                         Height="{StaticResource PlayAch.Size.Control.Height}"
                         Margin="{StaticResource PlayAch.Thickness.Left.Xs}"
                         VerticalAlignment="Center"
                         ToolTip="{Binding ToolTip}"
                         Visibility="{Binding EffectiveIsVisible, Converter={StaticResource GridControlBarBoolToVis}}">
+                    <Button.Width>
+                            <MultiBinding Converter="{StaticResource GridControlBarItemWidth}">
+                                <Binding Path="Width"/>
+                                <Binding Path="FillsWidth" ElementName="Root"/>
+                                <Binding Path="ActualWidth" ElementName="Root"/>
+                                <Binding Path="(controls:GridControlBarControl.PanelItemWidth)" RelativeSource="{RelativeSource Self}"/>
+                            </MultiBinding>
+                    </Button.Width>
                     <Button.ContextMenu>
                         <ContextMenu Style="{StaticResource ProviderFilterContextMenuStyle}"
                                      Closed="ProviderFilterContextMenu_Closed"/>
@@ -321,54 +373,8 @@
                 </Button>
             </DataTemplate>
 
-            <!-- Filter toggle: rests on the same button background and border as the other
-                 control bar buttons (GridActionButtonStyle, GridModeToggleButtonStyle) so it
-                 reads as a button when inactive; the border turns to the accent color (with a
-                 subtle selection fill) to signal the active state, and the glyph keeps its
-                 normal brush. Keys on IsChecked, the ToggleButton analog of the tab style's
-                 IsSelected trigger (PlayAch.TabItem.BaseStyle in CommonResources.xaml). -->
-            <Style x:Key="GridToggleFilterButtonStyle" TargetType="ToggleButton">
-                <Setter Property="Background" Value="{DynamicResource PlayAch.Brush.Button.Background}"/>
-                <Setter Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Button.Border}"/>
-                <Setter Property="BorderThickness" Value="{StaticResource PlayAch.Thickness.Border}"/>
-                <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}"/>
-                <Setter Property="Padding" Value="8,4"/>
-                <Setter Property="Cursor" Value="Hand"/>
-                <Setter Property="Focusable" Value="False"/>
-                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="ToggleButton">
-                            <Border x:Name="Chrome"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="{StaticResource PlayAch.Radius.Small}"
-                                    SnapsToDevicePixels="True">
-                                <ContentPresenter Margin="{TemplateBinding Padding}"
-                                                  HorizontalAlignment="Center"
-                                                  VerticalAlignment="Center"/>
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource PlayAch.Brush.Button.Background.Hover}"/>
-                                    <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Accent}"/>
-                                </Trigger>
-                                <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource PlayAch.Brush.Button.Background.Selected}"/>
-                                    <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Accent}"/>
-                                </Trigger>
-                                <Trigger Property="IsEnabled" Value="False">
-                                    <Setter TargetName="Chrome" Property="Opacity" Value="{StaticResource PlayAch.Opacity.Disabled}"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
-
             <DataTemplate DataType="{x:Type vm:GridToggleFilter}">
-                <ToggleButton Style="{StaticResource GridToggleFilterButtonStyle}"
+                <ToggleButton Style="{StaticResource PlayAch.ToggleButton.FilterStyle}"
                               IsChecked="{Binding IsChecked, Mode=TwoWay}"
                               Height="{StaticResource PlayAch.Size.Control.Height}"
                               VerticalAlignment="Center"
@@ -404,15 +410,15 @@
                             <Path Data="{StaticResource GeoLock}"
                                   Fill="{DynamicResource PlayAch.Brush.Glyph}"/>
                         </Viewbox>
-                        <TextBlock x:Name="HiddenGlyph"
-                                   Text="&#xEF22;"
-                                   FontFamily="{DynamicResource PlayAch.FontFamily.Icon}"
-                                   Foreground="{DynamicResource PlayAch.Brush.Glyph}"
-                                   FontSize="15"
-                                   HorizontalAlignment="Center"
-                                   TextAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   Visibility="Collapsed"/>
+                        <controls:GlyphIcon x:Name="HiddenGlyph"
+                                            Glyph="&#xEF22;"
+                                            Size="15"
+                                            FontFamily="{DynamicResource PlayAch.FontFamily.Icon}"
+                                            Foreground="{DynamicResource PlayAch.Brush.Glyph}"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            SnapsToDevicePixels="True"
+                                            Visibility="Collapsed"/>
                         <!-- Same star the friend grids draw in their favorite gutters. -->
                         <TextBlock x:Name="FavoriteGlyph"
                                    Text="&#x2605;"
@@ -459,7 +465,7 @@
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="4">
+                                    CornerRadius="{DynamicResource PlayAch.Radius.Layout}">
                                 <TextBlock Text="{TemplateBinding Content}"
                                            Margin="{TemplateBinding Padding}"
                                            VerticalAlignment="Center"
@@ -490,6 +496,109 @@
                         Visibility="{Binding EffectiveIsVisible, Converter={StaticResource GridControlBarBoolToVis}}"/>
             </DataTemplate>
 
+            <!-- A from-to day range, shaped like the other filters: a dropdown button reading the
+                 range (or "Unlocked" while there is none) whose popup holds the plugin's themed
+                 date pickers and a clear button. An empty end leaves that side open. -->
+            <DataTemplate DataType="{x:Type vm:GridDateRangeFilter}">
+                <Grid Margin="{StaticResource PlayAch.Thickness.Left.Xs}"
+                      VerticalAlignment="Center"
+                      Visibility="{Binding EffectiveIsVisible, Converter={StaticResource GridControlBarBoolToVis}}">
+                    <Button x:Name="RangeButton"
+                            Style="{StaticResource AchievementSelectorButtonStyle}"
+                            Content="{Binding DisplayText}"
+                            Click="DateRange_Click"
+                            Tag="{Binding ElementName=RangePopup}"
+                            Height="{StaticResource PlayAch.Size.Control.Height}"
+                            VerticalAlignment="Center">
+                        <Button.Width>
+                            <MultiBinding Converter="{StaticResource GridControlBarItemWidth}">
+                                <Binding Path="Width"/>
+                                <Binding Path="FillsWidth" ElementName="Root"/>
+                                <Binding Path="ActualWidth" ElementName="Root"/>
+                                <Binding Path="(controls:GridControlBarControl.PanelItemWidth)" RelativeSource="{RelativeSource Self}"/>
+                            </MultiBinding>
+                        </Button.Width>
+                    </Button>
+                    <Popup x:Name="RangePopup"
+                           PlacementTarget="{Binding ElementName=RangeButton}"
+                           Placement="Bottom"
+                           VerticalOffset="2"
+                           StaysOpen="False"
+                           AllowsTransparency="True"
+                           Closed="DateRangePopup_Closed">
+                        <Border Background="{DynamicResource PlayAch.Brush.PopupSurface}"
+                                BorderBrush="{DynamicResource PlayAch.Brush.PopupBorder}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
+                                Padding="10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="150"/>
+                                    <ColumnDefinition Width="30"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <!-- Either end alone makes a one-way range (since a day, or until
+                                     one); each clears on its own. -->
+                                <TextBlock Text="{DynamicResource LOCPlayAch_DateRange_From}"
+                                           Foreground="{DynamicResource PlayAch.Brush.Text}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,10,6"/>
+                                <DatePicker Grid.Column="1"
+                                            Style="{DynamicResource PlayAch.DatePicker.BaseStyle}"
+                                            SelectedDate="{Binding From, Mode=TwoWay}"
+                                            Height="{StaticResource PlayAch.Size.Control.Height}"
+                                            Margin="0,0,0,6"/>
+                                <Button Grid.Column="2"
+                                        Style="{StaticResource GridActionButtonStyle}"
+                                        Content="&#x00D7;"
+                                        Click="DateRangeClearFrom_Click"
+                                        Padding="0"
+                                        Width="24"
+                                        Height="{StaticResource PlayAch.Size.Control.Height}"
+                                        Margin="6,0,0,6"
+                                        ToolTip="{DynamicResource LOCPlayAch_Common_Clear}"
+                                        Visibility="{Binding HasFrom, Converter={StaticResource GridControlBarBoolToVis}}"/>
+                                <TextBlock Grid.Row="1"
+                                           Text="{DynamicResource LOCPlayAch_DateRange_To}"
+                                           Foreground="{DynamicResource PlayAch.Brush.Text}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,10,0"/>
+                                <DatePicker Grid.Row="1"
+                                            Grid.Column="1"
+                                            Style="{DynamicResource PlayAch.DatePicker.BaseStyle}"
+                                            SelectedDate="{Binding To, Mode=TwoWay}"
+                                            Height="{StaticResource PlayAch.Size.Control.Height}"/>
+                                <Button Grid.Row="1"
+                                        Grid.Column="2"
+                                        Style="{StaticResource GridActionButtonStyle}"
+                                        Content="&#x00D7;"
+                                        Click="DateRangeClearTo_Click"
+                                        Padding="0"
+                                        Width="24"
+                                        Height="{StaticResource PlayAch.Size.Control.Height}"
+                                        Margin="6,0,0,0"
+                                        ToolTip="{DynamicResource LOCPlayAch_Common_Clear}"
+                                        Visibility="{Binding HasTo, Converter={StaticResource GridControlBarBoolToVis}}"/>
+                                <Button Grid.Row="2"
+                                        Grid.ColumnSpan="3"
+                                        Style="{StaticResource GridActionButtonStyle}"
+                                        Content="{DynamicResource LOCPlayAch_Common_Clear}"
+                                        Click="DateRangeClear_Click"
+                                        HorizontalAlignment="Right"
+                                        Height="{StaticResource PlayAch.Size.Control.Height}"
+                                        Margin="0,8,0,0"
+                                        IsEnabled="{Binding HasRange}"/>
+                            </Grid>
+                        </Border>
+                    </Popup>
+                </Grid>
+            </DataTemplate>
+
             <DataTemplate DataType="{x:Type vm:GridModeToggle}">
                 <ToggleButton x:Name="ModeToggleButton"
                               Style="{StaticResource GridModeToggleButtonStyle}"
@@ -507,18 +616,137 @@
                     </DataTrigger>
                 </DataTemplate.Triggers>
             </DataTemplate>
+
+            <!-- Sort By's direction button: the right half of the segmented unit, shaped like the
+                 category mode toggle. An up arrow reads ascending; descending flips it. -->
+            <Style x:Key="GridSortDirectionButtonStyle" TargetType="Button">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                <Setter Property="VerticalAlignment" Value="Stretch"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Seg"
+                                    Background="{DynamicResource PlayAch.Brush.Input.Background}"
+                                    BorderBrush="{DynamicResource PlayAch.Brush.Input.Border}"
+                                    BorderThickness="1"
+                                    CornerRadius="{DynamicResource PlayAch.Radius.Layout.Right}"
+                                    Padding="8,0"
+                                    SnapsToDevicePixels="True">
+                                <Viewbox Width="13" Height="13" VerticalAlignment="Center">
+                                    <Path x:Name="Glyph"
+                                          Data="M6,1 L6,15 M1,6 L6,1 L11,6"
+                                          Stroke="{DynamicResource PlayAch.Brush.Glyph}"
+                                          StrokeThickness="2"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round"
+                                          RenderTransformOrigin="0.5,0.5">
+                                        <Path.RenderTransform>
+                                            <ScaleTransform x:Name="GlyphFlip" ScaleY="1"/>
+                                        </Path.RenderTransform>
+                                    </Path>
+                                </Viewbox>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsDescending}" Value="True">
+                                    <Setter TargetName="Glyph" Property="RenderTransform">
+                                        <Setter.Value>
+                                            <ScaleTransform ScaleY="-1"/>
+                                        </Setter.Value>
+                                    </Setter>
+                                </DataTrigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Seg" Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Accent}"/>
+                                    <Setter TargetName="Seg" Property="Background" Value="{DynamicResource PlayAch.Brush.Button.Background.Hover}"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="Seg" Property="Opacity" Value="{StaticResource PlayAch.Opacity.Disabled}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Sort By: the column dropdown and the direction button as one segmented unit. The
+                 dropdown lists every sortable column, hidden ones included; the checked one
+                 unsorts. The item's width covers both halves. -->
+            <DataTemplate DataType="{x:Type vm:GridSortSelector}">
+                <Grid Margin="{StaticResource PlayAch.Thickness.Left.Xs}"
+                      VerticalAlignment="Center"
+                      Visibility="{Binding EffectiveIsVisible, Converter={StaticResource GridControlBarBoolToVis}}">
+                    <Grid.Width>
+                        <MultiBinding Converter="{StaticResource GridControlBarItemWidth}">
+                            <Binding Path="Width"/>
+                            <Binding Path="FillsWidth" ElementName="Root"/>
+                            <Binding Path="ActualWidth" ElementName="Root"/>
+                        </MultiBinding>
+                    </Grid.Width>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="SortButton"
+                            Style="{StaticResource AchievementSelectorButtonConnectedRightStyle}"
+                            Content="{Binding ButtonText}"
+                            Click="SortSelector_Click"
+                            MinWidth="{Binding MinWidth}"
+                            Height="{StaticResource PlayAch.Size.Control.Height}"
+                            ToolTip="{Binding ToolTip}">
+                        <Button.ContextMenu>
+                            <ContextMenu Style="{StaticResource AchievementSelectorContextMenuStyle}"
+                                         ItemContainerStyle="{StaticResource AchievementMultiSelectMenuItemStyle}"/>
+                        </Button.ContextMenu>
+                    </Button>
+                    <!-- Overlaps the dropdown's right border by 1px so the seam reads as one line. -->
+                    <Button x:Name="DirectionButton"
+                            Grid.Column="1"
+                            Style="{StaticResource GridSortDirectionButtonStyle}"
+                            Click="SortDirection_Click"
+                            Height="{StaticResource PlayAch.Size.Control.Height}"
+                            Margin="-1,0,0,0"
+                            ToolTip="{Binding DirectionToolTip}"
+                            IsEnabled="{Binding HasSelection}"/>
+                </Grid>
+            </DataTemplate>
+
+            <!-- The Filters button: opens the panel holding the bar's dropdown filters. While any of
+                 them narrows the rows it reads "Filters (n)" and takes the selected look. -->
+            <DataTemplate DataType="{x:Type vm:GridFiltersButton}">
+                <Grid Margin="{StaticResource PlayAch.Thickness.Left.Xs}"
+                      VerticalAlignment="Center"
+                      Visibility="{Binding EffectiveIsVisible, Converter={StaticResource GridControlBarBoolToVis}}">
+                    <!-- Sizer: a hidden copy holding the text with a count, so the button keeps one
+                         width and the items beside it stay put when the count appears. -->
+                    <Button Style="{StaticResource AchievementSelectorButtonStyle}"
+                            Content="{Binding ReservedText}"
+                            Height="{StaticResource PlayAch.Size.Control.Height}"
+                            Visibility="Hidden"
+                            IsTabStop="False"
+                            Focusable="False"/>
+                    <Button x:Name="FiltersButton"
+                            Style="{StaticResource AchievementSelectorButtonStyle}"
+                            Content="{Binding Text}"
+                            Click="FiltersButton_Click"
+                            Height="{StaticResource PlayAch.Size.Control.Height}"/>
+                </Grid>
+                <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding IsFiltering}" Value="True">
+                        <Setter TargetName="FiltersButton" Property="BorderBrush" Value="{DynamicResource PlayAch.Brush.Accent}"/>
+                    </DataTrigger>
+                </DataTemplate.Triggers>
+            </DataTemplate>
         </ResourceDictionary>
     </UserControl.Resources>
 
-    <Grid KeyboardNavigation.DirectionalNavigation="Continue">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*" MinWidth="100"/>
-            <ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
-
-        <ItemsControl Grid.Column="0"
-                      ItemsSource="{Binding ControlBar.LeadingItems, ElementName=Root}"
+    <Grid>
+    <!-- Children in order: leading items, search box, filter items. With WrapItems the filters
+         drop below the search box when the bar is too narrow, and wrap across lines there. -->
+    <controls:ControlBarLayoutPanel KeyboardNavigation.DirectionalNavigation="Continue"
+                                    Wrap="{Binding (controls:GridControlBarControl.WrapItems), ElementName=Root}">
+        <ItemsControl ItemsSource="{Binding ControlBar.LeadingItems, ElementName=Root}"
                       VerticalAlignment="Center">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
@@ -527,17 +755,88 @@
             </ItemsControl.ItemsPanel>
         </ItemsControl>
 
-        <ContentControl Grid.Column="1"
-                        Content="{Binding ControlBar.Search, ElementName=Root}"/>
+        <ContentControl Content="{Binding ShownSearch, ElementName=Root}"/>
 
-        <ItemsControl Grid.Column="2"
-                      ItemsSource="{Binding ControlBar.Items, ElementName=Root}"
+        <ItemsControl ItemsSource="{Binding ShownItems, ElementName=Root}"
                       VerticalAlignment="Center">
+            <ItemsControl.Style>
+                <Style TargetType="ItemsControl">
+                    <Style.Triggers>
+                        <!-- Offsets the item margins below, so one line keeps its height. -->
+                        <DataTrigger Binding="{Binding (controls:GridControlBarControl.WrapItems), ElementName=Root}" Value="True">
+                            <Setter Property="Margin" Value="0,-2"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </ItemsControl.Style>
+            <ItemsControl.ItemContainerStyle>
+                <Style TargetType="ContentPresenter">
+                    <Style.Triggers>
+                        <!-- Gap between wrapped lines. -->
+                        <DataTrigger Binding="{Binding (controls:GridControlBarControl.WrapItems), RelativeSource={RelativeSource AncestorType=controls:GridControlBarControl}}" Value="True">
+                            <Setter Property="Margin" Value="0,2"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </ItemsControl.ItemContainerStyle>
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
-                    <StackPanel Orientation="Horizontal"/>
+                    <controls:CenteredWrapPanel/>
                 </ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
         </ItemsControl>
+    </controls:ControlBarLayoutPanel>
+
+    <!-- The Filters panel: one labeled row per dropdown filter the bar shows, then Clear. It stays
+         open while a filter's own dropdown is open (that menu is a window of its own) and closes
+         on a click anywhere else in the window, on the Filters button, or on Escape. -->
+    <Popup x:Name="FiltersPopup"
+           Placement="Bottom"
+           VerticalOffset="2"
+           StaysOpen="True"
+           AllowsTransparency="True"
+           Closed="FiltersPopup_Closed">
+        <Border Background="{DynamicResource PlayAch.Brush.PopupSurface}"
+                BorderBrush="{DynamicResource PlayAch.Brush.PopupBorder}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
+                Padding="10"
+                KeyDown="FiltersPanel_KeyDown"
+                controls:GridControlBarControl.PanelItemWidth="200">
+            <StackPanel>
+                <ItemsControl ItemsSource="{Binding ShownFilterItems, ElementName=Root}"
+                              Grid.IsSharedSizeScope="True">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,0,0,6"
+                                  Visibility="{Binding EffectiveIsVisible, Converter={StaticResource GridControlBarBoolToVis}}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="FilterLabel"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Label}"
+                                           Foreground="{DynamicResource PlayAch.Brush.Text}"
+                                           FontSize="{DynamicResource PlayAch.FontSize.Body}"
+                                           FontFamily="{DynamicResource PlayAch.FontFamily.Body}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,12,0"/>
+                                <!-- The filters keep a small left margin on the bar; none here. -->
+                                <ContentPresenter Grid.Column="1"
+                                                  Content="{Binding}"
+                                                  Margin="-4,0,0,0"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Style="{StaticResource GridActionButtonStyle}"
+                        Content="{DynamicResource LOCPlayAch_Common_Clear}"
+                        Click="FiltersClear_Click"
+                        HorizontalAlignment="Right"
+                        Height="{StaticResource PlayAch.Size.Control.Height}"
+                        Margin="0,4,0,0"
+                        IsEnabled="{Binding FiltersButton.IsFiltering, ElementName=Root}"/>
+            </StackPanel>
+        </Border>
+    </Popup>
     </Grid>
 </UserControl>

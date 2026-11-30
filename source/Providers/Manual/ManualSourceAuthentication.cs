@@ -3,57 +3,15 @@ using System.Threading;
 using System.Threading.Tasks;
 using Playnite.SDK;
 using PlayniteAchievements.Models;
-using PlayniteAchievements.Models.Settings;
 
 namespace PlayniteAchievements.Providers.Manual
 {
     internal static class ManualSourceAuthentication
     {
-        public static Task EnsureAuthenticatedIfRequiredAsync(
-            IManualSource source,
-            bool requireExophaseAuthentication,
-            CancellationToken ct)
-        {
-            return EnsureAuthenticatedIfRequiredAsync(source, requireExophaseAuthentication, link: null, ct);
-        }
-
-        public static Task EnsureAuthenticatedIfRequiredAsync(
-            IManualSource source,
-            bool requireExophaseAuthentication,
-            ManualAchievementLink link,
-            CancellationToken ct)
-        {
-            if (!ShouldRequireAuthentication(source, requireExophaseAuthentication, link))
-            {
-                return Task.CompletedTask;
-            }
-
-            return EnsureAuthenticatedAsync(source, ct);
-        }
-
-        public static bool ShouldRequireAuthentication(
-            IManualSource source,
-            bool requireExophaseAuthentication,
-            ManualAchievementLink link)
-        {
-            if (source == null)
-            {
-                throw new ArgumentNullException(nameof(source));
-            }
-
-            if (string.Equals(source.SourceKey, "Exophase", StringComparison.OrdinalIgnoreCase))
-            {
-                if (link != null && link.AllowUnauthenticatedSchemaFetch != false)
-                {
-                    return false;
-                }
-
-                return requireExophaseAuthentication;
-            }
-
-            return true;
-        }
-
+        /// <summary>
+        /// Throws <see cref="ManualSourceAuthenticationException"/> unless the source is signed in.
+        /// A source that needs no sign-in reports itself authenticated with no session.
+        /// </summary>
         public static async Task EnsureAuthenticatedAsync(IManualSource source, CancellationToken ct)
         {
             if (source == null)
@@ -110,24 +68,32 @@ namespace PlayniteAchievements.Providers.Manual
             }
 
             var localized = ResourceProvider.GetString(exception.MessageKey);
-            return string.IsNullOrWhiteSpace(localized) || string.Equals(localized, exception.MessageKey, StringComparison.Ordinal)
-                ? exception.Message
+            if (string.IsNullOrWhiteSpace(localized) || string.Equals(localized, exception.MessageKey, StringComparison.Ordinal))
+            {
+                return exception.Message;
+            }
+
+            return string.Equals(exception.MessageKey, SignInRequiredKey, StringComparison.Ordinal)
+                ? string.Format(localized, ResourceProvider.GetString($"LOCPlayAch_Provider_{exception.SourceKey}"))
                 : localized;
         }
+
+        /// <summary>"Sign in to {0} in plugin settings first.", formatted with the source's platform name.</summary>
+        internal const string SignInRequiredKey = "LOCPlayAch_ManualAchievements_SignInRequired";
 
         private static string ResolveMessageKey(IManualSource source, AuthProbeResult probeResult)
         {
             var sourceKey = source?.SourceKey?.Trim();
             if (string.Equals(sourceKey, "Steam", StringComparison.OrdinalIgnoreCase))
             {
-                return "LOCPlayAch_ManualAchievements_Schema_SteamAuthRequired";
+                return SignInRequiredKey;
             }
 
             if (string.Equals(sourceKey, "Exophase", StringComparison.OrdinalIgnoreCase))
             {
                 return probeResult?.Outcome == AuthOutcome.ProbeFailed
                     ? "LOCPlayAch_ManualAchievements_ExophaseAuthCheckFailed"
-                    : "LOCPlayAch_ManualAchievements_ExophaseAuthRequired";
+                    : SignInRequiredKey;
             }
 
             return "LOCPlayAch_Status_AuthRequired";

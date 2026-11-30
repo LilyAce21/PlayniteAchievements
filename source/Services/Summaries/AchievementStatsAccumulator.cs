@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using PlayniteAchievements.Models.Achievements;
+using PlayniteAchievements.Services.Achievements;
 using PlayniteAchievements.ViewModels;
 using PlayniteAchievements.ViewModels.Items;
 
@@ -48,6 +49,10 @@ namespace PlayniteAchievements.Services.Summaries
                 stats.PrestigeScoreTotal,
                 achievement.PrestigeScore);
             AddTrophyTotal(stats, achievement.TrophyType);
+            stats.PlatformScorePointsTotal = AchievementGameStats.AddClamped(
+                stats.PlatformScorePointsTotal,
+                achievement.Points ?? 0);
+            stats.Tags.Add(achievement.Tags, achievement.Rarity, achievement.TrophyType, achievement.IsCapstone, achievement.Unlocked);
 
             if (!achievement.Unlocked)
             {
@@ -61,6 +66,7 @@ namespace PlayniteAchievements.Services.Summaries
                 achievement.CollectionScore,
                 achievement.PrestigeScore,
                 achievement.Points ?? 0,
+                AchievementTagHelper.IsSoftcore(achievement.Tags),
                 achievement.UnlockTimeUtc);
         }
 
@@ -83,6 +89,15 @@ namespace PlayniteAchievements.Services.Summaries
                 stats.PrestigeScoreTotal,
                 achievement.PrestigeScore);
             AddTrophyTotal(stats, achievement.TrophyType);
+            stats.PlatformScorePointsTotal = AchievementGameStats.AddClamped(
+                stats.PlatformScorePointsTotal,
+                achievement.Points);
+            stats.Tags.Add(
+                achievement.Tags,
+                achievement.Rarity,
+                achievement.TrophyType,
+                achievement.IsCapstone,
+                treatItemAsUnlocked || achievement.Unlocked);
 
             if (!treatItemAsUnlocked && !achievement.Unlocked)
             {
@@ -96,6 +111,7 @@ namespace PlayniteAchievements.Services.Summaries
                 achievement.CollectionScore,
                 achievement.PrestigeScore,
                 achievement.Points,
+                AchievementTagHelper.IsSoftcore(achievement.Tags),
                 achievement.UnlockTimeUtc);
         }
 
@@ -118,6 +134,7 @@ namespace PlayniteAchievements.Services.Summaries
             int collectionScore,
             int prestigeScore,
             int points,
+            bool softcore,
             DateTime? unlockTimeUtc)
         {
             stats.UnlockedAchievements++;
@@ -126,6 +143,10 @@ namespace PlayniteAchievements.Services.Summaries
             stats.CollectionScore = AchievementGameStats.AddClamped(stats.CollectionScore, collectionScore);
             stats.PrestigeScore = AchievementGameStats.AddClamped(stats.PrestigeScore, prestigeScore);
             stats.Points = AchievementGameStats.AddClamped(stats.Points, points);
+            if (!softcore)
+            {
+                stats.PlatformScorePoints = AchievementGameStats.AddClamped(stats.PlatformScorePoints, points);
+            }
 
             if (!unlockTimeUtc.HasValue)
             {

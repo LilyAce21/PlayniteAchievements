@@ -996,6 +996,9 @@ namespace PlayniteAchievements.Models
         public AchievementRarityStats RareAndUltraRare => ModernTheme.RareAndUltraRare ?? EmptyRarityStats;
 
         [DontSerialize]
+        public List<AchievementTagStats> TagStats => ModernTheme.TagStats;
+
+        [DontSerialize]
         public List<AchievementDetail> DynamicAchievements => ModernTheme.DynamicAchievements ?? EmptyAchievementList;
 
         [DontSerialize]
@@ -1439,7 +1442,7 @@ namespace PlayniteAchievements.Models
         }
 
         [DontSerialize]
-        public ObservableCollection<FriendAchievementDisplayItem> DynamicFriendAchievements
+        public IReadOnlyList<FriendAchievementDisplayItem> DynamicFriendAchievements
         {
             get => ModernTheme.DynamicFriendAchievements;
             set => ModernTheme.DynamicFriendAchievements = value;
@@ -2069,7 +2072,6 @@ namespace PlayniteAchievements.Models
 
         // === SuccessStory Compatibility ===
 
-
         [DontSerialize]
         public AchievementRarityStats NoCommon => Uncommon;
 
@@ -2181,6 +2183,13 @@ namespace PlayniteAchievements.Models
         }
 
         [DontSerialize]
+        public List<AchievementTagStats> TotalTagStats
+        {
+            get => ModernTheme.TotalTagStats;
+            set => ModernTheme.TotalTagStats = value;
+        }
+
+        [DontSerialize]
         public int CollectorScore
         {
             get => ModernTheme.CollectorScore;
@@ -2248,6 +2257,55 @@ namespace PlayniteAchievements.Models
         {
             get => ModernTheme.PrestigeMastery;
             set => ModernTheme.PrestigeMastery = value;
+        }
+
+        [DontSerialize]
+        public int GamerscoreScore
+        {
+            get => ModernTheme.GamerscoreScore;
+            set => ModernTheme.GamerscoreScore = value;
+        }
+
+        [DontSerialize]
+        public int GamerscoreTotal
+        {
+            get => ModernTheme.GamerscoreTotal;
+            set => ModernTheme.GamerscoreTotal = value;
+        }
+
+        [DontSerialize]
+        public int EpicXpScore
+        {
+            get => ModernTheme.EpicXpScore;
+            set => ModernTheme.EpicXpScore = value;
+        }
+
+        [DontSerialize]
+        public int EpicXpTotal
+        {
+            get => ModernTheme.EpicXpTotal;
+            set => ModernTheme.EpicXpTotal = value;
+        }
+
+        [DontSerialize]
+        public int RetroPointsScore
+        {
+            get => ModernTheme.RetroPointsScore;
+            set => ModernTheme.RetroPointsScore = value;
+        }
+
+        [DontSerialize]
+        public int RetroPointsTotal
+        {
+            get => ModernTheme.RetroPointsTotal;
+            set => ModernTheme.RetroPointsTotal = value;
+        }
+
+        [DontSerialize]
+        public List<PointsScoreItem> PointsScores
+        {
+            get => ModernTheme.PointsScores;
+            set => ModernTheme.PointsScores = value;
         }
 
         [DontSerialize]
@@ -2567,6 +2625,7 @@ namespace PlayniteAchievements.Models
             // inline-surface overrides. The parameterless ctor used for deserialization leaves
             // them empty so a loaded config is taken verbatim.
             Persisted.ResourceOverrides = PersistedSettings.CreateDefaultResourceOverrides();
+            Persisted.MetadataPlatformChoices = PersistedSettings.CreateDefaultMetadataPlatformChoices();
         }
 
         #endregion

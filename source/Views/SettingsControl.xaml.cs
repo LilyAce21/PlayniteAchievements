@@ -25,6 +25,8 @@ namespace PlayniteAchievements.Views
     {
         private readonly PlayniteAchievementsPlugin _plugin;
         private bool _windowPlacementAttached;
+        private Window _hostWindow;
+        private bool _disposed;
         private readonly PlayniteAchievementsSettingsViewModel _settingsViewModel;
         private readonly ILogger _logger;
         private readonly ProviderRegistry _providerRegistry;
@@ -35,6 +37,25 @@ namespace PlayniteAchievements.Views
         private ThemeMigrationController _themeMigrationController;
         private GeneralSettingsTab _generalSettingsTab;
         private Settings.Notifications.NotificationsSettingsTab _notificationsSettingsTab;
+        private Settings.Workshop.WorkshopSettingsTab _workshopSettingsTab;
+        private Settings.Metadata.MetadataSettingsTab _metadataSettingsTab;
+        private bool _friendsSettingsTabBuilt;
+        private string _pendingWorkshopPageKey;
+
+        /// <summary>
+        /// The place the next SettingsControl should open on. Set by the plugin before it asks
+        /// Playnite for the settings dialog, which takes no arguments, and consumed once.
+        /// </summary>
+        internal static SettingsNavigationRequest PendingNavigation { get; set; }
+
+        private static WeakReference<SettingsControl> _live;
+
+        /// <summary>
+        /// The settings view on screen, or null when no settings window is open. Set when a view
+        /// loads; a view that has unloaded is no longer live.
+        /// </summary>
+        internal static SettingsControl Live =>
+            _live != null && _live.TryGetTarget(out var control) && control.IsLoaded ? control : null;
         private LegacyNotificationSettingsControl _legacyNotificationSettingsControl;
         private bool _providerNavigationBuilt;
         private readonly HashSet<string> _autoAuthCheckedProviders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -66,6 +87,22 @@ namespace PlayniteAchievements.Views
             set => SetValue(SelectedProviderNavigationItemProperty, value);
         }
 
+        public ObservableCollection<ProviderNavigationItem> ForkProviderNavigationItems { get; } =
+            new ObservableCollection<ProviderNavigationItem>();
+
+        public static readonly DependencyProperty SelectedForkProviderNavigationItemProperty =
+            DependencyProperty.Register(
+                nameof(SelectedForkProviderNavigationItem),
+                typeof(ProviderNavigationItem),
+                typeof(SettingsControl),
+                new PropertyMetadata(null, OnSelectedProviderNavigationItemChanged));
+
+        public ProviderNavigationItem SelectedForkProviderNavigationItem
+        {
+            get => (ProviderNavigationItem)GetValue(SelectedForkProviderNavigationItemProperty);
+            set => SetValue(SelectedForkProviderNavigationItemProperty, value);
+        }
+
         /// <summary>
         /// Set before opening settings to navigate directly to a provider tab.
         /// Cleared after use.
@@ -94,58 +131,25 @@ namespace PlayniteAchievements.Views
             // Playnite does not reliably set DataContext for settings views.
             // Bind directly to the settings model so XAML uses {Binding SomeSetting}.
             DataContext = _settingsViewModel.Settings;
-            if (FriendsSettingsContent != null)
-            {
-                FriendsSettingsContent.Content = new FriendsSettingsTab(
-                    _settingsViewModel.Settings,
-                    _plugin,
-                    _providerRegistry,
-                    _logger);
-            }
+            ForkPerformanceSettingsContent.Content = new ForkPerformanceSettingsSection();
+            ForkGeneralSettingsContent.Content = new ForkGeneralSettingsSection(
+                _settingsViewModel.Settings, _plugin);
 
             _themeMigrationController = new ThemeMigrationController(
                 _settingsViewModel.Settings,
                 _plugin,
                 _logger);
 
-            if (DisplaySettingsContent != null)
-            {
-                _displaySettingsTab = new DisplaySettingsTab(
-                    _settingsViewModel.Settings,
-                    _plugin,
-                    _logger,
-                    _pickColor,
-                    _themeMigrationController,
-                    () => _themesSettingsTab?.RefreshAfterDisplaySettingsReset());
-                DisplaySettingsContent.Content = _displaySettingsTab;
-            }
+            // Tabs are built the first time they are shown, so opening settings builds only the
+            // visible tab instead of every tab and its first page.
+            var pending = PendingNavigation;
+            PendingNavigation = null;
+            _pendingWorkshopPageKey = string.Equals(pending?.TabKey, SettingsNavigationRequest.WorkshopTab, StringComparison.Ordinal)
+                ? pending.PageKey
+                : null;
+            EnsureTabContent(SettingsTabControl.SelectedItem as TabItem ?? GeneralTab);
 
-            if (ThemesSettingsContent != null)
-            {
-                _themesSettingsTab = new Settings.Themes.ThemesSettingsTab(
-                    _settingsViewModel.Settings,
-                    _themeMigrationController);
-                ThemesSettingsContent.Content = _themesSettingsTab;
-            }
-
-            if (GeneralSettingsContent != null)
-            {
-                _generalSettingsTab = new GeneralSettingsTab(
-                    _settingsViewModel.Settings,
-                    _plugin,
-                    _logger,
-                    JumpToTab);
-                GeneralSettingsContent.Content = _generalSettingsTab;
-            }
-
-            if (NotificationsSettingsContent != null)
-            {
-                _notificationsSettingsTab = new Settings.Notifications.NotificationsSettingsTab(
-                    _settingsViewModel.Settings,
-                    _plugin,
-                    _logger);
-                NotificationsSettingsContent.Content = _notificationsSettingsTab;
-            }
+            NavigateTo(pending);
 
             _settingsViewModel.Settings.PropertyChanged += Settings_PropertyChanged;
             AttachPersistedSettings(_settingsViewModel.Settings.Persisted);
@@ -182,7 +186,78 @@ namespace PlayniteAchievements.Views
                 }
 
                 AttachSettingsWindowPlacement();
+                DisposeWithHostWindow();
+                _live = new WeakReference<SettingsControl>(this);
             };
+        }
+
+        // Playnite builds a new view for every settings open and does not dispose the old one, so
+        // the view releases its subscriptions to the plugin's settings when its window closes.
+        // Not on Unloaded: the shared add-ons window unloads the view when another add-on is
+        // picked and loads it again on return.
+        private void DisposeWithHostWindow()
+        {
+            if (_hostWindow != null)
+            {
+                return;
+            }
+
+            _hostWindow = Window.GetWindow(this);
+            if (_hostWindow != null)
+            {
+                _hostWindow.Closed += HostWindow_Closed;
+            }
+        }
+
+        private void HostWindow_Closed(object sender, EventArgs e)
+        {
+            if (_hostWindow != null)
+            {
+                _hostWindow.Closed -= HostWindow_Closed;
+            }
+
+            Dispose();
+        }
+
+        /// <summary>
+        /// Switches to a place in the settings: the tab, then the tab's page, and on the
+        /// notification Appearance page the platform and surface.
+        /// </summary>
+        internal void NavigateTo(SettingsNavigationRequest request)
+        {
+            if (string.IsNullOrEmpty(request?.TabKey))
+            {
+                return;
+            }
+
+            JumpToTab(request.TabKey);
+            switch (request.TabKey)
+            {
+                case SettingsNavigationRequest.DisplayTab:
+                    if (!string.IsNullOrEmpty(request.PageKey))
+                    {
+                        _displaySettingsTab?.NavigateToPage(request.PageKey);
+                    }
+
+                    break;
+                case SettingsNavigationRequest.NotificationsTab:
+                    _notificationsSettingsTab?.NavigateTo(request);
+                    break;
+                case SettingsNavigationRequest.WorkshopTab:
+                    if (!string.IsNullOrEmpty(request.PageKey))
+                    {
+                        _workshopSettingsTab?.NavigateToPage(request.PageKey);
+                    }
+
+                    break;
+                case SettingsNavigationRequest.MetadataTab:
+                    if (!string.IsNullOrEmpty(request.PageKey))
+                    {
+                        _metadataSettingsTab?.NavigateToPage(request.PageKey);
+                    }
+
+                    break;
+            }
         }
 
         // -----------------------------
@@ -201,6 +276,7 @@ namespace PlayniteAchievements.Views
             }
 
             ProviderNavigationItems.Clear();
+            ForkProviderNavigationItems.Clear();
 
             foreach (var providerKey in _providerRegistry.GetSettingsViewProviderKeys())
             {
@@ -235,10 +311,20 @@ namespace PlayniteAchievements.Views
                 }
                 else
                 {
-                    settingsViewFactory = () => _providerRegistry.CreateSettingsView(providerKey);
+                    settingsViewFactory = () =>
+                    {
+                        var view = _providerRegistry.CreateSettingsView(providerKey);
+                        if (view is Providers.Steam.SteamSettingsView steamView)
+                        {
+                            steamView.ShowSecondarySettings(false);
+                        }
+                        return view;
+                    };
                 }
 
-                ProviderNavigationItems.Add(new ProviderNavigationItem(
+                var navigationItems = string.Equals(providerKey, "Local", StringComparison.OrdinalIgnoreCase)
+                    ? ForkProviderNavigationItems : ProviderNavigationItems;
+                navigationItems.Add(new ProviderNavigationItem(
                     providerKey,
                     displayName,
                     GetProviderSettingsGroupName(providerKey),
@@ -248,6 +334,42 @@ namespace PlayniteAchievements.Views
                     settingsViewFactory,
                     redirectProviderKey,
                     subtitle));
+
+                if (string.Equals(providerKey, "Local", StringComparison.OrdinalIgnoreCase))
+                {
+                    ForkProviderNavigationItems.Add(new ProviderNavigationItem(
+                        "LocalNativeSources", "Native source folders", "Local", iconKey, colorHex,
+                        settings, () => new Providers.Local.NativeSourcesSettingsView()));
+                    foreach (var nativeSource in Providers.Local.NativeSourceCatalog.DisplayOrder.Where(source => source.Key != "auto"))
+                    {
+                        var group = Providers.Local.NativeSourceCatalog.IsEmulator(nativeSource.Key)
+                            ? "Emulators" : "PC ports & community patches";
+                        var nativeSettings = (Providers.Local.LocalSettings)settings;
+                        var nativeIconKey = Providers.Local.NativeSourceIconService.IconKey(nativeSource, nativeSettings);
+                        var nativeColorHex = Providers.Local.NativeSourceIconService.Color(nativeSource, nativeSettings);
+                        ForkProviderNavigationItems.Add(new ProviderNavigationItem(
+                            "LocalNativeSource:" + nativeSource.Key, nativeSource.Name, group, nativeIconKey, nativeColorHex,
+                            settings, () => new Providers.Local.NativeSourcesSettingsView(nativeSource.Key),
+                            iconKeyResolver: () => Providers.Local.NativeSourceIconService.IconKey(nativeSource, nativeSettings),
+                            iconColorResolver: () => Providers.Local.NativeSourceIconService.Color(nativeSource, nativeSettings)));
+                    }
+                }
+
+                if (string.Equals(providerKey, "Steam", StringComparison.OrdinalIgnoreCase))
+                {
+                    ForkProviderNavigationItems.Add(new ProviderNavigationItem(
+                        providerKey, displayName, GetProviderSettingsGroupName(providerKey),
+                        iconKey, colorHex, settings,
+                        () =>
+                        {
+                            var view = _providerRegistry.CreateSettingsView(providerKey);
+                            if (view is Providers.Steam.SteamSettingsView steamView)
+                            {
+                                steamView.ShowSecondarySettings(true);
+                            }
+                            return view;
+                        }));
+                }
             }
 
             if (selectDefault && SelectedProviderNavigationItem == null && ProviderNavigationItems.Count > 0)
@@ -256,6 +378,10 @@ namespace PlayniteAchievements.Views
             }
 
             _providerNavigationBuilt = true;
+            if (selectDefault && SelectedForkProviderNavigationItem == null && ForkProviderNavigationItems.Count > 0)
+            {
+                SelectedForkProviderNavigationItem = ForkProviderNavigationItems[0];
+            }
             _logger?.Info($"Built {ProviderNavigationItems.Count} platform navigation items");
         }
 
@@ -301,7 +427,8 @@ namespace PlayniteAchievements.Views
             }
 
             if (token.IsCancellationRequested ||
-                !ReferenceEquals(SelectedProviderNavigationItem, item))
+                (!ReferenceEquals(SelectedProviderNavigationItem, item) &&
+                 !ReferenceEquals(SelectedForkProviderNavigationItem, item)))
             {
                 return;
             }
@@ -366,43 +493,83 @@ namespace PlayniteAchievements.Views
             PendingNavigationProviderKey = null;
 
             // Find and select the provider navigation item matching the target key
-            var targetItem = ProviderNavigationItems?.FirstOrDefault(x =>
+            var targetItem = ProviderNavigationItems.Concat(ForkProviderNavigationItems).FirstOrDefault(x =>
                 string.Equals(x.ProviderKey, targetKey, StringComparison.OrdinalIgnoreCase));
 
             if (targetItem != null)
             {
                 // Ensure Providers tab is visible
-                if (ProvidersTab != null)
+                if (ForkProviderNavigationItems.Contains(targetItem))
+                {
+                    SettingsTabControl.SelectedItem = SantodanForkTab;
+                    ForkSettingsTabControl.SelectedItem = ForkPlatformsTab;
+                    SelectedForkProviderNavigationItem = targetItem;
+                }
+                else if (ProvidersTab != null)
                 {
                     SettingsTabControl.SelectedItem = ProvidersTab;
+                    SelectedProviderNavigationItem = targetItem;
                 }
 
-                SelectedProviderNavigationItem = targetItem;
                 _logger?.Info($"Navigated to pending provider: {targetKey}");
             }
         }
 
         private void TabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (!(sender is TabControl)) return;
+            if (!(sender is TabControl) || !ReferenceEquals(e.OriginalSource, sender)) return;
+
+            // SelectionChanged bubbles up from lists and dropdowns inside the tabs.
+            // The Santodan-Fork tab holds its own nested tab control that shares this handler.
+            if (!ReferenceEquals(e.OriginalSource, SettingsTabControl) &&
+                !ReferenceEquals(e.OriginalSource, ForkSettingsTabControl)) return;
 
             // Inspect the newly selected TabItem by name (uses x:Name from XAML)
             if (e.AddedItems == null || e.AddedItems.Count == 0) return;
             if (e.AddedItems[0] is not TabItem selected) return;
 
+            EnsureTabContent(selected);
+
             var name = selected.Name ?? string.Empty;
 
-            if (string.Equals(name, "ProvidersTab", StringComparison.OrdinalIgnoreCase))
+            if (ReferenceEquals(selected, SantodanForkTab))
+            {
+                // Opening the fork tab shows whichever nested page was last selected, so build that one.
+                if (ForkSettingsTabControl?.SelectedItem is TabItem forkSelected)
+                {
+                    EnsureForkTabContent(forkSelected);
+                }
+            }
+            else if (ForkSettingsTabControl != null && ForkSettingsTabControl.Items.Contains(selected))
+            {
+                EnsureForkTabContent(selected);
+            }
+            else if (string.Equals(name, "ProvidersTab", StringComparison.OrdinalIgnoreCase))
             {
                 BuildProviderNavigationItems(selectDefault: string.IsNullOrWhiteSpace(PendingNavigationProviderKey));
                 NavigateToPendingProvider();
             }
-            else if (string.Equals(name, "ForkThemeMigrationTab", StringComparison.OrdinalIgnoreCase))
+        }
+
+        /// <summary>Builds the content of a page inside the Santodan-Fork tab when it is shown.</summary>
+        private void EnsureForkTabContent(TabItem forkTab)
+        {
+            if (forkTab == null)
+            {
+                return;
+            }
+
+            if (ReferenceEquals(forkTab, ForkPlatformsTab))
+            {
+                BuildProviderNavigationItems(selectDefault: string.IsNullOrWhiteSpace(PendingNavigationProviderKey));
+                NavigateToPendingProvider();
+            }
+            else if (ReferenceEquals(forkTab, ForkThemeMigrationTab))
             {
                 EnsureLegacyNotificationSettingsContent();
                 _legacyNotificationSettingsControl?.RefreshThemeMigrationContent();
             }
-            else if (string.Equals(name, "AchievementNotificationsTab", StringComparison.OrdinalIgnoreCase))
+            else if (ReferenceEquals(forkTab, AchievementNotificationsTab))
             {
                 EnsureLegacyNotificationSettingsContent();
             }
@@ -439,12 +606,101 @@ namespace PlayniteAchievements.Views
             }
         }
 
+        /// <summary>
+        /// Builds a tab's content the first time the tab is shown. Each tab keeps its content
+        /// once built.
+        /// </summary>
+        private void EnsureTabContent(TabItem tab)
+        {
+            if (tab == null)
+            {
+                return;
+            }
+
+            if (ReferenceEquals(tab, GeneralTab) && _generalSettingsTab == null && GeneralSettingsContent != null)
+            {
+                _generalSettingsTab = new GeneralSettingsTab(
+                    _settingsViewModel.Settings,
+                    _plugin,
+                    _logger,
+                    JumpToTab);
+                GeneralSettingsContent.Content = _generalSettingsTab;
+            }
+            else if (ReferenceEquals(tab, FriendsTab) && !_friendsSettingsTabBuilt && FriendsSettingsContent != null)
+            {
+                _friendsSettingsTabBuilt = true;
+                FriendsSettingsContent.Content = new FriendsSettingsTab(
+                    _settingsViewModel.Settings,
+                    _plugin,
+                    _providerRegistry,
+                    _logger);
+            }
+            else if (ReferenceEquals(tab, MetadataTab) && _metadataSettingsTab == null && MetadataSettingsContent != null)
+            {
+                MetadataSettingsContent.Content = _metadataSettingsTab = new Settings.Metadata.MetadataSettingsTab(
+                    _settingsViewModel.Settings,
+                    _plugin,
+                    _providerRegistry);
+            }
+            else if (ReferenceEquals(tab, DisplayTab) && _displaySettingsTab == null && DisplaySettingsContent != null)
+            {
+                _displaySettingsTab = new DisplaySettingsTab(
+                    _settingsViewModel.Settings,
+                    _plugin,
+                    _logger,
+                    _pickColor,
+                    _themeMigrationController,
+                    () => _themesSettingsTab?.RefreshAfterDisplaySettingsReset());
+                DisplaySettingsContent.Content = _displaySettingsTab;
+            }
+            else if (ReferenceEquals(tab, ThemesTab) && _themesSettingsTab == null && ThemesSettingsContent != null)
+            {
+                _themesSettingsTab = new Settings.Themes.ThemesSettingsTab(
+                    _settingsViewModel.Settings,
+                    _themeMigrationController);
+                ThemesSettingsContent.Content = _themesSettingsTab;
+            }
+            else if (ReferenceEquals(tab, NotificationsTab) && _notificationsSettingsTab == null && NotificationsSettingsContent != null)
+            {
+                _notificationsSettingsTab = new Settings.Notifications.NotificationsSettingsTab(
+                    _settingsViewModel.Settings,
+                    _plugin,
+                    _logger);
+                NotificationsSettingsContent.Content = _notificationsSettingsTab;
+            }
+            else if (ReferenceEquals(tab, WorkshopTab) && _workshopSettingsTab == null && WorkshopSettingsContent != null)
+            {
+                _workshopSettingsTab = new Settings.Workshop.WorkshopSettingsTab(
+                    _settingsViewModel.Settings,
+                    _plugin,
+                    _logger,
+                    _pendingWorkshopPageKey);
+                _pendingWorkshopPageKey = null;
+                WorkshopSettingsContent.Content = _workshopSettingsTab;
+            }
+        }
+
         // Quick navigation callback used by the General tab's quick-link buttons
         private void JumpToTab(string tabKey)
         {
             TabItem tab;
             switch (tabKey)
             {
+                case "Santodan-Fork":
+                case "ForkGeneral":
+                case "ForkPerformance":
+                case "ForkPlatforms":
+                case "AchievementNotifications":
+                case "ForkThemeMigration":
+                    SettingsTabControl.SelectedItem = SantodanForkTab;
+                    ForkSettingsTabControl.SelectedItem = tabKey == "ForkPerformance"
+                        ? ForkPerformanceTab
+                        : tabKey == "ForkPlatforms"
+                        ? ForkPlatformsTab
+                        : tabKey == "AchievementNotifications"
+                        ? AchievementNotificationsTab
+                        : tabKey == "ForkThemeMigration" ? ForkThemeMigrationTab : ForkGeneralTab;
+                    return;
                 case "Display":
                     tab = DisplayTab;
                     break;
@@ -453,6 +709,15 @@ namespace PlayniteAchievements.Views
                     break;
                 case "Themes":
                     tab = ThemesTab;
+                    break;
+                case "Notifications":
+                    tab = NotificationsTab;
+                    break;
+                case "Workshop":
+                    tab = WorkshopTab;
+                    break;
+                case "Metadata":
+                    tab = MetadataTab;
                     break;
                 case "ThemeMigration":
                     // Theme migration is listed on both Display and Themes. Display is the
@@ -469,6 +734,7 @@ namespace PlayniteAchievements.Views
             }
 
             SettingsTabControl.SelectedItem = tab;
+            EnsureTabContent(tab);
             if (ReferenceEquals(tab, ProvidersTab))
             {
                 BuildProviderNavigationItems();
@@ -483,6 +749,18 @@ namespace PlayniteAchievements.Views
 
         public void Dispose()
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            if (_hostWindow != null)
+            {
+                _hostWindow.Closed -= HostWindow_Closed;
+                _hostWindow = null;
+            }
+
             _autoAuthDebounceCts?.Cancel();
             _autoAuthDebounceCts?.Dispose();
             _autoAuthDebounceCts = null;
@@ -492,7 +770,9 @@ namespace PlayniteAchievements.Views
             _themesSettingsTab?.Dispose();
             _generalSettingsTab?.Dispose();
             _notificationsSettingsTab?.Dispose();
+            _workshopSettingsTab?.Dispose();
             _legacyNotificationSettingsControl?.Dispose();
+            _metadataSettingsTab?.Dispose();
         }
 
         private void Persisted_PropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -500,7 +780,7 @@ namespace PlayniteAchievements.Views
             if (string.IsNullOrEmpty(e?.PropertyName) ||
                 e.PropertyName == nameof(PersistedSettings.ProviderColorOverrides))
             {
-                foreach (var item in ProviderNavigationItems)
+                foreach (var item in ProviderNavigationItems.Concat(ForkProviderNavigationItems))
                 {
                     item.RefreshProviderAppearance();
                 }

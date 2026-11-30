@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PlayniteAchievements.Providers.Exophase;
+using Newtonsoft.Json;
 using System.Linq;
 
 namespace PlayniteAchievements.Tests.Providers
@@ -13,6 +14,16 @@ namespace PlayniteAchievements.Tests.Providers
             Assert.AreEqual("Titanfall 2", ExophaseGameNameMatcher.NormalizeGameName("Titanfall 2 Deluxe Edition"));
             Assert.AreEqual("Titanfall 2", ExophaseGameNameMatcher.NormalizeGameName("Titanfall 2 - Deluxe Edition"));
             Assert.AreEqual("Titanfall 2", ExophaseGameNameMatcher.NormalizeGameName("Titanfall 2 (Deluxe Edition)"));
+        }
+
+        [DataTestMethod]
+        [DataRow("Prince of Persia™: The Lost Crown", "Prince of Persia: The Lost Crown")]
+        [DataRow("Tom Clancy's Rainbow Six® Siege", "Tom Clancy's Rainbow Six Siege")]
+        [DataRow("Assassin's Creed ™ Mirage", "Assassin's Creed Mirage")]
+        [DataRow("Forza Horizon 5 ™ Deluxe Edition", "Forza Horizon 5")]
+        public void NormalizeGameName_StripsTrademarkSymbols(string storeTitle, string expected)
+        {
+            Assert.AreEqual(expected, ExophaseGameNameMatcher.NormalizeGameName(storeTitle));
         }
 
         [TestMethod]
@@ -78,6 +89,13 @@ namespace PlayniteAchievements.Tests.Providers
         }
 
         [TestMethod]
+        public void NormalizeGameNameForSlug_DropsApostrophes()
+        {
+            Assert.AreEqual("marvels-spider-man-remastered", ExophaseGameNameMatcher.NormalizeGameNameForSlug("Marvel’s Spider-Man Remastered"));
+            Assert.AreEqual("deaths-door", ExophaseGameNameMatcher.NormalizeGameNameForSlug("Death's Door"));
+        }
+
+        [TestMethod]
         public void NormalizeGameNameForSlug_StripsEditionAndHyphenates()
         {
             Assert.AreEqual("titanfall-2", ExophaseGameNameMatcher.NormalizeGameNameForSlug("Titanfall 2 Deluxe Edition"));
@@ -130,6 +148,25 @@ namespace PlayniteAchievements.Tests.Providers
             Assert.IsNull(ExophaseGameNameMatcher.SelectBestSearchMatch("Demon's Souls", games, "ps3"));
         }
 
+        [DataTestMethod]
+        [DataRow("vita", "psvita")]
+        [DataRow("psvita", "vita")]
+        [DataRow("ps-vita", "ps-vita")]
+        [DataRow("ps-vita", "psvita")]
+        public void SelectBestSearchMatch_VitaSpellingsMatchEachOther(string rowPlatform, string target)
+        {
+            var games = new[]
+            {
+                SearchRow("Gravity Rush", "gravity-rush-ps4", "ps4"),
+                SearchRow("Gravity Rush", "gravity-rush-psvita", rowPlatform)
+            };
+
+            var match = ExophaseGameNameMatcher.SelectBestSearchMatch("Gravity Rush", games, target);
+
+            Assert.IsNotNull(match);
+            StringAssert.Contains(match.EndpointAwards, "/game/gravity-rush-psvita/");
+        }
+
         [TestMethod]
         public void SelectBestSearchMatch_NoPlatformData_TieYieldsNull()
         {
@@ -170,9 +207,9 @@ namespace PlayniteAchievements.Tests.Providers
         {
             var games = new[]
             {
-                RegionRow("Demon's Souls", "demons-souls", "NA", "ps3"),
-                RegionRow("Demon's Souls", "demons-souls-2", "EU", "ps3"),
-                RegionRow("Demon's Souls", "demons-souls-3", "AS", "ps3")
+                RegionRow("Demon's Souls", "demons-souls", "north-america", "ps3"),
+                RegionRow("Demon's Souls", "demons-souls-2", "europe", "ps3"),
+                RegionRow("Demon's Souls", "demons-souls-3", "asia", "ps3")
             };
 
             var match = ExophaseGameNameMatcher.SelectBestSearchMatch("Demon's Souls", games, "ps3", "eu");
@@ -182,18 +219,21 @@ namespace PlayniteAchievements.Tests.Providers
         }
 
         [TestMethod]
-        public void SelectBestSearchMatch_RegionHint_TreatsUsAndNaAsEquivalent()
+        public void SearchRows_DeserializeRegionsList()
         {
-            var games = new[]
-            {
-                RegionRow("Demon's Souls", "demons-souls-2", "EU", "ps3"),
-                RegionRow("Demon's Souls", "demons-souls", "US", "ps3")
-            };
+            // Trimmed from a live archive search for "Demon's Souls".
+            const string json = @"{""success"":true,""games"":{""list"":[
+                {""title"":""Demon's Souls"",""platforms"":[{""name"":""PS5"",""slug"":""ps5""}],""regions"":null,
+                 ""endpoint_awards"":""https://www.exophase.com/game/demons-souls-psn/trophies/""},
+                {""title"":""Demon's Souls"",""platforms"":[{""name"":""PS3"",""slug"":""ps3""}],
+                 ""regions"":[{""termTaxonomyId"":127591,""termId"":69670,""name"":""Europe"",""slug"":""europe""}],
+                 ""endpoint_awards"":""https://www.exophase.com/game/demons-souls-2/trophies/""}]}}";
 
-            var match = ExophaseGameNameMatcher.SelectBestSearchMatch("Demon's Souls", games, "ps3", "na");
+            var rows = JsonConvert.DeserializeObject<ExophaseSearchResult>(json).Games.List;
 
-            Assert.IsNotNull(match);
-            StringAssert.Contains(match.EndpointAwards, "/game/demons-souls/");
+            Assert.IsNull(rows[0].GetRegionNames());
+            Assert.AreEqual("Europe", rows[1].GetRegionNames());
+            Assert.AreEqual("eu", ExophaseGameNameMatcher.MapRegionSlugToHint(rows[1].Regions[0].Slug));
         }
 
         [TestMethod]
@@ -238,10 +278,10 @@ namespace PlayniteAchievements.Tests.Providers
             Assert.IsNull(ExophaseGameNameMatcher.MapPsnContentIdToRegionHint(null));
         }
 
-        private static ExophaseGame RegionRow(string title, string slug, string region, params string[] platformSlugs)
+        private static ExophaseGame RegionRow(string title, string slug, string regionSlug, params string[] platformSlugs)
         {
             var row = SearchRow(title, slug, platformSlugs);
-            row.Region = region;
+            row.Regions = new System.Collections.Generic.List<ExophaseRegion> { new ExophaseRegion { Name = regionSlug, Slug = regionSlug } };
             return row;
         }
 

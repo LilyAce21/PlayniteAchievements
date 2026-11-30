@@ -92,6 +92,7 @@
                        RenderOptions.BitmapScalingMode="HighQuality"
                        helpers:AsyncImage.Uri="{Binding DisplayIcon, Mode=OneWay}"
                        helpers:AsyncImage.DecodePixel="128"
+                       helpers:RoundedClip.Radius="{DynamicResource PlayAch.Radius.AchievementIcon}"
                        Visibility="{Binding DisplayIcon, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
 
                 <StackPanel x:Name="TitleStack" Margin="{StaticResource PlayAch.Thickness.Top.Sm}">
@@ -164,7 +165,7 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock Style="{StaticResource PlayAch.Screenshot.InfoLabel}"
-                               Text="{DynamicResource LOCPlayAch_Common_Label_Category}"/>
+                               Text="{DynamicResource LOCPlayAch_Common_Category}"/>
                     <TextBlock Grid.Column="1"
                                Style="{StaticResource PlayAch.Screenshot.InfoValue}"
                                Text="{Binding CategoryLabelPathDisplay, Mode=OneWay}"/>
@@ -173,16 +174,16 @@
 
             <StackPanel x:Name="DetailsSecondary" Grid.Row="2" VerticalAlignment="Top">
                 <Grid Style="{StaticResource PlayAch.Screenshot.InfoRow}"
-                      Visibility="{Binding CategoryTypeDisplay, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
+                      Visibility="{Binding TagsDisplay, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" SharedSizeGroup="InfoLabel"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock Style="{StaticResource PlayAch.Screenshot.InfoLabel}"
-                               Text="{DynamicResource LOCPlayAch_Common_Label_Type}"/>
+                               Text="{DynamicResource LOCPlayAch_Common_Tags}"/>
                     <TextBlock Grid.Column="1"
                                Style="{StaticResource PlayAch.Screenshot.InfoValue}"
-                               Text="{Binding CategoryTypeDisplay, Mode=OneWay}"/>
+                               Text="{Binding TagsDisplay, Mode=OneWay}"/>
                 </Grid>
 
                 <Grid Style="{StaticResource PlayAch.Screenshot.InfoRow}"

@@ -20,7 +20,12 @@ namespace PlayniteAchievements.Models.Settings
         ScreenshotSlideshow = 9,
         RecentAchievements = 10,
         GameSummaries = 11,
-        ActivityCalendar = 13
+        ActivityCalendar = 13,
+        Image = 14,
+        Text = 15,
+        FriendUnlocks = 16,
+        FriendLeaderboard = 17,
+        FriendGames = 18
     }
 
     public enum ShowcasePageTemplate
@@ -34,6 +39,10 @@ namespace PlayniteAchievements.Models.Settings
         Library = 6
     }
 
+    /// <summary>
+    /// Legacy Scores widget card choice, read only to migrate a widget saved before each Scores
+    /// widget held one card (see ShowcaseWidgetOptions.GetScoreCardType).
+    /// </summary>
     public enum ShowcaseScoreMode
     {
         Dual = 0,
@@ -42,9 +51,8 @@ namespace PlayniteAchievements.Models.Settings
     }
 
     /// <summary>
-    /// Which score cards carry the score-over-time line under them. Shares the vocabulary of
-    /// <see cref="ShowcaseScoreMode"/> so the two options in the Scores widget editor read as a
-    /// pair, with None added because the chart, unlike the cards, can be off entirely.
+    /// Legacy score-over-time choice, read only to migrate a widget saved before each Scores
+    /// widget held one card (see ShowcaseWidgetOptions.GetScoreHistoryShown).
     /// </summary>
     public enum ShowcaseScoreHistoryMode
     {
@@ -54,11 +62,47 @@ namespace PlayniteAchievements.Models.Settings
         None = 3
     }
 
+
     public enum ShowcasePieMode
     {
         CompletedGames = 0,
         Provider = 1,
         Rarity = 2,
+        Trophy = 3,
+
+        /// <summary>Unlocked achievements per achievement tag; an achievement counts under each of its tags.</summary>
+        Tag = 4
+    }
+
+    /// <summary>What a Provider pie's slices count.</summary>
+    public enum ShowcasePieCount
+    {
+        /// <summary>Unlocked achievements per platform, then the locked ones.</summary>
+        Achievements = 0,
+
+        /// <summary>Completed games per platform, then the games not completed.</summary>
+        CompletedGames = 1
+    }
+
+    /// <summary>What a Timeline's bars count.</summary>
+    public enum ShowcaseTimelineCount
+    {
+        Unlocks = 0,
+
+        /// <summary>Games completed, each on the day it was completed.</summary>
+        Completions = 1
+    }
+
+    /// <summary>What each Timeline bar is split into, as stacked segments.</summary>
+    public enum ShowcaseTimelineSplit
+    {
+        None = 0,
+        Platform = 1,
+
+        /// <summary>One segment per rarity tier of the unlocked achievements.</summary>
+        Rarity = 2,
+
+        /// <summary>One segment per trophy type of the unlocked achievements.</summary>
         Trophy = 3
     }
 
@@ -67,6 +111,19 @@ namespace PlayniteAchievements.Models.Settings
     /// completions medal outright rather than adding to them, so a PlayStation-shaped library
     /// reads as trophies and nothing else; Both shows the rarity row followed by the grades.
     /// </summary>
+    /// <summary>What a points card shows in its icon slot while its control bar narrows it to one game.</summary>
+    public enum ShowcaseScoreCardArt
+    {
+        /// <summary>The platform's icon, as with several games.</summary>
+        ProviderIcon = 0,
+
+        /// <summary>The game's cover image.</summary>
+        GameCover = 1,
+
+        /// <summary>The game's icon.</summary>
+        GameIcon = 2
+    }
+
     /// <summary>How the profile card arranges its avatar, text, medals and stat strip.</summary>
     public enum ShowcaseProfileLayout
     {
@@ -80,11 +137,19 @@ namespace PlayniteAchievements.Models.Settings
         Stacked = 2
     }
 
+    /// <summary>
+    /// The profile card's former single Medals choice, read only to carry a saved choice into
+    /// its medal rows (ShowcaseWidgetOptions.GetProfileMedalRows).
+    /// </summary>
     public enum ShowcaseProfileMedalMode
     {
         Rarity = 0,
         Trophy = 1,
-        Both = 2
+        Both = 2,
+        None = 3,
+
+        /// <summary>One medal per platform: its icon and the points earned there.</summary>
+        Points = 4
     }
 
     public enum ShowcasePointsGrouping
@@ -93,12 +158,17 @@ namespace PlayniteAchievements.Models.Settings
         Game = 1
     }
 
+    // 2 was Pinned, now the Recent source with an achievement collection; a stored "Pinned" no
+    // longer parses (ShowcaseWidgetOptions.GetCollectionType reads it as that collection).
+    // 1 was Rarest and 3 Capstones, now All sorted by rarity and All with the bar's Capstone
+    // filter (ShowcaseWidgetOptions.MigrateAchievementMosaicSource).
     public enum ShowcaseMosaicSource
     {
-        Recent = 0,
-        Rarest = 1,
-        Pinned = 2,
-        Capstones = 3,
+        /// <summary>
+        /// Every unlocked achievement, newest first; with an achievement collection, that
+        /// collection's pins in pin order.
+        /// </summary>
+        All = 0,
 
         /// <summary>
         /// Locked achievements worth hunting next. Unlike every other source these rows are not in
@@ -150,12 +220,7 @@ namespace PlayniteAchievements.Models.Settings
         Framed = 3
     }
 
-    public enum ShowcaseSlideshowSource
-    {
-        All = 0,
-        GameCollection = 1,
-        AchievementCollection = 2
-    }
+
 
     /// <summary>What the collapsed Mosaic widget renders: achievement icons or game covers.</summary>
     public enum ShowcaseMosaicContent
@@ -164,12 +229,26 @@ namespace PlayniteAchievements.Models.Settings
         Games = 1
     }
 
+    /// <summary>
+    /// Which pin collection a showcase widget is limited to: none, an achievement collection
+    /// (achievement widgets), or a game collection.
+    /// </summary>
+    public enum ShowcaseCollectionType
+    {
+        None = 0,
+        Achievements = 1,
+        Games = 2
+    }
+
     /// <summary>Row source for the collapsed Achievements Grid widget.</summary>
+    // 1 was Pinned, now the All source with an achievement collection.
     public enum ShowcaseAchievementGridSource
     {
-        /// <summary>Every unlocked achievement. Locked rows never mix in (not even pinned goals).</summary>
+        /// <summary>
+        /// Every unlocked achievement; with an achievement collection, that collection's pins in
+        /// pin order, locked ones included.
+        /// </summary>
         All = 0,
-        Pinned = 1,
 
         /// <summary>
         /// Locked achievements worth hunting next, from the same bounded candidate pool and options
@@ -179,10 +258,10 @@ namespace PlayniteAchievements.Models.Settings
     }
 
     /// <summary>Row source for the collapsed Game Summaries Grid widget.</summary>
+    // 1 was Pinned, now the Library source with a game collection.
     public enum ShowcaseGameGridSource
     {
         Library = 0,
-        Pinned = 1,
         PlayniteFavorites = 2,
 
         /// <summary>The unfinished games closest to done, as the Finish Next game mosaic ranks them.</summary>
@@ -193,6 +272,35 @@ namespace PlayniteAchievements.Models.Settings
     {
         Fit = 0,
         Fill = 1
+    }
+
+    /// <summary>Where the Image and Text widgets place their content across the card.</summary>
+    public enum ShowcaseHorizontalAlignment
+    {
+        Left = 0,
+        Center = 1,
+        Right = 2
+    }
+
+    /// <summary>Where the Image and Text widgets place their content down the card.</summary>
+    public enum ShowcaseVerticalAlignment
+    {
+        Top = 0,
+        Center = 1,
+        Bottom = 2
+    }
+
+    /// <summary>
+    /// The Text widget's size: one of the theme's font size resources, or Custom for the
+    /// widget's own size in pixels.
+    /// </summary>
+    public enum ShowcaseTextSize
+    {
+        Small = 0,
+        Normal = 1,
+        Large = 2,
+        Huge = 3,
+        Custom = 4
     }
 
     /// <summary>
@@ -207,16 +315,17 @@ namespace PlayniteAchievements.Models.Settings
         Bottom = 3
     }
 
+    // 0 was Completed, now the All source with the bar's Progress filter on Complete
+    // (ShowcaseWidgetOptions.MigrateCompletedGameMosaic). 2 was Pinned, now the All source with a
+    // game collection.
     public enum ShowcaseGameMosaicSource
     {
-        Completed = 0,
         All = 1,
-        Pinned = 2,
         PlayniteFavorites = 3,
 
         /// <summary>
         /// The unfinished games closest to being finished: the games counterpart of
-        /// <see cref="ShowcaseMosaicSource.UnlockNext"/>, and the inverse of Completed.
+        /// <see cref="ShowcaseMosaicSource.UnlockNext"/>.
         /// </summary>
         FinishNext = 4
     }
@@ -433,6 +542,15 @@ namespace PlayniteAchievements.Models.Settings
 
         public string WidgetInstanceId { get; set; }
 
+        /// <summary>
+        /// An empty 1x1 block. Pages do not store these: every cell no stored block covers is one,
+        /// made on request (ShowcaseLayoutService.ResolveCell), and Normalize drops any left in
+        /// a page's list.
+        /// </summary>
+        [JsonIgnore]
+        public bool IsImplicit =>
+            RowSpan == 1 && ColumnSpan == 1 && string.IsNullOrWhiteSpace(WidgetInstanceId);
+
         public ShowcaseBlockSettings Clone()
         {
             return new ShowcaseBlockSettings
@@ -453,6 +571,11 @@ namespace PlayniteAchievements.Models.Settings
 
         public string Name { get; set; } = "Showcase";
 
+        /// <summary>
+        /// The blocks the page stores: those holding a widget or spanning more than one cell.
+        /// Every other cell is an implicit empty block, so a page's size in memory and on disk
+        /// follows its widgets and merged blocks, not its row and column counts.
+        /// </summary>
         public List<ShowcaseBlockSettings> Blocks { get; set; } =
             new List<ShowcaseBlockSettings>();
 
@@ -500,7 +623,13 @@ namespace PlayniteAchievements.Models.Settings
 
     public sealed class ShowcaseSettings
     {
-        public const int CurrentLayoutVersion = 1;
+        /// <summary>
+        /// 2: each Scores widget holds one card; loading an older layout splits a legacy Both widget
+        /// into a Collection and a Prestige widget.
+        /// </summary>
+        public const int CurrentLayoutVersion = 2;
+
+        public const int OneCardScoresLayoutVersion = 2;
 
         public const string BuiltInAchievementCollectionId = "default-achievements";
 

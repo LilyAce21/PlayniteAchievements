@@ -194,12 +194,39 @@ namespace PlayniteAchievements.Tests.Services
         }
 
         [TestMethod]
-        public void Derive_InheritsNothingWhenTheyAreSpreadAround()
+        public void Derive_FilesInTheFirstCategoryWhenTheyAreSpreadAround()
         {
             var derived = AutoCapstoneCalculator.Derive(new[]
             {
                 Achievement("a", category: "Story"),
                 Achievement("b", category: "Combat")
+            });
+
+            Assert.AreEqual("Story", derived.Category);
+        }
+
+        [TestMethod]
+        public void Derive_FirstCategoryFollowsTheGamesCategoryOrder()
+        {
+            var derived = AutoCapstoneCalculator.Derive(
+                new[]
+                {
+                    Achievement("a", categoryType: "Base", category: "Story"),
+                    Achievement("b", categoryType: "Base", category: "Combat"),
+                    Achievement("dlc", categoryType: "DLC", category: "Expansion")
+                },
+                categoryOrder: new[] { "Expansion", "Combat", "Story" });
+
+            Assert.AreEqual("Combat", derived.Category);
+        }
+
+        [TestMethod]
+        public void Derive_StaysInDefaultWhenTheDefaultBucketComesFirst()
+        {
+            var derived = AutoCapstoneCalculator.Derive(new[]
+            {
+                Achievement("a"),
+                Achievement("b", category: "Story")
             });
 
             Assert.IsNull(derived.Category);
@@ -331,6 +358,224 @@ namespace PlayniteAchievements.Tests.Services
             Assert.IsFalse(derived.Unlocked);
         }
 
+        [TestMethod]
+        public void DeriveForCapstone_FinishedCategoryBesideUnfinishedUntypedOne_DependsOnScope()
+        {
+            // The reported shape: a capstone sitting in a finished "Base Game" next to an unfinished
+            // category the user drew up for DLC, with no group type to tell it apart. Standing for the
+            // whole game it waits on the DLC; standing for its category it is earned.
+            var achievements = new[]
+            {
+                Achievement("a", unlocked: true, category: "Base Game"),
+                Achievement("b", unlocked: true, category: "Base Game"),
+                Achievement("c", category: "DLC"),
+                Achievement("custom:auto-capstone", category: "Base Game")
+            };
+
+            var wholeGame = AutoCapstoneCalculator.DeriveForCapstone(
+                achievements,
+                "custom:auto-capstone",
+                isWholeGame: true);
+            var category = AutoCapstoneCalculator.DeriveForCapstone(
+                achievements,
+                "custom:auto-capstone",
+                isWholeGame: false);
+
+            Assert.IsFalse(wholeGame.Unlocked);
+            Assert.IsTrue(category.Unlocked);
+        }
+
+        [TestMethod]
+        public void Derive_TakesTheBaseGameKind()
+        {
+            // A PSN game gives its base trophies the kind Base; the capstone shares it.
+            var derived = AutoCapstoneCalculator.Derive(new[]
+            {
+                Achievement("a", categoryType: "Base"),
+                Achievement("b", categoryType: "Base|Missable"),
+                Achievement("dlc", categoryType: "DLC")
+            });
+
+            Assert.AreEqual("Base", derived.CategoryKind);
+        }
+
+        [TestMethod]
+        public void Derive_KindLeavesOutUpdate()
+        {
+            var derived = AutoCapstoneCalculator.Derive(new[]
+            {
+                Achievement("a", categoryType: "Base|Update"),
+                Achievement("b", categoryType: "Base|Update"),
+                Achievement("c", categoryType: "Base")
+            });
+
+            Assert.AreEqual("Base", derived.CategoryKind);
+        }
+
+        [TestMethod]
+        public void Derive_DlcCategoryTakesTheDlcKind()
+        {
+            var derived = AutoCapstoneCalculator.Derive(new[]
+            {
+                Achievement("a", categoryType: "Base", category: "Main"),
+                Achievement("dlc1", categoryType: "DLC", category: "Expansion"),
+                Achievement("dlc2", categoryType: "DLC", category: "Expansion")
+            }, "Expansion");
+
+            Assert.AreEqual("DLC", derived.CategoryKind);
+        }
+
+        [TestMethod]
+        public void Derive_UngroupedGameHasNoKind()
+        {
+            var derived = AutoCapstoneCalculator.Derive(new[]
+            {
+                Achievement("a"),
+                Achievement("b", categoryType: "Missable")
+            });
+
+            Assert.IsNull(derived.CategoryKind);
+        }
+
+        [TestMethod]
+        public void Derive_TagsAreTheUnionOfWhatItStandsFor()
+        {
+            var derived = AutoCapstoneCalculator.Derive(new[]
+            {
+                Tagged("a", "Missable|Collectable"),
+                Tagged("b", "collectible|Challenge"),
+                Tagged("c", null)
+            });
+
+            CollectionAssert.AreEquivalent(
+                new[] { "Missable", "Collectable", "Challenge" },
+                new List<string>(AchievementTagHelper.GetComponents(derived.Tags)));
+        }
+
+        [TestMethod]
+        public void Derive_TagsLeaveOutDerivedKeys()
+        {
+            var derived = AutoCapstoneCalculator.Derive(new[]
+            {
+                Tagged("a", "Hardcore|Challenge"),
+                Tagged("b", "Softcore")
+            });
+
+            Assert.AreEqual("Challenge", derived.Tags);
+        }
+
+        [TestMethod]
+        public void Derive_NoTagsYieldsNull()
+        {
+            Assert.IsNull(AutoCapstoneCalculator.Derive(new[] { Achievement("a"), Achievement("b") }).Tags);
+        }
+
+        [TestMethod]
+        public void Derive_TagsComeOnlyFromTheScope()
+        {
+            var dlc = Tagged("dlc", "Multiplayer");
+            dlc.CategoryKind = CategoryKindHelper.Dlc;
+            var filtered = Tagged("filtered", "Miscellaneous");
+            filtered.IsFiltered = true;
+
+            var derived = AutoCapstoneCalculator.Derive(new[] { Tagged("a", "Challenge"), dlc, filtered });
+
+            Assert.AreEqual("Challenge", derived.Tags);
+        }
+
+        [TestMethod]
+        public void Derive_CategoryCapstoneTakesOnlyItsCategorysTags()
+        {
+            var main = Tagged("a", "Challenge");
+            main.Category = "Main";
+            var extra = Tagged("b", "PostGame");
+            extra.Category = "Extra";
+
+            Assert.AreEqual("PostGame", AutoCapstoneCalculator.Derive(new[] { main, extra }, "Extra").Tags);
+        }
+
+        [TestMethod]
+        public void DeriveForCapstone_IgnoresTheCapstonesOwnTags()
+        {
+            var derived = AutoCapstoneCalculator.DeriveForCapstone(
+                new[] { Tagged("a", "Challenge"), Tagged("capstone", "Missable") },
+                "capstone",
+                isWholeGame: true);
+
+            Assert.AreEqual("Challenge", derived.Tags);
+        }
+
+        private static AchievementDetail Tagged(string apiName, string tags)
+        {
+            var achievement = Achievement(apiName);
+            achievement.Tags = tags;
+            return achievement;
+        }
+
+        [TestMethod]
+        public void Derive_EveryAchievementFiltered_YieldsNothingUnlessFilteredAreIncluded()
+        {
+            // The whole-game capstone is a guarantee, so authoring falls back to including them.
+            var filtered = new[]
+            {
+                new AchievementDetail { ApiName = "a", DisplayName = "a", IsFiltered = true },
+                new AchievementDetail { ApiName = "b", DisplayName = "b", IsFiltered = true, Unlocked = true }
+            };
+
+            Assert.IsNull(AutoCapstoneCalculator.Derive(filtered));
+
+            var derived = AutoCapstoneCalculator.Derive(filtered, null, null, includeFiltered: true);
+            Assert.IsNotNull(derived);
+            Assert.IsFalse(derived.Unlocked);
+        }
+
+        [TestMethod]
+        public void Derive_AddedTagsJoinTheUnionOfTheScopesTags()
+        {
+            // The settings' tags sit beside the achievements' own; duplicates collapse and the
+            // derived Softcore/Hardcore are dropped from either side.
+            var derived = AutoCapstoneCalculator.Derive(
+                new[]
+                {
+                    Achievement("a", categoryType: "Missable"),
+                    Achievement("b", categoryType: "Softcore|Completion")
+                },
+                addedTags: "Completion|u-aaaaaaaa|Hardcore");
+
+            CollectionAssert.AreEquivalent(
+                new[] { "Missable", "Completion", "u-aaaaaaaa" },
+                new List<string>(PlayniteAchievements.Services.Achievements.AchievementTagHelper.GetComponents(derived.Tags)));
+        }
+
+        [TestMethod]
+        public void Derive_NoAddedTags_KeepsTheUnionAlone()
+        {
+            var derived = AutoCapstoneCalculator.Derive(
+                new[] { Achievement("a", categoryType: "Missable") },
+                addedTags: null);
+
+            Assert.AreEqual("Missable", derived.Tags);
+        }
+
+        [TestMethod]
+        public void DeriveForCapstone_PassesAddedTagsThrough()
+        {
+            var wholeGame = AutoCapstoneCalculator.DeriveForCapstone(
+                new[] { Achievement("a"), Achievement("cap") },
+                "cap",
+                isWholeGame: true,
+                addedTags: "Completion");
+            var category = AutoCapstoneCalculator.DeriveForCapstone(
+                new[] { Achievement("a", category: "Main"), Achievement("cap", category: "Main") },
+                "cap",
+                isWholeGame: false,
+                storedCategory: "Main",
+                addedTags: "Completion");
+
+            Assert.AreEqual("Completion", wholeGame.Tags);
+            Assert.AreEqual("Completion", category.Tags);
+        }
+
         private static AchievementDetail Achievement(
             string apiName,
             bool unlocked = false,
@@ -346,7 +591,8 @@ namespace PlayniteAchievements.Tests.Services
                 Unlocked = unlocked,
                 UnlockTimeUtc = unlockTimeUtc,
                 GlobalPercentUnlocked = percent,
-                CategoryType = categoryType,
+                CategoryKind = PlayniteAchievements.Services.Achievements.LegacyCategoryTypes.SplitKind(categoryType),
+                Tags = PlayniteAchievements.Services.Achievements.AchievementTagHelper.Normalize(categoryType),
                 Category = category
             };
         }

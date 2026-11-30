@@ -100,6 +100,9 @@ namespace PlayniteAchievements.ViewModels
             _summaryBuilder = new GameSummaryItemBuilder(_playniteApi, _logger);
             FriendCompare = new FriendCompareController(friendCache, settings, logger);
             _controlBar.AttachFriendCompare(FriendCompare);
+            Services.Showcase.ShowcaseControlBarStateStore.Instance.PersistCompareSelection(
+                FriendCompare.PersistSelection,
+                GridOptionKeys.Achievement.SingleGame);
             FriendCompare.SetGame(gameId, null);
 
             Timeline = new TimelineViewModel();
@@ -108,6 +111,9 @@ namespace PlayniteAchievements.ViewModels
             LocalDayRollover.Subscribe(OnLocalDayChanged);
             OnPropertyChanged(nameof(Timeline));
 
+            Services.Showcase.ShowcaseControlBarStateStore.Instance.PersistUnlockToggles(
+                _controlBar,
+                GridOptionKeys.Achievement.SingleGame);
             _controlBar.FilterChanged += (_, __) => ApplySearchFilter();
 
             // Initialize commands
@@ -226,6 +232,16 @@ namespace PlayniteAchievements.ViewModels
             // LoadGameData applies the combined state once.
             _currentSortPath = snapshot.SortPath;
             _currentSortDirection = snapshot.SortDirection;
+
+            // The unlock-state toggles come from the saved settings, which another game's
+            // window may have changed since this snapshot was taken.
+            if (snapshot.Filters != null)
+            {
+                snapshot.Filters.ShowUnlocked = _controlBar.ShowUnlocked;
+                snapshot.Filters.ShowLocked = _controlBar.ShowLocked;
+                snapshot.Filters.ShowHidden = _controlBar.ShowHidden;
+            }
+
             _controlBar.RestoreState(snapshot.Filters, raiseChanged: false);
         }
 
@@ -413,6 +429,15 @@ namespace PlayniteAchievements.ViewModels
 
         public bool HideCategorySummaryRow => _settings?.Persisted?.ViewAchievementsAchievementGridHideCategorySummaryRow ?? false;
 
+        private bool _showsRarity = true;
+
+        /// <summary>False when the game's provider supplied no rarity; the grid hides its rarity columns.</summary>
+        public bool ShowsRarity
+        {
+            get => _showsRarity;
+            private set => SetValue(ref _showsRarity, value);
+        }
+
         public bool CategorySummariesShowColumnHeaders => _settings?.Persisted?.ShowViewAchievementsCategorySummariesGridColumnHeaders ?? true;
 
         public double? CategorySummariesGridRowHeight => _settings?.Persisted?.ViewAchievementsCategorySummariesGridRowHeight;
@@ -424,8 +449,6 @@ namespace PlayniteAchievements.ViewModels
         public double? SingleGameGridRowHeight => _settings?.Persisted?.SingleGameGridRowHeight;
 
         public bool ShowRarityGlow => _settings?.Persisted?.ViewAchievementsAchievementGridShowRarityGlow ?? true;
-
-        public bool ColorNamesByRarity => _settings?.Persisted?.ViewAchievementsAchievementGridColorNamesByRarity ?? false;
 
         public bool ColorRarityColumnsByRarity => _settings?.Persisted?.ViewAchievementsAchievementGridColorRarityColumnsByRarity ?? false;
 
@@ -684,8 +707,9 @@ namespace PlayniteAchievements.ViewModels
                 var localProvider = _refreshService?.Providers?.OfType<LocalSavesProvider>().FirstOrDefault();
                 CanEditLocalAchievements =
                     localProvider != null &&
-                    string.Equals(gameData.EffectiveProviderKey, "Local", StringComparison.OrdinalIgnoreCase) &&
-                    localProvider.TryResolveWritableAchievementFilePath(game, out _, out _, out _, out _);
+                    (string.Equals(gameData.ProviderKey, "Local", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(gameData.EffectiveProviderKey, "Local", StringComparison.OrdinalIgnoreCase) ||
+                     localProvider.TryResolveWritableAchievementFilePath(game, out _, out _, out _, out _));
                 RefreshOrderedAchievements(skipDefaultSort: false);
 
                 // The control bar's filter option collections are UI-bound.
@@ -734,6 +758,7 @@ namespace PlayniteAchievements.ViewModels
         private void UpdateSummaryItem(Playnite.SDK.Models.Game game, GameAchievementData gameData)
         {
             GameSummaryItem item = null;
+            ShowsRarity = gameData?.ShowsRarity ?? true;
 
             if (gameData != null)
             {
@@ -967,7 +992,6 @@ namespace PlayniteAchievements.ViewModels
                 OnPropertyChanged(nameof(CategorySummariesUseCoverImages));
                 OnPropertyChanged(nameof(CategorySummariesShowCompletionGlow));
                 OnPropertyChanged(nameof(ShowRarityGlow));
-                OnPropertyChanged(nameof(ColorNamesByRarity));
                 OnPropertyChanged(nameof(ColorRarityColumnsByRarity));
                 RaiseSummaryAppearanceProperties();
                 ApplySavedTimelineState();
@@ -1029,12 +1053,6 @@ namespace PlayniteAchievements.ViewModels
             if (e?.PropertyName == nameof(PersistedSettings.ViewAchievementsAchievementGridShowRarityGlow))
             {
                 OnPropertyChanged(nameof(ShowRarityGlow));
-                return;
-            }
-
-            if (e?.PropertyName == nameof(PersistedSettings.ViewAchievementsAchievementGridColorNamesByRarity))
-            {
-                OnPropertyChanged(nameof(ColorNamesByRarity));
                 return;
             }
 
@@ -1177,57 +1195,27 @@ namespace PlayniteAchievements.ViewModels
 
         public void SortDataGrid(string sortMemberPath, ListSortDirection direction)
         {
-            var items = _orderedAchievements.Count == _allAchievements.Count
-                ? _orderedAchievements.ToList()
-                : _allAchievements.ToList();
-            var currentSortDirection = (ListSortDirection?)_currentSortDirection;
-            if (!AchievementSortHelper.TrySortItems(
-                    items,
-                    sortMemberPath,
-                    direction,
-                    AchievementSortScope.GameAchievements,
-                    ref _currentSortPath,
-                    ref currentSortDirection))
+            if (string.IsNullOrWhiteSpace(sortMemberPath) ||
+                AchievementSortHelper.GetComparison(sortMemberPath, direction, AchievementSortScope.GameAchievements) == null)
             {
                 return;
             }
 
-            if (currentSortDirection.HasValue)
-            {
-                _currentSortDirection = currentSortDirection.Value;
-            }
-
-            AchievementSortHelper.ApplyGoalsFirst(items);
-            _orderedAchievements = items;
-            ApplySearchFilter();
+            _currentSortPath = sortMemberPath;
+            _currentSortDirection = direction;
+            ApplySearchFilter(refreshOrder: true);
         }
 
         private void RefreshOrderedAchievements(bool skipDefaultSort)
         {
             var items = _allAchievements.ToList();
-
-            if (CurrentSortDirection.HasValue)
-            {
-                var currentSortDirection = CurrentSortDirection;
-                AchievementSortHelper.TrySortItems(
-                    items,
-                    _currentSortPath,
-                    currentSortDirection.Value,
-                    AchievementSortScope.GameAchievements,
-                    ref _currentSortPath,
-                    ref currentSortDirection);
-            }
-            else if (!skipDefaultSort)
-            {
-                AchievementSortHelper.ApplyConfiguredDefaultSort(
-                    items,
-                    _settings?.Persisted,
-                    AchievementSortSurface.SingleGame,
-                    AchievementSortScope.GameAchievements,
-                    stableOrder: AchievementSortHelper.CreateStableOrderMap(items));
-            }
-
-            AchievementSortHelper.ApplyGoalsFirst(items);
+            AchievementSortHelper.OrderGameAchievementItems(
+                items,
+                _currentSortPath,
+                CurrentSortDirection,
+                skipDefaultSort,
+                _settings?.Persisted,
+                AchievementSortSurface.SingleGame);
             _orderedAchievements = items;
         }
 

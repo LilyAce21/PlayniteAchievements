@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System;
 using System.Linq;
+using Playnite.SDK;
 using Playnite.SDK.Data;
 using PlayniteAchievements.Common;
 using PlayniteAchievements.Models.Achievements;
@@ -44,6 +45,8 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         private AchievementRarityStats _ultraRare = new AchievementRarityStats();
         [DontSerialize]
         private AchievementRarityStats _rareAndUltraRare = new AchievementRarityStats();
+        [DontSerialize]
+        private List<AchievementTagStats> _tagStats = new List<AchievementTagStats>();
         [DontSerialize]
         private GameSummaryItem _selectedGameSummary;
         [DontSerialize]
@@ -197,7 +200,7 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         [DontSerialize]
         private readonly BulkObservableCollection<FriendGameAchievementSummary> _dynamicFriendGameSummaries = new BulkObservableCollection<FriendGameAchievementSummary>();
         [DontSerialize]
-        private readonly BulkObservableCollection<FriendAchievementDisplayItem> _dynamicFriendAchievements = new BulkObservableCollection<FriendAchievementDisplayItem>();
+        private IReadOnlyList<FriendAchievementDisplayItem> _dynamicFriendAchievements = Array.Empty<FriendAchievementDisplayItem>();
         [DontSerialize]
         private FriendSummaryItem _dynamicFriendScopeSummary;
         [DontSerialize]
@@ -378,6 +381,8 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         [DontSerialize]
         private AchievementRarityStats _totalOverall = new AchievementRarityStats();
         [DontSerialize]
+        private List<AchievementTagStats> _totalTagStats = new List<AchievementTagStats>();
+        [DontSerialize]
         private int _collectorScore;
         [DontSerialize]
         private int _collectorLevel;
@@ -397,6 +402,13 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         private int _collectorMastery;
         [DontSerialize]
         private int _prestigeMastery;
+        private int _gamerscoreScore;
+        private int _gamerscoreTotal;
+        private int _epicXpScore;
+        private int _epicXpTotal;
+        private int _retroPointsScore;
+        private int _retroPointsTotal;
+        private List<PointsScoreItem> _pointsScores = new List<PointsScoreItem>();
 
         [DontSerialize]
         private readonly BulkObservableCollection<GameAchievementSummary> _steamGames = new BulkObservableCollection<GameAchievementSummary>();
@@ -531,6 +543,13 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         }
 
         [DontSerialize]
+        public List<AchievementTagStats> TagStats
+        {
+            get => _tagStats;
+            set => SetValue(ref _tagStats, value);
+        }
+
+        [DontSerialize]
         public GameSummaryItem SelectedGameSummary
         {
             get => _selectedGameSummary;
@@ -613,7 +632,7 @@ namespace PlayniteAchievements.Models.ThemeIntegration
             foreach (var achievement in _allAchievements)
             {
                 var item = new AchievementDisplayItem();
-                var gameName = achievement.Game?.Name ?? "Unknown";
+                var gameName = achievement.Game?.Name ?? ResourceProvider.GetString("LOCPlayAch_Common_Unknown");
                 var gameId = achievement.Game?.Id;
                 var perGame = CloneWithSeparateLockedIcons(
                     resolved,
@@ -1108,16 +1127,23 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         [DontSerialize]
         public ObservableCollection<GameAchievementSummary> DynamicCategorySummaries
         {
-            get => _dynamicCategorySummaries;
+            get { CategorySummariesRequested?.Invoke(); return _dynamicCategorySummaries; }
             set => ReplaceCollection(_dynamicCategorySummaries, value, nameof(DynamicCategorySummaries));
         }
 
         [DontSerialize]
         public bool HasCategorySummaries
         {
-            get => _hasCategorySummaries;
+            get { CategorySummariesRequested?.Invoke(); return _hasCategorySummaries; }
             set => SetValue(ref _hasCategorySummaries, value);
         }
+
+        /// <summary>
+        /// Invoked when a consumer reads the category summaries, so they are built only for
+        /// themes that bind them.
+        /// </summary>
+        [DontSerialize]
+        internal Action CategorySummariesRequested { get; set; }
 
         [DontSerialize]
         public string DynamicCategorySummariesFilterKey
@@ -1248,6 +1274,19 @@ namespace PlayniteAchievements.Models.ThemeIntegration
 
         private void NotifyFriendDataRequested() => FriendDataRequested?.Invoke();
 
+        /// <summary>
+        /// Invoked with a library-wide achievement list's name when a consumer reads it, so the
+        /// list is read only for themes that bind it.
+        /// </summary>
+        [DontSerialize]
+        internal Action<string> LibraryListRequested { get; set; }
+
+        private List<AchievementDetail> RequestLibraryList(Func<List<AchievementDetail>> list, [System.Runtime.CompilerServices.CallerMemberName] string name = null)
+        {
+            LibraryListRequested?.Invoke(name);
+            return list();
+        }
+
         [DontSerialize]
         public ObservableCollection<FriendSummaryItem> DynamicFriendSummaries
         {
@@ -1271,14 +1310,14 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         }
 
         [DontSerialize]
-        public ObservableCollection<FriendAchievementDisplayItem> DynamicFriendAchievements
+        public IReadOnlyList<FriendAchievementDisplayItem> DynamicFriendAchievements
         {
             get
             {
                 NotifyFriendDataRequested();
                 return _dynamicFriendAchievements;
             }
-            set => ReplaceCollection(_dynamicFriendAchievements, value, nameof(DynamicFriendAchievements));
+            set => SetValue(ref _dynamicFriendAchievements, value ?? Array.Empty<FriendAchievementDisplayItem>());
         }
 
         /// <summary>
@@ -1646,6 +1685,13 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         }
 
         [DontSerialize]
+        public List<AchievementTagStats> TotalTagStats
+        {
+            get => _totalTagStats;
+            set => SetValue(ref _totalTagStats, value);
+        }
+
+        [DontSerialize]
         public int CollectorScore
         {
             get => _collectorScore;
@@ -1720,38 +1766,96 @@ namespace PlayniteAchievements.Models.ThemeIntegration
             set => SetValue(ref _prestigeMastery, value < 0 ? 0 : value);
         }
 
+        /// <summary>Gamerscore: unlocked Points of Xbox and Xenia games (by effective provider key).</summary>
+        [DontSerialize]
+        public int GamerscoreScore
+        {
+            get => _gamerscoreScore;
+            set => SetValue(ref _gamerscoreScore, value < 0 ? 0 : value);
+        }
+
+        /// <summary>Points of every achievement in Xbox and Xenia games, unlocked or not: the most GamerscoreScore can reach.</summary>
+        [DontSerialize]
+        public int GamerscoreTotal
+        {
+            get => _gamerscoreTotal;
+            set => SetValue(ref _gamerscoreTotal, value < 0 ? 0 : value);
+        }
+
+        /// <summary>Epic XP: unlocked Points of Epic games.</summary>
+        [DontSerialize]
+        public int EpicXpScore
+        {
+            get => _epicXpScore;
+            set => SetValue(ref _epicXpScore, value < 0 ? 0 : value);
+        }
+
+        /// <summary>Points of every achievement in Epic games, unlocked or not: the most EpicXpScore can reach.</summary>
+        [DontSerialize]
+        public int EpicXpTotal
+        {
+            get => _epicXpTotal;
+            set => SetValue(ref _epicXpTotal, value < 0 ? 0 : value);
+        }
+
+        /// <summary>RetroAchievements points: hardcore unlocked Points of RetroAchievements games.</summary>
+        [DontSerialize]
+        public int RetroPointsScore
+        {
+            get => _retroPointsScore;
+            set => SetValue(ref _retroPointsScore, value < 0 ? 0 : value);
+        }
+
+        /// <summary>Points of every achievement in RetroAchievements games, unlocked or not: the most RetroPointsScore can reach.</summary>
+        [DontSerialize]
+        public int RetroPointsTotal
+        {
+            get => _retroPointsTotal;
+            set => SetValue(ref _retroPointsTotal, value < 0 ? 0 : value);
+        }
+
+        /// <summary>
+        /// Every points family with points to earn, most earned first: Gamerscore (Xbox and Xenia),
+        /// PlayStation (PSN, RPCS3 and ShadPS4), Epic XP, RetroAchievements, and one per other provider.
+        /// </summary>
+        [DontSerialize]
+        public List<PointsScoreItem> PointsScores
+        {
+            get => _pointsScores;
+            set => SetValue(ref _pointsScores, value ?? new List<PointsScoreItem>());
+        }
         [DontSerialize]
         public List<AchievementDetail> AllAchievementsUnlockAsc
         {
-            get => _allAchievementsUnlockAsc;
+            get => RequestLibraryList(() => _allAchievementsUnlockAsc);
             set => SetValue(ref _allAchievementsUnlockAsc, value);
         }
 
         [DontSerialize]
         public List<AchievementDetail> AllAchievementsUnlockDesc
         {
-            get => _allAchievementsUnlockDesc;
+            get => RequestLibraryList(() => _allAchievementsUnlockDesc);
             set => SetValue(ref _allAchievementsUnlockDesc, value);
         }
 
         [DontSerialize]
         public List<AchievementDetail> AllAchievementsRarityAsc
         {
-            get => _allAchievementsRarityAsc;
+            get => RequestLibraryList(() => _allAchievementsRarityAsc);
             set => SetValue(ref _allAchievementsRarityAsc, value);
         }
 
         [DontSerialize]
         public List<AchievementDetail> AllAchievementsRarityDesc
         {
-            get => _allAchievementsRarityDesc;
+            get => RequestLibraryList(() => _allAchievementsRarityDesc);
             set => SetValue(ref _allAchievementsRarityDesc, value);
         }
 
         [DontSerialize]
         public List<AchievementDetail> DynamicLibraryAchievements
         {
-            get => _dynamicLibraryAchievements;
+            get => RequestLibraryList(() => _dynamicLibraryAchievements);
             set => SetValue(ref _dynamicLibraryAchievements, value);
         }
 
@@ -1884,14 +1988,14 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         [DontSerialize]
         public List<AchievementDetail> MostRecentUnlocks
         {
-            get => _mostRecentUnlocks;
+            get => RequestLibraryList(() => _mostRecentUnlocks);
             set => SetValue(ref _mostRecentUnlocks, value);
         }
 
         [DontSerialize]
         public List<AchievementDetail> RarestRecentUnlocks
         {
-            get => _rarestRecentUnlocks;
+            get => RequestLibraryList(() => _rarestRecentUnlocks);
             set => SetValue(ref _rarestRecentUnlocks, value);
         }
 

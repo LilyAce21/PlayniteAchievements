@@ -22,7 +22,15 @@ namespace PlayniteAchievements.Services.GameCustomData
         // written as a mirror until every consumer reads the record.
         // v9: preserves the fork's per-game RetroAchievements base/subset selection alongside the
         // upstream v8 achievement-override record migration.
-        internal const int CurrentSchemaVersion = 9;
+        // v10: upstream v9 (the category type splits into a kind stored per category
+        // (AchievementCategoryKinds) and per-achievement tags; a pre-v9 type override is split
+        // once into the record's legacy kind and its tags, and the category type map is no
+        // longer written). The fork had already used 9 for the RetroAchievements selection, so
+        // data stamped 9 by the fork has not been through that split; it is gated on 10 so those
+        // records still migrate.
+        internal const int CurrentSchemaVersion = 10;
+
+        private const int CategoryTypeSplitSchemaVersion = 10;
 
         private sealed class LegacyFilterExtractionResult
         {
@@ -44,17 +52,24 @@ namespace PlayniteAchievements.Services.GameCustomData
 
         public static GameCustomDataFile NormalizeInternal(GameCustomDataFile data, Guid playniteGameId)
         {
+            var splitLegacyTypes = (data?.SchemaVersion ?? CurrentSchemaVersion) < CategoryTypeSplitSchemaVersion;
             var normalized = data?.Clone() ?? CreateDefault(playniteGameId);
             normalized.SchemaVersion = CurrentSchemaVersion;
             normalized.PlayniteGameId = playniteGameId;
             normalized.ExcludedFromRefreshes = normalized.ExcludedFromRefreshes == true ? true : (bool?)null;
             normalized.ExcludedFromSummaries = normalized.ExcludedFromSummaries == true ? true : (bool?)null;
+            normalized.ExcludedFromMetadata = normalized.ExcludedFromMetadata == true ? true : (bool?)null;
+            normalized.RuleClaims = NormalizeRuleClaims(normalized.RuleClaims);
+            normalized.UserPinnedFields = NormalizeRuleFieldList(normalized.UserPinnedFields);
             normalized.UseSeparateLockedIconsOverride = normalized.UseSeparateLockedIconsOverride == true ? true : (bool?)null;
             normalized.ForceUseExophase = normalized.ForceUseExophase == true ? true : (bool?)null;
             NormalizeCapstones(normalized);
             normalized.SteamAccountIdOverride = NormalizeString(normalized.SteamAccountIdOverride);
             normalized.ExophaseSlugOverride = NormalizeString(normalized.ExophaseSlugOverride);
-            normalized.ExophaseEnrichmentSlugOverride = NormalizeString(normalized.ExophaseEnrichmentSlugOverride);
+            // The Exophase rarity page was once its own field; it is now the game's Exophase link.
+            normalized.MetadataLinks = NormalizeMetadataLinks(MoveEnrichmentSlugToLink(normalized.MetadataLinks, NormalizeString(normalized.ExophaseEnrichmentSlugOverride)));
+            normalized.ExophaseEnrichmentSlugOverride = null;
+            normalized.MetadataChoices = normalized.MetadataChoices?.IsEmpty() == false ? normalized.MetadataChoices : null;
             normalized.XeniaTitleIdOverride = XeniaTitleIdHelper.Normalize(normalized.XeniaTitleIdOverride);
             normalized.ShadPS4MatchIdOverride = ShadPS4MatchIdHelper.Normalize(normalized.ShadPS4MatchIdOverride);
             normalized.RetroAchievementsGameIdOverride =
@@ -75,6 +90,8 @@ namespace PlayniteAchievements.Services.GameCustomData
             normalized.AchievementCategoryOverrides = NormalizeCategoryOverrides(normalized.AchievementCategoryOverrides);
             normalized.AchievementCategoryOrder = NormalizeCategoryOrder(normalized.AchievementCategoryOrder);
             normalized.AchievementCategoryImageOverrides = NormalizeCategoryImageOverrides(normalized.AchievementCategoryImageOverrides);
+            normalized.AchievementCategoryKinds = NormalizeCategoryKinds(normalized.AchievementCategoryKinds);
+            normalized.AchievementTags = NormalizeGameTags(normalized.AchievementTags);
             normalized.GameSummaryCategory = NormalizeGameSummaryCategory(normalized.GameSummaryCategory);
             var extractedFilters = ExtractLegacyAchievementFilters(normalized.AchievementCategoryTypeOverrides);
             normalized.AchievementCategoryTypeOverrides = extractedFilters.CategoryTypeOverrides;
@@ -88,31 +105,41 @@ namespace PlayniteAchievements.Services.GameCustomData
             normalized.AchievementUnlockedIconOverrides = NormalizeIconOverrides(normalized.AchievementUnlockedIconOverrides);
             normalized.AchievementLockedIconOverrides = NormalizeIconOverrides(normalized.AchievementLockedIconOverrides);
             normalized.AchievementNotes = AchievementNoteHelper.NormalizeNoteMap(normalized.AchievementNotes);
-            // Schema 8 fold: the parallel maps above become one record per achievement. Both
-            // shapes are then kept in sync, so a writer targeting either is still correct.
-            normalized.AchievementOverrides = NormalizeAchievementOverrides(MergeLegacyAchievementMaps(
-                NormalizeAchievementOverrides(normalized.AchievementOverrides),
+            // Schema 8 fold: the parallel maps above become one record per achievement, and the
+            // maps are dropped. Only portable packages still carry them, for older versions.
+            var legacyTypesByCategory = CollectLegacyTypesByCategory(
+                splitLegacyTypes ? normalized.AchievementOverrides : null,
                 normalized.AchievementCategoryOverrides,
+                normalized.AchievementCategoryTypeOverrides);
+            normalized.AchievementOverrides = NormalizeAchievementOverrides(MergeLegacyAchievementMaps(
+                NormalizeAchievementOverrides(splitLegacyTypes
+                    ? SplitLegacyCategoryTypes(normalized.AchievementOverrides)
+                    : normalized.AchievementOverrides),
+                normalized.AchievementCategoryOverrides,
+                // Always folded: no v9 build writes this map, and a value only fills an empty field.
                 normalized.AchievementCategoryTypeOverrides,
                 normalized.AchievementNotes,
                 normalized.AchievementUnlockedIconOverrides,
                 normalized.AchievementLockedIconOverrides));
-            normalized.AchievementCategoryOverrides = ProjectOverrideField(normalized.AchievementOverrides, o => o.Category);
-            normalized.AchievementCategoryTypeOverrides = ProjectOverrideField(normalized.AchievementOverrides, o => o.CategoryType);
-            normalized.AchievementNotes = ProjectOverrideField(normalized.AchievementOverrides, o => o.Note);
-            normalized.AchievementUnlockedIconOverrides = ProjectOverrideField(normalized.AchievementOverrides, o => o.UnlockedIconPath);
-            normalized.AchievementLockedIconOverrides = ProjectOverrideField(normalized.AchievementOverrides, o => o.LockedIconPath);
+            normalized.AchievementCategoryOverrides = null;
+            normalized.AchievementCategoryTypeOverrides = null;
+            normalized.AchievementCategoryKinds = LegacyCategoryTypes.PromoteKinds(normalized.AchievementCategoryKinds, legacyTypesByCategory);
+            normalized.AchievementNotes = null;
+            normalized.AchievementUnlockedIconOverrides = null;
+            normalized.AchievementLockedIconOverrides = null;
             normalized.NotificationAppearanceOverride =
                 NormalizeNotificationAppearanceOverride(normalized.NotificationAppearanceOverride);
             normalized.ManualLink = NormalizeManualLink(normalized.ManualLink);
-            normalized.CustomAchievements = NormalizeCustomAchievements(normalized.CustomAchievements);
+            normalized.CustomAchievements = NormalizeCustomAchievements(normalized.CustomAchievements, splitLegacyTypes);
             normalized.CustomProviderId = NormalizeCustomProviderId(normalized.CustomProviderId, normalized.CustomAchievements);
+            normalized.LinkedFile = NormalizeLinkedFile(normalized.LinkedFile);
             PruneOrphanedCustomAchievementReferences(normalized);
             return normalized;
         }
 
         public static GameCustomDataPortableFile NormalizePortable(GameCustomDataPortableFile data, Guid playniteGameId)
         {
+            var splitLegacyTypes = (data?.SchemaVersion ?? CurrentSchemaVersion) < CategoryTypeSplitSchemaVersion;
             var normalized = data?.Clone() ?? new GameCustomDataPortableFile();
             normalized.SchemaVersion = CurrentSchemaVersion;
             normalized.PlayniteGameId = playniteGameId;
@@ -120,7 +147,10 @@ namespace PlayniteAchievements.Services.GameCustomData
             normalized.ForceUseExophase = normalized.ForceUseExophase == true ? true : (bool?)null;
             NormalizeCapstones(normalized);
             normalized.ExophaseSlugOverride = NormalizeString(normalized.ExophaseSlugOverride);
-            normalized.ExophaseEnrichmentSlugOverride = NormalizeString(normalized.ExophaseEnrichmentSlugOverride);
+            // The Exophase rarity page was once its own field; it is now the game's Exophase link.
+            normalized.MetadataLinks = NormalizeMetadataLinks(MoveEnrichmentSlugToLink(normalized.MetadataLinks, NormalizeString(normalized.ExophaseEnrichmentSlugOverride)));
+            normalized.ExophaseEnrichmentSlugOverride = null;
+            normalized.MetadataChoices = normalized.MetadataChoices?.IsEmpty() == false ? normalized.MetadataChoices : null;
             normalized.XeniaTitleIdOverride = XeniaTitleIdHelper.Normalize(normalized.XeniaTitleIdOverride);
             normalized.ShadPS4MatchIdOverride = ShadPS4MatchIdHelper.Normalize(normalized.ShadPS4MatchIdOverride);
             normalized.RetroAchievementsGameIdOverride =
@@ -141,6 +171,8 @@ namespace PlayniteAchievements.Services.GameCustomData
             normalized.AchievementCategoryOverrides = NormalizeCategoryOverrides(normalized.AchievementCategoryOverrides);
             normalized.AchievementCategoryOrder = NormalizeCategoryOrder(normalized.AchievementCategoryOrder);
             normalized.AchievementCategoryImageOverrides = NormalizeCategoryImageOverrides(normalized.AchievementCategoryImageOverrides);
+            normalized.AchievementCategoryKinds = NormalizeCategoryKinds(normalized.AchievementCategoryKinds);
+            normalized.AchievementTags = NormalizeGameTags(normalized.AchievementTags);
             normalized.GameSummaryCategory = NormalizeGameSummaryCategory(normalized.GameSummaryCategory);
             normalized.AchievementCategoryTypeOverrides = NormalizeCategoryTypeOverrides(normalized.AchievementCategoryTypeOverrides);
             normalized.FilteredAchievementApiNames = NormalizeAchievementApiNameList(normalized.FilteredAchievementApiNames);
@@ -151,24 +183,33 @@ namespace PlayniteAchievements.Services.GameCustomData
             normalized.AchievementNotes = AchievementNoteHelper.NormalizeNoteMap(normalized.AchievementNotes);
             // Schema 8 fold, matching NormalizeInternal, so an imported schema-7 package lands on
             // the record and an exported package carries both shapes.
-            normalized.AchievementOverrides = NormalizeAchievementOverrides(MergeLegacyAchievementMaps(
-                NormalizeAchievementOverrides(normalized.AchievementOverrides),
+            var legacyTypesByCategory = CollectLegacyTypesByCategory(
+                splitLegacyTypes ? normalized.AchievementOverrides : null,
                 normalized.AchievementCategoryOverrides,
+                normalized.AchievementCategoryTypeOverrides);
+            normalized.AchievementOverrides = NormalizeAchievementOverrides(MergeLegacyAchievementMaps(
+                NormalizeAchievementOverrides(splitLegacyTypes
+                    ? SplitLegacyCategoryTypes(normalized.AchievementOverrides)
+                    : normalized.AchievementOverrides),
+                normalized.AchievementCategoryOverrides,
+                // Always folded: no v9 build writes this map, and a value only fills an empty field.
                 normalized.AchievementCategoryTypeOverrides,
                 normalized.AchievementNotes,
                 normalized.AchievementUnlockedIconOverrides,
                 normalized.AchievementLockedIconOverrides));
             normalized.AchievementCategoryOverrides = ProjectOverrideField(normalized.AchievementOverrides, o => o.Category);
-            normalized.AchievementCategoryTypeOverrides = ProjectOverrideField(normalized.AchievementOverrides, o => o.CategoryType);
+            normalized.AchievementCategoryTypeOverrides = null;
+            normalized.AchievementCategoryKinds = LegacyCategoryTypes.PromoteKinds(normalized.AchievementCategoryKinds, legacyTypesByCategory);
             normalized.AchievementNotes = ProjectOverrideField(normalized.AchievementOverrides, o => o.Note);
             normalized.AchievementUnlockedIconOverrides = ProjectOverrideField(normalized.AchievementOverrides, o => o.UnlockedIconPath);
             normalized.AchievementLockedIconOverrides = ProjectOverrideField(normalized.AchievementOverrides, o => o.LockedIconPath);
             normalized.NotificationAppearanceOverride =
                 NormalizeNotificationAppearanceOverride(normalized.NotificationAppearanceOverride);
             normalized.ManualLink = NormalizeManualLink(normalized.ManualLink);
-            normalized.CustomAchievements = NormalizeCustomAchievements(normalized.CustomAchievements);
+            normalized.CustomAchievements = NormalizeCustomAchievements(normalized.CustomAchievements, splitLegacyTypes);
             normalized.CustomProviderId = NormalizeCustomProviderId(normalized.CustomProviderId, normalized.CustomAchievements);
             normalized.CustomProvider = NormalizeCustomProviderSnapshot(normalized.CustomProvider, normalized.CustomProviderId);
+            normalized.LinkedFileSchema = LinkedFileSchema.Normalize(normalized.LinkedFileSchema);
             PruneOrphanedCustomAchievementReferences(normalized);
             return normalized;
         }
@@ -182,6 +223,10 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             return data.ExcludedFromRefreshes == true ||
                    data.ExcludedFromSummaries == true ||
+                   data.ExcludedFromMetadata == true ||
+                   // A claim alone must survive: it holds the status to restore when the rule lets go.
+                   (data.RuleClaims != null && data.RuleClaims.Count > 0) ||
+                   (data.UserPinnedFields != null && data.UserPinnedFields.Count > 0) ||
                    data.UseSeparateLockedIconsOverride == true ||
                    !string.IsNullOrWhiteSpace(data.ManualCapstoneApiName) ||
                    data.CapstonesMaterialized ||
@@ -193,6 +238,8 @@ namespace PlayniteAchievements.Services.GameCustomData
                    (data.AchievementCategoryTypeOverrides != null && data.AchievementCategoryTypeOverrides.Count > 0) ||
                    (data.AchievementCategoryOrder != null && data.AchievementCategoryOrder.Count > 0) ||
                    (data.AchievementCategoryImageOverrides != null && data.AchievementCategoryImageOverrides.Count > 0) ||
+                   (data.AchievementCategoryKinds != null && data.AchievementCategoryKinds.Count > 0) ||
+                   (data.AchievementTags != null && data.AchievementTags.Count > 0) ||
                    data.GameSummaryCategory != null ||
                    (data.FilteredAchievementApiNames != null && data.FilteredAchievementApiNames.Count > 0) ||
                    (data.SummaryFilteredAchievementApiNames != null && data.SummaryFilteredAchievementApiNames.Count > 0) ||
@@ -212,14 +259,15 @@ namespace PlayniteAchievements.Services.GameCustomData
                    data.ForceUseExophase == true ||
                    !string.IsNullOrWhiteSpace(data.ExophaseSlugOverride) ||
                    data.NotificationAppearanceOverride != null ||
+                   data.UnlockSounds != null ||
+                   data.NotificationBehaviorOverride != null ||
+                   data.CaptureOverride != null ||
+                   HasAnyMetadataLink(data.MetadataLinks) ||
+                   data.MetadataChoices?.IsEmpty() == false ||
                    data.ManualLink != null ||
                    (data.CustomAchievements != null && data.CustomAchievements.Count > 0) ||
-                   !string.IsNullOrWhiteSpace(data.CustomProviderId);
-        }
-
-        public static bool HasPortableData(GameCustomDataFile data)
-        {
-            return HasVisibleCustomization(data);
+                   !string.IsNullOrWhiteSpace(data.CustomProviderId) ||
+                   data.LinkedFile != null;
         }
 
         public static bool HasPortableData(GameCustomDataPortableFile data)
@@ -229,7 +277,9 @@ namespace PlayniteAchievements.Services.GameCustomData
                 return false;
             }
 
-            return data.UseSeparateLockedIconsOverride == true ||
+            return HasAnyMetadataLink(data.MetadataLinks) ||
+                   data.MetadataChoices?.IsEmpty() == false ||
+                   data.UseSeparateLockedIconsOverride == true ||
                    !string.IsNullOrWhiteSpace(data.ManualCapstoneApiName) ||
                    data.CapstonesMaterialized ||
                    (data.AchievementOrder != null && data.AchievementOrder.Count > 0) ||
@@ -237,6 +287,8 @@ namespace PlayniteAchievements.Services.GameCustomData
                    (data.AchievementCategoryTypeOverrides != null && data.AchievementCategoryTypeOverrides.Count > 0) ||
                    (data.AchievementCategoryOrder != null && data.AchievementCategoryOrder.Count > 0) ||
                    (data.AchievementCategoryImageOverrides != null && data.AchievementCategoryImageOverrides.Count > 0) ||
+                   (data.AchievementCategoryKinds != null && data.AchievementCategoryKinds.Count > 0) ||
+                   (data.AchievementTags != null && data.AchievementTags.Count > 0) ||
                    data.GameSummaryCategory != null ||
                    (data.FilteredAchievementApiNames != null && data.FilteredAchievementApiNames.Count > 0) ||
                    (data.SummaryFilteredAchievementApiNames != null && data.SummaryFilteredAchievementApiNames.Count > 0) ||
@@ -256,17 +308,34 @@ namespace PlayniteAchievements.Services.GameCustomData
                    data.NotificationAppearanceOverride != null ||
                    data.ManualLink != null ||
                    (data.CustomAchievements != null && data.CustomAchievements.Count > 0) ||
-                   !string.IsNullOrWhiteSpace(data.CustomProviderId);
+                   !string.IsNullOrWhiteSpace(data.CustomProviderId) ||
+                   data.LinkedFileSchema != null;
         }
 
+        /// <summary>
+        /// Whether a game counts as customized for the Customized tag: anything an export would
+        /// carry, plus the per-game unlock sounds, notification behavior and capture overrides.
+        /// </summary>
         public static bool HasVisibleCustomization(GameCustomDataFile data)
+        {
+            return HasPortableData(data) ||
+                   (data != null &&
+                    (data.UnlockSounds != null ||
+                     data.NotificationBehaviorOverride != null ||
+                     data.CaptureOverride != null));
+        }
+
+        public static bool HasPortableData(GameCustomDataFile data)
         {
             if (data == null)
             {
                 return false;
             }
 
-            return data.UseSeparateLockedIconsOverride == true ||
+            // Only links the user set: an automatic match is not a customization.
+            return HasUserMetadataLink(data.MetadataLinks) ||
+                   data.MetadataChoices?.IsEmpty() == false ||
+                   data.UseSeparateLockedIconsOverride == true ||
                    !string.IsNullOrWhiteSpace(data.ManualCapstoneApiName) ||
                    data.CapstonesMaterialized ||
                    (data.AchievementOrder != null && data.AchievementOrder.Count > 0) ||
@@ -274,6 +343,8 @@ namespace PlayniteAchievements.Services.GameCustomData
                    (data.AchievementCategoryTypeOverrides != null && data.AchievementCategoryTypeOverrides.Count > 0) ||
                    (data.AchievementCategoryOrder != null && data.AchievementCategoryOrder.Count > 0) ||
                    (data.AchievementCategoryImageOverrides != null && data.AchievementCategoryImageOverrides.Count > 0) ||
+                   (data.AchievementCategoryKinds != null && data.AchievementCategoryKinds.Count > 0) ||
+                   (data.AchievementTags != null && data.AchievementTags.Count > 0) ||
                    data.GameSummaryCategory != null ||
                    (data.FilteredAchievementApiNames != null && data.FilteredAchievementApiNames.Count > 0) ||
                    (data.SummaryFilteredAchievementApiNames != null && data.SummaryFilteredAchievementApiNames.Count > 0) ||
@@ -295,7 +366,8 @@ namespace PlayniteAchievements.Services.GameCustomData
                    data.NotificationAppearanceOverride != null ||
                    data.ManualLink != null ||
                    (data.CustomAchievements != null && data.CustomAchievements.Count > 0) ||
-                   !string.IsNullOrWhiteSpace(data.CustomProviderId);
+                   !string.IsNullOrWhiteSpace(data.CustomProviderId) ||
+                   data.LinkedFile?.Schema != null;
         }
 
         public static GameCustomDataFile MergePreferExisting(GameCustomDataFile existing, GameCustomDataFile legacy)
@@ -316,6 +388,13 @@ namespace PlayniteAchievements.Services.GameCustomData
                 PlayniteGameId = existing.PlayniteGameId != Guid.Empty ? existing.PlayniteGameId : legacy.PlayniteGameId,
                 ExcludedFromRefreshes = existing.ExcludedFromRefreshes ?? legacy.ExcludedFromRefreshes,
                 ExcludedFromSummaries = existing.ExcludedFromSummaries ?? legacy.ExcludedFromSummaries,
+                ExcludedFromMetadata = existing.ExcludedFromMetadata ?? legacy.ExcludedFromMetadata,
+                RuleClaims = GameCustomDataFile.CloneRuleClaims(existing.RuleClaims ?? legacy.RuleClaims),
+                UserPinnedFields = existing.UserPinnedFields != null
+                    ? new List<string>(existing.UserPinnedFields)
+                    : legacy.UserPinnedFields != null
+                        ? new List<string>(legacy.UserPinnedFields)
+                        : null,
                 UseSeparateLockedIconsOverride = existing.UseSeparateLockedIconsOverride ?? legacy.UseSeparateLockedIconsOverride,
                 ManualCapstoneApiName = !string.IsNullOrWhiteSpace(existing.ManualCapstoneApiName)
                     ? existing.ManualCapstoneApiName
@@ -349,6 +428,11 @@ namespace PlayniteAchievements.Services.GameCustomData
                         ? GameCustomDataFile.CloneCategoryImageOverrideMap(legacy.AchievementCategoryImageOverrides)
                         : null,
                 GameSummaryCategory = existing.GameSummaryCategory?.Clone() ?? legacy.GameSummaryCategory?.Clone(),
+                AchievementCategoryKinds = GameCustomDataFile.CloneCategoryKindMap(
+                    existing.AchievementCategoryKinds != null && existing.AchievementCategoryKinds.Count > 0
+                        ? existing.AchievementCategoryKinds
+                        : legacy.AchievementCategoryKinds),
+                AchievementTags = GameCustomDataFile.CloneTagList(existing.AchievementTags ?? legacy.AchievementTags),
                 FilteredAchievementApiNames = existing.FilteredAchievementApiNames != null && existing.FilteredAchievementApiNames.Count > 0
                     ? new List<string>(existing.FilteredAchievementApiNames)
                     : legacy.FilteredAchievementApiNames != null && legacy.FilteredAchievementApiNames.Count > 0
@@ -387,6 +471,10 @@ namespace PlayniteAchievements.Services.GameCustomData
                 NotificationAppearanceOverride =
                     NormalizeNotificationAppearanceOverride(existing.NotificationAppearanceOverride) ??
                     NormalizeNotificationAppearanceOverride(legacy.NotificationAppearanceOverride),
+                UnlockSounds = existing.UnlockSounds?.Clone() ?? legacy.UnlockSounds?.Clone(),
+                NotificationBehaviorOverride = existing.NotificationBehaviorOverride?.Clone() ??
+                    legacy.NotificationBehaviorOverride?.Clone(),
+                CaptureOverride = existing.CaptureOverride?.Clone() ?? legacy.CaptureOverride?.Clone(),
                 ProviderOverride = ResolveEffectiveProviderOverride(existing) ??
                     ResolveEffectiveProviderOverride(legacy),
                 ExophaseEnrichmentSlugOverride = !string.IsNullOrWhiteSpace(existing.ExophaseEnrichmentSlugOverride)
@@ -397,6 +485,9 @@ namespace PlayniteAchievements.Services.GameCustomData
                     : legacy.RetroAchievementsSelectedSubsetGameIds != null && legacy.RetroAchievementsSelectedSubsetGameIds.Count > 0
                         ? new List<int>(legacy.RetroAchievementsSelectedSubsetGameIds)
                         : null,
+                MetadataLinks = MetadataLinkData.CloneMap(
+                    HasAnyMetadataLink(existing.MetadataLinks) ? existing.MetadataLinks : legacy.MetadataLinks),
+                MetadataChoices = (existing.MetadataChoices ?? legacy.MetadataChoices)?.Clone(),
                 ManualLink = existing.ManualLink?.Clone() ?? legacy.ManualLink?.Clone(),
                 CustomAchievements = existing.CustomAchievements != null && existing.CustomAchievements.Count > 0
                     ? existing.CustomAchievements.ConvertAll(item => item?.Clone()).FindAll(item => item != null)
@@ -406,8 +497,66 @@ namespace PlayniteAchievements.Services.GameCustomData
                 // Follows whichever side supplied the custom achievements it belongs to.
                 CustomProviderId = existing.CustomAchievements != null && existing.CustomAchievements.Count > 0
                     ? existing.CustomProviderId
-                    : legacy.CustomProviderId
+                    : legacy.CustomProviderId,
+                // No legacy source ever carried a linked file.
+                LinkedFile = existing.LinkedFile?.Clone()
             };
+        }
+
+        /// <summary>
+        /// Keeps one claim per field, last one winning, and drops claims with no field.
+        /// </summary>
+        private static List<RuleClaim> NormalizeRuleClaims(IEnumerable<RuleClaim> claims)
+        {
+            if (claims == null)
+            {
+                return null;
+            }
+
+            var byField = new Dictionary<string, RuleClaim>(StringComparer.Ordinal);
+            var order = new List<string>();
+            foreach (var claim in claims)
+            {
+                var field = NormalizeString(claim?.Field);
+                if (field == null)
+                {
+                    continue;
+                }
+
+                if (!byField.ContainsKey(field))
+                {
+                    order.Add(field);
+                }
+
+                byField[field] = new RuleClaim
+                {
+                    Field = field,
+                    Written = NormalizeString(claim.Written),
+                    Prior = NormalizeString(claim.Prior)
+                };
+            }
+
+            return order.Count > 0 ? order.ConvertAll(field => byField[field]) : null;
+        }
+
+        private static List<string> NormalizeRuleFieldList(IEnumerable<string> fields)
+        {
+            if (fields == null)
+            {
+                return null;
+            }
+
+            var normalized = new List<string>();
+            foreach (var field in fields)
+            {
+                var value = NormalizeString(field);
+                if (value != null && !normalized.Contains(value))
+                {
+                    normalized.Add(value);
+                }
+            }
+
+            return normalized.Count > 0 ? normalized : null;
         }
 
         private static List<int> NormalizePositiveIdList(IEnumerable<int> values)
@@ -431,6 +580,12 @@ namespace PlayniteAchievements.Services.GameCustomData
             return value.Clone();
         }
 
+        /// <summary>
+        /// Canonicalizes the providers whose override values have a stored shape to enforce, and
+        /// keeps every other provider's override as entered: its value was validated by the
+        /// provider's override descriptor when it was set, and the provider parses it again when it
+        /// refreshes. This runs on every read too, before providers exist, so it cannot consult them.
+        /// </summary>
         internal static ProviderOverrideData NormalizeProviderOverride(ProviderOverrideData providerOverride)
         {
             var providerKey = NormalizeProviderKey(providerOverride?.ProviderKey);
@@ -450,6 +605,17 @@ namespace PlayniteAchievements.Services.GameCustomData
                         {
                             ProviderKey = providerKey,
                             Value = id.ToString(CultureInfo.InvariantCulture)
+                        }
+                        : null;
+
+                case "Meta":
+                    // Meta app ids are 15-16 digits, past the int range of the case above.
+                    return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var metaAppId) &&
+                           metaAppId > 0
+                        ? new ProviderOverrideData
+                        {
+                            ProviderKey = providerKey,
+                            Value = metaAppId.ToString(CultureInfo.InvariantCulture)
                         }
                         : null;
 
@@ -502,7 +668,11 @@ namespace PlayniteAchievements.Services.GameCustomData
                     };
 
                 default:
-                    return null;
+                    return new ProviderOverrideData
+                    {
+                        ProviderKey = providerKey,
+                        Value = value
+                    };
             }
         }
 
@@ -711,7 +881,14 @@ namespace PlayniteAchievements.Services.GameCustomData
                 return "Local";
             }
 
-            return null;
+
+            if (string.Equals(normalized, "Meta", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Meta";
+            }
+
+            // Any other provider's key is kept as written; lookups compare keys case-insensitively.
+            return normalized;
         }
 
         private static bool TryNormalizePositiveInteger(string value, out int id)
@@ -750,7 +927,7 @@ namespace PlayniteAchievements.Services.GameCustomData
             }
 
             var normalized = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(CategoryPathHelper.LabelComparer);
             foreach (var categoryLabel in categoryLabels)
             {
                 var label = CategoryPathHelper.NormalizePath(categoryLabel);
@@ -805,7 +982,7 @@ namespace PlayniteAchievements.Services.GameCustomData
             foreach (var pair in values)
             {
                 var apiName = NormalizeString(pair.Key);
-                var category = AchievementCategoryTypeHelper.NormalizeCategory(pair.Value);
+                var category = AchievementCategoryHelper.NormalizeCategory(pair.Value);
                 if (string.IsNullOrWhiteSpace(apiName) || string.IsNullOrWhiteSpace(category))
                 {
                     continue;
@@ -862,20 +1039,16 @@ namespace PlayniteAchievements.Services.GameCustomData
                         continue;
                     }
 
-                    var normalizedToken = AchievementCategoryTypeHelper.Normalize(token);
-                    foreach (var categoryType in AchievementCategoryTypeHelper.ParseValues(normalizedToken))
+                    if (!categoryTypes.Contains(token, StringComparer.OrdinalIgnoreCase))
                     {
-                        if (!categoryTypes.Contains(categoryType))
-                        {
-                            categoryTypes.Add(categoryType);
-                        }
+                        categoryTypes.Add(token);
                     }
                 }
 
-                var normalizedCategoryTypes = AchievementCategoryTypeHelper.Combine(categoryTypes);
-                if (!string.IsNullOrWhiteSpace(normalizedCategoryTypes))
+                // Kept raw: LegacyCategoryTypes splits the value into kind and tags.
+                if (categoryTypes.Count > 0)
                 {
-                    categoryTypeOverrides[apiName] = normalizedCategoryTypes;
+                    categoryTypeOverrides[apiName] = string.Join("|", categoryTypes);
                 }
 
                 if (isFiltered)
@@ -945,7 +1118,8 @@ namespace PlayniteAchievements.Services.GameCustomData
             foreach (var pair in values)
             {
                 var apiName = NormalizeString(pair.Key);
-                var categoryType = AchievementCategoryTypeHelper.Normalize(pair.Value);
+                // Kept raw: LegacyCategoryTypes splits the value into kind and tags.
+                var categoryType = NormalizeString(pair.Value);
                 if (string.IsNullOrWhiteSpace(apiName) || string.IsNullOrWhiteSpace(categoryType))
                 {
                     continue;
@@ -1002,23 +1176,28 @@ namespace PlayniteAchievements.Services.GameCustomData
                     continue;
                 }
 
-                var category = AchievementCategoryTypeHelper.NormalizeCategory(pair.Value.Category);
+                var category = AchievementCategoryHelper.NormalizeCategory(pair.Value.Category);
                 var entry = new AchievementOverride
                 {
                     DisplayName = NormalizeString(pair.Value.DisplayName),
                     Description = NormalizeString(pair.Value.Description),
+                    // A stored value and a clear flag are mutually exclusive; the value wins.
+                    ClearDescription = pair.Value.ClearDescription && NormalizeString(pair.Value.Description) == null,
                     // A negative override is meaningless for a score total; drop rather than store.
                     Points = pair.Value.Points.HasValue && pair.Value.Points.Value >= 0
                         ? pair.Value.Points
                         : null,
                     TrophyType = NormalizeTrophyType(pair.Value.TrophyType),
+                    ClearTrophyType = pair.Value.ClearTrophyType && NormalizeTrophyType(pair.Value.TrophyType) == null,
                     UnlockTimeUtc = NormalizeUtc(pair.Value.UnlockTimeUtc),
                     // A stored timestamp and a clear flag are mutually exclusive; the timestamp wins.
                     ClearUnlockTime = pair.Value.ClearUnlockTime && !pair.Value.UnlockTimeUtc.HasValue,
                     Category = !string.IsNullOrWhiteSpace(category)
                         ? CategoryPathHelper.NormalizePath(category)
                         : null,
-                    CategoryType = AchievementCategoryTypeHelper.Normalize(pair.Value.CategoryType),
+                    // Softcore/Hardcore come only from RetroAchievements refreshes, never an override.
+                    Tags = AchievementTagHelper.StripDerived(pair.Value.Tags),
+                    ClearTags = pair.Value.ClearTags && AchievementTagHelper.StripDerived(pair.Value.Tags) == null,
                     Note = AchievementNoteHelper.NormalizeNote(pair.Value.Note),
                     UnlockedIconPath = NormalizeString(pair.Value.UnlockedIconPath),
                     LockedIconPath = NormalizeString(pair.Value.LockedIconPath),
@@ -1069,13 +1248,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                     entry.Category = value;
                 }
             });
-            ApplyLegacyAchievementField(merged, categoryTypes, (entry, value) =>
-            {
-                if (string.IsNullOrWhiteSpace(entry.CategoryType))
-                {
-                    entry.CategoryType = value;
-                }
-            });
+            ApplyLegacyAchievementField(merged, categoryTypes, LegacyCategoryTypes.ApplyTo);
             ApplyLegacyAchievementField(merged, notes, (entry, value) =>
             {
                 if (string.IsNullOrWhiteSpace(entry.Note))
@@ -1171,7 +1344,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                 return null;
             }
 
-            var normalized = new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase);
+            var normalized = new Dictionary<string, CategoryImageOverrideData>(CategoryPathHelper.LabelComparer);
             foreach (var pair in values)
             {
                 var category = CategoryPathHelper.NormalizePath(pair.Key);
@@ -1192,14 +1365,14 @@ namespace PlayniteAchievements.Services.GameCustomData
 
         internal static GameSummaryCategoryData NormalizeGameSummaryCategory(GameSummaryCategoryData value)
         {
-            var label = AchievementCategoryTypeHelper.NormalizeCategory(value?.Label);
+            var label = AchievementCategoryHelper.NormalizeCategory(value?.Label);
             if (string.IsNullOrWhiteSpace(label))
             {
                 return null;
             }
 
             var normalizedLabel = CategoryPathHelper.NormalizePath(label);
-            var providerLabel = AchievementCategoryTypeHelper.NormalizeCategory(value?.ProviderLabel);
+            var providerLabel = AchievementCategoryHelper.NormalizeCategory(value?.ProviderLabel);
             return new GameSummaryCategoryData
             {
                 Label = normalizedLabel,
@@ -1207,6 +1380,93 @@ namespace PlayniteAchievements.Services.GameCustomData
                     ? normalizedLabel
                     : CategoryPathHelper.NormalizePath(providerLabel)
             };
+        }
+
+        /// <summary>
+        /// <paramref name="links"/> with <paramref name="slug"/>, a slug the user set for the Exophase rarity page
+        /// before that page was a metadata link, as the game's Exophase link, unless it already has one.
+        /// </summary>
+        private static Dictionary<string, MetadataLinkData> MoveEnrichmentSlugToLink(Dictionary<string, MetadataLinkData> links, string slug)
+        {
+            if (string.IsNullOrWhiteSpace(slug))
+            {
+                return links;
+            }
+
+            var moved = links == null
+                ? new Dictionary<string, MetadataLinkData>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, MetadataLinkData>(links, StringComparer.OrdinalIgnoreCase);
+            if (!moved.ContainsKey(MetadataChoices.Exophase))
+            {
+                moved[MetadataChoices.Exophase] = new MetadataLinkData { Id = slug.Trim(), IsUserSet = true };
+            }
+
+            return moved;
+        }
+
+        /// <summary>
+        /// Trimmed keys and values; an automatic link without an id carries nothing and is dropped,
+        /// while a user's empty link is kept as their "no match".
+        /// </summary>
+        private static Dictionary<string, MetadataLinkData> NormalizeMetadataLinks(Dictionary<string, MetadataLinkData> links)
+        {
+            if (links == null)
+            {
+                return null;
+            }
+
+            var normalized = new Dictionary<string, MetadataLinkData>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in links)
+            {
+                var key = NormalizeString(pair.Key);
+                var id = NormalizeString(pair.Value?.Id);
+                // A blank id is a stored "no match": the user's, or the source's own matching that found nothing.
+                if (key == null || pair.Value == null)
+                {
+                    continue;
+                }
+
+                normalized[key] = new MetadataLinkData
+                {
+                    Id = id,
+                    Label = NormalizeString(pair.Value.Label),
+                    IsUserSet = pair.Value.IsUserSet,
+                    Pairings = id == null ? null : NormalizeMetadataPairings(pair.Value.Pairings)
+                };
+            }
+
+            return normalized.Count > 0 ? normalized : null;
+        }
+
+        /// <summary>Pairings keyed by a non-blank ApiName; an empty value ("none") is kept.</summary>
+        private static Dictionary<string, string> NormalizeMetadataPairings(Dictionary<string, string> pairings)
+        {
+            if (pairings == null)
+            {
+                return null;
+            }
+
+            var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in pairings)
+            {
+                var target = NormalizeString(pair.Key);
+                if (target != null)
+                {
+                    normalized[target] = NormalizeString(pair.Value) ?? string.Empty;
+                }
+            }
+
+            return normalized.Count > 0 ? normalized : null;
+        }
+
+        private static bool HasAnyMetadataLink(Dictionary<string, MetadataLinkData> links)
+        {
+            return links != null && links.Values.Any(link => link != null);
+        }
+
+        internal static bool HasUserMetadataLink(Dictionary<string, MetadataLinkData> links)
+        {
+            return links != null && links.Values.Any(link => link?.IsUserSet == true || link?.Pairings?.Count > 0);
         }
 
         private static ManualAchievementLink NormalizeManualLink(ManualAchievementLink link)
@@ -1262,11 +1522,54 @@ namespace PlayniteAchievements.Services.GameCustomData
                 SourceGameId = normalizedSourceGameId,
                 UnlockStates = compactStates,
                 UnlockTimes = compactTimes,
-                AllowUnauthenticatedSchemaFetch = link.AllowUnauthenticatedSchemaFetch,
                 DisplayPlatformKeyOverride = NormalizeString(link.DisplayPlatformKeyOverride),
                 CreatedUtc = createdUtc,
                 LastModifiedUtc = lastModifiedUtc
             };
+        }
+
+        /// <summary>
+        /// A link is kept on any game, with or without a file, and dropped when it has no mapping.
+        /// The mapping is normalized like any package model; the path and read status are local
+        /// state.
+        /// </summary>
+        private static LinkedFileLink NormalizeLinkedFile(LinkedFileLink link)
+        {
+            var schema = LinkedFileSchema.Normalize(link?.Schema);
+            if (schema == null)
+            {
+                return null;
+            }
+
+            return new LinkedFileLink
+            {
+                FilePath = NormalizeString(link.FilePath),
+                Schema = schema,
+                LastReadUtc = link.LastReadUtc,
+                LastReadStatus = NormalizeString(link.LastReadStatus),
+                Pairings = NormalizeLinkedFilePairings(link.Pairings)
+            };
+        }
+
+        /// <summary>Keys trimmed and blank keys dropped; "" stays as a row paired with nothing.</summary>
+        private static Dictionary<string, string> NormalizeLinkedFilePairings(Dictionary<string, string> pairings)
+        {
+            if (pairings == null || pairings.Count == 0)
+            {
+                return null;
+            }
+
+            var normalized = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var pair in pairings)
+            {
+                var key = pair.Key?.Trim();
+                if (!string.IsNullOrEmpty(key))
+                {
+                    normalized[key] = pair.Value?.Trim() ?? string.Empty;
+                }
+            }
+
+            return normalized.Count == 0 ? null : normalized;
         }
 
         /// <summary>
@@ -1485,8 +1788,135 @@ namespace PlayniteAchievements.Services.GameCustomData
             return map.Count > 0 ? map : null;
         }
 
+        /// <summary>
+        /// Copies of <paramref name="values"/> with each pre-v9 type override's tags moved to
+        /// <see cref="AchievementOverride.Tags"/> (see <see cref="LegacyCategoryTypes.ApplyTo"/>).
+        /// </summary>
+        /// <summary>
+        /// Each overridden achievement's curated category with its legacy type value, read before
+        /// the fold clears them, for <see cref="LegacyCategoryTypes.PromoteKinds"/>. The record's
+        /// own values win over the schema-7 maps, as in the fold. Achievements without a curated
+        /// category are left out: their category is the provider's, which is unknown here.
+        /// </summary>
+        private static List<KeyValuePair<string, string>> CollectLegacyTypesByCategory(
+            Dictionary<string, AchievementOverride> overridesWithLegacyTypes,
+            Dictionary<string, string> categoryOverrides,
+            Dictionary<string, string> categoryTypeOverrides)
+        {
+            var result = new List<KeyValuePair<string, string>>();
+            var apiNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (overridesWithLegacyTypes != null)
+            {
+                apiNames.UnionWith(overridesWithLegacyTypes.Keys.Where(key => key != null));
+            }
+
+            if (categoryTypeOverrides != null)
+            {
+                apiNames.UnionWith(categoryTypeOverrides.Keys.Where(key => key != null));
+            }
+
+            foreach (var apiName in apiNames)
+            {
+                AchievementOverride entry = null;
+                overridesWithLegacyTypes?.TryGetValue(apiName, out entry);
+                var legacyValue = entry?.LegacyCategoryType;
+                if (string.IsNullOrWhiteSpace(legacyValue))
+                {
+                    legacyValue = LookupIgnoreCase(categoryTypeOverrides, apiName);
+                }
+
+                var category = entry?.Category;
+                if (string.IsNullOrWhiteSpace(category))
+                {
+                    category = LookupIgnoreCase(categoryOverrides, apiName);
+                }
+
+                if (!string.IsNullOrWhiteSpace(legacyValue) && !string.IsNullOrWhiteSpace(category))
+                {
+                    result.Add(new KeyValuePair<string, string>(category, legacyValue));
+                }
+            }
+
+            return result;
+        }
+
+        private static string LookupIgnoreCase(Dictionary<string, string> map, string key)
+        {
+            if (map == null)
+            {
+                return null;
+            }
+
+            if (map.TryGetValue(key, out var value))
+            {
+                return value;
+            }
+
+            return map.FirstOrDefault(pair => string.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
+        }
+
+        private static Dictionary<string, AchievementOverride> SplitLegacyCategoryTypes(
+            Dictionary<string, AchievementOverride> values)
+        {
+            if (values == null)
+            {
+                return null;
+            }
+
+            var split = new Dictionary<string, AchievementOverride>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in values)
+            {
+                if (pair.Value == null)
+                {
+                    continue;
+                }
+
+                var entry = pair.Value.Clone();
+                var legacyValue = entry.LegacyCategoryType;
+                entry.LegacyCategoryType = null;
+                LegacyCategoryTypes.ApplyTo(entry, legacyValue);
+                split[pair.Key] = entry;
+            }
+
+            return split;
+        }
+
+        private static Dictionary<string, string> NormalizeCategoryKinds(Dictionary<string, string> values)
+        {
+            if (values == null)
+            {
+                return null;
+            }
+
+            var normalized = new Dictionary<string, string>(CategoryPathHelper.LabelComparer);
+            foreach (var pair in values)
+            {
+                var category = AchievementCategoryHelper.NormalizeCategory(pair.Key);
+                var kind = CategoryKindHelper.NormalizeStored(pair.Value);
+                if (category == null || kind == null)
+                {
+                    continue;
+                }
+
+                normalized[CategoryPathHelper.NormalizePath(category)] = kind;
+            }
+
+            return normalized.Count > 0 ? normalized : null;
+        }
+
+        /// <summary>
+        /// A game's own tags. Any key may be one, built-in keys included: a tag deleted from the
+        /// global list lives on as a game's own, and the game's definition is the one shown there.
+        /// </summary>
+        private static List<AchievementTagDefinition> NormalizeGameTags(IEnumerable<AchievementTagDefinition> values)
+        {
+            var normalized = AchievementTagHelper.NormalizeDefinitions(values, ensureSystemTags: false);
+            return normalized != null && normalized.Count > 0 ? normalized : null;
+        }
+
         private static List<CustomAchievementDefinition> NormalizeCustomAchievements(
-            IEnumerable<CustomAchievementDefinition> definitions)
+            IEnumerable<CustomAchievementDefinition> definitions,
+            bool splitLegacyTypes)
         {
             if (definitions == null)
             {
@@ -1526,8 +1956,14 @@ namespace PlayniteAchievements.Services.GameCustomData
                     LockedIconPath = NormalizeString(definition.LockedIconPath),
                     Points = NormalizeNonNegativeInt(definition.Points),
                     ScaledPoints = NormalizeNonNegativeInt(definition.ScaledPoints),
-                    Category = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(definition.Category),
-                    CategoryType = AchievementCategoryTypeHelper.NormalizeOrDefault(definition.CategoryType),
+                    Category = CategoryPathHelper.NormalizePath(definition.Category),
+                    // Before v9 the type field held kinds and tags together.
+                    Tags = splitLegacyTypes
+                        ? LegacyCategoryTypes.SplitTags(definition.CategoryKind)
+                        : AchievementTagHelper.StripDerived(definition.Tags),
+                    CategoryKind = splitLegacyTypes
+                        ? LegacyCategoryTypes.SplitKind(definition.CategoryKind)
+                        : CategoryKindHelper.Normalize(definition.CategoryKind),
                     TrophyType = NormalizeTrophyType(definition.TrophyType),
                     Hidden = definition.Hidden,
                     IsAutoCapstone = definition.IsAutoCapstone,
@@ -1578,15 +2014,23 @@ namespace PlayniteAchievements.Services.GameCustomData
                 : null;
         }
 
+        /// <summary>
+        /// A count of 0 or more, kept without a total so a file or the editor can record progress
+        /// before a total is known; with a total, a count above it is dropped.
+        /// </summary>
         private static int? NormalizeProgressNum(int? num, int? denom)
         {
-            return denom.HasValue &&
-                   denom.Value > 0 &&
-                   num.HasValue &&
-                   num.Value >= 0 &&
-                   num.Value <= denom.Value
-                ? num
-                : null;
+            if (!num.HasValue || num.Value < 0)
+            {
+                return null;
+            }
+
+            if (!denom.HasValue || denom.Value <= 0)
+            {
+                return num;
+            }
+
+            return num.Value <= denom.Value ? num : null;
         }
 
         private static string NormalizeRarity(string value)

@@ -1,0 +1,150 @@
+<UserControl x:Class="PlayniteAchievements.Views.Settings.General.ForkGeneralSettingsSection"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:PlayniteAchievements.Views.Controls"
+             xmlns:est="clr-namespace:PlayniteAchievements.Services.Estimation">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/SettingsScopedControlStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="20">
+            <Border Style="{StaticResource SettingGroupCardStyle}">
+                <StackPanel>
+                    <TextBlock Text="Cached unlock protection" Style="{StaticResource SubSectionHeaderStyle}"/>
+                    <controls:SettingRow Label="Preserve cached unlocks on refresh"
+                                         Hint="When enabled, refreshes keep previously unlocked achievements even if the provider reports them locked. Disable to accept the selected account's current unlock states, including zero unlocks. Failed or empty responses remain protected.">
+                        <CheckBox IsChecked="{Binding Persisted.PreserveCachedUnlocksOnRefresh, Mode=TwoWay}"/>
+                    </controls:SettingRow>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource SettingGroupCardStyle}">
+                <StackPanel>
+                    <TextBlock Text="Notifications and screen capture" Style="{StaticResource SubSectionHeaderStyle}"/>
+                    <controls:SettingRow Label="Keep notifications visible to recording and streaming"
+                                         Hint="Lets OBS, Discord and other screen recorders or streams see achievement notifications. A notification's live blurred background normally hides the notification from capture when it has no game window to capture and has to use the whole monitor; with this on, that case shows the card's own background without the live blur instead, so nothing is hidden. It adds no work: no capture is started in that case, and the notification's timing and the game are not affected. When the game's window is known the notification was already visible to display and window capture and nothing changes. Recorders that hook the game itself (OBS Game Capture, Discord's game-specific streaming) only see what the game draws, so use Display Capture or screen sharing to include notifications.">
+                        <CheckBox IsChecked="{Binding Persisted.NotificationsVisibleToScreenCapture, Mode=TwoWay}"/>
+                    </controls:SettingRow>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource SettingGroupCardStyle}">
+                <StackPanel>
+                    <TextBlock Text="Estimated trophy grades and Gamerscore" Style="{StaticResource SubSectionHeaderStyle}"/>
+                    <TextBlock Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,8"
+                               Text="Generates the PlayStation trophy grade and Xbox Gamerscore a developer would most likely have chosen, for achievements that have none. Generated values never replace native data, count toward totals like native ones, and can be deleted at any time without touching anything native. Only public game information is sent to Google's Gemini service: achievement names, descriptions, categories and any native values. Nothing about your account, unlocks or dates is sent."/>
+                    <controls:SettingRow Label="Generate estimated values"
+                                         Hint="Master switch. Nothing is generated until you press Generate below, and nothing is sent unless this is on.">
+                        <CheckBox IsChecked="{Binding Persisted.EstimatedValuesEnabled, Mode=TwoWay}"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Trophy grades"
+                                         Hint="Estimate bronze, silver and gold. Platinum is never generated, because it is already created for every game.">
+                        <CheckBox IsChecked="{Binding Persisted.EstimatedValuesGenerateTrophies, Mode=TwoWay}"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Gamerscore"
+                                         Hint="Estimate Xbox Gamerscore values. They count toward the points of the game's own platform (Steam points, Epic points and so on), not toward your Xbox Gamerscore.">
+                        <CheckBox IsChecked="{Binding Persisted.EstimatedValuesGenerateGamerscore, Mode=TwoWay}"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Research source"
+                                         Hint="Where the research comes from. Web search (Tavily) works with a free Gemini key: the plugin searches for guide pages itself, finds every achievement in them, and gives Gemini what it found. Google Search via Gemini needs a paid Gemini plan for the newer models.">
+                        <ComboBox MinWidth="300" SelectedValuePath="Tag"
+                                  SelectedValue="{Binding Persisted.EstimatedValuesResearchProvider, Mode=TwoWay}">
+                            <ComboBoxItem Content="Web search with Tavily (free key)" Tag="{x:Static est:ResearchProvider.TavilyWebSearch}"/>
+                            <ComboBoxItem Content="Google Search via Gemini (paid plan)" Tag="{x:Static est:ResearchProvider.GoogleSearchViaGemini}"/>
+                        </ComboBox>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Tavily API key"
+                                         Hint="A free key from tavily.com (1,000 credits a month, no card needed). It is stored lightly obfuscated, not encrypted, and sent only to Tavily. Only the game title and achievement names are searched for.">
+                        <PasswordBox x:Name="TavilyKeyBox" MinWidth="300" PasswordChanged="TavilyKey_PasswordChanged"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Search credits per month"
+                                         Hint="The most credits to spend each month. One search costs one credit. A game typically uses about 3 for guide pages plus up to the number below. Results are saved, so regenerating never spends credits twice. Leave some of the free 1,000 in reserve.">
+                        <TextBox MinWidth="100" Text="{Binding Persisted.EstimatedValuesSearchCreditsPerMonth, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Extra searches per game"
+                                         Hint="After reading the guide pages, achievements they did not mention get their own search, up to this many per game, most important first (hidden ones, endings, bosses, hard challenges).">
+                        <TextBox MinWidth="100" Text="{Binding Persisted.EstimatedValuesSearchesPerGame, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Research each achievement"
+                                         Hint="Before grading, the game and every achievement are researched on the web (guides, wikis, walkthroughs) to understand what each one requires and how hard it is, and what is found is given to Gemini with the achievement. Only the game title and achievement names are searched for. If the research source is not available (no key, credits used up, or Google Search refused on a free Gemini key), the plugin carries on without research, says so in the log, and tries again a few hours later.">
+                        <CheckBox IsChecked="{Binding Persisted.EstimatedValuesResearchEnabled, Mode=TwoWay}"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Research model (Google Search via Gemini only)"
+                                         Hint="Only used when the research source is Google Search via Gemini. Leave blank to use the Gemini model above. On a free key, try a Gemini 2.5 model such as gemini-2.5-flash-lite for this step only: Google lists free Search grounding for Gemini 2.5 Flash and Flash-Lite, though newer keys are sometimes refused those models too.">
+                        <TextBox MinWidth="260" Text="{Binding Persisted.EstimatedValuesResearchModel, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Achievements per research request"
+                                         Hint="Smaller batches let Gemini look at each achievement more carefully but use more requests. 25 is a good balance.">
+                        <TextBox MinWidth="100" Text="{Binding Persisted.EstimatedValuesResearchBatchSize, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Trophy budget style"
+                                         Hint="Native follows the trophy point budget strictly at every list size, so small lists come out gold-heavy and large ones bronze-heavy. Value-based treats the budget as a strong guide: it still aims for it, but an achievement that clearly deserves a grade keeps it (trivial ones stay bronze, standouts get silver or gold) even when that departs from the budget, within limits.">
+                        <ComboBox MinWidth="260" SelectedValuePath="Tag"
+                                  SelectedValue="{Binding Persisted.EstimatedValuesBudgetPreset, Mode=TwoWay}">
+                            <ComboBoxItem Content="Native (strict budget)" Tag="{x:Static est:BudgetPreset.Native}"/>
+                            <ComboBoxItem Content="Value-based (budget as a guide)" Tag="{x:Static est:BudgetPreset.ValueBased}"/>
+                        </ComboBox>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Trophy budget (points)"
+                                         Hint="The top of the non-platinum trophy point band (1,050 in a typical library; lists sit between 960 and this, small ones lower, and long lists go above it as the 15-point floor takes over). A starting estimate, not an official number. Fit from my library reads your own complete lists.">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBox MinWidth="100" Text="{Binding Persisted.EstimatedValuesTrophyBudget, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                            <Button Content="Fit from my library" Click="FitBudget_Click" Margin="8,0,0,0"
+                                    Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                            <Button Content="Export native lists (CSV)" Click="ExportNativeStats_Click" Margin="8,0,0,0"
+                                    ToolTip="Saves the grade mix and points of every complete native PlayStation and Xbox list, per DLC or update pack, to a file on your computer."
+                                    Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                        </StackPanel>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Gemini model"
+                                         Hint="Free Gemini models only. Google changes which models are available, so this stays editable. If you see 'model not available', pick a current one such as gemini-3.5-flash-lite.">
+                        <TextBox MinWidth="260" Text="{Binding Persisted.EstimatedValuesGeminiModel, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Gemini API key"
+                                         Hint="A free key from Google AI Studio. It is stored lightly obfuscated, not encrypted, and is sent only to Google.">
+                        <PasswordBox x:Name="GeminiKeyBox" MinWidth="260" PasswordChanged="GeminiKey_PasswordChanged"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="Seconds between requests"
+                                         Hint="The free tier allows only a few requests per minute. Raise this if you see rate-limit messages. Research requests are always spaced at least 15 seconds apart, and the plugin slows itself down further after a rate limit.">
+                        <TextBox MinWidth="100" Text="{Binding Persisted.EstimatedValuesRequestIntervalSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                    </controls:SettingRow>
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button Content="Generate for all games" Click="GenerateEstimated_Click" MinWidth="170" Margin="0,0,8,8"
+                                Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                        <Button Content="Generate for games with missing data" Click="GenerateMissing_Click" MinWidth="250" Margin="0,0,8,8"
+                                Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                        <Button Content="Retry missing research (all games)" Click="RetryResearchAll_Click" MinWidth="240" Margin="0,0,8,8"
+                                Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                        <Button Content="Regenerate all" Click="RegenerateEstimated_Click" MinWidth="130" Margin="0,0,8,8"
+                                Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                        <Button Content="Delete all generated values" Click="ClearEstimated_Click" MinWidth="200" Margin="0,0,8,8"
+                                Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                        <Button Content="Delete saved research" Click="ClearResearch_Click" MinWidth="170" Margin="0,0,0,8"
+                                Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource SettingGroupCardStyle}">
+                <StackPanel>
+                    <TextBlock Text="Logs" Style="{StaticResource SubSectionHeaderStyle}"/>
+                    <controls:SettingRow Label="Debug mode"
+                                         Hint="Record detailed performance diagnostics during polling, including thread activity, CPU timings, memory statistics, and Steam/shared CEF browser lifecycle events, in PollingDebug.log. Enable only while investigating a problem.">
+                        <CheckBox x:Name="DebugModeCheckBox"
+                                  IsChecked="{Binding EnablePollingDebugLogging, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  Checked="DebugMode_Changed" Unchecked="DebugMode_Changed"/>
+                    </controls:SettingRow>
+                    <WrapPanel Margin="0,8,0,0">
+                        <Button Content="Open logs" Click="OpenLogs_Click" MinWidth="130" Margin="0,0,8,8"
+                                Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                        <Button Content="Copy Logs" Click="CopyLogs_Click" MinWidth="130" Margin="0,0,8,8"
+                                Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                        <Button Content="Delete Logs" Click="DeleteLogs_Click" MinWidth="130" Margin="0,0,0,8"
+                                Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -83,7 +83,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 .Where(row => row != null &&
                               !string.IsNullOrWhiteSpace(row.CategoryLabel) &&
                               !string.IsNullOrWhiteSpace(row.ProviderCategoryLabel) &&
-                              !string.Equals(row.CategoryLabel, row.ProviderCategoryLabel, StringComparison.OrdinalIgnoreCase))
+                              !string.Equals(row.CategoryLabel, row.ProviderCategoryLabel, CategoryPathHelper.LabelComparison))
                 .Select(row => new { Source = row.CategoryLabel, Target = row.ProviderCategoryLabel })
                 .ToList();
 
@@ -95,7 +95,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             var moves = new List<KeyValuePair<string, string>>();
             foreach (var rename in renames)
             {
-                if (TryPlanCategoryRename(rename.Source, rename.Target, out var move))
+                if (CategoryEditor.TryPlanCategoryRename(rename.Source, rename.Target, out var move))
                 {
                     moves.Add(move);
                 }
@@ -117,7 +117,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             _achievementOverridesService.SetAchievementCategoryMetadata(
                 _gameId,
                 order,
-                new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, CategoryImageOverrideData>(CategoryPathHelper.LabelComparer),
                 gameSummaryCategory: null);
             RaiseCategoryMetadataPersisted();
             RefreshCategoryRows();
@@ -184,9 +184,9 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
 
             var source = CategoryRows.ToList();
             var selectedIndexes = ResolveSelectedCategoryIndexes(source, draggedLabels);
-            var normalizedTarget = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(targetLabel);
+            var normalizedTarget = AchievementCategoryHelper.NormalizeCategoryOrDefault(targetLabel);
             var targetIndex = source.FindIndex(item =>
-                string.Equals(item?.CategoryLabel, normalizedTarget, StringComparison.OrdinalIgnoreCase));
+                string.Equals(item?.CategoryLabel, normalizedTarget, CategoryPathHelper.LabelComparison));
             return TryMoveCategoryRows(source, selectedIndexes, targetIndex, insertAfterTarget);
         }
 
@@ -240,7 +240,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 .ToDictionary(
                     row => CategoryPathHelper.NormalizePath(row.CategoryLabel),
                     row => row,
-                    StringComparer.OrdinalIgnoreCase);
+                    CategoryPathHelper.LabelComparer);
             var treeOrdered = AchievementCategoryFilterOrderHelper
                 .BuildOrderedCategoryTree(reorderedLabels, reorderedLabels)
                 .Where(rowsByLabel.ContainsKey)
@@ -254,7 +254,6 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             CollectionHelper.SynchronizeCollection(CategoryRows, treeOrdered);
             StampIndentAffordances(treeOrdered);
             StampCategoryTreeShapes(treeOrdered);
-            RefreshAssignableCategoryOptions();
             PersistCurrentCategoryMetadata();
             return true;
         }
@@ -265,9 +264,9 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         {
             var selected = new HashSet<string>(
                 (draggedLabels ?? Array.Empty<string>())
-                    .Select(AchievementCategoryTypeHelper.NormalizeCategoryOrDefault)
+                    .Select(AchievementCategoryHelper.NormalizeCategoryOrDefault)
                     .Where(label => !string.IsNullOrWhiteSpace(label)),
-                StringComparer.OrdinalIgnoreCase);
+                CategoryPathHelper.LabelComparer);
             if (selected.Count == 0)
             {
                 return new List<int>();
@@ -301,7 +300,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                     return;
                 }
 
-                var imagesFolderPath = Path.Combine(pluginDataPath, "icon_cache", _gameIdText);
+                var imagesFolderPath = Path.Combine(IconCacheLocation.CurrentRootOrDefault(pluginDataPath), _gameIdText);
                 Directory.CreateDirectory(imagesFolderPath);
                 Process.Start(new ProcessStartInfo
                 {
@@ -325,145 +324,21 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// </summary>
         public bool RenameCategoryLabel(string sourceCategoryLabel, string targetCategoryLabel)
         {
-            return TryPlanCategoryRename(sourceCategoryLabel, targetCategoryLabel, out var move) &&
-                   ApplyCategoryMoves(new[] { move });
+            return Finish(_editor.RenameCategoryLabel(BuildSnapshot(), sourceCategoryLabel, targetCategoryLabel));
         }
 
         /// <summary>
-        /// Validates one rename and yields the move it becomes, so a run of renames can be
-        /// applied as a single batch instead of one store write and row rebuild each.
-        /// </summary>
-        private bool TryPlanCategoryRename(
-            string sourceCategoryLabel,
-            string targetCategoryLabel,
-            out KeyValuePair<string, string> move)
-        {
-            move = default(KeyValuePair<string, string>);
-            var normalizedSourceCategory = AchievementCategoryTypeHelper.NormalizeCategory(sourceCategoryLabel);
-            if (string.IsNullOrWhiteSpace(normalizedSourceCategory) ||
-                string.Equals(
-                    normalizedSourceCategory,
-                    AchievementCategoryTypeHelper.DefaultCategoryLabel,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                // The Default bucket holds every achievement without an explicit category;
-                // renaming it away would leave no fallback bucket.
-                return false;
-            }
-
-            normalizedSourceCategory = CategoryPathHelper.NormalizePath(normalizedSourceCategory);
-            var normalizedTargetCategory = CategoryPathHelper.NormalizePath(targetCategoryLabel);
-            if (string.IsNullOrWhiteSpace(normalizedTargetCategory) ||
-                CategoryPathHelper.IsSame(normalizedSourceCategory, normalizedTargetCategory))
-            {
-                return false;
-            }
-
-            // A node cannot become its own descendant, and nothing may nest under Default: it has
-            // no provider identity and refuses rename and merge, so a child there is unreachable.
-            if (CategoryPathHelper.IsDescendantOf(normalizedTargetCategory, normalizedSourceCategory) ||
-                string.Equals(
-                    CategoryPathHelper.Split(normalizedTargetCategory)[0],
-                    AchievementCategoryTypeHelper.DefaultCategoryLabel,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            move = new KeyValuePair<string, string>(normalizedSourceCategory, normalizedTargetCategory);
-            return true;
-        }
-
-        /// <summary>
-        /// Applies a run of source-to-target label moves as one unit: membership is rewritten in a
-        /// single pass over the achievements, the label-keyed metadata plans are chained, and both
-        /// halves land in one store write followed by one row rebuild.
-        ///
-        /// Doing this per move is what made indenting slow. Each store write fans out a synchronous
-        /// whole-library recompute, and each row rebuild re-probes every category's art on disk, so
-        /// a rename cost two recomputes and a multi-row indent paid that per row.
+        /// Applies a run of source-to-target label moves as one unit: one store write followed by
+        /// one row rebuild. Doing this per move is what made indenting slow: each store write fans
+        /// out a synchronous whole-library recompute, and each row rebuild re-probes every
+        /// category's art on disk.
         /// </summary>
         private bool ApplyCategoryMoves(
             IReadOnlyList<KeyValuePair<string, string>> moves,
             IReadOnlyList<string> orderOverride = null,
             IReadOnlyList<string> movedSelectionLabels = null)
         {
-            if (moves == null || moves.Count == 0)
-            {
-                return false;
-            }
-
-            var categoryOverrideMap = GetCurrentCategoryOverrideMap();
-            var categoryTypeOverrideMap = GetCurrentCategoryTypeOverrideMap();
-            var order = GameCustomDataLookup.GetAchievementCategoryOrder(_gameId, _settings?.Persisted);
-            var images = GameCustomDataLookup.GetAchievementCategoryImageOverrides(_gameId, _settings?.Persisted);
-            var summaryCategory = GameCustomDataLookup.GetGameSummaryCategory(_gameId, _settings?.Persisted);
-            var summaryCategoryBefore = summaryCategory;
-            var imagesBefore = images;
-
-            var applied = false;
-            foreach (var move in moves)
-            {
-                if (ReassignEffectiveCategoryRows(
-                        move.Key,
-                        move.Value,
-                        categoryOverrideMap,
-                        categoryTypeOverrideMap: null,
-                        targetGroupTypes: null,
-                        rewriteDescendantPaths: true))
-                {
-                    applied = true;
-                }
-
-                // Metadata moves even when no achievement did: an intermediate node can exist purely
-                // as ordering and art, and it still has to follow its subtree.
-                var plan = CategoryMetadataRenamer.Plan(move.Key, move.Value, order, images, summaryCategory);
-                if (plan == null)
-                {
-                    continue;
-                }
-
-                order = plan.Order;
-                images = plan.Images;
-                summaryCategory = plan.SummaryCategory;
-                applied = true;
-            }
-
-            if (!applied)
-            {
-                return false;
-            }
-
-            // A gap drop settles the moved subtrees' positions in the same write as the
-            // reparent, so the order it computed replaces the plans' in-place rewrites.
-            if (orderOverride != null)
-            {
-                order = orderOverride.ToList();
-            }
-
-            // Moving an achievement between this game's categories changes nothing any library
-            // rollup reads, so the write is scoped out of the overview's delta tick. That tick
-            // recomputes library-wide state whatever changed, and firing one per click is what
-            // made an indent feel like a full library update long after the row had moved.
-            _achievementOverridesService.SetAchievementCategoryAssignmentAndMetadata(
-                _gameId,
-                categoryOverrideMap,
-                categoryTypeOverrideMap,
-                order,
-                images,
-                summaryCategory,
-                affectsSummaryData: MarkLibraryRefreshDeferred(SummaryArtChanged(
-                    summaryCategoryBefore,
-                    imagesBefore,
-                    summaryCategory,
-                    images)));
-            ApplyCategoryOverrideMapsToRows(categoryOverrideMap, categoryTypeOverrideMap);
-            RaiseCategoryMetadataPersisted();
-            RefreshCategoryRows();
-            CategoryRowsMoved?.Invoke(
-                this,
-                movedSelectionLabels?.ToList() ?? moves.Select(move => move.Value).ToList());
-            return true;
+            return Finish(_editor.ApplyCategoryMoves(BuildSnapshot(), moves, orderOverride, movedSelectionLabels));
         }
 
 
@@ -516,7 +391,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             var targets = labels
                 .Select(CategoryPathHelper.NormalizePath)
                 .Where(label => !string.IsNullOrWhiteSpace(label))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Distinct(CategoryPathHelper.LabelComparer)
                 .ToList();
 
             targets = targets
@@ -558,10 +433,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// </summary>
         public bool NestCategoryRowsUnder(IReadOnlyList<string> labels, string targetParentLabel)
         {
-            return ApplyCategoryMoves(CategoryNestPlanner.PlanNestMoves(
-                SnapshotCategoryLabels(),
-                labels,
-                targetParentLabel));
+            return Finish(_editor.NestCategoryRowsUnder(BuildSnapshot(), labels, targetParentLabel));
         }
 
         /// <summary>
@@ -595,10 +467,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// <summary>Whether <see cref="NestCategoryRowsUnder"/> would move anything.</summary>
         public bool CanNestCategoryRowsUnder(IReadOnlyList<string> labels, string targetParentLabel)
         {
-            return CategoryNestPlanner.PlanNestMoves(
-                SnapshotCategoryLabels(),
-                labels,
-                targetParentLabel).Count > 0;
+            return CategoryEditor.CanNestCategoryRowsUnder(BuildSnapshot(), labels, targetParentLabel);
         }
 
         /// <summary>Rendered category labels in render order, normalized, Default excluded.</summary>
@@ -631,7 +500,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 if (string.Equals(
                         CategoryPathHelper.GetParentPath(candidate) ?? string.Empty,
                         parent ?? string.Empty,
-                        StringComparison.OrdinalIgnoreCase))
+                        CategoryPathHelper.LabelComparison))
                 {
                     previousSibling = candidate;
                 }
@@ -649,66 +518,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// </summary>
         public bool MergeCategoryInto(string sourceCategoryLabel, string targetCategoryLabel)
         {
-            var normalizedSourceCategory = AchievementCategoryTypeHelper.NormalizeCategory(sourceCategoryLabel);
-            if (string.IsNullOrWhiteSpace(normalizedSourceCategory) ||
-                string.Equals(
-                    normalizedSourceCategory,
-                    AchievementCategoryTypeHelper.DefaultCategoryLabel,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                // Merging the Default bucket away is blocked; merging INTO Default remains
-                // a supported way to un-categorize achievements.
-                return false;
-            }
-
-            var normalizedTargetCategory = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(targetCategoryLabel);
-            if (string.IsNullOrWhiteSpace(normalizedTargetCategory) ||
-                string.Equals(normalizedSourceCategory, normalizedTargetCategory, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            var targetGroupTypes = ResolveGroupTypesForCategory(normalizedTargetCategory);
-
-            var categoryOverrideMap = GetCurrentCategoryOverrideMap();
-            var categoryTypeOverrideMap = GetCurrentCategoryTypeOverrideMap();
-            var membershipChanged = ReassignEffectiveCategoryRows(
-                normalizedSourceCategory,
-                normalizedTargetCategory,
-                categoryOverrideMap,
-                categoryTypeOverrideMap,
-                targetGroupTypes);
-
-            // A node with no achievements moves none, but it still occupies an order slot and can
-            // hold art, so the merge proceeds on the metadata alone and folds the node away.
-            if (!membershipChanged &&
-                !CategoryRows.Any(row => row != null &&
-                    CategoryPathHelper.IsSame(row.CategoryLabel, normalizedSourceCategory)))
-            {
-                return false;
-            }
-
-            // One write for both halves: membership and the label-keyed metadata. Two would each
-            // fan out a synchronous whole-library recompute.
-            var summaryCategoryBefore = GameCustomDataLookup.GetGameSummaryCategory(_gameId, _settings?.Persisted);
-            var imagesBefore = GameCustomDataLookup.GetAchievementCategoryImageOverrides(_gameId, _settings?.Persisted);
-            var metadata = PlanCategoryMergeMetadata(normalizedSourceCategory, normalizedTargetCategory);
-            _achievementOverridesService.SetAchievementCategoryAssignmentAndMetadata(
-                _gameId,
-                categoryOverrideMap,
-                categoryTypeOverrideMap,
-                metadata.Order,
-                metadata.Images,
-                metadata.SummaryCategory,
-                affectsSummaryData: MarkLibraryRefreshDeferred(SummaryArtChanged(
-                    summaryCategoryBefore,
-                    imagesBefore,
-                    metadata.SummaryCategory,
-                    metadata.Images)));
-            ApplyCategoryOverrideMapsToRows(categoryOverrideMap, categoryTypeOverrideMap);
-            RaiseCategoryMetadataPersisted();
-            RefreshCategoryRows();
-            return true;
+            return Finish(_editor.MergeCategoryInto(BuildSnapshot(), sourceCategoryLabel, targetCategoryLabel));
         }
 
         public bool ApplyCategoryRenameOverride(ManageAchievementsCategoryMetadataItem row)
@@ -726,7 +536,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             if (typed != null && CategoryPathHelper.ContainsSeparator(typed))
             {
                 SetCategoryImageStatus(L("LOCPlayAch_ManageAchievements_Category_PathSeparatorNotAllowed"), isError: true);
-                row.ResetRenameOverrideTextFromCurrentCategory();
+                row.ResetRenameTextFromCurrentCategory();
                 return false;
             }
 
@@ -740,14 +550,14 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 string.IsNullOrWhiteSpace(targetCategory) ||
                 CategoryPathHelper.IsSame(sourceCategory, targetCategory))
             {
-                row.ResetRenameOverrideTextFromCurrentCategory();
+                row.ResetRenameTextFromCurrentCategory();
                 return false;
             }
 
             var renamed = RenameCategoryLabel(sourceCategory, targetCategory);
             if (!renamed)
             {
-                row.ResetRenameOverrideTextFromCurrentCategory();
+                row.ResetRenameTextFromCurrentCategory();
             }
 
             return renamed;
@@ -760,20 +570,11 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// </summary>
         public string AddNewCategory()
         {
-            if (CategoryRows.Count == 0)
-            {
-                return null;
-            }
-
-            var existing = CategoryRows
-                .Where(row => row != null && !string.IsNullOrWhiteSpace(row.CategoryLabel))
-                .Select(row => row.CategoryLabel)
-                .ToList();
-            var label = CategoryNameGenerator.GenerateUniqueLabel(
-                existing,
-                parentPath: null,
-                baseLeafName: L("LOCPlayAch_ManageAchievements_Category_NewCategoryName"));
-            return PersistNewCategory(existing, label);
+            var outcome = _editor.AddNewCategory(
+                BuildSnapshot(),
+                L("LOCPlayAch_ManageAchievements_Category_NewCategoryName"));
+            Finish(outcome);
+            return outcome.CreatedLabel;
         }
 
         /// <summary>
@@ -783,52 +584,9 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// </summary>
         public string CreateCategory(string leafName)
         {
-            if (CategoryRows.Count == 0)
-            {
-                return null;
-            }
-
-            var label = CategoryPathHelper.SanitizeSegment(leafName);
-            if (string.IsNullOrWhiteSpace(label))
-            {
-                return null;
-            }
-
-            var existing = CategoryRows
-                .Where(row => row != null && !string.IsNullOrWhiteSpace(row.CategoryLabel))
-                .Select(row => row.CategoryLabel)
-                .ToList();
-
-            var alreadyThere = existing.FirstOrDefault(candidate => CategoryPathHelper.IsSame(candidate, label));
-            if (!string.IsNullOrWhiteSpace(alreadyThere))
-            {
-                return alreadyThere;
-            }
-
-            return PersistNewCategory(existing, label);
-        }
-
-        private string PersistNewCategory(List<string> existing, string label)
-        {
-            if (string.IsNullOrWhiteSpace(label))
-            {
-                return null;
-            }
-
-            var order = existing.ToList();
-            order.Add(label);
-
-            // Creating an empty node is pure per-game display state, so the write is scoped out
-            // of the library-wide passes like every other order edit.
-            _achievementOverridesService.SetAchievementCategoryMetadata(
-                _gameId,
-                order,
-                GameCustomDataLookup.GetAchievementCategoryImageOverrides(_gameId, _settings?.Persisted),
-                GameCustomDataLookup.GetGameSummaryCategory(_gameId, _settings?.Persisted),
-                affectsSummaryData: MarkLibraryRefreshDeferred(false));
-            RaiseCategoryMetadataPersisted();
-            RefreshCategoryRows();
-            return label;
+            var outcome = _editor.CreateCategory(BuildSnapshot(), leafName);
+            Finish(outcome);
+            return outcome.CreatedLabel;
         }
 
         /// <summary>
@@ -839,77 +597,9 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// </summary>
         public List<string> DuplicateCategories(IReadOnlyList<string> labels)
         {
-            var created = new List<string>();
-            var rendered = CategoryRows
-                .Where(row => row != null && !string.IsNullOrWhiteSpace(row.CategoryLabel))
-                .Select(row => row.CategoryLabel)
-                .ToList();
-
-            var sources = (labels ?? Array.Empty<string>())
-                .Where(label => !string.IsNullOrWhiteSpace(label))
-                .Select(CategoryPathHelper.NormalizePath)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Where(label =>
-                    !string.Equals(label, AchievementCategoryTypeHelper.DefaultCategoryLabel, StringComparison.OrdinalIgnoreCase) &&
-                    rendered.Any(existing => CategoryPathHelper.IsSame(existing, label)))
-                .ToList();
-            if (sources.Count == 0)
-            {
-                return created;
-            }
-
-            var order = rendered.ToList();
-            var images = GameCustomDataLookup.GetAchievementCategoryImageOverrides(_gameId, _settings?.Persisted)
-                ?.ToDictionary(pair => pair.Key, pair => pair.Value?.Clone(), StringComparer.OrdinalIgnoreCase)
-                ?? new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var source in sources)
-            {
-                var newLabel = CategoryNameGenerator.GenerateUniqueLabel(
-                    order,
-                    CategoryPathHelper.GetParentPath(source),
-                    CategoryPathHelper.GetLeafName(source));
-                if (string.IsNullOrWhiteSpace(newLabel))
-                {
-                    continue;
-                }
-
-                // Beside the whole subtree, not inside it: the copy is a sibling of the source.
-                var insertIndex = order.Count;
-                for (var i = order.Count - 1; i >= 0; i--)
-                {
-                    if (CategoryPathHelper.IsSelfOrDescendantOf(order[i], source))
-                    {
-                        insertIndex = i + 1;
-                        break;
-                    }
-                }
-
-                order.Insert(insertIndex, newLabel);
-                if (images.TryGetValue(source, out var sourceArt) && sourceArt != null)
-                {
-                    images[newLabel] = sourceArt.Clone();
-                }
-
-                created.Add(newLabel);
-            }
-
-            if (created.Count == 0)
-            {
-                return created;
-            }
-
-            // Copies are empty nodes and the summary selection is untouched, so the write stays
-            // scoped out of the library-wide passes.
-            _achievementOverridesService.SetAchievementCategoryMetadata(
-                _gameId,
-                order,
-                images,
-                GameCustomDataLookup.GetGameSummaryCategory(_gameId, _settings?.Persisted),
-                affectsSummaryData: MarkLibraryRefreshDeferred(false));
-            RaiseCategoryMetadataPersisted();
-            RefreshCategoryRows();
-            return created;
+            var outcome = _editor.DuplicateCategories(BuildSnapshot(), labels);
+            Finish(outcome);
+            return outcome.CreatedLabels.ToList();
         }
 
         /// <summary>
@@ -918,20 +608,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// </summary>
         public int CountAchievementsInCategories(IReadOnlyList<string> labels)
         {
-            var normalized = (labels ?? Array.Empty<string>())
-                .Where(label => !string.IsNullOrWhiteSpace(label))
-                .Select(CategoryPathHelper.NormalizePath)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            if (normalized.Count == 0)
-            {
-                return 0;
-            }
-
-            return _allRows.Count(row => row != null && normalized.Any(label =>
-                CategoryPathHelper.IsSelfOrDescendantOf(
-                    AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(row.Category),
-                    label)));
+            return CategoryEditor.CountAchievementsInCategories(BuildSnapshot(), labels);
         }
 
         /// <summary>
@@ -942,87 +619,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// </summary>
         public bool DeleteCategories(IReadOnlyList<string> labels)
         {
-            var rendered = CategoryRows
-                .Where(row => row != null && !string.IsNullOrWhiteSpace(row.CategoryLabel))
-                .Select(row => row.CategoryLabel)
-                .ToList();
-
-            var deletable = (labels ?? Array.Empty<string>())
-                .Where(label => !string.IsNullOrWhiteSpace(label))
-                .Select(CategoryPathHelper.NormalizePath)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Where(label =>
-                    !string.Equals(label, AchievementCategoryTypeHelper.DefaultCategoryLabel, StringComparison.OrdinalIgnoreCase) &&
-                    rendered.Any(existing => CategoryPathHelper.IsSame(existing, label)))
-                .ToList();
-
-            // A selected descendant of a selected ancestor is dropped: the ancestor's subtree
-            // delete carries it.
-            deletable = deletable
-                .Where(label => !deletable.Any(other => CategoryPathHelper.IsDescendantOf(label, other)))
-                .ToList();
-            if (deletable.Count == 0)
-            {
-                return false;
-            }
-
-            // Un-categorize the whole subtree's achievements: the reassign sweeps self and
-            // descendants and flattens them onto the target, which for Default is exactly
-            // "no category". Group-type tags follow the Default bucket's, like a merge into it.
-            var categoryOverrideMap = GetCurrentCategoryOverrideMap();
-            var categoryTypeOverrideMap = GetCurrentCategoryTypeOverrideMap();
-            var defaultGroupTypes = ResolveGroupTypesForCategory(AchievementCategoryTypeHelper.DefaultCategoryLabel);
-            foreach (var label in deletable)
-            {
-                ReassignEffectiveCategoryRows(
-                    label,
-                    AchievementCategoryTypeHelper.DefaultCategoryLabel,
-                    categoryOverrideMap,
-                    categoryTypeOverrideMap,
-                    defaultGroupTypes);
-            }
-
-            var order = rendered
-                .Where(label => !deletable.Any(deleted => CategoryPathHelper.IsSelfOrDescendantOf(label, deleted)))
-                .ToList();
-
-            var imagesBefore = GameCustomDataLookup.GetAchievementCategoryImageOverrides(_gameId, _settings?.Persisted);
-            var images = new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase);
-            foreach (var pair in imagesBefore ?? new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase))
-            {
-                if (pair.Value == null || string.IsNullOrWhiteSpace(pair.Key) ||
-                    deletable.Any(deleted => CategoryPathHelper.IsSelfOrDescendantOf(pair.Key, deleted)))
-                {
-                    continue;
-                }
-
-                images[pair.Key] = pair.Value.Clone();
-            }
-
-            var summaryBefore = GameCustomDataLookup.GetGameSummaryCategory(_gameId, _settings?.Persisted);
-            var summaryCategory = summaryBefore;
-            if (summaryCategory != null &&
-                deletable.Any(deleted => CategoryPathHelper.IsSelfOrDescendantOf(summaryCategory.Label, deleted)))
-            {
-                summaryCategory = null;
-            }
-
-            _achievementOverridesService.SetAchievementCategoryAssignmentAndMetadata(
-                _gameId,
-                categoryOverrideMap,
-                categoryTypeOverrideMap,
-                order,
-                images,
-                summaryCategory,
-                affectsSummaryData: MarkLibraryRefreshDeferred(SummaryArtChanged(
-                    summaryBefore,
-                    imagesBefore,
-                    summaryCategory,
-                    images)));
-            ApplyCategoryOverrideMapsToRows(categoryOverrideMap, categoryTypeOverrideMap);
-            RaiseCategoryMetadataPersisted();
-            RefreshCategoryRows();
-            return true;
+            return Finish(_editor.DeleteCategories(BuildSnapshot(), labels));
         }
 
         private void ReplaceCategoryRows(IEnumerable<ManageAchievementsCategoryMetadataItem> rows)
@@ -1042,29 +639,9 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             // lays it out on every notification, and each of these rows carries category art.
             CollectionHelper.Replace(CategoryRows, nextRows);
 
-            RefreshAssignableCategoryOptions();
             RefreshCategoryMetadataState();
             OnPropertyChanged(nameof(CanMergeCategories));
-        }
-
-        /// <summary>
-        /// Mirrors the rendered labels into the assignable-category options, so the Assign
-        /// sub-tab's pickers offer every category the manager shows - empty ones included.
-        /// </summary>
-        private void RefreshAssignableCategoryOptions()
-        {
-            var labels = CategoryRows
-                .Where(row => row != null && !string.IsNullOrWhiteSpace(row.CategoryLabel))
-                .Select(row => row.CategoryLabel)
-                .ToList();
-            CollectionHelper.SynchronizeCollection(AssignableCategoryOptions, labels);
-
-            // The Assign sub-tab's category filter orders itself by this canonical list, which
-            // only the reload used to take. A rename or re-parent then fell to the end of the
-            // filter out of tree order, and a flat drag or an order-only reset never reached the
-            // filter at all. The rendered rows are the tree order the user sees.
-            _canonicalCategoryLabelFilterOptions = labels;
-            RefreshCategoryLabelOptions();
+            RefreshFilterOptions();
         }
 
         private void CategoryMetadataRow_PropertyChanged(object sender, PropertyChangedEventArgs e)
@@ -1128,8 +705,8 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         {
             var groups = _allRows
                 .Where(row => row != null)
-                .GroupBy(row => AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(row.Category), StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
+                .GroupBy(row => AchievementCategoryHelper.NormalizeCategoryOrDefault(row.Category), CategoryPathHelper.LabelComparer)
+                .ToDictionary(group => group.Key, group => group.ToList(), CategoryPathHelper.LabelComparer);
             if (groups.Count == 0)
             {
                 ReplaceCategoryRows(Array.Empty<ManageAchievementsCategoryMetadataItem>());
@@ -1147,28 +724,15 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             // Tree order rather than a flat first-seen list: siblings stay contiguous, a subtree is
             // never split, and every ancestor gets a row even when it holds nothing itself - which
             // it must, because the single metadata writer rebuilds order and art from the rendered
-            // rows and would otherwise drop an intermediate node's art.
-            var sourceLabels = (_definitionOrderedRows.Count > 0 ? _definitionOrderedRows : _allRows)
-                .Where(row => row != null)
-                .Select(row => row.Category)
-                .ToList();
-
-            // A label carrying user state but no achievements still needs a row, or the metadata
-            // writer - which rebuilds from the rendered rows - would drop that state. The order
-            // list seeds rows too: a user-created category must survive rebuilds and reloads on
-            // the strength of the persisted order alone, and the cost is that a stale order entry
-            // (an upstream rename, say) surfaces as an empty row the user can delete instead of
-            // vanishing silently.
-            sourceLabels.AddRange(categoryImages?.Keys ?? Enumerable.Empty<string>());
-            sourceLabels.AddRange(categoryOrder ?? (IReadOnlyList<string>)Array.Empty<string>());
-            if (summaryCategory?.Label != null)
-            {
-                sourceLabels.Add(summaryCategory.Label);
-            }
-
-            var orderedLabels = AchievementCategoryFilterOrderHelper.BuildOrderedCategoryTree(
-                sourceLabels,
-                categoryOrder);
+            // rows and would otherwise drop an intermediate node's art. The same resolution a
+            // headless caller uses, so the grid's menu and this tab plan against one tree.
+            var orderedLabels = CategoryEditor.ResolveRenderedLabels(
+                (_definitionOrderedRows.Count > 0 ? _definitionOrderedRows : _allRows)
+                    .Where(row => row != null)
+                    .Select(row => row.Category),
+                categoryOrder,
+                categoryImages?.Keys,
+                summaryCategory?.Label);
             var fileStems = AchievementIconCachePathBuilder.BuildCategoryFileStems(orderedLabels);
             var rows = new List<ManageAchievementsCategoryMetadataItem>();
 
@@ -1195,7 +759,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 // Default refuses renames).
                 var isDefaultLabel = string.Equals(
                     label,
-                    AchievementCategoryTypeHelper.DefaultCategoryLabel,
+                    AchievementCategoryHelper.DefaultCategoryLabel,
                     StringComparison.OrdinalIgnoreCase);
                 var providerCategoryLabel = isDefaultLabel
                     ? label
@@ -1209,7 +773,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                     fileStem,
                     _managedCustomIconService,
                     isSummarySelected: summaryCategory != null &&
-                        string.Equals(summaryCategory.Label, label, StringComparison.OrdinalIgnoreCase),
+                        string.Equals(summaryCategory.Label, label, CategoryPathHelper.LabelComparison),
                     artFallbackSource: _allRows);
                 row.CategoryDepth = CategoryPathHelper.GetDepth(label);
                 rows.Add(row);
@@ -1220,7 +784,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             HasCustomCategoryNames = rows.Any(row => !string.Equals(
                 CategoryPathHelper.GetLeafName(row.CategoryLabel),
                 CategoryPathHelper.GetLeafName(row.ProviderCategoryLabel),
-                StringComparison.OrdinalIgnoreCase));
+                CategoryPathHelper.LabelComparison));
             StampIndentAffordances(rows);
             StampCategoryTreeShapes(rows);
             _memberApiNamesByLabel = BuildMemberApiNamesByLabel();
@@ -1288,11 +852,11 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                     .Where(row => row != null && !string.IsNullOrWhiteSpace(row.CategoryLabel))
                     .Select(row => row.CategoryLabel)
                     .ToList();
-                var imageOverrides = new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase);
+                var imageOverrides = new Dictionary<string, CategoryImageOverrideData>(CategoryPathHelper.LabelComparer);
 
                 foreach (var row in CategoryRows.Where(row => row != null))
                 {
-                    var category = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(row.CategoryLabel);
+                    var category = AchievementCategoryHelper.NormalizeCategoryOrDefault(row.CategoryLabel);
                     if (string.IsNullOrWhiteSpace(category))
                     {
                         continue;
@@ -1330,7 +894,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                     categoryOrder,
                     imageOverrides,
                     summaryCategory,
-                    affectsSummaryData: MarkLibraryRefreshDeferred(SummaryArtChanged(
+                    affectsSummaryData: MarkLibraryRefreshDeferred(CategoryEditor.SummaryArtChanged(
                         GameCustomDataLookup.GetGameSummaryCategory(_gameId, _settings?.Persisted),
                         GameCustomDataLookup.GetAchievementCategoryImageOverrides(_gameId, _settings?.Persisted),
                         summaryCategory,
@@ -1368,119 +932,6 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         }
 
         /// <summary>
-        /// The label-keyed metadata a merge produces. Computed rather than written so the caller
-        /// can land it together with the membership rewrite in a single store update.
-        /// </summary>
-        private CategoryMetadataPlan PlanCategoryMergeMetadata(string sourceCategory, string targetCategory)
-        {
-            var normalizedSource = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(sourceCategory);
-            var normalizedTarget = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(targetCategory);
-            if (string.IsNullOrWhiteSpace(normalizedSource) ||
-                string.IsNullOrWhiteSpace(normalizedTarget) ||
-                string.Equals(normalizedSource, normalizedTarget, StringComparison.OrdinalIgnoreCase))
-            {
-                return CurrentCategoryMetadataPlan();
-            }
-
-            var currentOrder = GameCustomDataLookup.GetAchievementCategoryOrder(_gameId, _settings?.Persisted);
-            var currentImages = GameCustomDataLookup.GetAchievementCategoryImageOverrides(_gameId, _settings?.Persisted);
-
-            // Collapse the source's order slot onto the target's existing position (dedupe).
-            var nextOrder = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var label in currentOrder ?? Enumerable.Empty<string>())
-            {
-                var normalized = CategoryPathHelper.NormalizePath(label);
-                if (string.IsNullOrWhiteSpace(normalized))
-                {
-                    continue;
-                }
-
-                // The whole subtree collapses onto the target, so a descendant of the source
-                // folds too rather than being left pointing at a label that no longer exists.
-                if (CategoryPathHelper.IsSelfOrDescendantOf(normalized, normalizedSource))
-                {
-                    normalized = normalizedTarget;
-                }
-
-                if (seen.Add(normalized))
-                {
-                    nextOrder.Add(normalized);
-                }
-            }
-
-            // Drop the merged-away subtree's art overrides. Unlike the rename path, a merge does not
-            // fold the source's art into the target: the target is left exactly as it was.
-            var nextImages = new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase);
-            foreach (var pair in currentImages ?? new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase))
-            {
-                var key = CategoryPathHelper.NormalizePath(pair.Key);
-                if (string.IsNullOrWhiteSpace(key) || pair.Value == null)
-                {
-                    continue;
-                }
-
-                // A merge folds the whole subtree, so a descendant's art goes with it rather than
-                // being stranded under a label nothing points at any more.
-                if (CategoryPathHelper.IsSelfOrDescendantOf(key, normalizedSource))
-                {
-                    continue;
-                }
-
-                nextImages[key] = pair.Value.Clone();
-            }
-
-            // Reset the game-summary-art selection when the merged-away source held it; leave any
-            // other selection (including the target's) untouched.
-            var summaryCategory = GameCustomDataLookup.GetGameSummaryCategory(_gameId, _settings?.Persisted);
-            if (summaryCategory != null &&
-                CategoryPathHelper.IsSelfOrDescendantOf(summaryCategory.Label, normalizedSource))
-            {
-                summaryCategory = null;
-            }
-
-            return new CategoryMetadataPlan
-            {
-                Order = nextOrder,
-                Images = nextImages,
-                SummaryCategory = summaryCategory
-            };
-        }
-
-        /// <summary>
-        /// Whether a metadata write can move the game's summary art, which is the only thing this
-        /// tab edits that a library-wide surface reads. GameSummaryArtResolver looks at exactly two
-        /// things: which category is selected, and that one category's art override.
-        /// Order, art on any other category, and which achievement sits in which category are all
-        /// per-game display state, so a write that leaves this tuple alone is scoped out of the
-        /// summary and projection passes.
-        /// </summary>
-        private static bool SummaryArtChanged(
-            GameSummaryCategoryData before,
-            IReadOnlyDictionary<string, CategoryImageOverrideData> beforeImages,
-            GameSummaryCategoryData after,
-            IReadOnlyDictionary<string, CategoryImageOverrideData> afterImages)
-        {
-            if (before == null || after == null)
-            {
-                return !ReferenceEquals(before, after);
-            }
-
-            if (!string.Equals(before.Label, after.Label, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(before.ProviderLabel, after.ProviderLabel, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            // A move can fold the source category's art onto an unchanged target label, so the
-            // selection matching is not on its own enough to call the art unchanged.
-            return !string.Equals(
-                ResolveCategoryArtOverride(beforeImages, before.Label),
-                ResolveCategoryArtOverride(afterImages, after.Label),
-                StringComparison.Ordinal);
-        }
-
-        /// <summary>
         /// Records whether a write skipped the library-wide passes, and passes the flag straight
         /// back so it can wrap the argument at the call site. The debt only accumulates: a write
         /// that did fan out reaches the summary listeners through the store, but not the surfaces
@@ -1509,31 +960,6 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
 
             _hasDeferredLibraryRefresh = false;
             DeferredLibraryRefreshRequired?.Invoke(this, EventArgs.Empty);
-        }
-
-        private static string ResolveCategoryArtOverride(
-            IReadOnlyDictionary<string, CategoryImageOverrideData> images,
-            string categoryLabel)
-        {
-            CategoryImageOverrideData imageOverride = null;
-            if (images != null && !string.IsNullOrWhiteSpace(categoryLabel))
-            {
-                images.TryGetValue(categoryLabel, out imageOverride);
-            }
-
-            return (imageOverride?.Art ?? string.Empty).Trim();
-        }
-
-        /// <summary>The stored metadata as it stands, for a plan that turns out to be a no-op.</summary>
-        private CategoryMetadataPlan CurrentCategoryMetadataPlan()
-        {
-            return new CategoryMetadataPlan
-            {
-                Order = GameCustomDataLookup.GetAchievementCategoryOrder(_gameId, _settings?.Persisted)?.ToList(),
-                Images = GameCustomDataLookup.GetAchievementCategoryImageOverrides(_gameId, _settings?.Persisted)
-                    ?.ToDictionary(pair => pair.Key, pair => pair.Value?.Clone(), StringComparer.OrdinalIgnoreCase),
-                SummaryCategory = GameCustomDataLookup.GetGameSummaryCategory(_gameId, _settings?.Persisted)
-            };
         }
 
         private void RaiseCategoryMetadataPersisted()
@@ -1568,7 +994,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             string category = null;
             foreach (var item in source ?? Enumerable.Empty<ManageAchievementsCategoryItem>())
             {
-                var candidate = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(selector?.Invoke(item));
+                var candidate = AchievementCategoryHelper.NormalizeCategoryOrDefault(selector?.Invoke(item));
                 if (string.IsNullOrWhiteSpace(candidate))
                 {
                     continue;
@@ -1578,7 +1004,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 {
                     category = candidate;
                 }
-                else if (!string.Equals(category, candidate, StringComparison.OrdinalIgnoreCase))
+                else if (!string.Equals(category, candidate, CategoryPathHelper.LabelComparison))
                 {
                     return null;
                 }

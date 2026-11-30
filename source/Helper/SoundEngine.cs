@@ -25,6 +25,9 @@ namespace PlayniteAchievements.Helper
     internal sealed class SoundEngine : IDisposable
     {
         private const int LatencyMs = 30;
+
+        /// <summary>Product name shown for this process in the Windows Volume Mixer; not UI text.</summary>
+        private const string SessionDisplayName = "Playnite Achievements";
         /// <summary>
         /// How long the stream stays open after the voice goes idle, and how often that is checked.
         ///
@@ -44,7 +47,7 @@ namespace PlayniteAchievements.Helper
 
         private const int IdlePollMs = 250;
 
-        private const int MaxCachedSeconds = 60;
+        private readonly int MaxCachedSeconds;
 
         /// <summary>Declick ramp at the end of a decoded clip. See <see cref="ApplyEndFade"/>.</summary>
         private const int EndFadeMs = 8;
@@ -76,8 +79,9 @@ namespace PlayniteAchievements.Helper
         private long _lastActivityTicks = Stopwatch.GetTimestamp();
         private bool _disposed;
 
-        public SoundEngine(Action<string> emit)
+        public SoundEngine(Action<string> emit, int cacheSeconds = 60)
         {
+            MaxCachedSeconds = Math.Max(0, Math.Min(60, cacheSeconds));
             _emit = emit;
             _voice.Started = OnVoiceStarted;
             _thread = new Thread(Run) { IsBackground = true, Name = "SoundEngine" };
@@ -233,6 +237,7 @@ namespace PlayniteAchievements.Helper
                 var output = new WasapiOut(device, AudioClientShareMode.Shared, true, LatencyMs);
                 output.PlaybackStopped += OnPlaybackStopped;
                 output.Init(_voice);
+                LabelSession(device);
                 _output = output;
                 _outputClient = TryGetAudioClient(output);
                 _voice.AudibleDelayMs = MeasureAudibleDelayMs;
@@ -244,6 +249,29 @@ namespace PlayniteAchievements.Helper
                 _emit(SoundHostProtocol.EncodeError(-1, "Open failed: " + ex.Message));
                 Close();
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Names this process's audio session and gives it the exe's icon, so the Volume Mixer
+        /// row for unlock sounds is recognizable. Runs on every open because a reopened stream can
+        /// land on a different device, whose session is unnamed. Best effort: a failure here only
+        /// leaves the row unnamed and must never block playback.
+        /// </summary>
+        private static void LabelSession(MMDevice device)
+        {
+            try
+            {
+                var session = device.AudioSessionManager.AudioSessionControl;
+                session.DisplayName = SessionDisplayName;
+                var exePath = Process.GetCurrentProcess().MainModule?.FileName;
+                if (!string.IsNullOrEmpty(exePath))
+                {
+                    session.IconPath = exePath + ",0";
+                }
+            }
+            catch (Exception)
+            {
             }
         }
 
@@ -430,6 +458,7 @@ namespace PlayniteAchievements.Helper
 
         private void PreloadCurrentSet()
         {
+            if (MaxCachedSeconds == 0) { _cache.Clear(); return; }
             var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var path in _preloadSet)
             {
@@ -482,7 +511,7 @@ namespace PlayniteAchievements.Helper
             {
                 var samples = Decode(path, _voiceFormat);
                 var clip = new Clip(key, path, samples, _voiceFormat.Channels);
-                if (CachedSeconds() + clip.Seconds(_voiceFormat.SampleRate) <= MaxCachedSeconds)
+                if (MaxCachedSeconds > 0 && CachedSeconds() + clip.Seconds(_voiceFormat.SampleRate) <= MaxCachedSeconds)
                 {
                     _cache[key] = clip;
                 }

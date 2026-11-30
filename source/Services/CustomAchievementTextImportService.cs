@@ -1,4 +1,7 @@
+using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Services.Achievements;
+using PlayniteAchievements.Services.LinkedFiles;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -17,143 +20,180 @@ namespace PlayniteAchievements.Services
         public bool HasErrors => Errors.Count > 0;
     }
 
+    /// <summary>
+    /// The rows of an achievement CSV, each holding only the cells that were filled in.
+    /// </summary>
+    public sealed class CustomAchievementCsvParseResult
+    {
+        public List<CustomAchievementCsvRow> Rows { get; } = new List<CustomAchievementCsvRow>();
+
+        public List<string> Errors { get; } = new List<string>();
+
+        /// <summary>Header cells that name no known column, in file order.</summary>
+        public List<string> IgnoredColumns { get; } = new List<string>();
+
+        public bool HasErrors => Errors.Count > 0;
+    }
+
     public sealed class CustomAchievementTextImportService
     {
-        private enum Field
-        {
-            Unknown,
-            Id,
-            DisplayName,
-            Description,
-            Unlocked,
-            UnlockTimeUtc,
-            UnlockedIconPath,
-            LockedIconPath,
-            Points,
-            TrophyType,
-            Hidden,
-            Rarity,
-            GlobalPercentUnlocked,
-            ProgressNum,
-            ProgressDenom
-        }
+        internal const string TrophyTypeMessage = "is not bronze, silver, gold or platinum.";
 
-        private static readonly Dictionary<string, Field> HeaderAliases =
-            new Dictionary<string, Field>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["id"] = Field.Id,
-                ["customid"] = Field.Id,
-                ["api"] = Field.Id,
-                ["apiname"] = Field.Id,
-                ["name"] = Field.DisplayName,
-                ["title"] = Field.DisplayName,
-                ["achievement"] = Field.DisplayName,
-                ["achievementname"] = Field.DisplayName,
-                ["displayname"] = Field.DisplayName,
-                ["description"] = Field.Description,
-                ["desc"] = Field.Description,
-                ["details"] = Field.Description,
-                ["unlocked"] = Field.Unlocked,
-                ["earned"] = Field.Unlocked,
-                ["done"] = Field.Unlocked,
-                ["unlocktime"] = Field.UnlockTimeUtc,
-                ["unlocktimeutc"] = Field.UnlockTimeUtc,
-                ["unlockedat"] = Field.UnlockTimeUtc,
-                ["earnedat"] = Field.UnlockTimeUtc,
-                ["dateunlocked"] = Field.UnlockTimeUtc,
-                ["points"] = Field.Points,
-                ["score"] = Field.Points,
-                ["gamerscore"] = Field.Points,
-                ["trophy"] = Field.TrophyType,
-                ["trophytype"] = Field.TrophyType,
-                ["hidden"] = Field.Hidden,
-                ["secret"] = Field.Hidden,
-                ["rarity"] = Field.Rarity,
-                ["percent"] = Field.GlobalPercentUnlocked,
-                ["globalpercent"] = Field.GlobalPercentUnlocked,
-                ["globalpercentunlocked"] = Field.GlobalPercentUnlocked,
-                ["percentunlocked"] = Field.GlobalPercentUnlocked,
-                ["progress"] = Field.ProgressNum,
-                ["progressnum"] = Field.ProgressNum,
-                ["current"] = Field.ProgressNum,
-                ["progressdenom"] = Field.ProgressDenom,
-                ["progresstotal"] = Field.ProgressDenom,
-                ["total"] = Field.ProgressDenom,
-                ["goal"] = Field.ProgressDenom,
-                ["icon"] = Field.UnlockedIconPath,
-                ["unlockedicon"] = Field.UnlockedIconPath,
-                ["unlockediconpath"] = Field.UnlockedIconPath,
-                ["lockedicon"] = Field.LockedIconPath,
-                ["lockediconpath"] = Field.LockedIconPath
-            };
+        internal const string RarityMessage ="is not a percent from 0 to 100, or Common, Uncommon, Rare or Ultra Rare.";
 
-        public CustomAchievementTextImportResult Import(string text)
+        /// <summary>
+        /// Reads every row, keeping only the cells that were filled in, and checks each value.
+        /// A row may leave Title blank when it names an ID, since it can be updating an existing
+        /// achievement; whether the ID is new is for the caller to decide.
+        /// </summary>
+        /// <param name="nowUtc">The clock an unlock time is checked against; the current time
+        /// when null.</param>
+        /// <param name="iconBaseDirectory">The folder of the CSV file, when it was read from one.
+        /// Icon cells must then be a web address or a file that exists, a relative path read
+        /// against this folder. Without it icon cells pass through as written, for a package
+        /// whose reader resolves its own entries.</param>
+        public CustomAchievementCsvParseResult Parse(string text, DateTime? nowUtc = null, string iconBaseDirectory = null)
         {
-            var result = new CustomAchievementTextImportResult();
-            var rows = ParseRows(text);
-            if (rows.Count == 0)
+            var result = new CustomAchievementCsvParseResult();
+            var records = DelimitedTextReader.Parse(text, null, DelimitedTextReader.SpreadsheetDelimiters);
+            var rows = records.Rows;
+            var headerIndex = rows.FindIndex(row => !IsEmptyRow(row));
+            if (headerIndex < 0)
             {
                 result.Errors.Add("No rows were found.");
                 return result;
             }
 
-            var header = rows[0];
-            var mapping = header
-                .Select(cell => ResolveField(cell))
-                .ToList();
-
-            if (!mapping.Contains(Field.DisplayName))
+            var header = rows[headerIndex];
+            var mapping = new List<LinkedFileField>(header.Count);
+            var seen = new HashSet<LinkedFileField>();
+            foreach (var cell in header)
             {
-                result.Errors.Add("A title/name/displayName column is required.");
+                var field = LinkedFileColumnGuesser.ResolveCsvHeader(cell);
+                if (field == LinkedFileField.Ignore)
+                {
+                    var name = NormalizeText(cell);
+                    if (name != null)
+                    {
+                        result.IgnoredColumns.Add(name);
+                    }
+                }
+                else if (!seen.Add(field))
+                {
+                    result.Errors.Add($"Column \"{NormalizeText(cell)}\" appears more than once.");
+                }
+
+                mapping.Add(field);
+            }
+
+            if (!seen.Contains(LinkedFileField.ApiName) && !seen.Contains(LinkedFileField.DisplayName))
+            {
+                result.Errors.Add("An ID or Title column is required.");
+            }
+
+            if (result.HasErrors)
+            {
                 return result;
             }
 
+            var latestUnlock = (nowUtc ?? DateTime.UtcNow).AddMinutes(1);
             var usedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (var rowIndex = 1; rowIndex < rows.Count; rowIndex++)
+            for (var rowIndex = headerIndex + 1; rowIndex < rows.Count; rowIndex++)
             {
-                var row = rows[rowIndex];
-                if (IsEmptyRow(row))
+                var cells = rows[rowIndex];
+                if (IsEmptyRow(cells))
                 {
                     continue;
                 }
 
-                var definition = new CustomAchievementDefinition();
+                var rowNumber = rowIndex + 1;
+
+                // One separator for the whole file: a row saved with another, or one whose
+                // unquoted text pushed cells past the header, would otherwise land its values in
+                // the wrong columns without a word.
+                if (header.Count > 1 && records.MixedRows.Contains(rowIndex))
+                {
+                    result.Errors.Add($"Row {rowNumber}: uses a different separator than the header ({DescribeDelimiter(records.Delimiter)}).");
+                    continue;
+                }
+
+                if (cells.Count > header.Count && cells.Skip(header.Count).Any(value => !string.IsNullOrWhiteSpace(value)))
+                {
+                    result.Errors.Add($"Row {rowNumber}: has more cells than the header; a value containing {DescribeDelimiter(records.Delimiter)} needs quotes.");
+                    continue;
+                }
+
+                var row = new CustomAchievementCsvRow { RowNumber = rowNumber };
                 var rowErrorCount = result.Errors.Count;
-                for (var columnIndex = 0; columnIndex < row.Count && columnIndex < mapping.Count; columnIndex++)
+                for (var columnIndex = 0; columnIndex < cells.Count && columnIndex < mapping.Count; columnIndex++)
                 {
-                    ApplyField(
-                        result,
-                        definition,
-                        mapping[columnIndex],
-                        row[columnIndex],
-                        rowIndex + 1);
+                    ApplyField(result, row, mapping[columnIndex], NormalizeText(header[columnIndex]), cells[columnIndex], rowNumber, iconBaseDirectory);
                 }
 
-                definition.DisplayName = NormalizeText(definition.DisplayName);
-                if (string.IsNullOrWhiteSpace(definition.DisplayName))
+                if (row.Id == null && row.DisplayName == null)
                 {
-                    result.Errors.Add($"Row {rowIndex + 1}: title/name is required.");
+                    result.Errors.Add($"Row {rowNumber}: an ID or a Title is required.");
+                }
+
+                if (row.Id != null && !usedIds.Add(row.Id))
+                {
+                    result.Errors.Add($"Row {rowNumber}, ID: \"{row.Id}\" is used by an earlier row.");
+                }
+
+                if (row.Unlocked == false && row.UnlockTimeUtc.HasValue)
+                {
+                    result.Errors.Add($"Row {rowNumber}, Unlock Time: set while Unlocked is false.");
+                }
+
+                if (row.UnlockTimeUtc.HasValue && row.UnlockTimeUtc.Value > latestUnlock)
+                {
+                    result.Errors.Add($"Row {rowNumber}, Unlock Time: is in the future.");
+                }
+
+                if (row.ProgressNum.HasValue &&
+                    row.ProgressDenom.HasValue &&
+                    row.ProgressNum.Value > row.ProgressDenom.Value)
+                {
+                    result.Errors.Add($"Row {rowNumber}, Progress: is greater than Progress Total.");
+                }
+
+                if (result.Errors.Count == rowErrorCount)
+                {
+                    result.Rows.Add(row);
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Reads a CSV as complete definitions, for a package whose rows are all new: every row
+        /// needs a Title, and a blank ID is generated from it.
+        /// </summary>
+        public CustomAchievementTextImportResult Import(string text)
+        {
+            var result = new CustomAchievementTextImportResult();
+            var parsed = Parse(text);
+            result.Errors.AddRange(parsed.Errors);
+            if (parsed.HasErrors)
+            {
+                return result;
+            }
+
+            var usedIds = new HashSet<string>(
+                parsed.Rows.Where(row => row.Id != null).Select(row => row.Id),
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var row in parsed.Rows)
+            {
+                if (row.DisplayName == null)
+                {
+                    result.Errors.Add($"Row {row.RowNumber}, Title: is required.");
                     continue;
                 }
 
-                if (result.Errors.Count > rowErrorCount)
-                {
-                    continue;
-                }
-
-                definition.Id = CustomAchievementProjectionService.NormalizeId(definition.Id);
-                if (string.IsNullOrWhiteSpace(definition.Id))
-                {
-                    definition.Id = CustomAchievementProjectionService.GenerateId(definition.DisplayName, usedIds);
-                }
-
-                if (!usedIds.Add(definition.Id))
-                {
-                    result.Errors.Add($"Row {rowIndex + 1}: duplicate custom ID '{definition.Id}'.");
-                    continue;
-                }
-
-                result.Definitions.Add(definition);
+                var id = row.Id ?? CustomAchievementProjectionService.GenerateId(row.DisplayName, usedIds);
+                usedIds.Add(id);
+                result.Definitions.Add(ToDefinition(row, id));
             }
 
             if (result.Definitions.Count == 0 && !result.HasErrors)
@@ -164,151 +204,262 @@ namespace PlayniteAchievements.Services
             return result;
         }
 
-        private static Field ResolveField(string header)
+        /// <summary>A new authored achievement built from a row's cells.</summary>
+        public static CustomAchievementDefinition ToDefinition(CustomAchievementCsvRow row, string id)
         {
-            var normalized = NormalizeHeader(header);
-            return !string.IsNullOrWhiteSpace(normalized) &&
-                   HeaderAliases.TryGetValue(normalized, out var field)
-                ? field
-                : Field.Unknown;
+            var definition = new CustomAchievementDefinition
+            {
+                Id = id,
+                DisplayName = row.DisplayName,
+                Description = row.Description,
+                Points = row.Points,
+                TrophyType = row.TrophyType,
+                Hidden = row.Hidden ?? false,
+                Category = row.Category,
+                ProgressNum = row.ProgressNum,
+                ProgressDenom = row.ProgressDenom,
+                Unlocked = row.Unlocked ?? row.UnlockTimeUtc.HasValue,
+                UnlockTimeUtc = row.Unlocked == false ? null : row.UnlockTimeUtc,
+                UnlockedIconPath = row.UnlockedIconPath,
+                LockedIconPath = row.LockedIconPath
+            };
+            SetRarity(definition, row.RarityPercent, row.RarityTier);
+            return definition;
+        }
+
+        /// <summary>
+        /// Stores a parsed rarity cell on a definition: a percent sets the percent and the tier it
+        /// falls in; a tier alone sets the tier and clears the percent.
+        /// </summary>
+        public static void SetRarity(CustomAchievementDefinition definition, double? percent, string tier)
+        {
+            definition.Rarity = percent.HasValue
+                ? PercentRarityHelper.GetRarityTier(percent.Value).ToString()
+                : tier;
+            definition.GlobalPercentUnlocked = percent;
+        }
+
+        /// <summary>
+        /// Reads a rarity cell: a percent with or without a % sign, or a tier name in any case,
+        /// with spaces, dashes and underscores ignored.
+        /// </summary>
+        public static bool TryParseRarity(string value, out double? percent, out string tier)
+        {
+            percent = null;
+            tier = null;
+            var normalized = NormalizeText(value);
+            if (normalized == null)
+            {
+                return false;
+            }
+
+            var percentText = normalized.TrimEnd('%').Trim();
+            if (TryParseDouble(percentText, out var parsed))
+            {
+                if (parsed < 0 || parsed > 100)
+                {
+                    return false;
+                }
+
+                percent = parsed;
+                return true;
+            }
+
+            var compact = new string(normalized
+                .Where(c => c != ' ' && c != '-' && c != '_')
+                .ToArray());
+            // Matched by name, not Enum.TryParse, which also takes numbers and comma lists.
+            tier = Enum.GetNames(typeof(RarityTier))
+                .FirstOrDefault(name => string.Equals(name, compact, StringComparison.OrdinalIgnoreCase));
+            return tier != null;
+        }
+
+        /// <summary>Lowercase bronze, silver, gold or platinum, or null for anything else.</summary>
+        public static string NormalizeTrophyType(string value)
+        {
+            var normalized = NormalizeText(value)?.ToLowerInvariant();
+            switch (normalized)
+            {
+                case "bronze":
+                case "silver":
+                case "gold":
+                case "platinum":
+                    return normalized;
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// Reads a category cell written as its display path ("Parent &gt; Child") into the stored
+        /// path. Null for a blank cell.
+        /// </summary>
+        public static string ParseCategoryPath(string value)
+        {
+            var normalized = NormalizeText(value);
+            if (normalized == null)
+            {
+                return null;
+            }
+
+            return CategoryPathHelper.JoinRaw(normalized.Split('>'));
         }
 
         private static void ApplyField(
-            CustomAchievementTextImportResult result,
-            CustomAchievementDefinition definition,
-            Field field,
+            CustomAchievementCsvParseResult result,
+            CustomAchievementCsvRow row,
+            LinkedFileField field,
+            string column,
             string rawValue,
-            int rowNumber)
+            int rowNumber,
+            string iconBaseDirectory)
         {
             var value = NormalizeText(rawValue);
-            if (field == Field.Unknown || string.IsNullOrWhiteSpace(value))
+            if (field == LinkedFileField.Ignore || value == null)
             {
                 return;
             }
 
+            void Error(string message) =>
+                result.Errors.Add($"Row {rowNumber}, {column}: \"{value}\" {message}");
+
             switch (field)
             {
-                case Field.Id:
-                    definition.Id = value;
+                case LinkedFileField.ApiName:
+                    row.Id = CustomAchievementProjectionService.NormalizeId(value);
                     break;
-                case Field.DisplayName:
-                    definition.DisplayName = value;
+                case LinkedFileField.DisplayName:
+                    row.DisplayName = value;
                     break;
-                case Field.Description:
-                    definition.Description = value;
+                case LinkedFileField.Description:
+                    row.Description = value;
                     break;
-                case Field.Unlocked:
-                    if (TryParseBoolean(value, out var unlocked))
+                case LinkedFileField.Points:
+                    if (TryParseInt(value, out var points) && points >= 0)
                     {
-                        definition.Unlocked = unlocked;
+                        row.Points = points;
                     }
                     else
                     {
-                        result.Errors.Add($"Row {rowNumber}: unlocked must be true/false, yes/no, or 1/0.");
+                        Error("is not a whole number of 0 or more.");
                     }
                     break;
-                case Field.UnlockTimeUtc:
-                    if (TryParseDateTime(value, out var unlockedAt))
+                case LinkedFileField.TrophyType:
+                    row.TrophyType = NormalizeTrophyType(value);
+                    if (row.TrophyType == null)
                     {
-                        definition.UnlockTimeUtc = unlockedAt;
-                        definition.Unlocked = true;
-                    }
-                    else
-                    {
-                        result.Errors.Add($"Row {rowNumber}: unlock time is not a valid date/time.");
+                        Error(TrophyTypeMessage);
                     }
                     break;
-                case Field.UnlockedIconPath:
-                    definition.UnlockedIconPath = value;
-                    break;
-                case Field.LockedIconPath:
-                    definition.LockedIconPath = value;
-                    break;
-                case Field.Points:
-                    definition.Points = ParseNonNegativeInt(result, value, rowNumber, "points");
-                    break;
-                case Field.TrophyType:
-                    definition.TrophyType = value;
-                    break;
-                case Field.Hidden:
+                case LinkedFileField.Hidden:
                     if (TryParseBoolean(value, out var hidden))
                     {
-                        definition.Hidden = hidden;
+                        row.Hidden = hidden;
                     }
                     else
                     {
-                        result.Errors.Add($"Row {rowNumber}: hidden must be true/false, yes/no, or 1/0.");
+                        Error("is not true or false.");
                     }
                     break;
-                case Field.Rarity:
-                    definition.Rarity = value;
+                case LinkedFileField.Rarity:
+                    if (TryParseRarity(value, out var percent, out var tier))
+                    {
+                        row.RarityPercent = percent;
+                        row.RarityTier = tier;
+                    }
+                    else
+                    {
+                        Error(RarityMessage);
+                    }
                     break;
-                case Field.GlobalPercentUnlocked:
-                    definition.GlobalPercentUnlocked = ParsePercent(result, value, rowNumber);
+                case LinkedFileField.Category:
+                    row.Category = ParseCategoryPath(value);
                     break;
-                case Field.ProgressNum:
-                    definition.ProgressNum = ParseNonNegativeInt(result, value, rowNumber, "progress");
+                case LinkedFileField.ProgressNum:
+                    if (TryParseInt(value, out var progress) && progress >= 0)
+                    {
+                        row.ProgressNum = progress;
+                    }
+                    else
+                    {
+                        Error("is not a whole number of 0 or more.");
+                    }
                     break;
-                case Field.ProgressDenom:
-                    definition.ProgressDenom = ParsePositiveInt(result, value, rowNumber, "progress total");
+                case LinkedFileField.ProgressDenom:
+                    if (TryParseInt(value, out var total) && total > 0)
+                    {
+                        row.ProgressDenom = total;
+                    }
+                    else
+                    {
+                        Error("is not a whole number greater than 0.");
+                    }
+                    break;
+                case LinkedFileField.Unlocked:
+                    if (TryParseBoolean(value, out var unlocked))
+                    {
+                        row.Unlocked = unlocked;
+                    }
+                    else
+                    {
+                        Error("is not true or false.");
+                    }
+                    break;
+                case LinkedFileField.UnlockTime:
+                    if (TryParseUnlockTimeUtc(value, out var unlockTimeUtc))
+                    {
+                        row.UnlockTimeUtc = unlockTimeUtc;
+                    }
+                    else
+                    {
+                        Error("is not a date and time.");
+                    }
+                    break;
+                case LinkedFileField.UnlockedIconPath:
+                case LinkedFileField.LockedIconPath:
+                    var icon = ResolveIconSource(value, iconBaseDirectory);
+                    if (icon == null)
+                    {
+                        Error("is not a web address or a file that exists.");
+                    }
+                    else if (field == LinkedFileField.UnlockedIconPath)
+                    {
+                        row.UnlockedIconPath = icon;
+                    }
+                    else
+                    {
+                        row.LockedIconPath = icon;
+                    }
                     break;
             }
         }
 
-        private static int? ParseNonNegativeInt(
-            CustomAchievementTextImportResult result,
-            string value,
-            int rowNumber,
-            string label)
+        /// <summary>
+        /// An icon cell as the source to fetch it from: a web address as written, or a local file
+        /// as a full path. Null when it is neither. Without a base folder the cell is kept as
+        /// written.
+        /// </summary>
+        private static string ResolveIconSource(string value, string baseDirectory)
         {
-            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) &&
-                parsed >= 0)
-            {
-                return parsed;
-            }
-
-            result.Errors.Add($"Row {rowNumber}: {label} must be a non-negative integer.");
-            return null;
+            return LinkedFiles.LinkedFileValueParser.ResolveIconSource(value, baseDirectory);
         }
 
-        private static int? ParsePositiveInt(
-            CustomAchievementTextImportResult result,
-            string value,
-            int rowNumber,
-            string label)
+        private static bool TryParseInt(string value, out int parsed)
         {
-            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) &&
-                parsed > 0)
-            {
-                return parsed;
-            }
-
-            result.Errors.Add($"Row {rowNumber}: {label} must be a positive integer.");
-            return null;
+            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) ||
+                   int.TryParse(value, NumberStyles.Integer, CultureInfo.CurrentCulture, out parsed);
         }
 
-        private static double? ParsePercent(
-            CustomAchievementTextImportResult result,
-            string value,
-            int rowNumber)
+        private static bool TryParseDouble(string value, out double parsed)
         {
-            var normalized = value.Trim().TrimEnd('%');
-            if (double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
-                parsed >= 0 &&
-                parsed <= 100)
-            {
-                return parsed;
-            }
-
-            result.Errors.Add($"Row {rowNumber}: percent must be between 0 and 100.");
-            return null;
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) ||
+                   double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out parsed);
         }
 
         private static bool TryParseBoolean(string value, out bool parsed)
         {
             parsed = false;
-            var normalized = NormalizeHeader(value);
-            switch (normalized)
+            switch (NormalizeHeader(value))
             {
                 case "true":
                 case "yes":
@@ -323,7 +474,6 @@ namespace PlayniteAchievements.Services
                 case "n":
                 case "0":
                 case "locked":
-                case "notunlocked":
                     parsed = false;
                     return true;
                 default:
@@ -331,28 +481,18 @@ namespace PlayniteAchievements.Services
             }
         }
 
-        private static bool TryParseDateTime(string value, out DateTime utc)
+        /// <summary>
+        /// Reads an unlock time as local time unless it carries an offset or Z. The current
+        /// culture is tried first because a spreadsheet saves dates in the user's own format.
+        /// </summary>
+        private static bool TryParseUnlockTimeUtc(string value, out DateTime utc)
         {
-            utc = default;
-            if (DateTimeOffset.TryParse(
-                    value,
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces,
-                    out var offset))
+            const DateTimeStyles styles =
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeLocal | DateTimeStyles.AllowWhiteSpaces;
+            if (DateTime.TryParse(value, CultureInfo.CurrentCulture, styles, out utc) ||
+                DateTime.TryParse(value, CultureInfo.InvariantCulture, styles, out utc))
             {
-                utc = offset.UtcDateTime;
-                return true;
-            }
-
-            if (DateTime.TryParse(
-                    value,
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces,
-                    out var parsed))
-            {
-                utc = parsed.Kind == DateTimeKind.Unspecified
-                    ? DateTime.SpecifyKind(parsed, DateTimeKind.Utc)
-                    : parsed.ToUniversalTime();
+                utc = DateTime.SpecifyKind(utc, DateTimeKind.Utc);
                 return true;
             }
 
@@ -364,128 +504,9 @@ namespace PlayniteAchievements.Services
             return row == null || row.All(value => string.IsNullOrWhiteSpace(value));
         }
 
-        private static List<List<string>> ParseRows(string text)
+        private static string DescribeDelimiter(char delimiter)
         {
-            var rows = new List<List<string>>();
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return rows;
-            }
-
-            var delimiter = DetectDelimiter(text);
-            var row = new List<string>();
-            var cell = new StringBuilder();
-            var inQuotes = false;
-
-            for (var i = 0; i < text.Length; i++)
-            {
-                var c = text[i];
-                if (inQuotes)
-                {
-                    if (c == '"')
-                    {
-                        if (i + 1 < text.Length && text[i + 1] == '"')
-                        {
-                            cell.Append('"');
-                            i++;
-                        }
-                        else
-                        {
-                            inQuotes = false;
-                        }
-                    }
-                    else
-                    {
-                        cell.Append(c);
-                    }
-
-                    continue;
-                }
-
-                if (c == '"')
-                {
-                    inQuotes = true;
-                    continue;
-                }
-
-                if (c == delimiter)
-                {
-                    row.Add(cell.ToString());
-                    cell.Clear();
-                    continue;
-                }
-
-                if (c == '\r' || c == '\n')
-                {
-                    row.Add(cell.ToString());
-                    cell.Clear();
-                    rows.Add(row);
-                    row = new List<string>();
-                    if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
-                    {
-                        i++;
-                    }
-
-                    continue;
-                }
-
-                cell.Append(c);
-            }
-
-            row.Add(cell.ToString());
-            if (!IsEmptyRow(row))
-            {
-                rows.Add(row);
-            }
-
-            return rows.Where(rowValues => !IsEmptyRow(rowValues)).ToList();
-        }
-
-        private static char DetectDelimiter(string text)
-        {
-            var header = new StringBuilder();
-            for (var i = 0; i < text.Length; i++)
-            {
-                var c = text[i];
-                if (c == '\r' || c == '\n')
-                {
-                    break;
-                }
-
-                header.Append(c);
-            }
-
-            var headerText = header.ToString();
-            return CountOutsideQuotes(headerText, '\t') > CountOutsideQuotes(headerText, ',')
-                ? '\t'
-                : ',';
-        }
-
-        private static int CountOutsideQuotes(string value, char delimiter)
-        {
-            var count = 0;
-            var inQuotes = false;
-            for (var i = 0; i < (value?.Length ?? 0); i++)
-            {
-                var c = value[i];
-                if (c == '"')
-                {
-                    if (inQuotes && i + 1 < value.Length && value[i + 1] == '"')
-                    {
-                        i++;
-                    }
-                    else
-                    {
-                        inQuotes = !inQuotes;
-                    }
-                }
-                else if (!inQuotes && c == delimiter)
-                {
-                    count++;
-                }
-            }
-
-            return count;
+            return delimiter == '\t' ? "tab" : "\"" + delimiter + "\"";
         }
 
         private static string NormalizeHeader(string value)

@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -24,6 +25,7 @@ using PlayniteAchievements.Services;
 using PlayniteAchievements.Services.Achievements;
 using PlayniteAchievements.Services.GameCustomData;
 using PlayniteAchievements.Services.Refresh;
+using PlayniteAchievements.Services.Rules;
 using PlayniteAchievements.Services.Summaries;
 using PlayniteAchievements.ViewModels.Items;
 using AsyncCommand = PlayniteAchievements.Common.AsyncCommand;
@@ -62,6 +64,8 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             public string DisplayName { get; set; }
 
             public ProviderOverrideDescriptor Descriptor { get; set; }
+
+            internal IDataProvider Provider { get; set; }
         }
 
         private readonly Guid _gameId;
@@ -92,6 +96,8 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         private string _currentCapstoneName;
         private bool _isExcluded;
         private bool _isExcludedFromSummaries;
+        private bool _isExclusionSetByFilter;
+        private bool _isExclusionOverridingFilter;
         private bool _hasManualTrackingLink;
         private string _manualTrackingSummary;
         private bool _hasAchievementData;
@@ -107,13 +113,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         private bool _hasProviderOverride;
         private string _providerOverrideKey = ProviderOverrideNoneKey;
         private string _providerOverrideValue;
-        private string _exophaseEnrichmentSlugInput;
-        private bool _hasExophaseEnrichmentSlugOverride;
-        private string _exophaseEnrichmentSlugValue;
-        private string _exophaseEnrichmentSlugPlaceholder;
-        private bool _isExophaseEnrichmentSlugSectionVisible;
         private bool _canExportCustomJson;
-        private const string ManualProviderKey = "Manual";
 
         private bool _canClearCustomData;
         private int _customDataRevision;
@@ -125,14 +125,20 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         public AsyncCommand OpenAchievementPageCommand { get; }
         public RelayCommand ApplyProviderOverrideCommand { get; }
         public RelayCommand ClearProviderOverrideCommand { get; }
-        public RelayCommand ApplyExophaseEnrichmentSlugCommand { get; }
-        public RelayCommand ClearExophaseEnrichmentSlugCommand { get; }
+
+        /// <summary>The game's links to metadata sources, one editable row per source.</summary>
+        public MetadataLinksViewModel MetadataLinks { get; }
+        public RelayCommand FollowSavedFiltersCommand { get; }
         public RelayCommand UnlinkManualTrackingCommand { get; }
         public RelayCommand RefreshStateCommand { get; }
         public AsyncCommand RefreshGameCommand { get; }
-        public RelayCommand ClearGameDataCommand { get; }
+        public RelayCommand ClearPlatformDataCommand { get; }
+        public RelayCommand ClearMetadataCommand { get; }
+        public RelayCommand ClearAllDataCommand { get; }
         public RelayCommand ExportCustomCommand { get; }
         public RelayCommand ImportCustomJsonCommand { get; }
+        public RelayCommand ImportFromWorkshopCommand { get; }
+        public RelayCommand ShareToWorkshopCommand { get; }
         public RelayCommand ClearCustomDataCommand { get; }
 
         public ManageAchievementsViewModel(
@@ -164,18 +170,33 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             OpenAchievementPageCommand = new AsyncCommand(_ => OpenAchievementPageAsync(), _ => HasGame && HasAchievementPageLink);
             ApplyProviderOverrideCommand = new RelayCommand(_ => ApplyProviderOverride(), _ => HasGame);
             ClearProviderOverrideCommand = new RelayCommand(_ => ClearProviderOverride(), _ => HasGame && HasProviderOverride);
-            ApplyExophaseEnrichmentSlugCommand = new RelayCommand(_ => ApplyExophaseEnrichmentSlug(), _ => HasGame);
-            ClearExophaseEnrichmentSlugCommand = new RelayCommand(_ => ClearExophaseEnrichmentSlug(), _ => HasGame && HasExophaseEnrichmentSlugOverride);
+            MetadataLinks = new MetadataLinksViewModel(
+                () => _plugin?.MetadataLinks,
+                () => _plugin?.ProviderRegistry?.GetMetadataProviders(),
+                gameId => _plugin?.AchievementDataService?.GetGameAchievementData(gameId)?.Achievements,
+                () => GameName,
+                () => _settings?.Persisted,
+                () =>
+                {
+                    Reload();
+                    TriggerRefresh();
+                });
+            FollowSavedFiltersCommand = new RelayCommand(_ => FollowSavedFilters(), _ => HasGame && IsExclusionOverridingFilter);
             LoadRetroAchievementsSubsetsCommand = new AsyncCommand(
                 _ => LoadRetroAchievementsSubsetsAsync(),
                 _ => CanLoadRetroAchievementsSubsets());
             UnlinkManualTrackingCommand = new RelayCommand(_ => UnlinkManualTracking(), _ => HasGame && HasManualTrackingLink);
             RefreshStateCommand = new RelayCommand(_ => Reload());
             RefreshGameCommand = new AsyncCommand(_ => RefreshGameAsync(), _ => HasGame && !IsRefreshing && !(_refreshService?.IsRebuilding ?? false));
-            ClearGameDataCommand = new RelayCommand(_ => ClearGameData(), _ => HasGame);
+            ClearPlatformDataCommand = new RelayCommand(_ => ClearData(DataClear.Platform), _ => HasGame);
+            ClearMetadataCommand = new RelayCommand(_ => ClearData(DataClear.Metadata), _ => HasGame);
+            ClearAllDataCommand = new RelayCommand(_ => ClearData(DataClear.All), _ => HasGame);
             ExportCustomCommand = new RelayCommand(_ => ExportCustom(), _ => HasGame && CanExportCustomJson);
             ImportCustomJsonCommand = new RelayCommand(_ => ImportCustomJson(), _ => HasGame);
-            ClearCustomDataCommand = new RelayCommand(_ => ClearCustomData(), _ => HasGame && CanClearCustomData);
+            ImportFromWorkshopCommand = new RelayCommand(_ => _plugin?.OpenWorkshopWindow(_gameId), _ => HasGame && _plugin != null);
+            ShareToWorkshopCommand = new RelayCommand(_ => ShareToWorkshop(), _ => HasGame && CanExportCustomJson && _plugin != null);
+            ClearCustomDataCommand = new RelayCommand(_ => ClearData(DataClear.Custom), _ => HasGame && CanClearCustomData);
+            InitializeWorkshopSource();
 
             Reload();
         }
@@ -186,7 +207,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
 
         public string EffectiveProviderKey =>
             _gameDataSnapshotProvider?.GetHydratedGameData()?.EffectiveProviderKey ??
-            _plugin?.AchievementDataService?.GetGameAchievementData(_gameId)?.EffectiveProviderKey ??
+            _plugin?.AchievementDataService?.GetGameHeader(_gameId)?.EffectiveProviderKey ??
             _cachedProviderKey;
 
         public ManageAchievementsTab SelectedTab
@@ -205,6 +226,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 }
 
                 SetValue(ref _selectedTab, value);
+                QueueSidebarScopeRefresh();
             }
         }
 
@@ -279,7 +301,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                     return L("LOCPlayAch_ManageAchievements_Overrides_LockedIcons_StatusSettings");
                 }
 
-                return L("LOCPlayAch_Common_Status_Disabled");
+                return L("LOCPlayAch_Common_Disabled");
             }
         }
 
@@ -342,29 +364,6 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             }
         }
 
-        public bool IsProviderOverrideProviderSelected =>
-            !string.Equals(SelectedProviderOverrideKey, ProviderOverrideNoneKey, StringComparison.OrdinalIgnoreCase);
-
-        private ProviderOverrideValueKind SelectedProviderOverrideValueKind =>
-            GetProviderOverrideDescriptor(SelectedProviderOverrideKey)?.ValueKind ?? ProviderOverrideValueKind.None;
-
-        public bool IsProviderOverrideValueVisible =>
-            IsProviderOverrideProviderSelected &&
-            SelectedProviderOverrideValueKind != ProviderOverrideValueKind.None;
-
-        public bool IsProviderOverrideTextVisible =>
-            IsProviderOverrideProviderSelected &&
-            SelectedProviderOverrideValueKind == ProviderOverrideValueKind.Text;
-
-        public bool IsProviderOverrideChoiceVisible =>
-            IsProviderOverrideProviderSelected &&
-            SelectedProviderOverrideValueKind == ProviderOverrideValueKind.Choice;
-
-        public IReadOnlyList<ProviderOverrideChoice> ProviderOverrideChoices =>
-            GetProviderOverrideDescriptor(SelectedProviderOverrideKey)?.Choices ?? Array.Empty<ProviderOverrideChoice>();
-
-        public string ProviderOverrideInputLabel => GetProviderOverrideInputLabel(SelectedProviderOverrideKey);
-
         public string ProviderOverrideStatusText
         {
             get
@@ -401,49 +400,29 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             }
         }
 
-        public string ExophaseEnrichmentSlugInput
-        {
-            get => _exophaseEnrichmentSlugInput;
-            set
-            {
-                if (SetValueAndReturn(ref _exophaseEnrichmentSlugInput, value ?? string.Empty))
-                {
-                    RaiseCommandStates();
-                }
-            }
-        }
+        public bool IsProviderOverrideProviderSelected =>
+            !string.Equals(SelectedProviderOverrideKey, ProviderOverrideNoneKey, StringComparison.OrdinalIgnoreCase);
 
-        public bool HasExophaseEnrichmentSlugOverride
-        {
-            get => _hasExophaseEnrichmentSlugOverride;
-            private set
-            {
-                if (SetValueAndReturn(ref _hasExophaseEnrichmentSlugOverride, value))
-                {
-                    OnPropertyChanged(nameof(ExophaseEnrichmentSlugStatusText));
-                    RaiseCommandStates();
-                }
-            }
-        }
+        private ProviderOverrideValueKind SelectedProviderOverrideValueKind =>
+            GetProviderOverrideDescriptor(SelectedProviderOverrideKey)?.ValueKind ?? ProviderOverrideValueKind.None;
 
-        public bool IsExophaseEnrichmentSlugSectionVisible
-        {
-            get => _isExophaseEnrichmentSlugSectionVisible;
-            private set => SetValue(ref _isExophaseEnrichmentSlugSectionVisible, value);
-        }
+        public bool IsProviderOverrideValueVisible =>
+            IsProviderOverrideProviderSelected &&
+            SelectedProviderOverrideValueKind != ProviderOverrideValueKind.None;
 
-        public string ExophaseEnrichmentSlugPlaceholder
-        {
-            get => _exophaseEnrichmentSlugPlaceholder;
-            private set => SetValue(ref _exophaseEnrichmentSlugPlaceholder, value);
-        }
+        public bool IsProviderOverrideTextVisible =>
+            IsProviderOverrideProviderSelected &&
+            SelectedProviderOverrideValueKind == ProviderOverrideValueKind.Text &&
+            !IsProviderOverrideSearchVisible;
 
-        public string ExophaseEnrichmentSlugStatusText =>
-            HasExophaseEnrichmentSlugOverride
-                ? string.Format(
-                    L("LOCPlayAch_ManageAchievements_Overrides_ExophaseEnrichmentStatusValue"),
-                    _exophaseEnrichmentSlugValue)
-                : L("LOCPlayAch_Common_Status_NoOverrideSet");
+        public bool IsProviderOverrideChoiceVisible =>
+            IsProviderOverrideProviderSelected &&
+            SelectedProviderOverrideValueKind == ProviderOverrideValueKind.Choice;
+
+        public IReadOnlyList<ProviderOverrideChoice> ProviderOverrideChoices =>
+            GetProviderOverrideDescriptor(SelectedProviderOverrideKey)?.Choices ?? Array.Empty<ProviderOverrideChoice>();
+
+        public string ProviderOverrideInputLabel => GetProviderOverrideInputLabel(SelectedProviderOverrideKey);
 
         public bool HasGame
         {
@@ -601,6 +580,23 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             }
         }
 
+        /// <summary>True when a saved filter, not the user, set the game's current exclusion.</summary>
+        public bool IsExclusionSetByFilter
+        {
+            get => _isExclusionSetByFilter;
+            private set => SetValue(ref _isExclusionSetByFilter, value);
+        }
+
+        /// <summary>
+        /// True when the user included the game although a saved filter would exclude it, so the
+        /// filters can be handed the choice back.
+        /// </summary>
+        public bool IsExclusionOverridingFilter
+        {
+            get => _isExclusionOverridingFilter;
+            private set => SetValue(ref _isExclusionOverridingFilter, value);
+        }
+
         public IReadOnlyList<GameExclusionOption> ExclusionModeOptions { get; } = new[]
         {
             new GameExclusionOption(GameExclusionMode.None, L("LOCPlayAch_Common_None")),
@@ -663,28 +659,29 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         // through the sidebar's right-click menu, which hides it for every game.
 
         public bool SidebarCapstonesVisible =>
-            IsSidebarStatGroupShown(ManageSidebarStatGroups.Capstones) && OverviewSummary.Capstones.IsVisible;
+            IsSidebarStatGroupShown(ManageSidebarStatGroups.Capstones) && SidebarSummary.Capstones.IsVisible;
 
         public bool SidebarRarityVisible =>
-            IsSidebarStatGroupShown(ManageSidebarStatGroups.Rarity) && OverviewSummary.HasRarity;
+            IsSidebarStatGroupShown(ManageSidebarStatGroups.Rarity) && SidebarSummary.HasRarity;
 
         public bool SidebarTrophiesVisible =>
-            IsSidebarStatGroupShown(ManageSidebarStatGroups.Trophies) && OverviewSummary.HasTrophies;
+            IsSidebarStatGroupShown(ManageSidebarStatGroups.Trophies) && SidebarSummary.HasTrophies;
 
         public bool SidebarPointsVisible =>
-            IsSidebarStatGroupShown(ManageSidebarStatGroups.Points) && OverviewSummary.Points.IsVisible;
+            IsSidebarStatGroupShown(ManageSidebarStatGroups.Points) && SidebarSummary.Points.IsVisible;
 
         public bool SidebarGoalsVisible =>
-            IsSidebarStatGroupShown(ManageSidebarStatGroups.Goals) && OverviewSummary.Goals.IsVisible;
+            IsSidebarStatGroupShown(ManageSidebarStatGroups.Goals) && SidebarSummary.Goals.IsVisible;
 
         public bool SidebarCategorizedVisible =>
-            IsSidebarStatGroupShown(ManageSidebarStatGroups.Categorized) && OverviewSummary.Categorized.IsVisible;
+            IsSidebarStatGroupShown(ManageSidebarStatGroups.Categorized) && SidebarSummary.Categorized.IsVisible &&
+            !IsSidebarCategoryScoped;
 
         public bool SidebarFilteredVisible =>
-            IsSidebarStatGroupShown(ManageSidebarStatGroups.Filtered) && OverviewSummary.Filtered.IsVisible;
+            IsSidebarStatGroupShown(ManageSidebarStatGroups.Filtered) && SidebarSummary.Filtered.IsVisible;
 
         public bool SidebarNotesVisible =>
-            IsSidebarStatGroupShown(ManageSidebarStatGroups.Notes) && OverviewSummary.Notes.IsVisible;
+            IsSidebarStatGroupShown(ManageSidebarStatGroups.Notes) && SidebarSummary.Notes.IsVisible;
 
         public bool SidebarOtherStatsVisible =>
             SidebarPointsVisible || SidebarGoalsVisible || SidebarCategorizedVisible ||
@@ -907,24 +904,30 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 HasAchievementData = (gameData?.HasAchievements ?? false) && list.Count > 0;
 
                 var currentCustomData = TryLoadStoredCustomData(_plugin?.GameCustomDataStore);
-                OverviewSummary = BuildOverviewSummary(list, currentCustomData);
+                _showsRarity = gameData?.ShowsRarity ?? true;
+                OverviewSummary = BuildOverviewSummary(list, currentCustomData, _showsRarity);
+                _sidebarSourceAchievements = list;
                 IsExcluded = isExcluded;
                 IsExcludedFromSummaries = GameCustomDataLookup.IsExcludedFromSummaries(_gameId, _settings?.Persisted);
+                ReloadExclusionFilterState(currentCustomData);
                 SetValue(
                     ref _useSeparateLockedIconsOverride,
                     currentCustomData?.UseSeparateLockedIconsOverride == true);
                 OnPropertyChanged(nameof(SeparateLockedIconsStatusText));
                 ReloadProviderOverrideState(currentCustomData);
-                ReloadExophaseEnrichmentSlugState(currentCustomData, game, gameData?.ProviderGameKey);
                 ReloadRetroAchievementsSubsetState(currentCustomData);
                 RefreshForkOverrideState();
 
+                MetadataLinks.Load(HasGame ? _gameId : Guid.Empty, _cachedProviderKey);
                 HasManualTrackingLink = hasManualLink;
                 ManualTrackingSummary = ManualAchievementsProvider.GetManageAchievementsLinkSummary(manualLink);
                 HasAchievementPageLink = HasGame && _achievementPageLinkResolver.CanResolve(
                     new AchievementPageLinkContext(game, gameData, rawGameData, manualLink));
 
                 RefreshCustomDataState();
+                RefreshWorkshopSource();
+                RefreshLinkedFile();
+                RebuildSidebarStats();
 
                 if (!HasAchievementData && ManageAchievementsTabs.RequireAchievementData.Contains(SelectedTab))
                 {
@@ -941,19 +944,23 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             }
         }
 
+        // Whether the loaded game's provider supplied any rarity; its Common counts are defaults otherwise.
+        private bool _showsRarity = true;
+
         private static ManageOverviewSummary BuildOverviewSummary(
             IReadOnlyList<AchievementDetail> achievements,
-            GameCustomDataFile customData)
+            GameCustomDataFile customData,
+            bool showsRarity)
         {
             var breakdown = ManageOverviewSummaryBuilder.BuildBreakdown(achievements);
             var stats = breakdown.Stats;
 
             return new ManageOverviewSummary
             {
-                RarityCommon = Stat(stats.CommonCount, stats.TotalCommonPossible),
-                RarityUncommon = Stat(stats.UncommonCount, stats.TotalUncommonPossible),
-                RarityRare = Stat(stats.RareCount, stats.TotalRarePossible),
-                RarityUltraRare = Stat(stats.UltraRareCount, stats.TotalUltraRarePossible),
+                RarityCommon = showsRarity ? Stat(stats.CommonCount, stats.TotalCommonPossible) : ManageOverviewStat.None,
+                RarityUncommon = showsRarity ? Stat(stats.UncommonCount, stats.TotalUncommonPossible) : ManageOverviewStat.None,
+                RarityRare = showsRarity ? Stat(stats.RareCount, stats.TotalRarePossible) : ManageOverviewStat.None,
+                RarityUltraRare = showsRarity ? Stat(stats.UltraRareCount, stats.TotalUltraRarePossible) : ManageOverviewStat.None,
                 Capstones = breakdown.CapstoneCount > 0
                     ? new ManageOverviewStat(
                         FormatProgress(breakdown.UnlockedCapstoneCount, breakdown.CapstoneCount),
@@ -998,7 +1005,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             var lines = ManageOverviewSummaryBuilder.BuildCapstones(achievements)
                 .Select(capstone => capstone.Item1 == null
                     ? capstone.Item2
-                    : AchievementCategoryTypeHelper.ToCategoryLabelDisplayText(capstone.Item1) + ": " + capstone.Item2)
+                    : AchievementCategoryHelper.ToCategoryLabelDisplayText(capstone.Item1) + ": " + capstone.Item2)
                 .ToList();
             return lines.Count > 0 ? string.Join(Environment.NewLine, lines) : null;
         }
@@ -1065,6 +1072,36 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 MessageBoxImage.Information);
         }
 
+        private void ReloadExclusionFilterState(GameCustomDataFile customData)
+        {
+            IsExclusionSetByFilter =
+                RuleReconciler.FindClaim(customData, RuleFields.ExcludedFromRefreshes) != null ||
+                RuleReconciler.FindClaim(customData, RuleFields.ExcludedFromSummaries) != null;
+
+            var pinnedRefresh = RuleReconciler.IsPinned(customData, RuleFields.ExcludedFromRefreshes) && !IsExcluded;
+            var pinnedSummary = RuleReconciler.IsPinned(customData, RuleFields.ExcludedFromSummaries) && !IsExcludedFromSummaries;
+            var rules = _plugin?.FilterExclusionRules;
+            if (!(pinnedRefresh || pinnedSummary) || rules?.HasRules != true)
+            {
+                IsExclusionOverridingFilter = false;
+                return;
+            }
+
+            var matches = rules.GetMatches(_gameId);
+            IsExclusionOverridingFilter = (pinnedRefresh && matches.Refresh) || (pinnedSummary && matches.Summary);
+        }
+
+        private void FollowSavedFilters()
+        {
+            if (!HasGame)
+            {
+                return;
+            }
+
+            _plugin?.FilterExclusionRules?.FollowFilters(_gameId);
+            Reload();
+        }
+
         private void ApplyExclusionMode(GameExclusionMode mode)
         {
             if (!HasGame || _achievementOverridesService == null || mode == ExclusionMode)
@@ -1104,10 +1141,10 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 return;
             }
 
-            if (!TryCreateProviderOverride(providerKey, ProviderOverrideInput, out var providerOverride, out var validationMessageKey))
+            if (!TryCreateProviderOverride(providerKey, ProviderOverrideInput, out var providerOverride, out var validationMessage))
             {
                 _playniteApi?.Dialogs?.ShowMessage(
-                    L(validationMessageKey),
+                    validationMessage,
                     L("LOCPlayAch_Title_PluginName"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -1126,76 +1163,6 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             {
                 Reload();
             }
-        }
-
-        private void ApplyExophaseEnrichmentSlug()
-        {
-            if (string.IsNullOrWhiteSpace(ExophaseEnrichmentSlugInput))
-            {
-                _playniteApi?.Dialogs?.ShowMessage(
-                    L("LOCPlayAch_ManageAchievements_Overrides_ProviderValueRequired"),
-                    L("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
-                return;
-            }
-
-            if (!ExophaseApiClient.TryNormalizeSlugInput(ExophaseEnrichmentSlugInput, out var slug))
-            {
-                _playniteApi?.Dialogs?.ShowMessage(
-                    L("LOCPlayAch_ManageAchievements_Overrides_ExophaseEnrichmentInvalid"),
-                    L("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
-                return;
-            }
-
-            if (TrySetExophaseEnrichmentSlug(slug))
-            {
-                Reload();
-            }
-        }
-
-        private void ClearExophaseEnrichmentSlug()
-        {
-            if (TrySetExophaseEnrichmentSlug(null))
-            {
-                Reload();
-            }
-        }
-
-        private bool TrySetExophaseEnrichmentSlug(string slug)
-        {
-            var game = _playniteApi?.Database?.Games?.Get(_gameId);
-            if (game == null)
-            {
-                return false;
-            }
-
-            if (_achievementOverridesService != null)
-            {
-                _achievementOverridesService.SetExophaseEnrichmentSlugOverride(_gameId, slug);
-            }
-            else
-            {
-                var store = _plugin?.GameCustomDataStore;
-                if (store == null)
-                {
-                    return false;
-                }
-
-                store.Update(_gameId, customData =>
-                {
-                    customData.ExophaseEnrichmentSlugOverride = string.IsNullOrWhiteSpace(slug) ? null : slug.Trim();
-                });
-            }
-
-            _persistSettingsForUi?.Invoke();
-            _logger?.Info(string.IsNullOrWhiteSpace(slug)
-                ? $"Cleared Exophase enrichment slug override for '{game.Name}'"
-                : $"Set Exophase enrichment slug override for '{game.Name}' to '{slug}'");
-            TriggerRefresh();
-            return true;
         }
 
         private void ExportCustom()
@@ -1254,6 +1221,19 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             ImportPortable();
         }
 
+        private void ShareToWorkshop()
+        {
+            if (!HasGame || _plugin == null)
+            {
+                return;
+            }
+
+            _plugin.OpenWorkshopShare(
+                Services.Workshop.WorkshopItemKind.GameCustomData,
+                _plugin.PlayniteApi?.Dialogs?.GetCurrentAppWindow(),
+                gameId: _gameId);
+        }
+
         /// <summary>
         /// The one Import for this game's .pa files, shared by the Overview and Editor tabs. A
         /// whole-game package replaces the game's custom data; a custom-achievements package is
@@ -1262,9 +1242,13 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// </summary>
         /// <param name="mergeCustomAchievements">Receives a custom-achievements package's parsed
         /// definitions instead of the stored merge.</param>
+        /// <param name="mergeCsv">Receives a plain CSV's path, so its relative icon paths read
+        /// against its folder. Only the editor has the rows a CSV edits, so without it .csv is
+        /// not offered.</param>
         /// <param name="beforeReplace">Runs just before a whole-game package is written.</param>
         public void ImportPortable(
             Action<CustomAchievementTextImportResult> mergeCustomAchievements = null,
+            Action<string> mergeCsv = null,
             Action beforeReplace = null)
         {
             if (!HasGame)
@@ -1276,7 +1260,9 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             {
                 var dialog = new OpenFileDialog
                 {
-                    Filter = "Playnite Achievements Portable (*.pa)|*.pa;*.pa.zip",
+                    Filter = mergeCsv != null
+                        ? "Playnite Achievements (*.pa, *.csv)|*.pa;*.pa.zip;*.csv"
+                        : "Playnite Achievements Portable (*.pa)|*.pa;*.pa.zip",
                     CheckFileExists = true,
                     Multiselect = false
                 };
@@ -1290,6 +1276,12 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 if (store == null)
                 {
                     throw new InvalidOperationException("Game custom data store is not available.");
+                }
+
+                if (mergeCsv != null && dialog.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                {
+                    mergeCsv(dialog.FileName);
+                    return;
                 }
 
                 if (store.IsCustomAchievementsPackage(dialog.FileName))
@@ -1307,6 +1299,14 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                     return;
                 }
 
+                // A .pa names the game it came from. Importing it onto a different game is
+                // allowed (the same game on another platform, say) but never silent, because
+                // overrides keyed by another game's achievement ids would land here unseen.
+                if (!ConfirmGameMatches(store, dialog.FileName))
+                {
+                    return;
+                }
+
                 beforeReplace?.Invoke();
                 ReplaceFromPortablePackage(store, dialog.FileName);
             }
@@ -1319,6 +1319,49 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
             }
+        }
+
+        /// <summary>
+        /// True when the package was exported from this game (by provider identity or by name),
+        /// carries no game keys at all, or the user confirms the cross-game import.
+        /// </summary>
+        private bool ConfirmGameMatches(GameCustomDataStore store, string packagePath)
+        {
+            IReadOnlyList<Models.Settings.PortableGameKey> keys;
+            try
+            {
+                keys = store.ReadPortableGameKeys(packagePath);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "Could not read the game keys of a portable package; importing without the check.");
+                return true;
+            }
+
+            if (keys == null || keys.Count == 0)
+            {
+                return true;
+            }
+
+            var matcher = _plugin?.CreateWorkshopGameMatcher();
+            if (matcher == null)
+            {
+                return true;
+            }
+
+            if (matcher.Match(keys)?.PlayniteGameId == _gameId
+                || matcher.Candidates(keys).Any(game => game.Id == _gameId))
+            {
+                return true;
+            }
+
+            var source = keys.Select(key => key.Name).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? "?";
+            var target = _playniteApi?.Database?.Games?.Get(_gameId)?.Name ?? _gameId.ToString();
+            return _playniteApi?.Dialogs?.ShowMessage(
+                       string.Format(L("LOCPlayAch_ManageAchievements_Overrides_ImportGameMismatch"), source, target),
+                       L("LOCPlayAch_Title_PluginName"),
+                       MessageBoxButton.YesNo,
+                       MessageBoxImage.Warning) == MessageBoxResult.Yes;
         }
 
         private void MergeCustomAchievementsIntoStore(GameCustomDataStore store, CustomAchievementTextImportResult parsed)
@@ -1346,7 +1389,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
 
             var previousData = TryLoadStoredCustomData(store);
             _achievementOverridesService.MergeCustomAchievements(_gameId, parsed.Definitions, out var added, out var updated);
-            var transitionEffects = AnalyzeCustomDataTransition(previousData, TryLoadStoredCustomData(store));
+            var transitionEffects = CustomDataTransition.Analyze(previousData, TryLoadStoredCustomData(store));
             NotifyCustomDataChanged(transitionEffects.RequiresRefresh, transitionEffects.ForceIconRefresh);
 
             _playniteApi?.Dialogs?.ShowMessage(
@@ -1370,7 +1413,10 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 throw new InvalidOperationException("Imported custom game data was empty.");
             }
 
-            var transitionEffects = AnalyzeCustomDataTransition(previousData, currentData);
+            // The file replaced what the Workshop item put there: the game no longer follows it.
+            RemoveWorkshopSource();
+
+            var transitionEffects = CustomDataTransition.Analyze(previousData, currentData);
             NotifyCustomDataChanged(transitionEffects.RequiresRefresh, transitionEffects.ForceIconRefresh);
 
             var successMessage = L("LOCPlayAch_Status_Succeeded");
@@ -1388,6 +1434,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 importResult.HasIgnoredPackageImages
                     ? MessageBoxImage.Warning
                     : MessageBoxImage.Information);
+            PromptAttachLinkedFileIfMappingOnly();
         }
 
         /// <summary>
@@ -1401,96 +1448,30 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// that no refresh will ever update -- a real provider's own refresh returns nothing for
         /// them and is turned away by the empty-payload guard, so they are frozen for good.
         /// </remarks>
-        private bool WouldStrandManualAchievements(GameCustomDataFile currentData)
+        /// <summary>Runs one of the plugin's clears on this game, then re-reads what it changed.</summary>
+        private void ClearData(DataClear kind)
         {
-            if (currentData?.ManualLink == null)
-            {
-                return false;
-            }
-
-            var rawGameData = GetRawGameData();
-            return rawGameData?.Achievements?.Count > 0 &&
-                   string.Equals(rawGameData.ProviderKey, ManualProviderKey, StringComparison.OrdinalIgnoreCase);
-        }
-
-        private void ClearCustomData()
-        {
-            if (!HasGame)
+            if (!HasGame || _plugin?.ClearData(kind, new[] { (Id: _gameId, Name: GameName) }) != true)
             {
                 return;
             }
 
-            var store = _plugin?.GameCustomDataStore;
-            GameCustomDataFile currentData = null;
-            var hasStoredData = store != null && store.TryLoad(_gameId, out currentData) && currentData != null;
-            if (!hasStoredData && !HasAnyLocalPageOverrides)
+            RefreshWorkshopSource();
+            // Fork: Local page overrides (AppID, Steam user, folder, ...) live outside the custom data
+            // file, so clearing custom data clears them too.
+            var clearsCustom = kind == DataClear.Custom || kind == DataClear.All;
+            var clearedLocalOverrides = clearsCustom && ClearAllLocalPageOverrides();
+            if (clearsCustom)
             {
-                return;
-            }
-
-            // The manual link is not customization but the game's source of achievements, so
-            // dropping it has to take what it produced with it.
-            var strandsManualAchievements = WouldStrandManualAchievements(currentData);
-            var result = _playniteApi?.Dialogs?.ShowMessage(
-                string.Format(
-                    L(strandsManualAchievements
-                        ? "LOCPlayAch_ManageAchievements_Overrides_ClearCustomDataConfirmManual"
-                        : "LOCPlayAch_ManageAchievements_Overrides_ClearCustomDataConfirm"),
-                    GameName),
-                L("LOCPlayAch_Title_PluginName"),
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning) ?? MessageBoxResult.None;
-
-            if (result != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            try
-            {
-                if (strandsManualAchievements)
-                {
-                    // Removes the link from both of its homes and the achievements it produced
-                    // from the cache, so nothing is left that no provider services.
-                    _achievementOverridesService?.ClearGameData(_gameId, GameName);
-                }
-
-                if (hasStoredData)
-                {
-                    store.Delete(_gameId);
-                }
-
-                var clearedLocalOverrides = ClearAllLocalPageOverrides();
-                var transitionEffects = AnalyzeCustomDataTransition(currentData, null);
-                if (hasStoredData)
-                {
-                    NotifyCustomDataChanged(transitionEffects.RequiresRefresh, transitionEffects.ForceIconRefresh);
-                }
-                else
-                {
-                    Reload();
-                }
-
+                // The plugin starts any refresh the cleared data needs.
+                NotifyCustomDataChanged(requiresRefresh: false);
                 if (clearedLocalOverrides)
                 {
-                    _achievementOverridesService?.ClearGameData(_gameId, GameName);
                     TriggerRefreshForProvider(LocalProviderKey);
                 }
-
-                _playniteApi?.Dialogs?.ShowMessage(
-                    L("LOCPlayAch_Status_Succeeded"),
-                    L("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
             }
-            catch (Exception ex)
+            else
             {
-                _logger?.Error(ex, $"Failed clearing custom data for gameId={_gameId}");
-                _playniteApi?.Dialogs?.ShowMessage(
-                    string.Format(L("LOCPlayAch_Status_Failed"), ex.Message),
-                    L("LOCPlayAch_Title_PluginName"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
                 Reload();
             }
         }
@@ -1655,103 +1636,26 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             }
         }
 
-        private void ClearGameData()
-        {
-            if (!HasGame)
-            {
-                return;
-            }
-
-            var result = _playniteApi?.Dialogs?.ShowMessage(
-                string.Format(
-                    L("LOCPlayAch_Menu_ClearData_ConfirmSingle"),
-                    GameName),
-                L("LOCPlayAch_Title_PluginName"),
-                System.Windows.MessageBoxButton.YesNo,
-                System.Windows.MessageBoxImage.Warning) ?? System.Windows.MessageBoxResult.None;
-
-            if (result != System.Windows.MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            try
-            {
-                var store = _plugin?.GameCustomDataStore;
-                GameCustomDataFile currentData = null;
-                var hasStoredData = store != null &&
-                                    store.TryLoad(_gameId, out currentData) &&
-                                    currentData != null;
-
-                if (_achievementOverridesService != null)
-                {
-                    _achievementOverridesService.ClearGameData(_gameId, GameName);
-                }
-                else
-                {
-                    _refreshService?.Cache?.RemoveGameCache(_gameId);
-                }
-
-                if (hasStoredData)
-                {
-                    store.Delete(_gameId);
-                }
-
-                var clearedLocalOverrides = ClearAllLocalPageOverrides();
-                var transitionEffects = AnalyzeCustomDataTransition(currentData, null);
-                if (hasStoredData)
-                {
-                    NotifyCustomDataChanged(
-                        transitionEffects.RequiresRefresh,
-                        transitionEffects.ForceIconRefresh);
-                }
-                else
-                {
-                    Reload();
-                }
-
-                if (clearedLocalOverrides)
-                {
-                    TriggerRefreshForProvider(LocalProviderKey);
-                }
-
-                _playniteApi?.Dialogs?.ShowMessage(
-                    L("LOCPlayAch_Status_Succeeded"),
-                    L("LOCPlayAch_Title_PluginName"),
-                    System.Windows.MessageBoxButton.OK,
-                    System.Windows.MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                _logger?.Error(ex, $"Failed to clear game data and overrides for gameId={_gameId}");
-                _playniteApi?.Dialogs?.ShowMessage(
-                    string.Format(L("LOCPlayAch_Status_Failed"), ex.Message),
-                    L("LOCPlayAch_Title_PluginName"),
-                    System.Windows.MessageBoxButton.OK,
-                    System.Windows.MessageBoxImage.Error);
-            }
-            finally
-            {
-                Reload();
-            }
-        }
-
         private void RaiseCommandStates()
         {
             OpenAchievementsCommand?.RaiseCanExecuteChanged();
             OpenAchievementPageCommand?.RaiseCanExecuteChanged();
             ApplyProviderOverrideCommand?.RaiseCanExecuteChanged();
             ClearProviderOverrideCommand?.RaiseCanExecuteChanged();
-            ApplyExophaseEnrichmentSlugCommand?.RaiseCanExecuteChanged();
-            ClearExophaseEnrichmentSlugCommand?.RaiseCanExecuteChanged();
+            _chooseProviderOverrideGameCommand?.RaiseCanExecuteChanged();
+            FollowSavedFiltersCommand?.RaiseCanExecuteChanged();
             LoadRetroAchievementsSubsetsCommand?.RaiseCanExecuteChanged();
             UnlinkManualTrackingCommand?.RaiseCanExecuteChanged();
             RefreshStateCommand?.RaiseCanExecuteChanged();
             RefreshGameCommand?.RaiseCanExecuteChanged();
-            ClearGameDataCommand?.RaiseCanExecuteChanged();
+            ClearPlatformDataCommand?.RaiseCanExecuteChanged();
+            ClearMetadataCommand?.RaiseCanExecuteChanged();
+            ClearAllDataCommand?.RaiseCanExecuteChanged();
             ExportCustomCommand?.RaiseCanExecuteChanged();
+            ShareToWorkshopCommand?.RaiseCanExecuteChanged();
             ImportCustomJsonCommand?.RaiseCanExecuteChanged();
             ClearCustomDataCommand?.RaiseCanExecuteChanged();
+            RaiseWorkshopSourceCommandStates();
         }
 
         private void RefreshCustomDataState()
@@ -1879,17 +1783,22 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             Reload();
         }
 
-        internal void NotifyIconOverridesChanged(IReadOnlyCollection<string> changedApiNames)
+        /// <returns>
+        /// The apply, which completes on the dispatcher after its cache write has been announced;
+        /// null when there was nothing to apply.
+        /// </returns>
+        internal Task NotifyIconOverridesChanged(IReadOnlyCollection<string> changedApiNames)
         {
             if (changedApiNames == null || changedApiNames.Count == 0)
             {
-                return;
+                return null;
             }
 
             // Chain onto the previous apply so overlapping edit bursts run one at a time;
             // each run re-reads the override store, so the final run converges to the
             // last persisted state.
             _iconOverridesApplyChain = ApplyIconOverridesAsync(_iconOverridesApplyChain, changedApiNames);
+            return _iconOverridesApplyChain;
         }
 
         private async Task ApplyIconOverridesAsync(
@@ -2019,36 +1928,24 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             }
         }
 
-        private void ReloadExophaseEnrichmentSlugState(
-            GameCustomDataFile currentCustomData,
-            Playnite.SDK.Models.Game game,
-            string providerGameKey)
-        {
-            var slug = (currentCustomData?.ExophaseEnrichmentSlugOverride ?? string.Empty).Trim();
-            _exophaseEnrichmentSlugValue = slug;
-            HasExophaseEnrichmentSlugOverride = !string.IsNullOrWhiteSpace(slug);
-            ExophaseEnrichmentSlugInput = slug;
-            OnPropertyChanged(nameof(ExophaseEnrichmentSlugStatusText));
-            ExophaseEnrichmentSlugPlaceholder =
-                ExophaseRarityEnrichment.GetCandidateSlug(_cachedProviderKey, game, providerGameKey) ?? string.Empty;
-
-            // Raw ProviderKey (not EffectiveProviderKey): Exophase-serviced games report their
-            // proxied platform as the effective key but never run the enricher.
-            IsExophaseEnrichmentSlugSectionVisible =
-                HasGame && ExophaseRarityEnrichment.IsEnabledForProvider(_cachedProviderKey);
-        }
-
         private void OnProviderOverrideSelectionChanged()
         {
             OnPropertyChanged(nameof(IsProviderOverrideProviderSelected));
             OnPropertyChanged(nameof(IsProviderOverrideValueVisible));
             OnPropertyChanged(nameof(IsProviderOverrideTextVisible));
             OnPropertyChanged(nameof(IsProviderOverrideChoiceVisible));
+            OnPropertyChanged(nameof(IsProviderOverrideSearchVisible));
+            OnPropertyChanged(nameof(IsProviderOverrideApplyVisible));
             OnPropertyChanged(nameof(ProviderOverrideChoices));
             OnPropertyChanged(nameof(ProviderOverrideInputLabel));
             OnPropertyChanged(nameof(ProviderOverrideStatusText));
             OnPropertyChanged(nameof(IsRetroAchievementsOverrideSelected));
             OnPropertyChanged(nameof(RetroAchievementsGameIdInput));
+            if (!_isLoadingProviderOverride)
+            {
+                ReloadProviderOverrideGameName();
+            }
+
             RaiseCommandStates();
         }
 
@@ -2056,23 +1953,25 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             string providerKey,
             string value,
             out ProviderOverrideData providerOverride,
-            out string validationMessageKey)
+            out string validationMessage)
         {
             providerOverride = null;
-            validationMessageKey = null;
+            validationMessage = null;
 
             var normalizedKey = NormalizeProviderOverrideSelection(providerKey);
             var descriptor = GetProviderOverrideDescriptor(normalizedKey);
             if (descriptor == null)
             {
-                validationMessageKey = "LOCPlayAch_ManageAchievements_Overrides_ProviderInvalid";
+                validationMessage = L("LOCPlayAch_ManageAchievements_Overrides_ProviderInvalid");
                 return false;
             }
 
             var result = descriptor.Validate(value);
             if (!result.IsValid)
             {
-                validationMessageKey = result.ErrorMessageKey ?? "LOCPlayAch_ManageAchievements_Overrides_ProviderInvalid";
+                validationMessage = result.ErrorExample != null
+                    ? string.Format(L(result.ErrorMessageKey), L(descriptor.InputLabelKey), result.ErrorExample)
+                    : L(result.ErrorMessageKey ?? "LOCPlayAch_ManageAchievements_Overrides_ProviderInvalid");
                 return false;
             }
 
@@ -2106,7 +2005,8 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                     {
                         ProviderKey = provider.ProviderKey,
                         DisplayName = ProviderRegistry.GetLocalizedName(provider.ProviderKey),
-                        Descriptor = overrideProvider.OverrideDescriptor
+                        Descriptor = overrideProvider.OverrideDescriptor,
+                        Provider = provider
                     });
                 }
             }
@@ -2158,13 +2058,6 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             return FindProviderOverrideOption(normalized)?.ProviderKey ?? ProviderOverrideNoneKey;
         }
 
-        private bool ProviderOverrideUsesOptionalValue(string providerKey)
-        {
-            var descriptor = GetProviderOverrideDescriptor(NormalizeProviderOverrideSelection(providerKey));
-            return descriptor != null &&
-                   (descriptor.ValueKind == ProviderOverrideValueKind.None || descriptor.ValueOptional);
-        }
-
         private static string L(string key)
         {
             return ResourceProvider.GetString(key);
@@ -2212,7 +2105,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 string.IsNullOrWhiteSpace(GameName) ? _gameId.ToString("D") : GameName);
             var providerStub = SanitizePortableFileNamePart(
                 _gameDataSnapshotProvider?.GetHydratedGameData()?.EffectiveProviderKey ??
-                _plugin?.AchievementDataService?.GetGameAchievementData(_gameId)?.EffectiveProviderKey ??
+                _plugin?.AchievementDataService?.GetGameHeader(_gameId)?.EffectiveProviderKey ??
                 _cachedProviderKey);
 
             var parts = new List<string>();
@@ -2281,30 +2174,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             return normalized + extension;
         }
 
-        private static bool StoredDataRequiresRefresh(GameCustomDataFile data)
-        {
-            return data?.ManualLink != null ||
-                   data?.ProviderOverride != null ||
-                   data?.RetroAchievementsGameIdOverride.HasValue == true ||
-                   !string.IsNullOrWhiteSpace(data?.XeniaTitleIdOverride) ||
-                   !string.IsNullOrWhiteSpace(data?.ShadPS4MatchIdOverride) ||
-                   data?.ForceUseExophase == true ||
-                   !string.IsNullOrWhiteSpace(data?.ExophaseSlugOverride) ||
-                   !string.IsNullOrWhiteSpace(data?.ExophaseEnrichmentSlugOverride);
-        }
-
-        private static CustomDataTransitionEffects AnalyzeCustomDataTransition(
-            GameCustomDataFile previousData,
-            GameCustomDataFile currentData)
-        {
-            var forceIconRefresh = HaveIconOverridesChanged(previousData, currentData);
-            return new CustomDataTransitionEffects(
-                StoredDataRequiresRefresh(previousData) ||
-                StoredDataRequiresRefresh(currentData) ||
-                forceIconRefresh,
-                forceIconRefresh);
-        }
-
+        // Shared with the Workshop installer, which writes custom data through the same stores.
         private GameCustomDataFile TryLoadStoredCustomData(GameCustomDataStore store)
         {
             if (store == null)
@@ -2317,81 +2187,6 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
                 : null;
         }
 
-        private static bool HaveIconOverridesChanged(
-            GameCustomDataFile previousData,
-            GameCustomDataFile currentData)
-        {
-            return !AreStringMapsEqual(
-                       previousData?.AchievementUnlockedIconOverrides,
-                       currentData?.AchievementUnlockedIconOverrides) ||
-                   !AreStringMapsEqual(
-                       previousData?.AchievementLockedIconOverrides,
-                       currentData?.AchievementLockedIconOverrides);
-        }
-
-        private static bool AreStringMapsEqual(
-            IReadOnlyDictionary<string, string> left,
-            IReadOnlyDictionary<string, string> right)
-        {
-            var normalizedLeft = NormalizeStringMap(left);
-            var normalizedRight = NormalizeStringMap(right);
-            if (normalizedLeft.Count != normalizedRight.Count)
-            {
-                return false;
-            }
-
-            foreach (var pair in normalizedLeft)
-            {
-                if (!normalizedRight.TryGetValue(pair.Key, out var value) ||
-                    !string.Equals(pair.Value, value, StringComparison.Ordinal))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        private static Dictionary<string, string> NormalizeStringMap(IReadOnlyDictionary<string, string> source)
-        {
-            var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (source == null)
-            {
-                return normalized;
-            }
-
-            foreach (var pair in source)
-            {
-                var key = NormalizeOverrideValue(pair.Key);
-                var value = NormalizeOverrideValue(pair.Value);
-                if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(value))
-                {
-                    continue;
-                }
-
-                normalized[key] = value;
-            }
-
-            return normalized;
-        }
-
-        private static string NormalizeOverrideValue(string value)
-        {
-            var normalized = (value ?? string.Empty).Trim();
-            return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
-        }
-
-        private readonly struct CustomDataTransitionEffects
-        {
-            public CustomDataTransitionEffects(bool requiresRefresh, bool forceIconRefresh)
-            {
-                RequiresRefresh = requiresRefresh;
-                ForceIconRefresh = forceIconRefresh;
-            }
-
-            public bool RequiresRefresh { get; }
-            public bool ForceIconRefresh { get; }
-        }
     }
 }
 

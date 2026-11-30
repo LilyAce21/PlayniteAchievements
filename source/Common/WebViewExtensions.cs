@@ -18,7 +18,8 @@ namespace PlayniteAchievements.Common
         {
             var operation = api.MainView.UIDispatcher.InvokeAsync(async () =>
             {
-                using (var view = api.WebViews.CreateOffscreenView())
+                using (PlayniteAchievements.Services.Logging.CefDebugTrace.Begin("temporary-offscreen-lifetime"))
+                using (var view = PlayniteAchievements.Services.Logging.CefDebugTrace.Run("create-offscreen", () => api.WebViews.CreateOffscreenView()))
                 {
                     return await work(view);
                 }
@@ -53,7 +54,7 @@ namespace PlayniteAchievements.Common
             {
                 api.MainView.UIDispatcher.Invoke(() =>
                 {
-                    using (var view = api.WebViews.CreateOffscreenView())
+                    using (var view = PlayniteAchievements.Services.Logging.CefDebugTrace.Run("create-offscreen", () => api.WebViews.CreateOffscreenView()))
                     {
                         foreach (var domain in domains)
                         {
@@ -68,8 +69,32 @@ namespace PlayniteAchievements.Common
             }
         }
 
+        /// <summary>
+        /// Takes a view off the page it has loaded, so the page's scripts, ads and media stop
+        /// instead of running until the view is disposed. For a shared view kept across reads; a
+        /// view disposed right after its read does not need it. Best effort: a failure is ignored,
+        /// since the next navigation replaces the page anyway.
+        /// </summary>
+        public static async Task LeavePageAsync(this IWebView webView)
+        {
+            if (webView == null)
+            {
+                return;
+            }
+
+            try
+            {
+                await webView.NavigateAndWaitAsync("about:blank", 3000).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
         public static async Task NavigateAndWaitAsync(this IWebView webView, string url, int timeoutMs = DefaultNavigationTimeoutMs)
         {
+            using var browserNavigation = PlayniteAchievements.Services.Logging.CefDebugTrace.Begin("navigate host=" + PlayniteAchievements.Services.Logging.CefDebugTrace.Host(url) +
+                " objectId=" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(webView));
             var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             void OnLoadingChanged(object sender, WebViewLoadingChangedEventArgs e)

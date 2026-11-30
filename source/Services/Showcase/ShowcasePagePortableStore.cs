@@ -1,6 +1,7 @@
 using Newtonsoft.Json;
 using PlayniteAchievements.Models;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Services.Images;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -56,11 +57,23 @@ namespace PlayniteAchievements.Services.Showcase
         /// <summary>Game summaries grid settings keyed by exported widget instance id.</summary>
         public Dictionary<string, GameSummaryGridOptions> GameGridSurfaces { get; set; } =
             new Dictionary<string, GameSummaryGridOptions>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Friends leaderboard grid settings keyed by exported widget instance id.</summary>
+        public Dictionary<string, FriendSummaryGridOptions> FriendGridSurfaces { get; set; } =
+            new Dictionary<string, FriendSummaryGridOptions>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Recent achievements widgets' category list settings (category mode), keyed by
+        /// exported widget instance id.
+        /// </summary>
+        public Dictionary<string, CategorySummaryGridOptions> CategoryGridSurfaces { get; set; } =
+            new Dictionary<string, CategorySummaryGridOptions>(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
     /// Exports and imports a single showcase page as a <c>.pashowcase</c> zip package holding a
-    /// JSON manifest plus an <c>images/</c> folder with the profile backgrounds the page uses.
+    /// JSON manifest plus an <c>images/</c> folder with the widget images (profile backgrounds and
+    /// Image widget pictures) the page uses.
     /// The <see cref="BuildPortable"/> and <see cref="ApplyPortable"/> transforms are pure over
     /// the settings objects (the manifest refers to images by entry name and the caller supplies
     /// how an extracted file becomes a stored one); <see cref="Write"/> and <see cref="Read"/>
@@ -74,10 +87,6 @@ namespace PlayniteAchievements.Services.Showcase
 
         // Version 2 bundles profile background images and refers to them by archive entry.
         public const int CurrentVersion = 2;
-
-        // Per-user search and filter state written by ShowcaseControlBarStateStore
-        // ("ControlBar.Games", "ControlBar.Achievements").
-        private const string ControlBarOptionPrefix = "ControlBar.";
 
         // Ordered longest-first so ".pashowcase.zip" is matched whole.
         private static readonly string[] RecognizedFileSuffixes =
@@ -134,7 +143,7 @@ namespace PlayniteAchievements.Services.Showcase
 
                 var copy = widget.Clone();
                 StripUserOptions(copy);
-                BundleProfileBackground(copy, portable);
+                BundleWidgetImage(copy, portable);
                 portable.Widgets.Add(copy);
                 CaptureGridSurface(gridOptions, copy, portable);
             }
@@ -144,20 +153,23 @@ namespace PlayniteAchievements.Services.Showcase
 
         /// <summary>
         /// Inserts the file's page after <paramref name="insertAfterPageId"/> under fresh ids and
-        /// writes its grid settings onto the new widget instances. A profile background the file
+        /// writes its grid settings onto the new widget instances. A widget image the file
         /// bundles is handed to <paramref name="storeImage"/> as the extracted file's path and
         /// replaced by what it returns (null drops the image). The caller persists the result
         /// through the normal save path, which normalizes the page.
+        /// <paramref name="idMap"/>, when given, receives each widget's id in the file mapped
+        /// to the id it got.
         /// </summary>
         public static ShowcasePageSettings ApplyPortable(
             ShowcaseSettings settings,
             GridOptionsCatalog gridOptions,
             ShowcasePagePortableFile portable,
             string insertAfterPageId,
-            Func<string, string> storeImage = null)
+            Func<string, string> storeImage = null,
+            IDictionary<string, string> idMap = null)
         {
             Validate(portable);
-            return ShowcaseLayoutService.ImportPage(
+            var page = ShowcaseLayoutService.ImportPage(
                 settings,
                 portable.Page,
                 portable.Widgets,
@@ -165,8 +177,21 @@ namespace PlayniteAchievements.Services.Showcase
                 (source, imported) =>
                 {
                     RestoreGridSurface(gridOptions, portable, source, imported);
-                    RestoreProfileBackground(portable, imported, storeImage);
+                    RestoreWidgetImage(portable, imported, storeImage);
+                    if (idMap != null && !string.IsNullOrWhiteSpace(source.InstanceId))
+                    {
+                        idMap[source.InstanceId.Trim()] = imported.InstanceId;
+                    }
                 });
+
+            // A page exported before each Scores widget held one card splits its Both widgets the
+            // way a loaded layout of that age does.
+            if (portable.LayoutVersion < ShowcaseSettings.OneCardScoresLayoutVersion)
+            {
+                ShowcaseLayoutService.SplitLegacyDualScoreWidgets(settings, page);
+            }
+
+            return page;
         }
 
         public static void Write(string destinationPath, ShowcasePagePortableFile portable)
@@ -210,10 +235,9 @@ namespace PlayniteAchievements.Services.Showcase
                         }
 
                         var imageEntry = archive.CreateEntry(pair.Key, CompressionLevel.Optimal);
-                        using (var source = File.OpenRead(pair.Value))
                         using (var destination = imageEntry.Open())
                         {
-                            source.CopyTo(destination);
+                            PackageImageFormat.CopyPortable(pair.Value, destination);
                         }
                     }
                 }
@@ -230,7 +254,7 @@ namespace PlayniteAchievements.Services.Showcase
         }
 
         /// <summary>
-        /// Reads the manifest and extracts the bundled images the page's profile widgets refer
+        /// Reads the manifest and extracts the bundled images the page's widgets refer
         /// to into a temporary folder (<see cref="ShowcasePagePortableFile.ExtractedDirectory"/>),
         /// which the caller removes with <see cref="DeleteExtractedImages"/> after
         /// <see cref="ApplyPortable"/> has stored them.
@@ -367,15 +391,27 @@ namespace PlayniteAchievements.Services.Showcase
             }
         }
 
-        private static void StripUserOptions(ShowcaseWidgetInstanceSettings widget)
+        /// <summary>
+        /// Removes what identifies the user from a widget: its pin collection, its picked friends,
+        /// its control bars' Game selections, and every part of a profile card but the background.
+        /// </summary>
+        internal static void StripUserOptions(ShowcaseWidgetInstanceSettings widget)
         {
             ShowcaseWidgetOptions.SetPinCollectionId(widget, null);
+            widget.Options.Remove(ShowcaseWidgetOptions.FriendAccountKeysOption);
             foreach (var key in widget.Options.Keys
-                .Where(key => key != null &&
-                              key.StartsWith(ControlBarOptionPrefix, StringComparison.OrdinalIgnoreCase))
+                .Where(ShowcaseWidgetOptions.IsControlBarState)
                 .ToList())
             {
-                widget.Options.Remove(key);
+                var portable = ShowcaseWidgetOptions.PortableControlBarState(widget.Options[key]);
+                if (portable == null)
+                {
+                    widget.Options.Remove(key);
+                }
+                else
+                {
+                    widget.Options[key] = portable;
+                }
             }
 
             // Of the profile card only the background travels; the rest identifies the user.
@@ -388,28 +424,30 @@ namespace PlayniteAchievements.Services.Showcase
             }
         }
 
-        // Rewrites the profile background to an archive entry name and records the file it is
-        // read from; a background whose file is gone is dropped.
-        private static void BundleProfileBackground(
+        // Rewrites the widget's image (a profile background or an Image widget's picture) to an
+        // archive entry name and records the file it is read from; an image whose file is gone
+        // is dropped.
+        private static void BundleWidgetImage(
             ShowcaseWidgetInstanceSettings widget,
             ShowcasePagePortableFile portable)
         {
-            var profile = widget.Profile;
-            if (profile == null)
+            var path = ShowcaseWidgetImages.GetFilePath(widget)?.Trim();
+            if (string.IsNullOrWhiteSpace(path))
             {
                 return;
             }
 
-            var path = profile.BackgroundPath?.Trim();
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            if (!File.Exists(path))
             {
-                profile.BackgroundPath = null;
+                ShowcaseWidgetImages.SetFilePath(widget, null);
                 return;
             }
 
             // Stored images are named by content, so equal names are the same file; a raw path
             // that happens to share a name with a different file gets a numbered entry.
-            var fileName = Path.GetFileName(path);
+            // Images go out as PNG when their format is not one every reader accepts.
+            var fileName = Path.GetFileNameWithoutExtension(path) +
+                           PackageImageFormat.EntryExtension(path, Path.GetExtension(path));
             var entryName = ImagesFolderName + "/" + fileName;
             for (var suffix = 2;
                  portable.BundledImages.TryGetValue(entryName, out var existing) &&
@@ -421,35 +459,37 @@ namespace PlayniteAchievements.Services.Showcase
             }
 
             portable.BundledImages[entryName] = path;
-            profile.BackgroundPath = entryName;
+            ShowcaseWidgetImages.SetFilePath(widget, entryName);
         }
 
-        private static void RestoreProfileBackground(
+        private static void RestoreWidgetImage(
             ShowcasePagePortableFile portable,
             ShowcaseWidgetInstanceSettings imported,
             Func<string, string> storeImage)
         {
-            var profile = imported.Profile;
-            if (profile == null || string.IsNullOrWhiteSpace(profile.BackgroundPath))
+            var entry = ShowcaseWidgetImages.GetFilePath(imported)?.Trim();
+            if (string.IsNullOrWhiteSpace(entry))
             {
                 return;
             }
 
-            // Every background in a portable file names an archive entry; anything else (or an
+            // Every widget image in a portable file names an archive entry; anything else (or an
             // entry the archive did not carry) cannot be shown on this machine.
             string extracted = null;
             var hasEntry = portable.BundledImages != null &&
-                           portable.BundledImages.TryGetValue(profile.BackgroundPath.Trim(), out extracted);
-            profile.BackgroundPath = hasEntry && !string.IsNullOrWhiteSpace(extracted)
-                ? storeImage?.Invoke(extracted)
-                : null;
+                           portable.BundledImages.TryGetValue(entry, out extracted);
+            ShowcaseWidgetImages.SetFilePath(
+                imported,
+                hasEntry && !string.IsNullOrWhiteSpace(extracted)
+                    ? storeImage?.Invoke(extracted)
+                    : null);
         }
 
         private static void ExtractBundledImages(ZipArchive archive, ShowcasePagePortableFile portable)
         {
             var wanted = new HashSet<string>(
                 (portable.Widgets ?? new List<ShowcaseWidgetInstanceSettings>())
-                    .Select(widget => widget?.Profile?.BackgroundPath?.Trim())
+                    .Select(widget => ShowcaseWidgetImages.GetFilePath(widget)?.Trim())
                     .Where(name => !string.IsNullOrWhiteSpace(name)),
                 StringComparer.OrdinalIgnoreCase);
             if (wanted.Count == 0)
@@ -513,6 +553,19 @@ namespace PlayniteAchievements.Services.Showcase
             }
         }
 
+        /// <summary>
+        /// True for a widget option kept out of the widget's options as a whole: the pin
+        /// collection, which belongs to the user, and control bar state, which a library page
+        /// merges one bar at a time.
+        /// </summary>
+        internal static bool IsUserOption(string key)
+        {
+            return !string.IsNullOrWhiteSpace(key)
+                   && (ShowcaseWidgetOptions.IsControlBarState(key)
+                       || string.Equals(key, ShowcaseWidgetOptions.PinCollectionId, StringComparison.OrdinalIgnoreCase)
+                       || string.Equals(key, ShowcaseWidgetOptions.FriendAccountKeysOption, StringComparison.OrdinalIgnoreCase));
+        }
+
         private static void CaptureGridSurface(
             GridOptionsCatalog gridOptions,
             ShowcaseWidgetInstanceSettings widget,
@@ -524,17 +577,32 @@ namespace PlayniteAchievements.Services.Showcase
                 return;
             }
 
-            if (ShowcaseGridSurfaces.IsAchievementSurface(key) &&
-                gridOptions.Achievement.TryGetValue(key, out var achievement) &&
-                achievement != null)
+            if (ShowcaseGridSurfaces.IsAchievementSurface(key))
             {
-                portable.AchievementGridSurfaces[widget.InstanceId] = achievement.Clone();
+                if (gridOptions.Achievement.TryGetValue(key, out var achievement) && achievement != null)
+                {
+                    portable.AchievementGridSurfaces[widget.InstanceId] = achievement.Clone();
+                }
+
+                var categoryKey = ShowcaseGridSurfaces.ResolveCategorySurface(key);
+                if (categoryKey != null &&
+                    gridOptions.CategorySummaries.TryGetValue(categoryKey, out var categories) &&
+                    categories != null)
+                {
+                    portable.CategoryGridSurfaces[widget.InstanceId] = categories.Clone();
+                }
             }
             else if (ShowcaseGridSurfaces.IsGameSurface(key) &&
                      gridOptions.GameSummaries.TryGetValue(key, out var games) &&
                      games != null)
             {
                 portable.GameGridSurfaces[widget.InstanceId] = games.Clone();
+            }
+            else if (ShowcaseGridSurfaces.IsFriendSummariesSurface(key) &&
+                     gridOptions.FriendSummaries.TryGetValue(key, out var friends) &&
+                     friends != null)
+            {
+                portable.FriendGridSurfaces[widget.InstanceId] = friends.Clone();
             }
         }
 
@@ -551,17 +619,33 @@ namespace PlayniteAchievements.Services.Showcase
                 return;
             }
 
-            if (ShowcaseGridSurfaces.IsAchievementSurface(key) &&
-                portable.AchievementGridSurfaces != null &&
-                portable.AchievementGridSurfaces.TryGetValue(sourceId, out var achievement))
+            if (ShowcaseGridSurfaces.IsAchievementSurface(key))
             {
-                gridOptions.SetAchievement(key, achievement);
+                if (portable.AchievementGridSurfaces != null &&
+                    portable.AchievementGridSurfaces.TryGetValue(sourceId, out var achievement))
+                {
+                    gridOptions.SetAchievement(key, achievement);
+                }
+
+                var categoryKey = ShowcaseGridSurfaces.ResolveCategorySurface(key);
+                if (categoryKey != null &&
+                    portable.CategoryGridSurfaces != null &&
+                    portable.CategoryGridSurfaces.TryGetValue(sourceId, out var categories))
+                {
+                    gridOptions.SetCategorySummaries(categoryKey, categories);
+                }
             }
             else if (ShowcaseGridSurfaces.IsGameSurface(key) &&
                      portable.GameGridSurfaces != null &&
                      portable.GameGridSurfaces.TryGetValue(sourceId, out var games))
             {
                 gridOptions.SetGameSummaries(key, games);
+            }
+            else if (ShowcaseGridSurfaces.IsFriendSummariesSurface(key) &&
+                     portable.FriendGridSurfaces != null &&
+                     portable.FriendGridSurfaces.TryGetValue(sourceId, out var friends))
+            {
+                gridOptions.SetFriendSummaries(key, friends);
             }
         }
     }

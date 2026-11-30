@@ -46,7 +46,6 @@
                                            Margin="0,0,0,8"
                                            Visibility="{Binding DrillHeaderVisible, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}, Converter={StaticResource CategoryModeBoolToVis}}"
                                            ItemsSource="{Binding SelectedCategorySummaryItems, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"
-                                           ColumnSettingsKey="{Binding ResolvedCategoryColumnSettingsKey, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"
                                            UseCoverImages="{Binding CategoryUseCoverImages, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"
                                            ShowCompletionGlow="{Binding CategoryShowCompletionGlow, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"
                                            PreserveImageResolution="True"
@@ -71,7 +70,6 @@
                                                Grid.Row="0"
                                                Visibility="{Binding CategoryListVisible, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}, Converter={StaticResource CategoryModeBoolToVis}}"
                                                ItemsSource="{Binding CategorySummaries, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"
-                                               ColumnSettingsKey="{Binding ResolvedCategoryColumnSettingsKey, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"
                                                UseCoverImages="{Binding CategoryUseCoverImages, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"
                                                ShowCompletionGlow="{Binding CategoryShowCompletionGlow, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"
                                                PreserveImageResolution="True"
@@ -111,6 +109,7 @@
               CanUserReorderColumns="True"
               CanUserSortColumns="True"
               EnableRowVirtualization="True"
+              EnableColumnVirtualization="True"
               VirtualizingStackPanel.VirtualizationMode="Recycling"
               VirtualizingStackPanel.ScrollUnit="Pixel"
               ScrollViewer.CanContentScroll="True"
@@ -158,35 +157,25 @@
         <DataGrid.Columns>
             <!-- Status: Checkmark (unlocked) or Padlock (locked) -->
             <DataGridTemplateColumn x:Name="StatusColumn"
-                                    Width="40" MinWidth="28" MaxWidth="96" CanUserSort="False" CanUserResize="True"
+                                    Width="40" MinWidth="16" MaxWidth="96" CanUserSort="False" CanUserResize="True"
                                     Header="{DynamicResource LOCPlayAch_Column_Status}"
-                                    helpers:ColumnVisibilityHelper.ColumnKey="Status"
+                                    helpers:ColumnVisibilityHelper.ColumnKey="Status" helpers:PlaceholderCell.Shape="Dot"
                                     CellStyle="{StaticResource AchievementStatusCellStyle}"
-                                    CellTemplate="{StaticResource AchievementStatusTemplate}">
-                <DataGridTemplateColumn.HeaderTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding}" Opacity="0"/>
-                    </DataTemplate>
-                </DataGridTemplateColumn.HeaderTemplate>
+                                    CellTemplate="{StaticResource AchievementStatusTemplate}" helpers:DataGridColumnLayoutService.IsHeaderTextHidden="True">
             </DataGridTemplateColumn>
             
 
             <!-- Achievement Icon -->
             <DataGridTemplateColumn Width="72" MinWidth="32" MaxWidth="180" CanUserResize="True"
-                                    Header="{DynamicResource LOCPlayAch_Column_Icon}"
-                                    helpers:ColumnVisibilityHelper.ColumnKey="Icon"
+                                    Header="{DynamicResource LOCPlayAch_Common_Icon}"
+                                    helpers:ColumnVisibilityHelper.ColumnKey="Icon" helpers:PlaceholderCell.Shape="Block"
                                     CellStyle="{StaticResource AchievementGlowIconCellStyle}"
-                                    CellTemplate="{StaticResource AchievementIconTemplate}">
-                <DataGridTemplateColumn.HeaderTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding}" Opacity="0"/>
-                    </DataTemplate>
-                </DataGridTemplateColumn.HeaderTemplate>
+                                    CellTemplate="{StaticResource AchievementIconTemplate}" helpers:DataGridColumnLayoutService.IsHeaderTextHidden="True">
             </DataGridTemplateColumn>
 
-            <!-- Achievement Info -->
-            <DataGridTemplateColumn Width="*" MinWidth="22" CanUserResize="True" Header="{DynamicResource LOCPlayAch_Column_Achievement}" SortMemberPath="DisplayName" helpers:ColumnVisibilityHelper.ColumnKey="Achievement"
-                                    CellTemplate="{StaticResource AchievementInfoTemplate}">
+            <!-- Achievement Info. The template follows the grid's detail spots; see RefreshInlineDetails. -->
+            <DataGridTemplateColumn x:Name="AchievementInfoColumn" Width="*" MinWidth="22" CanUserResize="True" Header="{DynamicResource LOCPlayAch_Column_Achievement}" SortMemberPath="DisplayName" helpers:ColumnVisibilityHelper.ColumnKey="Achievement" helpers:PlaceholderCell.Shape="Lines"
+                                    CellTemplate="{StaticResource AchievementInfoPlainTemplate}">
                 <DataGridTemplateColumn.CellStyle>
                     <Style TargetType="DataGridCell" BasedOn="{StaticResource AchievementCellStyle}">
                         <Setter Property="helpers:CellToolTipHelper.HeaderText" Value="{Binding DisplayNameResolved}"/>
@@ -209,30 +198,20 @@
                     <DataTemplate>
                         <Grid Background="Transparent">
                             <TextBlock TextWrapping="Wrap"
+                                       TextTrimming="CharacterEllipsis"
                                        FontFamily="{DynamicResource PlayAch.FontFamily.Body}"
                                        VerticalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellVerticalAlignment)}"
                                        HorizontalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellHorizontalAlignment)}">
                                 <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="FontSize" Value="{DynamicResource PlayAch.FontSize.Body}"/>
-                                        <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}"/>
-                                        <Setter Property="Opacity" Value="0.7"/>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource AchievementNameTextStyle}">
                                         <Setter Property="TextAlignment"
                                                 Value="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellTextAlignment)}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Unlocked}" Value="True">
-                                                <Setter Property="Opacity" Value="1"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding IsTitleHidden}" Value="True">
-                                                <Setter Property="FontStyle" Value="Italic"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ColorNamesByRarity, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}" Value="True">
-                                                <Setter Property="Foreground" Value="{Binding RarityNameBrush}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
                                     </Style>
                                 </TextBlock.Style>
-                                <Run Text="{Binding DisplayNameResolved, Mode=OneWay}"/>
+                                <InlineUIContainer BaselineAlignment="Center">
+                                    <controls:AchievementInlineDetail Style="{StaticResource AchievementInlineDetailStyle}"
+                                                                      Styles="{Binding InlineNameDetailStyles, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"/>
+                                </InlineUIContainer><Run Text="{Binding DisplayNameResolved, Mode=OneWay}"/>
                                 <Run Text="{Binding HiddenTitleSuffix, Mode=OneWay}"
                                      FontStyle="Italic"
                                      Foreground="{DynamicResource PlayAch.Brush.Text.Secondary}"/>
@@ -289,7 +268,7 @@
                                     CanUserResize="True"
                                     Header="{DynamicResource LOCPlayAch_Column_Game}"
                                     SortMemberPath="SortingName"
-                                    helpers:ColumnVisibilityHelper.ColumnKey="Game"
+                                    helpers:ColumnVisibilityHelper.ColumnKey="Game" helpers:PlaceholderCell.Shape="Block"
                                     Visibility="Collapsed"
                                     CellTemplate="{StaticResource AchievementGameColumnTemplate}">
                 <DataGridTemplateColumn.CellStyle>
@@ -308,13 +287,8 @@
                                     CanUserResize="True"
                                     Header="{DynamicResource LOCPlayAch_Column_Avatar}"
                                     CanUserSort="False"
-                                    helpers:ColumnVisibilityHelper.ColumnKey="Avatar"
-                                    Visibility="Collapsed">
-                <DataGridTemplateColumn.HeaderTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding}" Opacity="0"/>
-                    </DataTemplate>
-                </DataGridTemplateColumn.HeaderTemplate>
+                                    helpers:ColumnVisibilityHelper.ColumnKey="Avatar" helpers:PlaceholderCell.Shape="Block"
+                                    Visibility="Collapsed" helpers:DataGridColumnLayoutService.IsHeaderTextHidden="True">
                 <DataGridTemplateColumn.CellStyle>
                     <Style TargetType="DataGridCell"
                         BasedOn="{StaticResource AchievementCellStyle}">
@@ -324,7 +298,7 @@
                 </DataGridTemplateColumn.CellStyle>
                 <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate>
-                        <Border CornerRadius="{StaticResource PlayAch.Radius.Small}"
+                        <Border CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                                 ClipToBounds="True"
                                 Margin="6,2"
                                 HorizontalAlignment="Center"
@@ -366,7 +340,7 @@
                                        TextAlignment="Center"
                                        VerticalAlignment="Center"
                                        Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                       ToolTip="{DynamicResource LOCPlayAch_Column_Favorite}">
+                                       ToolTip="{DynamicResource LOCPlayAch_Common_Favorite}">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock" BasedOn="{StaticResource PlayAch.TextBlock.BaseStyle}">
                                         <Setter Property="Opacity" Value="0"/>
@@ -410,10 +384,10 @@
                 </DataGridTemplateColumn.CellStyle>
             </DataGridTemplateColumn>
 
-            <DataGridTemplateColumn Width="*" MinWidth="22" CanUserResize="True" Header="{DynamicResource LOCPlayAch_Common_Label_Type}" SortMemberPath="CategoryType" helpers:ColumnVisibilityHelper.ColumnKey="CategoryType">
+            <DataGridTemplateColumn Width="*" MinWidth="22" CanUserResize="True" Header="{DynamicResource LOCPlayAch_Common_Type}" SortMemberPath="CategoryKind" helpers:ColumnVisibilityHelper.ColumnKey="CategoryKind">
                 <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate>
-                        <TextBlock Text="{Binding CategoryTypeDisplay}"
+                        <TextBlock Text="{Binding CategoryKindDisplay}"
                                    Style="{StaticResource WrappedCenteredDataGridTextStyle}"
                                    Foreground="{DynamicResource PlayAch.Brush.Text}"
                                    Opacity="{StaticResource PlayAch.Opacity.Subtle}"/>
@@ -421,7 +395,36 @@
                 </DataGridTemplateColumn.CellTemplate>
             </DataGridTemplateColumn>
 
-            <DataGridTemplateColumn Width="*" MinWidth="22" CanUserResize="True" Header="{DynamicResource LOCPlayAch_Common_Label_Category}" SortMemberPath="CategoryLabel" helpers:ColumnVisibilityHelper.ColumnKey="CategoryLabel">
+            <DataGridTemplateColumn Width="*" MinWidth="22" CanUserResize="True" Header="{DynamicResource LOCPlayAch_Common_Tags}" SortMemberPath="CategoryType" helpers:ColumnVisibilityHelper.ColumnKey="CategoryType">
+                <DataGridTemplateColumn.CellStyle>
+                    <Style TargetType="DataGridCell" BasedOn="{StaticResource AchievementCellStyle}">
+                        <!-- Every tag's name, since icons alone do not say which tags they are. -->
+                        <Setter Property="ToolTip" Value="{Binding TagsDisplay}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding TagsDisplay}" Value="">
+                                <Setter Property="ToolTip" Value="{x:Null}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </DataGridTemplateColumn.CellStyle>
+                <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                        <!-- Icons take the largest size this row's tags fit, up to a ceiling; see TagChipsPanel. -->
+                        <controls:TagChipsPanel Chips="{Binding TagChips}"
+                                                Display="{Binding TagDisplay, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"
+                                                MaxContentHeight="{Binding TagAreaHeight, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}"
+                                                TextAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellTextAlignment)}"
+                                                HorizontalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellHorizontalAlignment)}"
+                                                VerticalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellVerticalAlignment)}"
+                                                TextElement.FontFamily="{DynamicResource PlayAch.FontFamily.Body}"
+                                                TextElement.FontSize="{DynamicResource PlayAch.FontSize.Body}"
+                                                TextElement.Foreground="{DynamicResource PlayAch.Brush.Text}"
+                                                Opacity="{StaticResource PlayAch.Opacity.Subtle}"/>
+                    </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+            </DataGridTemplateColumn>
+
+            <DataGridTemplateColumn Width="*" MinWidth="22" CanUserResize="True" Header="{DynamicResource LOCPlayAch_Common_Category}" SortMemberPath="CategoryLabel" helpers:ColumnVisibilityHelper.ColumnKey="CategoryLabel">
                 <DataGridTemplateColumn.CellStyle>
                     <Style TargetType="DataGridCell" BasedOn="{StaticResource AchievementCellStyle}">
                         <!-- The cell shows the leaf, so hovering reveals where it sits. -->
@@ -446,14 +449,9 @@
                                     CanUserResize="True"
                                     Header="{DynamicResource LOCPlayAch_Column_CategoryArt}"
                                     SortMemberPath="CategoryLabel"
-                                    helpers:ColumnVisibilityHelper.ColumnKey="CategoryIcon"
+                                    helpers:ColumnVisibilityHelper.ColumnKey="CategoryIcon" helpers:PlaceholderCell.Shape="Block"
                                     Visibility="Collapsed"
-                                    CellTemplate="{StaticResource AchievementCategoryColumnTemplate}">
-                <DataGridTemplateColumn.HeaderTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding}" Opacity="0"/>
-                    </DataTemplate>
-                </DataGridTemplateColumn.HeaderTemplate>
+                                    CellTemplate="{StaticResource AchievementCategoryColumnTemplate}" helpers:DataGridColumnLayoutService.IsHeaderTextHidden="True">
                 <DataGridTemplateColumn.CellStyle>
                     <Style TargetType="DataGridCell"
                         BasedOn="{StaticResource AchievementCellStyle}">
@@ -464,7 +462,7 @@
             </DataGridTemplateColumn>
 
             <!-- Trophy -->
-            <DataGridTemplateColumn Width="72" MinWidth="32" MaxWidth="160" Header="{DynamicResource LOCPlayAch_Column_Trophy}" CanUserResize="True" SortMemberPath="TrophyType" helpers:ColumnVisibilityHelper.ColumnKey="Trophy"
+            <DataGridTemplateColumn Width="72" MinWidth="32" MaxWidth="160" Header="{DynamicResource LOCPlayAch_Column_Trophy}" CanUserResize="True" SortMemberPath="TrophyType" helpers:ColumnVisibilityHelper.ColumnKey="Trophy" helpers:PlaceholderCell.Shape="Dot"
                                     CellTemplate="{StaticResource AchievementTrophyTemplate}">
                 <DataGridTemplateColumn.CellStyle>
                     <!-- Switches on TrophyTypeResolved like the cell template does, so a masked
@@ -486,6 +484,10 @@
                             <DataTrigger Binding="{Binding TrophyTypeResolved}" Value="unknown">
                                 <Setter Property="ToolTip" Value="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"/>
                             </DataTrigger>
+                            <!-- A generated (estimated) grade says so. Last, so it wins, and it is never true while masked. -->
+                            <DataTrigger Binding="{Binding HasEstimatedTrophyToolTip}" Value="True">
+                                <Setter Property="ToolTip" Value="{Binding EstimatedTrophyToolTip}"/>
+                            </DataTrigger>
                         </Style.Triggers>
                     </Style>
                 </DataGridTemplateColumn.CellStyle>
@@ -497,21 +499,26 @@
                 <DataGridTemplateColumn.CellStyle>
                     <Style TargetType="DataGridCell" BasedOn="{StaticResource AchievementCellStyle}">
                         <Setter Property="ToolTip" Value="{Binding RarityDetailText}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsRarityHidden}" Value="True">
+                                <Setter Property="ToolTip" Value="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
                     </Style>
                 </DataGridTemplateColumn.CellStyle>
             </DataGridTemplateColumn>
 
-            <DataGridTemplateColumn Width="72" MinWidth="32" MaxWidth="160" CanUserResize="True" Header="{DynamicResource LOCPlayAch_Column_RarityTier}" SortMemberPath="RaritySortValue" helpers:ColumnVisibilityHelper.ColumnKey="RarityTier"
+            <DataGridTemplateColumn Width="72" MinWidth="32" MaxWidth="160" CanUserResize="True" Header="{DynamicResource LOCPlayAch_Column_RarityTier}" SortMemberPath="RaritySortValue" helpers:ColumnVisibilityHelper.ColumnKey="RarityTier" helpers:PlaceholderCell.Shape="Dot"
                                     Visibility="Collapsed"
-                                    CellTemplate="{StaticResource AchievementRarityTierTemplate}">
-                <DataGridTemplateColumn.HeaderTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding}" Opacity="0"/>
-                    </DataTemplate>
-                </DataGridTemplateColumn.HeaderTemplate>
+                                    CellTemplate="{StaticResource AchievementRarityTierTemplate}" helpers:DataGridColumnLayoutService.IsHeaderTextHidden="True">
                 <DataGridTemplateColumn.CellStyle>
                     <Style TargetType="DataGridCell" BasedOn="{StaticResource AchievementCellStyle}">
                         <Setter Property="ToolTip" Value="{Binding RarityDetailText}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsRarityHidden}" Value="True">
+                                <Setter Property="ToolTip" Value="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
                     </Style>
                 </DataGridTemplateColumn.CellStyle>
             </DataGridTemplateColumn>
@@ -521,11 +528,16 @@
                 <DataGridTemplateColumn.CellStyle>
                     <Style TargetType="DataGridCell" BasedOn="{StaticResource AchievementCellStyle}">
                         <Setter Property="ToolTip" Value="{Binding RarityDetailText}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsRarityHidden}" Value="True">
+                                <Setter Property="ToolTip" Value="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
                     </Style>
                 </DataGridTemplateColumn.CellStyle>
                 <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate>
-                        <TextBlock Text="{Binding GlobalPercentText}"
+                        <TextBlock Text="{Binding GlobalPercentTextResolved}"
                                    FontWeight="SemiBold"
                                    Opacity="{StaticResource PlayAch.Opacity.Secondary}">
                             <TextBlock.Style>
@@ -534,6 +546,9 @@
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding ColorRarityColumnsByRarity, RelativeSource={RelativeSource AncestorType=controls:AchievementDataGridControl}}" Value="True">
                                             <Setter Property="Foreground" Value="{Binding RarityBrush}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsRarityHidden}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}"/>
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -569,11 +584,11 @@
                                     CellTemplate="{StaticResource AchievementPointsTemplate}"/>
             <DataGridTemplateColumn Width="56" MinWidth="40" MaxWidth="120" CanUserResize="True" CanUserSort="False"
                                     Header="{DynamicResource LOCPlayAch_Column_Captures}"
-                                    helpers:ColumnVisibilityHelper.ColumnKey="Captures">
+                                    helpers:ColumnVisibilityHelper.ColumnKey="Captures" helpers:PlaceholderCell.Shape="None">
                 <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate>
-                        <Button Content="&#xF5B0;"
-                                FontFamily="Segoe MDL2 Assets"
+                        <Button Content="&#xEC74;"
+                                FontFamily="{DynamicResource PlayAch.FontFamily.Icon}"
                                 FontSize="13"
                                 Style="{StaticResource PlayAch.Button.BaseStyle}"
                                 Foreground="{DynamicResource PlayAch.Brush.Accent}"

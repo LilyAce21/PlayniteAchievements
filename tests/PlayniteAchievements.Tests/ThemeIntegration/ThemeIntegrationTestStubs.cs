@@ -17,7 +17,10 @@ namespace PlayniteAchievements
 
         public static event EventHandler SettingsSaved;
 
-        public static void NotifySettingsSaved() => SettingsSaved?.Invoke(null, EventArgs.Empty);
+        public static void NotifySettingsSaved(bool settingsWindow = false) =>
+            SettingsSaved?.Invoke(null, settingsWindow ? SettingsWindowSave : EventArgs.Empty);
+
+        public static readonly EventArgs SettingsWindowSave = new EventArgs();
 
         public PlayniteAchievementsSettings Settings { get; set; }
 
@@ -131,6 +134,12 @@ namespace PlayniteAchievements.Models.Achievements
 
     public sealed class AchievementDetail : IAchievementOverrideTarget
     {
+        public PlayniteAchievements.Models.Achievements.AchievementLayerValues EstimatedLayer { get; set; }
+
+        public bool IsPointsEstimated { get; set; }
+
+        public bool IsTrophyTypeEstimated { get; set; }
+
         public string ApiName { get; set; }
 
         public string DisplayName { get; set; }
@@ -173,11 +182,23 @@ namespace PlayniteAchievements.Models.Achievements
 
         public string TrophyType { get; set; }
 
-        public string CategoryType { get; set; }
+        public string Tags { get; set; }
+
+        public string CategoryKind { get; set; }
 
         public string Category { get; set; }
 
         public string ProviderCategory { get; set; }
+
+        public string ProviderTags { get; set; }
+
+        public string ProviderCategoryKind { get; set; }
+
+        public AchievementLayerValues PlatformLayer { get; set; }
+
+        public AchievementLayerValues MetadataLayer { get; set; }
+
+        public AchievementLayerValues CustomLayer { get; set; }
 
         public string ProviderKey { get; set; }
 
@@ -190,6 +211,8 @@ namespace PlayniteAchievements.Models.Achievements
         public int CategoryOrderIndex { get; set; } = int.MaxValue;
 
         public int DefaultOrderIndex { get; set; } = int.MaxValue;
+
+        public int? MetadataOrderIndex { get; set; }
 
         public string CleanCapturePath { get; set; }
 
@@ -260,9 +283,27 @@ namespace PlayniteAchievements.Models.Achievements
 
         public string LibrarySourceName { get; set; }
 
+        public RaritySource? RaritySource { get; set; }
+
+        public bool ShowsRarity => RaritySource != PlayniteAchievements.Models.Achievements.RaritySource.None;
+
+        public PlayniteAchievements.Models.Tagging.CustomizationArea? PlatformFields { get; set; }
+
+        public PlayniteAchievements.Models.Tagging.CustomizationArea? MetadataFields { get; set; }
+
+        public bool KeepStoredMetadata { get; set; }
+
         public bool HasAchievements { get; set; } = true;
 
         public bool ExcludedFromSummaries { get; set; }
+
+        public bool ExcludedByUser { get; set; }
+
+        public bool UseSeparateLockedIconsWhenAvailable { get; set; }
+
+        public MetadataHints MetadataHints { get; set; }
+
+        public List<string> GoalAchievements { get; set; }
 
         public string GameName { get; set; }
 
@@ -389,6 +430,10 @@ namespace PlayniteAchievements.ViewModels
 
             public bool ShowLockedPoints { get; set; } = true;
 
+            public bool ShowHiddenRarity { get; set; } = true;
+
+            public bool ShowLockedRarity { get; set; } = true;
+
             public bool UseSeparateLockedIconsWhenAvailable { get; set; }
 
             public bool ShowRarityBar { get; set; }
@@ -425,6 +470,8 @@ namespace PlayniteAchievements.ViewModels
 
         public bool FriendIsFavorite { get; set; }
 
+        public bool IsPlaceholder { get; set; }
+
         public string FriendExternalUserId { get; set; }
 
         public string FriendAvatarPath { get; set; }
@@ -443,7 +490,22 @@ namespace PlayniteAchievements.ViewModels
 
         public string TrophyType { get; set; }
 
-        public string CategoryType { get; set; }
+        public string Tags { get; set; }
+
+        public string CategoryKind { get; set; }
+
+        public string TagsDisplay =>
+            PlayniteAchievements.Services.Achievements.AchievementTagHelper.ToDisplayText(Tags, PlayniteGameId);
+
+        public string CategoryType => string.Join("|",
+            System.Linq.Enumerable.Concat(
+                PlayniteAchievements.Services.Achievements.CategoryKindHelper.GetComponents(CategoryKind),
+                PlayniteAchievements.Services.Achievements.AchievementTagHelper.GetComponents(Tags)));
+
+        public string CategoryTypeDisplay => string.Join(", ",
+            System.Linq.Enumerable.Where(
+                new[] { PlayniteAchievements.Services.Achievements.CategoryKindHelper.ToDisplayText(CategoryKind), TagsDisplay },
+                text => !string.IsNullOrEmpty(text)));
 
         public string CategoryLabel { get; set; }
 
@@ -551,6 +613,8 @@ namespace PlayniteAchievements.ViewModels
 
         public bool ComparisonUnlocked { get; private set; }
 
+        public bool ComparisonApplicable { get; private set; }
+
         public string ComparisonOwnerName { get; private set; }
 
         public string ComparisonOwnerAvatarPath { get; private set; }
@@ -561,15 +625,24 @@ namespace PlayniteAchievements.ViewModels
             DateTime? unlockTimeUtc,
             bool unlocked,
             string ownerName = null,
-            string ownerAvatarPath = null)
+            string ownerAvatarPath = null,
+            bool applicable = true)
         {
             ComparisonFriendName = friendName;
             ComparisonFriendAvatarPath = friendAvatarPath;
-            ComparisonUnlockTimeUtc = unlockTimeUtc;
-            ComparisonUnlocked = unlocked;
+            ComparisonUnlockTimeUtc = applicable ? unlockTimeUtc : null;
+            ComparisonUnlocked = applicable && unlocked;
+            ComparisonApplicable = applicable;
             ComparisonOwnerName = ownerName;
             ComparisonOwnerAvatarPath = ownerAvatarPath;
             HasComparison = true;
+        }
+
+        public virtual void RefreshFrom(AchievementDisplayItem fresh)
+        {
+            DisplayName = fresh.DisplayName;
+            Unlocked = fresh.Unlocked;
+            UnlockTimeUtc = fresh.UnlockTimeUtc;
         }
 
         public void ClearComparison()
@@ -579,6 +652,7 @@ namespace PlayniteAchievements.ViewModels
             ComparisonFriendAvatarPath = null;
             ComparisonUnlockTimeUtc = null;
             ComparisonUnlocked = false;
+            ComparisonApplicable = false;
             ComparisonOwnerName = null;
             ComparisonOwnerAvatarPath = null;
         }
@@ -589,17 +663,6 @@ namespace PlayniteAchievements.ViewModels
             PlayniteAchievements.Models.PlayniteAchievementsSettings settings,
             ISet<string> revealedKeys = null,
             Guid? playniteGameIdOverride = null,
-            AppearanceSettingsSnapshot appearanceSettings = null)
-        {
-            return new AchievementDisplayItem();
-        }
-
-        public static AchievementDisplayItem CreateRecent(
-            PlayniteAchievements.Models.Achievements.GameAchievementData gameData,
-            PlayniteAchievements.Models.Achievements.AchievementDetail achievement,
-            PlayniteAchievements.Models.PlayniteAchievementsSettings settings,
-            string gameIconPath,
-            string gameCoverPath,
             AppearanceSettingsSnapshot appearanceSettings = null)
         {
             return new AchievementDisplayItem();
@@ -671,7 +734,8 @@ namespace PlayniteAchievements.ViewModels
                 PlayniteGameId = PlayniteGameId,
                 ApiName = ApiName,
                 TrophyType = TrophyType,
-                CategoryType = CategoryType,
+                Tags = Tags,
+                CategoryKind = CategoryKind,
                 CategoryLabel = CategoryLabel,
                 CategoryOrderIndex = CategoryOrderIndex,
                 CategoryArtPath = CategoryArtPath,
@@ -731,7 +795,8 @@ namespace PlayniteAchievements.ViewModels
             PlayniteGameId = playniteGameId;
             ApiName = source?.ApiName;
             TrophyType = source?.TrophyType;
-            CategoryType = source?.CategoryType;
+            Tags = source?.Tags;
+            CategoryKind = source?.CategoryKind;
             CategoryLabel = source?.Category;
             Hidden = source?.Hidden == true;
             IsCapstone = source?.IsCapstone == true;

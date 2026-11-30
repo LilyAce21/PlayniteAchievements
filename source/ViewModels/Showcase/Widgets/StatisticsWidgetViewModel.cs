@@ -1,51 +1,64 @@
-using System;
 using System.Linq;
-using Playnite.SDK;
 using PlayniteAchievements.Common;
 using PlayniteAchievements.Models;
+using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Services.Showcase;
+using PlayniteAchievements.ViewModels.Items;
 
 namespace PlayniteAchievements.ViewModels.Showcase.Widgets
 {
-    /// <summary>A single statistic tile: a formatted value over its localized label.</summary>
-    public sealed class StatTileViewModel
-    {
-        public StatTileViewModel(string value, string label)
-        {
-            Value = value;
-            Label = label;
-        }
-
-        public string Value { get; }
-
-        public string Label { get; }
-    }
-
     /// <summary>
-    /// Backs the Statistics widget: a grid of stat tiles. Every size shows all tiles (the
-    /// body scrolls); a Tall viewport arranges them in a single column.
+    /// Backs the Statistics widget: the shared stat tiles, every statistic or the ones chosen in
+    /// its settings, over the games its collection and control bar keep. A Tall viewport
+    /// arranges them in a single column.
     /// </summary>
     public sealed class StatisticsWidgetViewModel : ShowcaseWidgetViewModelBase
     {
-        private int _columns = 2;
+        private readonly ShowcaseStatisticsScope _scope;
+        private GridControlBarViewModel _controlBar;
 
-        public BulkObservableCollection<StatTileViewModel> Tiles { get; } =
-            new BulkObservableCollection<StatTileViewModel>();
-
-        public int Columns
+        public StatisticsWidgetViewModel()
         {
-            get => _columns;
-            private set => SetValue(ref _columns, value);
+            _scope = new ShowcaseStatisticsScope(Refresh);
+            // The widget's own height is shared out across the rows, so each tile can follow
+            // the vertical alignment within its cell.
+            Stats.StretchRows = true;
         }
+
+        /// <summary>The platform, game, tag and progress filters its settings show; null when none.</summary>
+        public GridControlBarViewModel ControlBar
+        {
+            get => _controlBar;
+            private set
+            {
+                if (SetValueAndReturn(ref _controlBar, value))
+                {
+                    OnPropertyChanged(nameof(ShowControlBar));
+                }
+            }
+        }
+
+        public bool ShowControlBar => ControlBar != null;
+
+        public StatBlockViewModel Stats { get; } = new StatBlockViewModel();
 
         protected override void Refresh()
         {
-            var items = Projection?.Statistics ?? Array.Empty<ShowcaseStatistic>();
-            Columns = Orientation == WidgetViewportOrientation.Tall ? 1 : 2;
-            Tiles.ReplaceAll(items
-                .Select(item => new StatTileViewModel(
-                    ShowcaseStatisticFormatter.Format(item),
-                    ResourceProvider.GetString(item.LabelKey))));
+            _scope.Apply(Projection);
+            Stats.TextAlignment = ImageWidgetViewModel.ToTextAlignment(
+                ShowcaseWidgetOptions.GetHorizontalAlignment(Projection?.Instance, ShowcaseHorizontalAlignment.Left));
+            Stats.ItemVerticalAlignment = ImageWidgetViewModel.ToVertical(
+                ShowcaseWidgetOptions.GetVerticalAlignment(Projection?.Instance, ShowcaseVerticalAlignment.Top));
+            ControlBar = _scope.ShownBar;
+            // The widget's chosen statistics, in the chosen order, without the game counts while
+            // it counts one game.
+            var list = ShowcaseWidgetProjectionService.SelectStatistics(
+                _scope.Statistics,
+                ShowcaseWidgetOptions.GetStatisticsKeys(Projection?.Instance),
+                _scope.Snapshot?.GameSummaries?.Count(game => game != null) ?? 0);
+            Stats.SetStatistics(
+                list,
+                Orientation == WidgetViewportOrientation.Tall ? 1 : StatBlockViewModel.MaxColumns);
         }
     }
 }

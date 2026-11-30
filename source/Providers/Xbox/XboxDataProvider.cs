@@ -18,14 +18,13 @@ namespace PlayniteAchievements.Providers.Xbox
     /// Data provider for Xbox achievement data.
     /// Supports Xbox One/Series X|S, Xbox 360, and PC Game Pass games.
     /// </summary>
-    internal sealed class XboxDataProvider : DataProviderBase<XboxSettings>, IDataProvider, IProfileLinkProvider, IProviderOverride, IDisposable
+    internal sealed class XboxDataProvider : DataProviderBase<XboxSettings>, IDataProvider, IProfileLinkProvider, IProviderOverride, IEnglishTitleSource, IDisposable
     {
         public ProviderOverrideDescriptor OverrideDescriptor { get; } = ProviderOverrideDescriptor.Text(
             "LOCPlayAch_ManageAchievements_Overrides_ProviderValueLabel_Xbox",
             raw => XboxTitleIdResolver.TryNormalizeTitleId(raw, out var titleId)
                 ? ProviderOverrideValidation.Valid(titleId)
-                : ProviderOverrideValidation.Invalid(
-                    "LOCPlayAch_Menu_XboxTitleId_InvalidId"));
+                : ProviderOverrideValidation.InvalidId("4D5307E6"));
 
         // Xbox library plugin ID from Playnite
         internal static readonly Guid XboxLibraryPluginId = Guid.Parse("7e4fbb5e-2ae3-48d4-8ba0-6b30e7a4e287");
@@ -122,6 +121,21 @@ namespace PlayniteAchievements.Providers.Xbox
             CancellationToken cancel)
         {
             return _scanner.RefreshAsync(gamesToRefresh, onGameStarting, onGameCompleted, cancel);
+        }
+
+        /// <summary>The title's achievements read again with the en-US locale.</summary>
+        async Task<IList<AchievementDetail>> IEnglishTitleSource.GetEnglishTitlesAsync(Game game, GameAchievementData data, CancellationToken ct)
+        {
+            var achievements = await _scanner.GetEnglishAchievementsAsync(game, data, ct).ConfigureAwait(false);
+            return achievements?
+                .Where(achievement => !string.IsNullOrWhiteSpace(achievement?.ApiName))
+                .Select(achievement => new AchievementDetail
+                {
+                    ApiName = achievement.ApiName,
+                    DisplayName = achievement.DisplayName,
+                    Description = achievement.Description
+                })
+                .ToList();
         }
 
         public void Dispose()

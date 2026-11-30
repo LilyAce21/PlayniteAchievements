@@ -70,6 +70,12 @@ namespace PlayniteAchievements.Models.Settings
             set => Options.ShowRarityBadgesBelowProgress = value;
         }
 
+        public bool ShowCompletionFrame
+        {
+            get => Options.ShowCompletionFrame;
+            set => Options.ShowCompletionFrame = value;
+        }
+
         public bool ShowColumnHeaders
         {
             get => Options.ShowColumnHeaders;
@@ -94,10 +100,10 @@ namespace PlayniteAchievements.Models.Settings
             set => Options.MaxRows = value;
         }
 
-        public GameSummariesSortMode SortMode
+        public string SortColumn
         {
-            get => Options.SortMode;
-            set => Options.SortMode = value;
+            get => Options.SortColumn;
+            set => Options.SortColumn = value;
         }
 
         public bool SortDescending
@@ -126,11 +132,12 @@ namespace PlayniteAchievements.Models.Settings
             target.ColorRarityColumnsByRarity = ColorRarityColumnsByRarity;
             target.ShowNameAboveProgress = ShowNameAboveProgress;
             target.ShowRarityBadgesBelowProgress = ShowRarityBadgesBelowProgress;
+            target.ShowCompletionFrame = ShowCompletionFrame;
             target.ShowColumnHeaders = ShowColumnHeaders;
             target.ShowControlBar = ShowControlBar;
             target.RowHeight = RowHeight;
             target.MaxRows = MaxRows;
-            target.SortMode = SortMode;
+            target.SortColumn = SortColumn;
             target.SortDescending = SortDescending;
         }
 
@@ -224,10 +231,10 @@ namespace PlayniteAchievements.Models.Settings
             set => Options.MaxRows = value;
         }
 
-        public CompactListSortMode SortMode
+        public string SortColumn
         {
-            get => Options.SortMode;
-            set => Options.SortMode = value;
+            get => Options.SortColumn;
+            set => Options.SortColumn = value;
         }
 
         public bool SortDescending
@@ -256,7 +263,7 @@ namespace PlayniteAchievements.Models.Settings
             target.ShowControlBar = ShowControlBar;
             target.RowHeight = RowHeight;
             target.MaxRows = MaxRows;
-            target.SortMode = SortMode;
+            target.SortColumn = SortColumn;
             target.SortDescending = SortDescending;
         }
 

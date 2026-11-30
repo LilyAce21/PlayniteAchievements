@@ -41,13 +41,13 @@ namespace PlayniteAchievements.Views.Settings.Navigation
         public string Subtitle { get; }
         public bool HasSubtitle => !string.IsNullOrWhiteSpace(Subtitle);
 
-        /// <summary>Segoe MDL2 glyph shown when the item has no provider icon.</summary>
+        /// <summary>IcoFont glyph shown when the item has no provider icon.</summary>
         public string IconGlyph { get; }
         public bool HasIconGlyph => !string.IsNullOrWhiteSpace(IconGlyph);
 
         /// <summary>Resource key for a provider icon, rendered via ProviderIconConverter.</summary>
-        public string ProviderIconKey { get; }
-        public string ProviderColorHex
+        public virtual string ProviderIconKey { get; }
+        public virtual string ProviderColorHex
         {
             get => _providerColorHex;
             private set => SetValue(ref _providerColorHex, value);

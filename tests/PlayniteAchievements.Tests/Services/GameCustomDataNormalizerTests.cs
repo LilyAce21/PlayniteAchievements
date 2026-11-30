@@ -34,6 +34,28 @@ namespace PlayniteAchievements.Services.Tests
         }
 
         [TestMethod]
+        public void ExcludedFromMetadata_SurvivesNormalizing_AndAnImport_AndKeepsTheRecord()
+        {
+            var gameId = Guid.NewGuid();
+            var stored = new GameCustomDataFile
+            {
+                PlayniteGameId = gameId,
+                ExcludedFromMetadata = true,
+                MetadataChoices = new MetadataChoices { Icons = MetadataChoices.Exophase }
+            };
+
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(stored, gameId);
+            Assert.AreEqual(true, normalized.ExcludedFromMetadata);
+            Assert.AreEqual(MetadataChoices.Exophase, normalized.MetadataChoices.Icons, "the game's own choices stay");
+            Assert.IsTrue(GameCustomDataNormalizer.HasInternalData(new GameCustomDataFile { ExcludedFromMetadata = true }));
+
+            // A package never carries it, so an import keeps this machine's choice.
+            var imported = GameCustomDataFile.FromPortable(normalized.ToPortable(), gameId, null, null);
+            PortablePersonalState.CarryLocal(normalized, imported);
+            Assert.AreEqual(true, imported.ExcludedFromMetadata);
+        }
+
+        [TestMethod]
         public void HasVisibleCustomization_ExclusionsOnly_ReturnsFalse()
         {
             var data = new GameCustomDataFile
@@ -209,6 +231,77 @@ namespace PlayniteAchievements.Services.Tests
                 PlayniteGameId = gameId,
                 AutoCapstoneGenerated = true
             }));
+        }
+
+        [TestMethod]
+        public void NormalizeInternal_KeepsTheGameSoundPack_AndItAloneKeepsTheRecord()
+        {
+            var gameId = Guid.NewGuid();
+            var data = new GameCustomDataFile
+            {
+                PlayniteGameId = gameId,
+                UnlockSounds = new UnlockSoundSettings { Capstone = "capstone.wav" }
+            };
+
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(data, gameId);
+
+            Assert.AreEqual("capstone.wav", normalized.UnlockSounds?.Capstone);
+            Assert.IsTrue(GameCustomDataNormalizer.HasInternalData(normalized));
+            Assert.AreEqual(
+                "capstone.wav",
+                GameCustomDataNormalizer.MergePreferExisting(new GameCustomDataFile { PlayniteGameId = gameId }, data).UnlockSounds?.Capstone);
+        }
+
+        [TestMethod]
+        public void NormalizeInternal_KeepsTheGameNotificationOverrides_AndTheyAloneKeepTheRecord()
+        {
+            var gameId = Guid.NewGuid();
+            var data = new GameCustomDataFile
+            {
+                PlayniteGameId = gameId,
+                NotificationBehaviorOverride = new GameNotificationBehaviorOverride { NotificationDelaySeconds = 9 },
+                CaptureOverride = new GameCaptureOverride { EnableUnlockRecordings = true, UnlockRecordingFramedSeconds = 4 }
+            };
+
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(data, gameId);
+
+            Assert.AreEqual(9, normalized.NotificationBehaviorOverride?.NotificationDelaySeconds);
+            Assert.AreEqual(true, normalized.CaptureOverride?.EnableUnlockRecordings);
+            Assert.AreEqual(4, normalized.CaptureOverride?.UnlockRecordingFramedSeconds);
+            Assert.IsTrue(GameCustomDataNormalizer.HasInternalData(new GameCustomDataFile
+            {
+                PlayniteGameId = gameId,
+                CaptureOverride = new GameCaptureOverride()
+            }));
+            Assert.IsTrue(GameCustomDataNormalizer.HasInternalData(new GameCustomDataFile
+            {
+                PlayniteGameId = gameId,
+                NotificationBehaviorOverride = new GameNotificationBehaviorOverride()
+            }));
+
+            var merged = GameCustomDataNormalizer.MergePreferExisting(new GameCustomDataFile { PlayniteGameId = gameId }, data);
+            Assert.AreEqual(9, merged.NotificationBehaviorOverride?.NotificationDelaySeconds);
+            Assert.AreEqual(4, merged.CaptureOverride?.UnlockRecordingFramedSeconds);
+        }
+
+        [TestMethod]
+        public void PortablePackage_DoesNotCarryTheGameNotificationOverrides_AndImportKeepsTheLocalOnes()
+        {
+            var gameId = Guid.NewGuid();
+            var local = new GameCustomDataFile
+            {
+                PlayniteGameId = gameId,
+                NotificationBehaviorOverride = new GameNotificationBehaviorOverride { EnableUnlockToasts = true },
+                CaptureOverride = new GameCaptureOverride { EnableUnlockScreenshots = true }
+            };
+
+            var imported = GameCustomDataFile.FromPortable(local.ToPortable(), gameId, null, null);
+            Assert.IsNull(imported.NotificationBehaviorOverride);
+            Assert.IsNull(imported.CaptureOverride);
+
+            PortablePersonalState.CarryLocal(local, imported);
+            Assert.AreEqual(true, imported.NotificationBehaviorOverride?.EnableUnlockToasts);
+            Assert.AreEqual(true, imported.CaptureOverride?.EnableUnlockScreenshots);
         }
 
         [TestMethod]
@@ -389,10 +482,36 @@ namespace PlayniteAchievements.Services.Tests
                 },
                 gameId);
 
-            Assert.AreEqual(2, normalized.AchievementNotes.Count);
-            Assert.AreEqual("second note\nline", normalized.AchievementNotes["ach_one"]);
-            Assert.AreEqual(AchievementNoteHelper.MaxNoteLength, normalized.AchievementNotes["ach_long"].Length);
+            Assert.AreEqual(2, AchievementOverride.Project(normalized.AchievementOverrides, o => o.Note).Count);
+            Assert.AreEqual("second note\nline", AchievementOverride.Project(normalized.AchievementOverrides, o => o.Note)["ach_one"]);
+            Assert.AreEqual(AchievementNoteHelper.MaxNoteLength, AchievementOverride.Project(normalized.AchievementOverrides, o => o.Note)["ach_long"].Length);
             Assert.IsTrue(GameCustomDataNormalizer.HasVisibleCustomization(normalized));
+        }
+
+        [TestMethod]
+        public void NormalizeInternal_CategoryTypeOverrides_KeepOnlyTags()
+        {
+            var gameId = Guid.NewGuid();
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(
+                new GameCustomDataFile
+                {
+                    PlayniteGameId = gameId,
+                    AchievementCategoryTypeOverrides = new Dictionary<string, string>
+                    {
+                        ["mixed"] = "Base|Hardcore|Missable",
+                        ["derived_only"] = "Hardcore",
+                        ["legacy"] = "SideProgression|Softcore"
+                    }
+                },
+                gameId);
+
+            // The type map's tags move onto the records; its kinds and unlock modes are dropped,
+            // and neither the map nor the record's type is written again.
+            Assert.IsNull(normalized.AchievementCategoryTypeOverrides);
+            Assert.IsNull(normalized.AchievementOverrides["mixed"].LegacyCategoryType);
+            Assert.AreEqual("Missable", normalized.AchievementOverrides["mixed"].Tags);
+            Assert.AreEqual("SideQuest", normalized.AchievementOverrides["legacy"].Tags);
+            Assert.IsFalse(normalized.AchievementOverrides.ContainsKey("derived_only"), "an unlock mode alone overrode nothing");
         }
 
         [TestMethod]
@@ -407,6 +526,7 @@ namespace PlayniteAchievements.Services.Tests
                     {
                         " DLC ",
                         "Base",
+                        "DLC",
                         "dlc"
                     },
                     AchievementCategoryImageOverrides = new Dictionary<string, CategoryImageOverrideData>
@@ -428,8 +548,9 @@ namespace PlayniteAchievements.Services.Tests
                 gameId);
 
             CollectionAssert.AreEqual(
-                new[] { "DLC", "Base" },
-                normalized.AchievementCategoryOrder);
+                new[] { "DLC", "Base", "dlc" },
+                normalized.AchievementCategoryOrder,
+                "trimmed repeats fold; a case variant is its own category");
             Assert.AreEqual(2, normalized.AchievementCategoryImageOverrides.Count);
             Assert.AreEqual("https://example.com/art.png", normalized.AchievementCategoryImageOverrides["DLC"].Art);
             Assert.AreEqual("managed://art.png", normalized.AchievementCategoryImageOverrides["Base"].Art);
@@ -542,7 +663,7 @@ namespace PlayniteAchievements.Services.Tests
         }
 
         [TestMethod]
-        public void NormalizeInternal_ExophaseEnrichmentSlugOverride_TrimsAndKeepsField()
+        public void NormalizeInternal_ExophaseEnrichmentSlugOverride_MovesToTheExophaseLink()
         {
             var gameId = Guid.NewGuid();
             var normalized = GameCustomDataNormalizer.NormalizeInternal(
@@ -553,7 +674,8 @@ namespace PlayniteAchievements.Services.Tests
                 },
                 gameId);
 
-            Assert.AreEqual("guitar-hero-hits-xbox-360", normalized.ExophaseEnrichmentSlugOverride);
+            Assert.IsNull(normalized.ExophaseEnrichmentSlugOverride);
+            Assert.AreEqual("guitar-hero-hits-xbox-360", normalized.MetadataLinks["Exophase"].Id);
             Assert.IsNull(normalized.ProviderOverride);
             Assert.IsTrue(GameCustomDataNormalizer.HasVisibleCustomization(normalized));
             Assert.IsTrue(GameCustomDataNormalizer.HasInternalData(normalized));
@@ -576,7 +698,7 @@ namespace PlayniteAchievements.Services.Tests
         }
 
         [TestMethod]
-        public void NormalizeInternal_LegacyExophaseMigration_LeavesEnrichmentSlugAlone()
+        public void NormalizeInternal_LegacyExophaseMigration_MovesTheEnrichmentSlugToItsLink()
         {
             var gameId = Guid.NewGuid();
             var normalized = GameCustomDataNormalizer.NormalizeInternal(
@@ -592,7 +714,7 @@ namespace PlayniteAchievements.Services.Tests
             Assert.AreEqual("Exophase", normalized.ProviderOverride.ProviderKey);
             Assert.AreEqual("legacy-slug", normalized.ProviderOverride.Value);
             Assert.IsNull(normalized.ExophaseSlugOverride);
-            Assert.AreEqual("enrichment-slug", normalized.ExophaseEnrichmentSlugOverride);
+            Assert.AreEqual("enrichment-slug", normalized.MetadataLinks["Exophase"].Id);
         }
 
         [TestMethod]
@@ -736,7 +858,6 @@ namespace PlayniteAchievements.Services.Tests
         [TestMethod]
         public void AchievementDetailHydrator_AppliesNotesWithoutChangingCountsOrFilters()
         {
-            var gameId = Guid.NewGuid();
             var details = new List<AchievementDetail>
             {
                 new AchievementDetail { ApiName = "ach_one", Unlocked = true },
@@ -744,14 +865,13 @@ namespace PlayniteAchievements.Services.Tests
             };
             var customData = new ResolvedGameCustomData
             {
-                AchievementNotes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                AchievementOverrides = new Dictionary<string, AchievementOverride>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["ACH_ONE"] = "route note"
+                    ["ACH_ONE"] = new AchievementOverride { Note = "route note" }
                 }
             };
 
-            var hydrator = new AchievementDetailHydrator(new PlayniteAchievementsSettings());
-            hydrator.HydrateAllWithCapstoneOverride(details, gameId, "Steam", customData);
+            AchievementDetailHydrator.ApplyOverlays(details, "Steam", customData);
 
             Assert.AreEqual("route note", details[0].AchievementNote);
             Assert.IsNull(details[1].AchievementNote);
@@ -764,28 +884,26 @@ namespace PlayniteAchievements.Services.Tests
         [TestMethod]
         public void AchievementDetailHydrator_KeepsProviderCategoryStableAcrossRenames()
         {
-            var gameId = Guid.NewGuid();
             var details = new List<AchievementDetail>
             {
-                new AchievementDetail { ApiName = "dlc_ach", Category = "Phantom Liberty", CategoryType = "DLC" }
+                new AchievementDetail { ApiName = "dlc_ach", Category = "Phantom Liberty", CategoryKind = "DLC" }
             };
             var renamed = new ResolvedGameCustomData
             {
-                AchievementCategoryOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                AchievementOverrides = new Dictionary<string, AchievementOverride>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["dlc_ach"] = "My Renamed DLC"
+                    ["dlc_ach"] = new AchievementOverride { Category = "My Renamed DLC" }
                 }
             };
 
-            var hydrator = new AchievementDetailHydrator(new PlayniteAchievementsSettings());
-            hydrator.HydrateAllWithCapstoneOverride(details, gameId, "Steam", renamed);
+            AchievementDetailHydrator.ApplyOverlays(details, "Steam", renamed);
 
             Assert.AreEqual("My Renamed DLC", details[0].Category);
             Assert.AreEqual("Phantom Liberty", details[0].ProviderCategory);
 
             // Re-hydrating the same mutated instance without the rename override must
             // restore the provider label rather than treat the rename as provider data.
-            hydrator.HydrateAllWithCapstoneOverride(details, gameId, "Steam", new ResolvedGameCustomData());
+            AchievementDetailHydrator.ApplyOverlays(details, "Steam", new ResolvedGameCustomData());
 
             Assert.AreEqual("Phantom Liberty", details[0].Category);
             Assert.AreEqual("Phantom Liberty", details[0].ProviderCategory);
@@ -817,10 +935,10 @@ namespace PlayniteAchievements.Services.Tests
             CollectionAssert.AreEquivalent(
                 new[] { "existing_summary", "ach_summary" },
                 normalized.SummaryFilteredAchievementApiNames);
-            Assert.AreEqual("DLC", normalized.AchievementCategoryTypeOverrides["ach_filtered"]);
-            Assert.AreEqual("Base|Stackable", normalized.AchievementCategoryTypeOverrides["ach_normal"]);
-            Assert.IsFalse(normalized.AchievementCategoryTypeOverrides.ContainsKey("ach_summary"));
-            Assert.IsFalse(normalized.AchievementCategoryTypeOverrides.ContainsKey("ach_both"));
+            Assert.IsTrue(normalized.AchievementOverrides["ach_filtered"].ClearTags);
+            Assert.AreEqual("Stackable", normalized.AchievementOverrides["ach_normal"].Tags);
+            Assert.IsFalse(normalized.AchievementOverrides.ContainsKey("ach_summary"));
+            Assert.IsFalse(normalized.AchievementOverrides.ContainsKey("ach_both"));
         }
 
         [TestMethod]
@@ -909,8 +1027,8 @@ namespace PlayniteAchievements.Services.Tests
             CollectionAssert.AreEqual(new[] { "prov_one" }, normalized.FilteredAchievementApiNames);
             Assert.IsNull(normalized.SummaryFilteredAchievementApiNames);
             CollectionAssert.AreEqual(new[] { "prov_one" }, normalized.AchievementOverrides.Keys.ToList());
-            CollectionAssert.AreEqual(new[] { "prov_one" }, normalized.AchievementCategoryOverrides.Keys.ToList());
-            Assert.IsNull(normalized.AchievementNotes);
+            Assert.IsNull(normalized.AchievementCategoryOverrides);
+            Assert.IsNull(normalized.AchievementOverrides["prov_one"].Note);
         }
 
         [TestMethod]
@@ -952,6 +1070,55 @@ namespace PlayniteAchievements.Services.Tests
                 gameId);
 
             AssertProviderOverride(normalized, "Exophase", null);
+        }
+
+        [DataTestMethod]
+        [DataRow("Ubisoft", " 7021 ", "7021")]
+        [DataRow("EA", "Origin.OFR.50.0002694", "Origin.OFR.50.0002694")]
+        [DataRow("Epic", "fn", "fn")]
+        [DataRow("GOG", "1207658924", "1207658924")]
+        [DataRow("PSN", "NPWR12345_00", "NPWR12345_00")]
+        [DataRow("Xbox", "1915865634", "1915865634")]
+        [DataRow("BattleNet", "wow", "wow")]
+        [DataRow("Hoyoverse", "genshin", "genshin")]
+        public void NormalizeInternal_DescriptorValidatedProviderOverride_SurvivesWithTrimmedValue(
+            string providerKey,
+            string value,
+            string expected)
+        {
+            var gameId = Guid.NewGuid();
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(
+                new GameCustomDataFile
+                {
+                    PlayniteGameId = gameId,
+                    ProviderOverride = new ProviderOverrideData
+                    {
+                        ProviderKey = providerKey,
+                        Value = value
+                    }
+                },
+                gameId);
+
+            // These providers validate through their override descriptor when the value is set;
+            // the normalizer must not drop a key it has no special case for.
+            AssertProviderOverride(normalized, providerKey, expected);
+        }
+
+        [DataTestMethod]
+        [DataRow("None")]
+        [DataRow("  ")]
+        public void NormalizeInternal_NoneOrBlankProviderOverride_DropsOverride(string providerKey)
+        {
+            var gameId = Guid.NewGuid();
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(
+                new GameCustomDataFile
+                {
+                    PlayniteGameId = gameId,
+                    ProviderOverride = new ProviderOverrideData { ProviderKey = providerKey, Value = "1" }
+                },
+                gameId);
+
+            Assert.IsNull(normalized.ProviderOverride);
         }
 
         [TestMethod]
@@ -1063,6 +1230,30 @@ namespace PlayniteAchievements.Services.Tests
             Assert.IsNull(data.ShadPS4MatchIdOverride);
             Assert.IsNull(data.ForceUseExophase);
             Assert.IsNull(data.ExophaseSlugOverride);
+        }
+
+        [TestMethod]
+        public void ProgressCountIsKeptWithoutATotal()
+        {
+            var gameId = Guid.NewGuid();
+            var data = new GameCustomDataFile
+            {
+                PlayniteGameId = gameId,
+                CustomAchievements = new List<CustomAchievementDefinition>
+                {
+                    new CustomAchievementDefinition { Id = "count", DisplayName = "Count", ProgressNum = 20 },
+                    new CustomAchievementDefinition { Id = "negative", DisplayName = "Negative", ProgressNum = -1 },
+                    new CustomAchievementDefinition { Id = "over", DisplayName = "Over", ProgressNum = 12, ProgressDenom = 10 }
+                }
+            };
+
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(data, gameId).CustomAchievements;
+
+            var count = normalized.Single(definition => definition.Id == "count");
+            Assert.AreEqual(20, count.ProgressNum);
+            Assert.IsNull(count.ProgressDenom);
+            Assert.IsNull(normalized.Single(definition => definition.Id == "negative").ProgressNum);
+            Assert.IsNull(normalized.Single(definition => definition.Id == "over").ProgressNum, "A count above the total is dropped.");
         }
 
         [TestMethod]
@@ -1191,5 +1382,189 @@ namespace PlayniteAchievements.Services.Tests
                 !normalized.AchievementOverrides.ContainsKey("ach_one"));
         }
 
+        [TestMethod]
+        public void NormalizeInternal_LinkedFile_KeepsThePathAndNormalizesTheMapping()
+        {
+            var gameId = Guid.NewGuid();
+            var readUtc = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(
+                new GameCustomDataFile
+                {
+                    PlayniteGameId = gameId,
+                    ManualLink = new ManualAchievementLink { SourceKey = "Steam", SourceGameId = "480" },
+                    LinkedFile = new LinkedFileLink
+                    {
+                        FilePath = @"  C:\games\progress.csv  ",
+                        LastReadUtc = readUtc,
+                        LastReadStatus = " Ok ",
+                        Schema = new LinkedFileSchema
+                        {
+                            Name = " Progress ",
+                            Format = LinkedFileFormat.Delimited,
+                            Delimiter = "tab",
+                            Columns = new List<LinkedFileColumnMapping>
+                            {
+                                new LinkedFileColumnMapping { Column = " id ", Field = LinkedFileField.ApiName },
+                                new LinkedFileColumnMapping { Column = "notes", Field = LinkedFileField.Ignore },
+                                new LinkedFileColumnMapping { Column = "ID", Field = LinkedFileField.DisplayName },
+                                new LinkedFileColumnMapping { Column = "done", Field = LinkedFileField.Unlocked }
+                            },
+                            TimeFormat = LinkedFileTimeFormat.Custom
+                        }
+                    }
+                },
+                gameId);
+
+            var link = normalized.LinkedFile;
+            Assert.IsNotNull(link);
+            Assert.AreEqual(@"C:\games\progress.csv", link.FilePath);
+            Assert.AreEqual("Ok", link.LastReadStatus);
+            Assert.AreEqual(readUtc, link.LastReadUtc);
+            Assert.AreEqual("Progress", link.Schema.Name);
+            Assert.AreEqual("\t", link.Schema.Delimiter);
+            CollectionAssert.AreEqual(new[] { "id", "done" }, link.Schema.Columns.Select(mapping => mapping.Column).ToArray());
+            Assert.AreEqual(LinkedFileTimeFormat.Auto, link.Schema.TimeFormat);
+            Assert.IsTrue(GameCustomDataNormalizer.HasInternalData(normalized));
+        }
+
+        [TestMethod]
+        public void NormalizeInternal_LinkedFile_KeepsHandPairings()
+        {
+            var gameId = Guid.NewGuid();
+
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(
+                new GameCustomDataFile
+                {
+                    PlayniteGameId = gameId,
+                    LinkedFile = new LinkedFileLink
+                    {
+                        FilePath = "progress.csv",
+                        Schema = new LinkedFileSchema { Name = "Progress" },
+                        Pairings = new Dictionary<string, string>
+                        {
+                            [" id:x "] = " custom:c1 ",
+                            ["row:2"] = null,
+                            ["  "] = "ignored"
+                        }
+                    }
+                },
+                gameId);
+
+            var pairings = normalized.LinkedFile.Pairings;
+            Assert.AreEqual(2, pairings.Count);
+            Assert.AreEqual("custom:c1", pairings["id:x"]);
+            Assert.AreEqual(string.Empty, pairings["row:2"], "A row paired with nothing stays paired with nothing.");
+            Assert.AreEqual(2, normalized.LinkedFile.Clone().Pairings.Count);
+        }
+
+        [TestMethod]
+        public void NormalizeInternal_LinkedFile_WithAFileIsKeptOnAGameWithNoAchievements()
+        {
+            var gameId = Guid.NewGuid();
+
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(
+                new GameCustomDataFile
+                {
+                    PlayniteGameId = gameId,
+                    LinkedFile = new LinkedFileLink
+                    {
+                        FilePath = @"C:\games\progress.csv",
+                        Schema = new LinkedFileSchema { Name = "Progress" }
+                    }
+                },
+                gameId);
+
+            Assert.AreEqual(@"C:\games\progress.csv", normalized.LinkedFile?.FilePath);
+            Assert.IsTrue(GameCustomDataNormalizer.HasInternalData(normalized));
+        }
+
+        [TestMethod]
+        public void NormalizeInternal_LinkedFile_MappingAloneIsKeptOnAnyGame()
+        {
+            var gameId = Guid.NewGuid();
+
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(
+                new GameCustomDataFile
+                {
+                    PlayniteGameId = gameId,
+                    LinkedFile = new LinkedFileLink
+                    {
+                        Schema = new LinkedFileSchema { Name = "Progress" }
+                    }
+                },
+                gameId);
+
+            Assert.AreEqual("Progress", normalized.LinkedFile?.Schema?.Name);
+            Assert.IsTrue(GameCustomDataNormalizer.HasInternalData(normalized));
+
+            var withoutMapping = GameCustomDataNormalizer.NormalizeInternal(
+                new GameCustomDataFile
+                {
+                    PlayniteGameId = gameId,
+                    LinkedFile = new LinkedFileLink { FilePath = @"C:\p.csv" }
+                },
+                gameId);
+            Assert.IsNull(withoutMapping.LinkedFile, "A link with no mapping reads nothing.");
+        }
+
+        [TestMethod]
+        public void NormalizeInternal_LinkedFile_CustomAchievementsAloneKeepIt()
+        {
+            var gameId = Guid.NewGuid();
+
+            var normalized = GameCustomDataNormalizer.NormalizeInternal(
+                new GameCustomDataFile
+                {
+                    PlayniteGameId = gameId,
+                    CustomAchievements = new List<CustomAchievementDefinition>
+                    {
+                        new CustomAchievementDefinition { Id = "c1", DisplayName = "C1" }
+                    },
+                    LinkedFile = new LinkedFileLink
+                    {
+                        Schema = new LinkedFileSchema { Name = "Progress" }
+                    }
+                },
+                gameId);
+
+            Assert.AreEqual("Progress", normalized.LinkedFile?.Schema?.Name);
+            Assert.IsNull(normalized.LinkedFile.FilePath);
+            Assert.IsTrue(GameCustomDataNormalizer.HasInternalData(normalized));
+            Assert.IsTrue(GameCustomDataNormalizer.HasPortableData(normalized));
+        }
+
+        [TestMethod]
+        public void NormalizePortable_LinkedFileSchema_FollowsTheSameRule()
+        {
+            var portable = new GameCustomDataPortableFile
+            {
+                LinkedFileSchema = new LinkedFileSchema { Name = " Progress " }
+            };
+
+            var alone = GameCustomDataNormalizer.NormalizePortable(portable, Guid.NewGuid());
+            Assert.AreEqual("Progress", alone.LinkedFileSchema?.Name);
+            Assert.IsTrue(GameCustomDataNormalizer.HasPortableData(alone));
+
+            portable.ManualLink = new ManualAchievementLink { SourceKey = "Steam", SourceGameId = "480" };
+            var kept = GameCustomDataNormalizer.NormalizePortable(portable, Guid.NewGuid());
+            Assert.AreEqual("Progress", kept.LinkedFileSchema?.Name);
+            Assert.IsTrue(GameCustomDataNormalizer.HasPortableData(kept));
+        }
+
+        [TestMethod]
+        public void MergePreferExisting_KeepsTheExistingLinkedFile()
+        {
+            var existing = new GameCustomDataFile
+            {
+                ManualLink = new ManualAchievementLink { SourceKey = "Steam", SourceGameId = "480" },
+                LinkedFile = new LinkedFileLink { FilePath = @"C:\p.csv", Schema = new LinkedFileSchema { Name = "Mine" } }
+            };
+
+            var merged = GameCustomDataNormalizer.MergePreferExisting(existing, new GameCustomDataFile());
+
+            Assert.AreEqual("Mine", merged.LinkedFile?.Schema?.Name);
+            Assert.AreNotSame(existing.LinkedFile, merged.LinkedFile);
+        }
     }
 }

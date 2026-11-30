@@ -1,6 +1,7 @@
 <modern:AchievementCompactListControlBase x:Class="PlayniteAchievements.Views.ThemeIntegration.Modern.AchievementCompactLockedListControl"
                    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                   xmlns:helpers="clr-namespace:PlayniteAchievements.Views.Helpers"
                    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
                    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
                    xmlns:local="clr-namespace:PlayniteAchievements.Views.ThemeIntegration.Base"
@@ -9,12 +10,13 @@
                    mc:Ignorable="d"
                    d:DesignHeight="82" d:DesignWidth="600"
                    UseLayoutRounding="True"
-                   SnapsToDevicePixels="True">
+                   SnapsToDevicePixels="True"
+                   ShowRarityBar="{Binding Persisted.ShowCompactLockedListRarityBar}">
 
     <modern:AchievementCompactListControlBase.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/CommonResources.xaml"/>
+                <helpers:SharedResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/CommonResources.xaml"/>
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </modern:AchievementCompactListControlBase.Resources>
@@ -78,6 +80,7 @@
                 <controls:AchievementCompactItemControl
                     IconSize="{Binding IconSize, RelativeSource={RelativeSource AncestorType=modern:AchievementCompactListControlBase}}"
                     ShowRarityGlow="{Binding ShowRarityGlow, RelativeSource={RelativeSource AncestorType=modern:AchievementCompactListControlBase}}"
+                    ShowRarityBarOverride="{Binding ShowRarityBar, RelativeSource={RelativeSource AncestorType=modern:AchievementCompactListControlBase}}"
                     AnimateRarityGlows="{Binding AnimateRarityGlows, RelativeSource={RelativeSource AncestorType=modern:AchievementCompactListControlBase}}"
                     Margin="4"/>
             </DataTemplate>

@@ -8,6 +8,62 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\source\Providers\Local\Santodan\LocalSettings.NativeSources.cs" Link="Source\Providers\Local\LocalSettings.NativeSources.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceConfiguration.cs" Link="Source\Providers\Local\NativeSourceConfiguration.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceReader.cs" Link="Source\Providers\Local\NativeSourceReader.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeQuiverDiscovery.cs" Link="Source\Providers\Local\NativeQuiverDiscovery.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceIdentity.cs" Link="Source\Providers\Local\NativeSourceIdentity.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceIconSettings.cs" Link="Source\Providers\Local\NativeSourceIconSettings.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceIconService.cs" Link="Source\Providers\Local\NativeSourceIconService.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceLocations.cs" Link="Source\Providers\Local\NativeSourceLocations.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeLocationDiscovery.cs" Link="Source\Providers\Local\NativeLocationDiscovery.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeLocationFiles.cs" Link="Source\Providers\Local\NativeLocationFiles.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeKytySettings.cs" Link="Source\Providers\Local\NativeKytySettings.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeTrophyReader.cs" Link="Source\Providers\Local\NativeTrophyReader.cs" />
+    <EmbeddedResource Include="..\..\source\Providers\Local\Santodan\NativeSources\NativePortDefinitions.json" LogicalName="PlayniteAchievements.NativePortDefinitions.json" />
+    <EmbeddedResource Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeX360Ports.json" LogicalName="PlayniteAchievements.NativeX360Ports.json" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeX360PortTable.cs" Link="Source\Providers\Local\NativeX360PortTable.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeXllnReader.cs" Link="Source\Providers\Local\NativeXllnReader.cs" />
+    <Compile Include="..\..\source\Services\Logging\ForkLogger.cs" Link="Source\Services\Logging\ForkLogger.cs" />
+    <Compile Include="..\..\source\Services\Logging\CefDebugTrace.cs" Link="Source\Services\Logging\CefDebugTrace.cs" />
+    <Compile Include="..\..\source\Services\InGameMonitoring\SantodanStartupBaselineStore.cs" Link="Source\Services\InGameMonitoring\SantodanStartupBaselineStore.cs" />
+    <Compile Include="..\..\source\Services\InGameMonitoring\SantodanPollingConfiguration.cs" Link="Source\Services\InGameMonitoring\SantodanPollingConfiguration.cs" />
+    <Compile Include="..\..\source\Services\Logging\ProcessThreadCpuSampler.cs" Link="Source\Services\Logging\ProcessThreadCpuSampler.cs" />
+    <Compile Include="..\..\source\Services\Logging\PollingDebugLog.cs" Link="Source\Services\Logging\PollingDebugLog.cs" />
+    <Compile Include="..\..\source\Services\InGameMonitoring\SantodanPollingScope.cs" Link="Source\Services\InGameMonitoring\SantodanPollingScope.cs" />
+    <Compile Include="..\..\source\Services\InGameMonitoring\LocalPollingDirectoryCache.cs" Link="Source\Services\InGameMonitoring\LocalPollingDirectoryCache.cs" />
+    <Compile Include="..\..\source\Services\InGameMonitoring\LocalPollingFingerprintGate.cs" Link="Source\Services\InGameMonitoring\LocalPollingFingerprintGate.cs" />
+    <Compile Include="..\..\source\Services\Logging\FileLogger.cs" Link="Source\Services\Logging\FileLogger.cs" />
+    <Compile Include="..\..\source\Services\Logging\NamedLoggerWrapper.cs" Link="Source\Services\Logging\NamedLoggerWrapper.cs" />
+    <Compile Include="..\..\source\Services\Estimation\EstimationModels.cs" Link="Source\Services\Estimation\EstimationModels.cs" />
+    <Compile Include="..\..\source\Services\Estimation\NativeWinsGuard.cs" Link="Source\Services\Estimation\NativeWinsGuard.cs" />
+    <Compile Include="..\..\source\Services\Estimation\ValueScoring.cs" Link="Source\Services\Estimation\ValueScoring.cs" />
+    <Compile Include="..\..\source\Services\Estimation\TrophyGradeEstimator.cs" Link="Source\Services\Estimation\TrophyGradeEstimator.cs" />
+    <Compile Include="..\..\source\Services\Estimation\GamerscoreEstimator.cs" Link="Source\Services\Estimation\GamerscoreEstimator.cs" />
+    <Compile Include="..\..\source\Services\Estimation\PrivacyFilter.cs" Link="Source\Services\Estimation\PrivacyFilter.cs" />
+    <Compile Include="..\..\source\Services\Estimation\CalibrationProfile.cs" Link="Source\Services\Estimation\CalibrationProfile.cs" />
+    <Compile Include="..\..\source\Services\Estimation\NativeSourceLists.cs" Link="Source\Services\Estimation\NativeSourceLists.cs" />
+    <Compile Include="..\..\source\Services\Estimation\NativeStatisticsExport.cs" Link="Source\Services\Estimation\NativeStatisticsExport.cs" />
+    <Compile Include="..\..\source\Services\Estimation\EstimationRequestBuilder.cs" Link="Source\Services\Estimation\EstimationRequestBuilder.cs" />
+    <Compile Include="..\..\source\Services\Estimation\EstimationPrompt.cs" Link="Source\Services\Estimation\EstimationPrompt.cs" />
+    <Compile Include="..\..\source\Services\Estimation\EstimationResponseParser.cs" Link="Source\Services\Estimation\EstimationResponseParser.cs" />
+    <Compile Include="..\..\source\Services\Estimation\StructureFallback.cs" Link="Source\Services\Estimation\StructureFallback.cs" />
+    <Compile Include="..\..\source\Services\Estimation\GeminiClient.cs" Link="Source\Services\Estimation\GeminiClient.cs" />
+    <Compile Include="..\..\source\Services\Estimation\LlmScoringService.cs" Link="Source\Services\Estimation\LlmScoringService.cs" />
+    <Compile Include="..\..\source\Common\LiveCollectionSnapshot.cs" Link="Source\Common\LiveCollectionSnapshot.cs" />
+    <Compile Include="..\..\source\Services\Estimation\EstimationRunner.cs" Link="Source\Services\Estimation\EstimationRunner.cs" />
+    <Compile Include="..\..\source\Services\Estimation\EvidenceGatherer.cs" Link="Source\Services\Estimation\EvidenceGatherer.cs" />
+    <Compile Include="..\..\source\Services\Estimation\PassageMatcher.cs" Link="Source\Services\Estimation\PassageMatcher.cs" />
+    <Compile Include="..\..\source\Services\Estimation\ResearchProvider.cs" Link="Source\Services\Estimation\ResearchProvider.cs" />
+    <Compile Include="..\..\source\Services\Estimation\SearchProvider.cs" Link="Source\Services\Estimation\SearchProvider.cs" />
+    <Compile Include="..\..\source\Services\Estimation\SearchUsageTracker.cs" Link="Source\Services\Estimation\SearchUsageTracker.cs" />
+    <Compile Include="..\..\source\Services\Estimation\TavilySearchClient.cs" Link="Source\Services\Estimation\TavilySearchClient.cs" />
+    <Compile Include="..\..\source\Services\Estimation\ResearchAvailability.cs" Link="Source\Services\Estimation\ResearchAvailability.cs" />
+    <Compile Include="..\..\source\Services\Estimation\ResearchNotesCache.cs" Link="Source\Services\Estimation\ResearchNotesCache.cs" />
+    <Compile Include="..\..\source\Services\Estimation\ResearchResponseParser.cs" Link="Source\Services\Estimation\ResearchResponseParser.cs" />
+    <Compile Include="..\..\source\Services\Estimation\EstimationCoordinator.cs" Link="Source\Services\Estimation\EstimationCoordinator.cs" />
+    <Compile Include="..\..\source\Services\Estimation\SecretObfuscator.cs" Link="Source\Services\Estimation\SecretObfuscator.cs" />
+    <Compile Include="..\..\source\Services\Estimation\EstimatedValuesConfig.cs" Link="Source\Services\Estimation\EstimatedValuesConfig.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="MSTest.TestAdapter" Version="3.6.4" />
     <PackageReference Include="MSTest.TestFramework" Version="3.6.4" />
@@ -17,7 +73,6 @@
     <PackageReference Include="SharpCompress" Version="0.26.0" />
     <PackageReference Include="ZstdSharp.Port" Version="0.6.5" />
     <PackageReference Include="System.ValueTuple" Version="4.5.0" />
-    <PackageReference Include="XamlAnimatedGif" Version="2.3.2" />
   </ItemGroup>
 
   <ItemGroup>
@@ -51,7 +106,6 @@
 
     <Compile Include="..\..\source\Providers\Ffxiv\FfxivParsing.cs" Link="Source\Providers\Ffxiv\FfxivParsing.cs" />
     <Compile Include="..\..\source\Providers\Ffxiv\FfxivModels.cs" Link="Source\Providers\Ffxiv\FfxivModels.cs" />
-    <Compile Include="..\..\source\Providers\Ffxiv\FfxivCharacterCache.cs" Link="Source\Providers\Ffxiv\FfxivCharacterCache.cs" />
     <Compile Include="..\..\source\Providers\Ffxiv\FfxivApiClient.cs" Link="Source\Providers\Ffxiv\FfxivApiClient.cs" />
     <Compile Include="..\..\source\Common\PluginManifest.cs" Link="Source\Common\PluginManifest.cs" />
 
@@ -64,6 +118,12 @@
     <Compile Include="..\..\source\Providers\Hypixel\HypixelModels.cs" Link="Source\Providers\Hypixel\HypixelModels.cs" />
     <Compile Include="..\..\source\Providers\Hypixel\HypixelParsing.cs" Link="Source\Providers\Hypixel\HypixelParsing.cs" />
     <Compile Include="..\..\source\Providers\Hypixel\HypixelAchievementMapper.cs" Link="Source\Providers\Hypixel\HypixelAchievementMapper.cs" />
+
+    <Compile Include="..\..\source\Providers\Meta\MetaModels.cs" Link="Source\Providers\Meta\MetaModels.cs" />
+    <Compile Include="..\..\source\Providers\Meta\MetaParsing.cs" Link="Source\Providers\Meta\MetaParsing.cs" />
+
+    <Compile Include="..\..\source\Providers\Ubisoft\UbisoftModels.cs" Link="Source\Providers\Ubisoft\UbisoftModels.cs" />
+    <Compile Include="..\..\source\Providers\Ubisoft\UbisoftParsing.cs" Link="Source\Providers\Ubisoft\UbisoftParsing.cs" />
 
     <Compile Include="..\..\source\Providers\GameJolt\GameJoltModels.cs" Link="Source\Providers\GameJolt\GameJoltModels.cs" />
     <Compile Include="..\..\source\Providers\GameJolt\GameJoltTrophyMapper.cs" Link="Source\Providers\GameJolt\GameJoltTrophyMapper.cs" />
@@ -86,19 +146,24 @@
     <Compile Include="..\..\source\Services\Cache\IInGameProgressCacheWriter.cs" Link="Source\Services\Cache\IInGameProgressCacheWriter.cs" />
     <Compile Include="..\..\source\Services\InGameMonitoring\InGameReadSchedule.cs" Link="Source\Services\InGameMonitoring\InGameReadSchedule.cs" />
     <Compile Include="..\..\source\Services\InGameMonitoring\InGameUnlockEmissionPolicy.cs" Link="Source\Services\InGameMonitoring\InGameUnlockEmissionPolicy.cs" />
+    <Compile Include="..\..\source\Services\InGameMonitoring\InGameSessionUnlocks.cs" Link="Source\Services\InGameMonitoring\InGameSessionUnlocks.cs" />
     <Compile Include="..\..\source\Services\InGameMonitoring\InGameUnlockEmissionOrder.cs" Link="Source\Services\InGameMonitoring\InGameUnlockEmissionOrder.cs" />
+    <Compile Include="..\..\source\Services\InGameMonitoring\CompletionNotificationPolicy.cs" Link="Source\Services\InGameMonitoring\CompletionNotificationPolicy.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamTimeParser.cs" Link="Source\Providers\Steam\SteamTimeParser.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamStatsPageClassifier.cs" Link="Source\Providers\Steam\SteamStatsPageClassifier.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamImageUrls.cs" Link="Source\Providers\Steam\SteamImageUrls.cs" />
+    <Compile Include="..\..\source\Providers\Steam\SteamAppIds.cs" Link="Source\Providers\Steam\SteamAppIds.cs" />
+    <Compile Include="..\..\source\Providers\Manual\ManualSourceGameSearch.cs" Link="Source\Providers\Manual\ManualSourceGameSearch.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamGameIdentity.cs" Link="Source\Providers\Steam\SteamGameIdentity.cs" />
-    <Compile Include="..\..\source\Providers\Steam\SteamExophaseFriendOwnershipMapper.cs" Link="Source\Providers\Steam\SteamExophaseFriendOwnershipMapper.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamSettings.cs" Link="Source\Providers\Steam\SteamSettings.cs" />
     <Compile Include="..\..\source\Providers\Steam\Local\SteamIdHelper.cs" Link="Source\Providers\Steam\Local\SteamIdHelper.cs" />
     <Compile Include="..\..\source\Providers\Steam\Local\SteamInstallLocator.cs" Link="Source\Providers\Steam\Local\SteamInstallLocator.cs" />
     <Compile Include="..\..\source\Providers\Steam\Local\SteamBinaryKeyValuesReader.cs" Link="Source\Providers\Steam\Local\SteamBinaryKeyValuesReader.cs" />
     <Compile Include="..\..\source\Providers\Steam\Local\SteamLocalStatsReader.cs" Link="Source\Providers\Steam\Local\SteamLocalStatsReader.cs" />
-    <Compile Include="..\..\source\Providers\Steam\SteamHuntersApiClient.cs" Link="Source\Providers\Steam\SteamHuntersApiClient.cs" />
-    <Compile Include="..\..\source\Providers\Steam\SteamHuntersCategoryEnricher.cs" Link="Source\Providers\Steam\SteamHuntersCategoryEnricher.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\SteamHunters\SteamHuntersApiClient.cs" Link="Source\Providers\Metadata\SteamHunters\SteamHuntersApiClient.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\SteamHunters\SteamHuntersApiClient.SantodanSchema.cs" Link="Source\Providers\Metadata\SteamHunters\SteamHuntersApiClient.SantodanSchema.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\SteamHunters\SteamHuntersCategoryEnricher.cs" Link="Source\Providers\Metadata\SteamHunters\SteamHuntersCategoryEnricher.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\SteamHunters\SteamHuntersCategoryEnricher.SantodanCache.cs" Link="Source\Providers\Metadata\SteamHunters\SteamHuntersCategoryEnricher.SantodanCache.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamFriendListItem.cs" Link="Source\Providers\Steam\SteamFriendListItem.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamFriendListBuilder.cs" Link="Source\Providers\Steam\SteamFriendListBuilder.cs" />
     <Compile Include="..\..\source\Providers\IInGameProgressSource.cs" Link="Source\Providers\IInGameProgressSource.cs" />
@@ -110,12 +175,15 @@
     <Compile Include="..\..\source\Services\LegacyManualLinkImporter.cs" Link="Source\Services\LegacyManualLinkImporter.cs" />
     <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataStore.cs" Link="Source\Services\GameCustomData\GameCustomDataStore.cs" />
     <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataStore.CustomAchievementsPackage.cs" Link="Source\Services\GameCustomData\GameCustomDataStore.CustomAchievementsPackage.cs" />
+    <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataStore.PortablePackageRead.cs" Link="Source\Services\GameCustomData\GameCustomDataStore.PortablePackageRead.cs" />
+    <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataPackageImageSink.cs" Link="Source\Services\GameCustomData\GameCustomDataPackageImageSink.cs" />
+    <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataPortableScoping.cs" Link="Source\Services\GameCustomData\GameCustomDataPortableScoping.cs" />
+    <Compile Include="..\..\source\Providers\IAchievementKeyScope.cs" Link="Source\Providers\IAchievementKeyScope.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftKeyScope.cs" Link="Source\Providers\Minecraft\MinecraftKeyScope.cs" />
+    <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataPortablePackage.cs" Link="Source\Services\GameCustomData\GameCustomDataPortablePackage.cs" />
     <Compile Include="..\..\source\Services\GameCustomData\PortablePersonalState.cs" Link="Source\Services\GameCustomData\PortablePersonalState.cs" />
     <Compile Include="..\..\source\Services\CustomAchievementCsvFormat.cs" Link="Source\Services\CustomAchievementCsvFormat.cs" />
-    <Compile Include="..\..\source\Services\Achievements\CustomAchievementSummaryMerger.cs" Link="Source\Services\Achievements\CustomAchievementSummaryMerger.cs" />
-    <Compile Include="..\..\source\Services\Achievements\RecentUnlockOrder.cs" Link="Source\Services\Achievements\RecentUnlockOrder.cs" />
     <Compile Include="..\..\source\Common\ObservableStateCopier.cs" Link="Source\Common\ObservableStateCopier.cs" />
-    <Compile Include="..\..\source\Services\Achievements\OverviewSummaryPatcher.cs" Link="Source\Services\Achievements\OverviewSummaryPatcher.cs" />
     <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataLookup.cs" Link="Source\Services\GameCustomData\GameCustomDataLookup.cs" />
     <Compile Include="..\..\source\Services\CustomAchievementProjectionService.cs" Link="Source\Services\CustomAchievementProjectionService.cs" />
     <Compile Include="..\..\source\Services\Achievements\UserOwnedUnlockRules.cs" Link="Source\Services\Achievements\UserOwnedUnlockRules.cs" />
@@ -139,13 +207,21 @@
     <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataNormalizer.cs" Link="Source\Services\GameCustomData\GameCustomDataNormalizer.cs" />
     <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataFacet.cs" Link="Source\Services\GameCustomData\GameCustomDataFacet.cs" />
     <Compile Include="..\..\source\ViewModels\ManageAchievements\EditorUndoJournal.cs" Link="Source\ViewModels\ManageAchievements\EditorUndoJournal.cs" />
+    <Compile Include="..\..\source\ViewModels\ManageAchievements\EditorScope.cs" Link="Source\ViewModels\ManageAchievements\EditorScope.cs" />
     <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataRepository.cs" Link="Source\Services\GameCustomData\GameCustomDataRepository.cs" />
+    <Compile Include="..\..\source\Services\GameCustomData\GameCustomLayer.cs" Link="Source\Services\GameCustomData\GameCustomLayer.cs" />
     <Compile Include="..\..\source\Services\GameCustomData\GameCustomDataRuntimeProjector.cs" Link="Source\Services\GameCustomData\GameCustomDataRuntimeProjector.cs" />
     <Compile Include="..\..\source\Services\Hydration\AchievementDetailHydrator.cs" Link="Source\Services\Hydration\AchievementDetailHydrator.cs" />
+    <Compile Include="..\..\source\Services\Hydration\AchievementOverlayPipeline.cs" Link="Source\Services\Hydration\AchievementOverlayPipeline.cs" />
     <Compile Include="..\..\source\Services\Achievements\AutoCapstoneCalculator.cs" Link="Source\Services\Achievements\AutoCapstoneCalculator.cs" />
     <Compile Include="..\..\source\Services\Achievements\AutoCapstoneEligibility.cs" Link="Source\Services\Achievements\AutoCapstoneEligibility.cs" />
+    <Compile Include="..\..\source\Services\Metadata\CrossSourceAchievementMatcher.cs" Link="Source\Services\Metadata\CrossSourceAchievementMatcher.cs" />
+    <Compile Include="..\..\source\Services\Achievements\AutoCapstoneScope.cs" Link="Source\Services\Achievements\AutoCapstoneScope.cs" />
+    <Compile Include="..\..\source\Services\Achievements\AutoCapstoneMarkerRepair.cs" Link="Source\Services\Achievements\AutoCapstoneMarkerRepair.cs" />
+    <Compile Include="..\..\source\Services\Achievements\GameCustomDataPatches.cs" Link="Source\Services\Achievements\GameCustomDataPatches.cs" />
     <Compile Include="..\..\source\Services\Achievements\AutoCapstoneTemplate.cs" Link="Source\Services\Achievements\AutoCapstoneTemplate.cs" />
     <Compile Include="..\..\source\Services\Achievements\AutoCapstoneText.cs" Link="Source\Services\Achievements\AutoCapstoneText.cs" />
+    <Compile Include="..\..\source\Services\Achievements\AutoCapstoneTagRule.cs" Link="Source\Services\Achievements\AutoCapstoneTagRule.cs" />
     <Compile Include="..\..\source\Services\Achievements\AutoCapstoneTextRewriter.cs" Link="Source\Services\Achievements\AutoCapstoneTextRewriter.cs" />
     <Compile Include="..\..\source\Services\Achievements\CapstoneResolver.cs" Link="Source\Services\Achievements\CapstoneResolver.cs" />
     <Compile Include="..\..\source\Services\Achievements\CapstoneCompletion.cs" Link="Source\Services\Achievements\CapstoneCompletion.cs" />
@@ -158,16 +234,52 @@
     <Compile Include="..\..\source\Services\Images\CategoryDefaultImageResolver.cs" Link="Source\Services\Images\CategoryDefaultImageResolver.cs" />
     <Compile Include="..\..\source\Services\Images\CategoryArtChainResolver.cs" Link="Source\Services\Images\CategoryArtChainResolver.cs" />
     <Compile Include="..\..\source\Services\Images\DiskImageService.cs" Link="Source\Services\Images\DiskImageService.cs" />
+    <Compile Include="..\..\source\Services\Images\IconFileLinks.cs" Link="Source\Services\Images\IconFileLinks.cs" />
+    <Compile Include="..\..\source\Services\Images\IconCacheLocation.cs" Link="Source\Services\Images\IconCacheLocation.cs" />
+    <Compile Include="..\..\source\Services\Images\IconCacheWriteGate.cs" Link="Source\Services\Images\IconCacheWriteGate.cs" />
+    <Compile Include="..\..\source\Services\Images\IconCachePathRebaser.cs" Link="Source\Services\Images\IconCachePathRebaser.cs" />
+    <Compile Include="..\..\source\Services\Images\Relocation\IconCacheMovePlanner.cs" Link="Source\Services\Images\Relocation\IconCacheMovePlanner.cs" />
+    <Compile Include="..\..\source\Services\Images\Relocation\IconCacheTreeMover.cs" Link="Source\Services\Images\Relocation\IconCacheTreeMover.cs" />
+    <Compile Include="..\..\source\Services\Images\Relocation\IconCacheRelocationJournal.cs" Link="Source\Services\Images\Relocation\IconCacheRelocationJournal.cs" />
+    <Compile Include="..\..\source\Services\Images\Relocation\IconCacheRelocationService.cs" Link="Source\Services\Images\Relocation\IconCacheRelocationService.cs" />
+    <Compile Include="..\..\source\Services\Database\StoredPathMapping.cs" Link="Source\Services\Database\StoredPathMapping.cs" />
+    <Compile Include="..\..\source\Services\Database\DatabaseFileCachePrimer.cs" Link="Source\Services\Database\DatabaseFileCachePrimer.cs" />
     <Compile Include="..\..\source\Services\Images\ImageCompressionPlan.cs" Link="Source\Services\Images\ImageCompressionPlan.cs" />
     <Compile Include="..\..\source\Services\Images\ImageHeaderDimensions.cs" Link="Source\Services\Images\ImageHeaderDimensions.cs" />
     <Compile Include="..\..\source\Services\Images\ImageFormats.cs" Link="Source\Services\Images\ImageFormats.cs" />
+    <Compile Include="..\..\source\Services\Images\PackageImageFormat.cs" Link="Source\Services\Images\PackageImageFormat.cs" />
+    <Compile Include="..\..\source\Services\Images\AnimatedImageKeyframe.cs" Link="Source\Services\Images\AnimatedImageKeyframe.cs" />
     <Compile Include="..\..\source\Services\Images\WebpAnimationInfo.cs" Link="Source\Services\Images\WebpAnimationInfo.cs" />
     <Compile Include="..\..\source\Services\Images\WebpCodecProbe.cs" Link="Source\Services\Images\WebpCodecProbe.cs" />
+    <Compile Include="..\..\source\Services\Images\WebmCodecProbe.cs" Link="Source\Services\Images\WebmCodecProbe.cs" />
+    <Compile Include="..\..\source\Services\Images\Webm\WebmContainer.cs" Link="Source\Services\Images\Webm\WebmContainer.cs" />
+    <Compile Include="..\..\source\Services\Images\Webm\WebmVideoDecoder.cs" Link="Source\Services\Images\Webm\WebmVideoDecoder.cs" />
+    <Compile Include="..\..\source\Services\Images\Webm\WebmFrameDecoder.cs" Link="Source\Services\Images\Webm\WebmFrameDecoder.cs" />
+    <Compile Include="..\..\source\Services\Images\Webm\WebmStill.cs" Link="Source\Services\Images\Webm\WebmStill.cs" />
+    <Compile Include="..\..\source\Views\Helpers\ImageDropHelper.cs" Link="Source\Views\Helpers\ImageDropHelper.cs" />
+    <Compile Include="..\..\source\Views\Helpers\ClipboardImageFile.cs" Link="Source\Views\Helpers\ClipboardImageFile.cs" />
+    <Compile Include="..\..\source\Views\Helpers\FilePickTarget.cs" Link="Source\Views\Helpers\FilePickTarget.cs" />
+    <Compile Include="..\..\source\Services\Capture\MediaFoundationRuntime.cs" Link="Source\Services\Capture\MediaFoundationRuntime.cs" />
     <Compile Include="..\..\source\Services\Images\MemoryImageService.cs" Link="Source\Services\Images\MemoryImageService.cs" />
+    <Compile Include="..\..\source\Services\Images\ImagePixelSize.cs" Link="Source\Services\Images\ImagePixelSize.cs" />
     <Compile Include="..\..\source\Services\Images\RayTrack.cs" Link="Source\Services\Images\RayTrack.cs" />
     <Compile Include="..\..\source\Services\Images\RayTrackBuilder.cs" Link="Source\Services\Images\RayTrackBuilder.cs" />
     <Compile Include="..\..\source\Services\Images\RayTrackService.cs" Link="Source\Services\Images\RayTrackService.cs" />
     <Compile Include="..\..\source\Views\Helpers\AnimatedImageHelper.cs" Link="Source\Views\Helpers\AnimatedImageHelper.cs" />
+    <Compile Include="..\..\source\Views\Helpers\AsyncImage.cs" Link="Source\Views\Helpers\AsyncImage.cs" />
+    <Compile Include="..\..\source\Views\Helpers\RoundedClip.cs" Link="Source\Views\Helpers\RoundedClip.cs" />
+    <Compile Include="..\..\source\Views\Helpers\AnimationFrameRate.cs" Link="Source\Views\Helpers\AnimationFrameRate.cs" />
+    <Compile Include="..\..\source\Views\Helpers\RarityGlowPulse.cs" Link="Source\Views\Helpers\RarityGlowPulse.cs" />
+    <Compile Include="..\..\source\Views\Helpers\GlowAnimationClock.cs" Link="Source\Views\Helpers\GlowAnimationClock.cs" />
+    <Compile Include="..\..\source\Views\Helpers\GlowAnimationGate.cs" Link="Source\Views\Helpers\GlowAnimationGate.cs" />
+    <Compile Include="..\..\source\Views\Helpers\RayAnimationDriver.cs" Link="Source\Views\Helpers\RayAnimationDriver.cs" />
+    <Compile Include="..\..\source\Views\Helpers\Gif\GifCanvas.cs" Link="Source\Views\Helpers\Gif\GifCanvas.cs" />
+    <Compile Include="..\..\source\Views\Helpers\Gif\GifFrameClock.cs" Link="Source\Views\Helpers\Gif\GifFrameClock.cs" />
+    <Compile Include="..\..\source\Views\Helpers\Gif\GifImage.cs" Link="Source\Views\Helpers\Gif\GifImage.cs" />
+    <Compile Include="..\..\source\Views\Helpers\Gif\GifLzwDecoder.cs" Link="Source\Views\Helpers\Gif\GifLzwDecoder.cs" />
+    <Compile Include="..\..\source\Views\Helpers\Gif\GifPlayer.cs" Link="Source\Views\Helpers\Gif\GifPlayer.cs" />
+    <Compile Include="..\..\source\Views\Helpers\Gif\IFrameCanvas.cs" Link="Source\Views\Helpers\Gif\IFrameCanvas.cs" />
+    <Compile Include="..\..\source\Views\Helpers\Gif\WebmCanvas.cs" Link="Source\Views\Helpers\Gif\WebmCanvas.cs" />
     <Compile Include="..\..\source\Views\Helpers\NativeGifAnimation.cs" Link="Source\Views\Helpers\NativeGifAnimation.cs" />
     <Compile Include="..\..\source\Views\Helpers\SliderTrackValueMath.cs" Link="Source\Views\Helpers\SliderTrackValueMath.cs" />
     <Compile Include="..\..\source\Views\Helpers\SharedResourceDictionary.cs" Link="Source\Views\Helpers\SharedResourceDictionary.cs" />
@@ -180,7 +292,35 @@
     <Compile Include="..\..\source\Services\Achievements\AchievementSortHelper.cs" Link="Source\Services\Achievements\AchievementSortHelper.cs" />
     <Compile Include="..\..\source\Services\Achievements\AchievementCategoryFilterOrderHelper.cs" Link="Source\Services\Achievements\AchievementCategoryFilterOrderHelper.cs" />
     <Compile Include="..\..\source\Services\Achievements\AchievementOrderHelper.cs" Link="Source\Services\Achievements\AchievementOrderHelper.cs" />
-    <Compile Include="..\..\source\Services\Achievements\AchievementCategoryTypeHelper.cs" Link="Source\Services\Achievements\AchievementCategoryTypeHelper.cs" />
+    <Compile Include="..\..\source\Services\Achievements\AchievementCategoryHelper.cs" Link="Source\Services\Achievements\AchievementCategoryHelper.cs" />
+    <Compile Include="..\..\source\Services\Achievements\CategoryKindHelper.cs" Link="Source\Services\Achievements\CategoryKindHelper.cs" />
+    <Compile Include="..\..\source\Services\Achievements\AchievementTagHelper.cs" Link="Source\Services\Achievements\AchievementTagHelper.cs" />
+    <Compile Include="..\..\source\Models\Achievements\AchievementField.cs" Link="Source\Models\Achievements\AchievementField.cs" />
+    <Compile Include="..\..\source\Models\Achievements\AchievementLayerValues.cs" Link="Source\Models\Achievements\AchievementLayerValues.cs" />
+    <Compile Include="..\..\source\Services\Achievements\LayerResolver.cs" Link="Source\Services\Achievements\LayerResolver.cs" />
+    <Compile Include="..\..\source\Services\Achievements\AchievementLayers.cs" Link="Source\Services\Achievements\AchievementLayers.cs" />
+    <Compile Include="..\..\source\Services\Database\AchievementLayerSql.cs" Link="Source\Services\Database\AchievementLayerSql.cs" />
+    <Compile Include="..\..\source\Services\Database\AchievementEstimatedLayerSql.cs" Link="Source\Services\Database\AchievementEstimatedLayerSql.cs" />
+    <Compile Include="..\..\source\Services\Database\EstimatedLayerWriter.cs" Link="Source\Services\Database\EstimatedLayerWriter.cs" />
+    <Compile Include="..\..\source\Services\Database\AchievementSqlFunctions.cs" Link="Source\Services\Database\AchievementSqlFunctions.cs" />
+    <Compile Include="..\..\source\Services\Database\AchievementQuery.cs" Link="Source\Services\Database\AchievementQuery.cs" />
+    <Compile Include="..\..\source\Services\Database\AchievementQuerySql.cs" Link="Source\Services\Database\AchievementQuerySql.cs" />
+    <Compile Include="..\..\source\Services\Database\AchievementReadService.cs" Link="Source\Services\Database\AchievementReadService.cs" />
+    <Compile Include="..\..\source\Services\Database\SummaryCacheReader.cs" Link="Source\Services\Database\SummaryCacheReader.cs" />
+    <Compile Include="..\..\source\Services\Database\AchievementDataChange.cs" Link="Source\Services\Database\AchievementDataChange.cs" />
+    <Compile Include="..\..\source\Services\Database\LiveQuery.cs" Link="Source\Services\Database\LiveQuery.cs" />
+    <Compile Include="..\..\source\Services\Database\PagedRows.cs" Link="Source\Services\Database\PagedRows.cs" />
+    <Compile Include="..\..\source\Services\Database\ReadScheduler.cs" Link="Source\Services\Database\ReadScheduler.cs" />
+    <Compile Include="..\..\source\Services\Cache\AchievementDataFeed.cs" Link="Source\Services\Cache\AchievementDataFeed.cs" />
+    <Compile Include="..\..\source\Services\Database\SqlNadoSchemaManager.cs" Link="Source\Services\Database\SqlNadoSchemaManager.cs" />
+    <Compile Include="..\..\source\Services\Database\Rows\CacheMetadataRow.cs" Link="Source\Services\Database\Rows\CacheMetadataRow.cs" />
+    <Compile Include="..\..\source\Services\Achievements\AchievementTagRegistry.cs" Link="Source\Services\Achievements\AchievementTagRegistry.cs" />
+    <Compile Include="..\..\source\ViewModels\Tags\AchievementTagPresentation.cs" Link="Source\ViewModels\Tags\AchievementTagPresentation.cs" />
+    <Compile Include="..\..\source\Services\Achievements\AchievementClassificationFilter.cs" Link="Source\Services\Achievements\AchievementClassificationFilter.cs" />
+    <Compile Include="..\..\source\Services\Achievements\LegacyCategoryTypes.cs" Link="Source\Services\Achievements\LegacyCategoryTypes.cs" />
+    <Compile Include="..\..\source\Models\Achievements\AchievementTagDefinition.cs" Link="Source\Models\Achievements\AchievementTagDefinition.cs" />
+    <Compile Include="..\..\source\Models\Achievements\AchievementTally.cs" Link="Source\Models\Achievements\AchievementTally.cs" />
+    <Compile Include="..\..\source\Models\Achievements\MetadataHints.cs" Link="Source\Models\Achievements\MetadataHints.cs" />
     <Compile Include="..\..\source\Services\Achievements\OpenEditorRegistry.cs" Link="Source\Services\Achievements\OpenEditorRegistry.cs" />
     <Compile Include="..\..\source\Services\Achievements\CategoryPathHelper.cs" Link="Source\Services\Achievements\CategoryPathHelper.cs" />
     <Compile Include="..\..\source\Services\Achievements\CategoryMemberIndex.cs" Link="Source\Services\Achievements\CategoryMemberIndex.cs" />
@@ -191,16 +331,21 @@
     <Compile Include="..\..\source\Services\Achievements\CategoryMetadataRenamer.cs" Link="Source\Services\Achievements\CategoryMetadataRenamer.cs" />
     <Compile Include="..\..\source\Services\Achievements\CategoryNestPlanner.cs" Link="Source\Services\Achievements\CategoryNestPlanner.cs" />
     <Compile Include="..\..\source\Services\Achievements\CategoryNameGenerator.cs" Link="Source\Services\Achievements\CategoryNameGenerator.cs" />
+    <Compile Include="..\..\source\Services\Achievements\ICategoryMetadataWriter.cs" Link="Source\Services\Achievements\ICategoryMetadataWriter.cs" />
+    <Compile Include="..\..\source\Services\Achievements\CategoryEditSnapshot.cs" Link="Source\Services\Achievements\CategoryEditSnapshot.cs" />
+    <Compile Include="..\..\source\Services\Achievements\CategoryEditor.cs" Link="Source\Services\Achievements\CategoryEditor.cs" />
+    <Compile Include="..\..\source\ViewModels\Items\CategoryPathSegment.cs" Link="Source\ViewModels\Items\CategoryPathSegment.cs" />
     <Compile Include="..\..\source\Views\Helpers\DataGridDropZone.cs" Link="Source\Views\Helpers\DataGridDropZone.cs" />
     <Compile Include="..\..\source\Services\Achievements\ProviderCategoryPathMigration.cs" Link="Source\Services\Achievements\ProviderCategoryPathMigration.cs" />
     <Compile Include="..\..\source\Services\GameSummariesSortHelper.cs" Link="Source\Services\GameSummariesSortHelper.cs" />
+    <Compile Include="..\..\source\Services\GridSortRequestEventArgs.cs" Link="Source\Services\GridSortRequestEventArgs.cs" />
+    <Compile Include="..\..\source\Views\Helpers\DataGridSortingHelper.cs" Link="Source\Views\Helpers\DataGridSortingHelper.cs" />
     <Compile Include="..\..\source\Services\FriendSummarySortHelper.cs" Link="Source\Services\FriendSummarySortHelper.cs" />
     <Compile Include="..\..\source\Services\DisplayGridRowLimitHelper.cs" Link="Source\Services\DisplayGridRowLimitHelper.cs" />
     <Compile Include="..\..\source\Models\Achievements\ProviderKeyResolver.cs" Link="Source\Models\Achievements\ProviderKeyResolver.cs" />
     <Compile Include="..\..\source\Services\Search\SearchQuery.cs" Link="Source\Services\Search\SearchQuery.cs" />
     <Compile Include="..\..\source\Services\Search\SearchTextBuilder.cs" Link="Source\Services\Search\SearchTextBuilder.cs" />
     <Compile Include="..\..\source\Services\Search\SearchTextIndex.cs" Link="Source\Services\Search\SearchTextIndex.cs" />
-    <Compile Include="..\..\source\Services\Overview\OverviewAchievementFilters.cs" Link="Source\Services\Overview\OverviewAchievementFilters.cs" />
     <Compile Include="..\..\source\Services\Overview\OverviewGameSummaryFilters.cs" Link="Source\Services\Overview\OverviewGameSummaryFilters.cs" />
     <Compile Include="..\..\source\Services\Summaries\AchievementGameStats.cs" Link="Source\Services\Summaries\AchievementGameStats.cs" />
     <Compile Include="..\..\source\Services\Summaries\AchievementStatsAccumulator.cs" Link="Source\Services\Summaries\AchievementStatsAccumulator.cs" />
@@ -217,6 +362,8 @@
     <Compile Include="..\..\source\Providers\Settings\ProviderPathList.cs" Link="Source\Providers\Settings\ProviderPathList.cs" />
     <Compile Include="..\..\source\Providers\Settings\ProviderSettingsViewBase.cs" Link="Source\Providers\Settings\ProviderSettingsViewBase.cs" />
     <Compile Include="..\..\source\Providers\ProviderRegistry.cs" Link="Source\Providers\ProviderRegistry.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\IMetadataProvider.cs" Link="Source\Providers\Metadata\IMetadataProvider.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\MetadataLinkIds.cs" Link="Source\Providers\Metadata\MetadataLinkIds.cs" />
     <Compile Include="..\..\source\Providers\DataProviderBase.cs" Link="Source\Providers\DataProviderBase.cs" />
     <Compile Include="..\..\source\Providers\ProviderUiPolicies.cs" Link="Source\Providers\ProviderUiPolicies.cs" />
     <Compile Include="..\..\source\Providers\AchievementPageLinkContext.cs" Link="Source\Providers\AchievementPageLinkContext.cs" />
@@ -234,6 +381,8 @@
     <Compile Include="..\..\source\Providers\BattleNet\BattleNetSupport.cs" Link="Source\Providers\BattleNet\BattleNetSupport.cs" />
     <Compile Include="..\..\source\Providers\BattleNet\BattleNetSettings.cs" Link="Source\Providers\BattleNet\BattleNetSettings.cs" />
     <Compile Include="..\..\source\Providers\BattleNet\WowGameStrategy.cs" Link="Source\Providers\BattleNet\WowGameStrategy.cs" />
+    <Compile Include="..\..\source\Providers\BattleNet\WowVersion.cs" Link="Source\Providers\BattleNet\WowVersion.cs" />
+    <Compile Include="..\..\source\Providers\BattleNet\Sc2GameStrategy.cs" Link="Source\Providers\BattleNet\Sc2GameStrategy.cs" />
     <Compile Include="..\..\source\Providers\BattleNet\DataForAzerothClient.cs" Link="Source\Providers\BattleNet\DataForAzerothClient.cs" />
     <Compile Include="..\..\source\Providers\BattleNet\DataForAzerothSessionManager.cs" Link="Source\Providers\BattleNet\DataForAzerothSessionManager.cs" />
     <Compile Include="..\..\source\Providers\BattleNet\Models\BattleNetSc2Models.cs" Link="Source\Providers\BattleNet\Models\BattleNetSc2Models.cs" />
@@ -244,19 +393,42 @@
     <Compile Include="..\..\source\Providers\ShadPS4\ShadPS4ProgressReader.cs" Link="Source\Providers\ShadPS4\ShadPS4ProgressReader.cs" />
     <Compile Include="..\..\source\Providers\ShadPS4\ShadPS4MatchIdHelper.cs" Link="Source\Providers\ShadPS4\ShadPS4MatchIdHelper.cs" />
     <Compile Include="..\..\source\Providers\ShadPS4\ShadPS4Scanner.cs" Link="Source\Providers\ShadPS4\ShadPS4Scanner.cs" />
+    <Compile Include="..\..\source\Providers\ShadPS4\ZArchiveReader.cs" Link="Source\Providers\ShadPS4\ZArchiveReader.cs" />
     <Compile Include="..\..\source\Providers\RPCS3\Rpcs3Settings.cs" Link="Source\Providers\RPCS3\Rpcs3Settings.cs" />
     <Compile Include="..\..\source\Providers\RPCS3\Rpcs3DataProvider.cs" Link="Source\Providers\RPCS3\Rpcs3DataProvider.cs" />
     <Compile Include="..\..\source\Providers\RPCS3\Rpcs3InstallationContext.cs" Link="Source\Providers\RPCS3\Rpcs3InstallationContext.cs" />
     <Compile Include="..\..\source\Providers\RPCS3\Rpcs3GamesYmlReader.cs" Link="Source\Providers\RPCS3\Rpcs3GamesYmlReader.cs" />
     <Compile Include="..\..\source\Providers\RPCS3\Rpcs3MatchIdHelper.cs" Link="Source\Providers\RPCS3\Rpcs3MatchIdHelper.cs" />
     <Compile Include="..\..\source\Providers\RPCS3\Rpcs3NpCommIdExtractor.cs" Link="Source\Providers\RPCS3\Rpcs3NpCommIdExtractor.cs" />
-    <Compile Include="..\..\source\Providers\RPCS3\Rpcs3ParamSfoReader.cs" Link="Source\Providers\RPCS3\Rpcs3ParamSfoReader.cs" />
+    <Compile Include="..\..\source\Providers\PlayStationTrophies\ParamSfoReader.cs" Link="Source\Providers\PlayStationTrophies\ParamSfoReader.cs" />
     <Compile Include="..\..\source\Providers\RPCS3\Rpcs3Scanner.cs" Link="Source\Providers\RPCS3\Rpcs3Scanner.cs" />
     <Compile Include="..\..\source\Providers\RPCS3\Rpcs3SerialNpwrBridge.cs" Link="Source\Providers\RPCS3\Rpcs3SerialNpwrBridge.cs" />
     <Compile Include="..\..\source\Providers\RPCS3\Rpcs3TrophyParser.cs" Link="Source\Providers\RPCS3\Rpcs3TrophyParser.cs" />
     <Compile Include="..\..\source\Providers\RPCS3\Rpcs3VfsYmlReader.cs" Link="Source\Providers\RPCS3\Rpcs3VfsYmlReader.cs" />
-    <Compile Include="..\..\source\Providers\RPCS3\Rpcs3TrpArchiveReader.cs" Link="Source\Providers\RPCS3\Rpcs3TrpArchiveReader.cs" />
-    <Compile Include="..\..\source\Providers\RPCS3\Models\Rpcs3Trophy.cs" Link="Source\Providers\RPCS3\Models\Rpcs3Trophy.cs" />
+    <Compile Include="..\..\source\Providers\PlayStationTrophies\TrpArchiveReader.cs" Link="Source\Providers\PlayStationTrophies\TrpArchiveReader.cs" />
+    <Compile Include="..\..\source\Providers\PlayStationTrophies\NpTrophy.cs" Link="Source\Providers\PlayStationTrophies\NpTrophy.cs" />
+    <Compile Include="..\..\source\Providers\PlayStationTrophies\TrophyConfParser.cs" Link="Source\Providers\PlayStationTrophies\TrophyConfParser.cs" />
+    <Compile Include="..\..\source\Providers\Vita3K\Vita3KDataProvider.cs" Link="Source\Providers\Vita3K\Vita3KDataProvider.cs" />
+    <Compile Include="..\..\source\Providers\Vita3K\Vita3KInstallationContext.cs" Link="Source\Providers\Vita3K\Vita3KInstallationContext.cs" />
+    <Compile Include="..\..\source\Providers\Vita3K\Vita3KMatchIdHelper.cs" Link="Source\Providers\Vita3K\Vita3KMatchIdHelper.cs" />
+    <Compile Include="..\..\source\Providers\Vita3K\Vita3KScanner.cs" Link="Source\Providers\Vita3K\Vita3KScanner.cs" />
+    <Compile Include="..\..\source\Providers\Vita3K\Vita3KSettings.cs" Link="Source\Providers\Vita3K\Vita3KSettings.cs" />
+    <Compile Include="..\..\source\Providers\Vita3K\Vita3KTitleIdResolver.cs" Link="Source\Providers\Vita3K\Vita3KTitleIdResolver.cs" />
+    <Compile Include="..\..\source\Providers\Vita3K\Vita3KTropusrReader.cs" Link="Source\Providers\Vita3K\Vita3KTropusrReader.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftAccounts.cs" Link="Source\Providers\Minecraft\MinecraftAccounts.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftAdvancementCatalog.cs" Link="Source\Providers\Minecraft\MinecraftAdvancementCatalog.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftDataProvider.cs" Link="Source\Providers\Minecraft\MinecraftDataProvider.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftGameResolver.cs" Link="Source\Providers\Minecraft\MinecraftGameResolver.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftIconExtractor.cs" Link="Source\Providers\Minecraft\MinecraftIconExtractor.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftModelResolver.cs" Link="Source\Providers\Minecraft\MinecraftModelResolver.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftLogWatcher.cs" Link="Source\Providers\Minecraft\MinecraftLogWatcher.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftLiveLanguage.cs" Link="Source\Providers\Minecraft\MinecraftLiveLanguage.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftBlockRenderer.cs" Link="Source\Providers\Minecraft\MinecraftBlockRenderer.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftPaths.cs" Link="Source\Providers\Minecraft\MinecraftPaths.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftProgressReader.cs" Link="Source\Providers\Minecraft\MinecraftProgressReader.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftResourceSource.cs" Link="Source\Providers\Minecraft\MinecraftResourceSource.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftScanner.cs" Link="Source\Providers\Minecraft\MinecraftScanner.cs" />
+    <Compile Include="..\..\source\Providers\Minecraft\MinecraftSettings.cs" Link="Source\Providers\Minecraft\MinecraftSettings.cs" />
     <Compile Include="..\..\source\Providers\Hoyoverse\HoyoverseDataProvider.cs" Link="Source\Providers\Hoyoverse\HoyoverseDataProvider.cs" />
     <Compile Include="..\..\source\Providers\Hoyoverse\HoyoverseGameCatalog.cs" Link="Source\Providers\Hoyoverse\HoyoverseGameCatalog.cs" />
     <Compile Include="..\..\source\Providers\Hoyoverse\HoyoverseScanner.cs" Link="Source\Providers\Hoyoverse\HoyoverseScanner.cs" />
@@ -273,6 +445,7 @@
     <Compile Include="..\..\source\Providers\RetroAchievements\RetroAchievementsCategoryImagePlanner.cs" Link="Source\Providers\RetroAchievements\RetroAchievementsCategoryImagePlanner.cs" />
     <Compile Include="..\..\source\Providers\RetroAchievements\RetroAchievementsSubsetTitleResolver.cs" Link="Source\Providers\RetroAchievements\RetroAchievementsSubsetTitleResolver.cs" />
     <Compile Include="..\..\source\Providers\RetroAchievements\RaConsoleIdResolver.cs" Link="Source\Providers\RetroAchievements\RaConsoleIdResolver.cs" />
+    <Compile Include="..\..\source\Providers\RetroAchievements\RetroAchievementsGameSearch.cs" Link="Source\Providers\RetroAchievements\RetroAchievementsGameSearch.cs" />
     <Compile Include="..\..\source\Providers\RetroAchievements\EmulatorLog\RaEmulatorLogParseProfile.cs" Link="Source\Providers\RetroAchievements\EmulatorLog\RaEmulatorLogParseProfile.cs" />
     <Compile Include="..\..\source\Providers\RetroAchievements\EmulatorLog\RaEmulatorLogSession.cs" Link="Source\Providers\RetroAchievements\EmulatorLog\RaEmulatorLogSession.cs" />
     <Compile Include="..\..\source\Providers\RetroAchievements\EmulatorLog\RaEmulatorLogReader.cs" Link="Source\Providers\RetroAchievements\EmulatorLog\RaEmulatorLogReader.cs" />
@@ -324,7 +497,14 @@
     <Compile Include="..\..\source\Providers\Exophase\ExophaseFriendPlatformMatcher.cs" Link="Source\Providers\Exophase\ExophaseFriendPlatformMatcher.cs" />
     <Compile Include="..\..\source\Providers\Exophase\ExophaseGameNameMatcher.cs" Link="Source\Providers\Exophase\ExophaseGameNameMatcher.cs" />
     <Compile Include="..\..\source\Common\StringSimilarity.cs" Link="Source\Common\StringSimilarity.cs" />
+    <Compile Include="..\..\source\Common\StringCoalesce.cs" Link="Source\Common\StringCoalesce.cs" />
+    <Compile Include="..\..\source\Common\KeySequenceMatcher.cs" Link="Source\Common\KeySequenceMatcher.cs" />
+    <Compile Include="..\..\source\Common\LruCache.cs" Link="Source\Common\LruCache.cs" />
+    <Compile Include="..\..\source\Common\InPageFetch.cs" Link="Source\Common\InPageFetch.cs" />
     <Compile Include="..\..\source\Common\GameNameNormalizer.cs" Link="Source\Common\GameNameNormalizer.cs" />
+    <Compile Include="..\..\source\Services\GameSearch\IGameSearchSource.cs" Link="Source\Services\GameSearch\IGameSearchSource.cs" />
+    <Compile Include="..\..\source\Services\GameSearch\GameSearchRanking.cs" Link="Source\Services\GameSearch\GameSearchRanking.cs" />
+    <Compile Include="..\..\source\ViewModels\GameSearchViewModel.cs" Link="Source\ViewModels\GameSearchViewModel.cs" />
     <Compile Include="..\..\source\Providers\Xbox\XboxTitleIdResolver.cs" Link="Source\Providers\Xbox\XboxTitleIdResolver.cs" />
     <Compile Include="..\..\source\Providers\Xenia\XeniaSettings.cs" Link="Source\Providers\Xenia\XeniaSettings.cs" />
     <Compile Include="..\..\source\Providers\Xenia\XeniaTitleIdHelper.cs" Link="Source\Providers\Xenia\XeniaTitleIdHelper.cs" />
@@ -344,10 +524,18 @@
     <Compile Include="..\..\source\Providers\Manual\ManualDisplayPlatformResolver.cs" Link="Source\Providers\Manual\ManualDisplayPlatformResolver.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamAPIClient.cs" Link="Source\Providers\Steam\SteamAPIClient.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamCommunityPageParser.cs" Link="Source\Providers\Steam\SteamCommunityPageParser.cs" />
+    <Compile Include="..\..\source\Providers\Steam\SteamSsrPayload.cs" Link="Source\Providers\Steam\SteamSsrPayload.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamAchievementApiNameResolver.cs" Link="Source\Providers\Steam\SteamAchievementApiNameResolver.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamWebAuthSession.cs" Link="Source\Providers\Steam\SteamWebAuthSession.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamWebApiTokenResolver.cs" Link="Source\Providers\Steam\SteamWebApiTokenResolver.cs" />
     <Compile Include="..\..\source\Providers\Exophase\ExophaseApiClient.cs" Link="Source\Providers\Exophase\ExophaseApiClient.cs" />
+    <Compile Include="..\..\source\Providers\Exophase\ExophaseGamePageParser.cs" Link="Source\Providers\Exophase\ExophaseGamePageParser.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\Exophase\ExophaseMetadataBranch.cs" Link="Source\Providers\Metadata\Exophase\ExophaseMetadataBranch.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\TrueGaming\TrueGamingPageParser.cs" Link="Source\Providers\Metadata\TrueGaming\TrueGamingPageParser.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\TrueGaming\TrueGamingLinks.cs" Link="Source\Providers\Metadata\TrueGaming\TrueGamingLinks.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\TrueGaming\TrueGamingPageSet.cs" Link="Source\Providers\Metadata\TrueGaming\TrueGamingPageSet.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\TrueGaming\TrueGamingPageStore.cs" Link="Source\Providers\Metadata\TrueGaming\TrueGamingPageStore.cs" />
+    <Compile Include="..\..\source\Providers\Metadata\TrueGaming\TrueGamingFlags.cs" Link="Source\Providers\Metadata\TrueGaming\TrueGamingFlags.cs" />
     <Compile Include="..\..\source\Providers\Exophase\ExophaseSteamAppIdParser.cs" Link="Source\Providers\Exophase\ExophaseSteamAppIdParser.cs" />
     <Compile Include="..\..\source\Providers\ISessionManager.cs" Link="Source\Providers\ISessionManager.cs" />
     <Compile Include="..\..\source\Providers\PSN\PsnAuthModels.cs" Link="Source\Providers\PSN\PsnAuthModels.cs" />
@@ -355,11 +543,17 @@
     <Compile Include="..\..\source\Providers\PSN\PsnSettings.cs" Link="Source\Providers\PSN\PsnSettings.cs" />
     <Compile Include="..\..\source\Providers\Steam\Models\SteamApiResponseModels.cs" Link="Source\Providers\Steam\Models\SteamApiResponseModels.cs" />
     <Compile Include="..\..\source\Providers\Steam\Models\SteamResponseModels.cs" Link="Source\Providers\Steam\Models\SteamResponseModels.cs" />
+    <Compile Include="..\..\source\Providers\Steam\Models\SteamApiResult.cs" Link="Source\Providers\Steam\Models\SteamApiResult.cs" />
+    <Compile Include="..\..\source\Providers\Steam\SteamAchievementsSsrParser.cs" Link="Source\Providers\Steam\SteamAchievementsSsrParser.cs" />
+    <Compile Include="..\..\source\Providers\Steam\SteamAchievementSetMapper.cs" Link="Source\Providers\Steam\SteamAchievementSetMapper.cs" />
+    <Compile Include="..\..\source\Providers\Steam\SteamCategoryLabels.cs" Link="Source\Providers\Steam\SteamCategoryLabels.cs" />
+    <Compile Include="..\..\source\Providers\Steam\SteamCategoryArtDownloader.cs" Link="Source\Providers\Steam\SteamCategoryArtDownloader.cs" />
     <Compile Include="..\..\source\Common\ObservableObject.cs" Link="Source\Common\ObservableObject.cs" />
     <Compile Include="..\..\source\Common\BulkObservableCollection.cs" Link="Source\Common\BulkObservableCollection.cs" />
     <Compile Include="..\..\source\Common\AsyncCommand.cs" Link="Source\Common\AsyncCommand.cs" />
     <Compile Include="..\..\source\Common\CommandBase.cs" Link="Source\Common\CommandBase.cs" />
     <Compile Include="..\..\source\Common\CollectionHelper.cs" Link="Source\Common\CollectionHelper.cs" />
+    <Compile Include="..\..\source\Common\EmptyFolders.cs" Link="Source\Common\EmptyFolders.cs" />
     <Compile Include="..\..\source\Common\DateTimeUtilities.cs" Link="Source\Common\DateTimeUtilities.cs" />
     <Compile Include="..\..\source\Common\DispatcherExtensions.cs" Link="Source\Common\DispatcherExtensions.cs" />
     <Compile Include="..\..\source\Common\LeakWatch.cs" Link="Source\Common\LeakWatch.cs" />
@@ -381,26 +575,47 @@
     <Compile Include="..\..\source\ViewModels\Items\FriendAchievementDisplayItem.cs" Link="Source\ViewModels\Items\FriendAchievementDisplayItem.cs" />
     <Compile Include="..\..\source\ViewModels\Items\FriendGameSummaryItem.cs" Link="Source\ViewModels\Items\FriendGameSummaryItem.cs" />
     <Compile Include="..\..\source\ViewModels\Items\FriendSummaryItem.cs" Link="Source\ViewModels\Items\FriendSummaryItem.cs" />
+    <Compile Include="..\..\source\ViewModels\Items\PlaceholderRows.cs" Link="Source\ViewModels\Items\PlaceholderRows.cs" />
     <Compile Include="..\..\source\ViewModels\IOverviewRefreshHeaderViewModel.cs" Link="Source\ViewModels\IOverviewRefreshHeaderViewModel.cs" />
     <Compile Include="..\..\source\ViewModels\RefreshHeaderProgressTracker.cs" Link="Source\ViewModels\RefreshHeaderProgressTracker.cs" />
     <Compile Include="..\..\source\Models\Settings\PersistedSettingsSubscription.cs" Link="Source\Models\Settings\PersistedSettingsSubscription.cs" />
     <Compile Include="..\..\source\Models\Settings\UnlockSoundTier.cs" Link="Source\Models\Settings\UnlockSoundTier.cs" />
+    <Compile Include="..\..\source\Models\Settings\NotificationRenderMode.cs" Link="Source\Models\Settings\NotificationRenderMode.cs" />
+    <Compile Include="..\..\source\Models\Settings\RarityIconOverrideSettings.cs" Link="Source\Models\Settings\RarityIconOverrideSettings.cs" />
+    <Compile Include="..\..\source\Models\Settings\OfficialSanProfiles.cs" Link="Source\Models\Settings\OfficialSanProfiles.cs" />
     <Compile Include="..\..\source\ViewModels\FriendsOverviewViewModel.cs" Link="Source\ViewModels\FriendsOverviewViewModel.cs" />
+    <Compile Include="..\..\source\ViewModels\FriendSurfaceControlBars.cs" Link="Source\ViewModels\FriendSurfaceControlBars.cs" />
+    <Compile Include="..\..\source\ViewModels\ViewFriendsAchievementsViewModel.cs" Link="Source\ViewModels\ViewFriendsAchievementsViewModel.cs" />
+    <Compile Include="..\..\source\Services\Showcase\ShowcaseControlBarStateStore.cs" Link="Source\Services\Showcase\ShowcaseControlBarStateStore.cs" />
     <Compile Include="..\..\source\ViewModels\Items\CategoryStatsScope.cs" Link="Source\ViewModels\Items\CategoryStatsScope.cs" />
     <Compile Include="..\..\source\ViewModels\Items\CategoryTreeShape.cs" Link="Source\ViewModels\Items\CategoryTreeShape.cs" />
     <Compile Include="..\..\source\ViewModels\Items\GameSummaryItem.cs" Link="Source\ViewModels\Items\GameSummaryItem.cs" />
     <Compile Include="..\..\source\ViewModels\AchievementGridControlBarAdapter.cs" Link="Source\ViewModels\AchievementGridControlBarAdapter.cs" />
     <Compile Include="..\..\source\ViewModels\FriendCompareController.cs" Link="Source\ViewModels\FriendCompareController.cs" />
+    <Compile Include="..\..\source\ViewModels\FriendCompareControllerBase.cs" Link="Source\ViewModels\FriendCompareControllerBase.cs" />
     <Compile Include="..\..\source\ViewModels\IGridCompareSource.cs" Link="Source\ViewModels\IGridCompareSource.cs" />
     <Compile Include="..\..\source\ViewModels\FriendVsFriendCompareController.cs" Link="Source\ViewModels\FriendVsFriendCompareController.cs" />
+    <Compile Include="..\..\source\ViewModels\LibraryFriendCompareController.cs" Link="Source\ViewModels\LibraryFriendCompareController.cs" />
     <Compile Include="..\..\source\ViewModels\CrossGameAchievementControlBarAdapter.cs" Link="Source\ViewModels\CrossGameAchievementControlBarAdapter.cs" />
     <Compile Include="..\..\source\ViewModels\GameSummaryGridControlBarAdapter.cs" Link="Source\ViewModels\GameSummaryGridControlBarAdapter.cs" />
     <Compile Include="..\..\source\ViewModels\SharedControlBarAdapter.cs" Link="Source\ViewModels\SharedControlBarAdapter.cs" />
+    <Compile Include="..\..\source\ViewModels\GridControlBarSurfaceState.cs" Link="Source\ViewModels\GridControlBarSurfaceState.cs" />
+    <Compile Include="..\..\source\ViewModels\RarityTrophyControlBarFilters.cs" Link="Source\ViewModels\RarityTrophyControlBarFilters.cs" />
+    <Compile Include="..\..\source\ViewModels\TagControlBarFilter.cs" Link="Source\ViewModels\TagControlBarFilter.cs" />
+    <Compile Include="..\..\source\ViewModels\Showcase\Widgets\TimelineControlBarAdapter.cs" Link="Source\ViewModels\Showcase\Widgets\TimelineControlBarAdapter.cs" />
+    <Compile Include="..\..\source\ViewModels\Showcase\Widgets\ChartControlBarAdapter.cs" Link="Source\ViewModels\Showcase\Widgets\ChartControlBarAdapter.cs" />
+    <Compile Include="..\..\source\ViewModels\Showcase\Widgets\ActivityCalendarControlBarAdapter.cs" Link="Source\ViewModels\Showcase\Widgets\ActivityCalendarControlBarAdapter.cs" />
+    <Compile Include="..\..\source\ViewModels\Showcase\Widgets\PieControlBarAdapter.cs" Link="Source\ViewModels\Showcase\Widgets\PieControlBarAdapter.cs" />
+    <Compile Include="..\..\source\ViewModels\Showcase\Widgets\StatisticsControlBarAdapter.cs" Link="Source\ViewModels\Showcase\Widgets\StatisticsControlBarAdapter.cs" />
+    <Compile Include="..\..\source\ViewModels\Showcase\Widgets\SlideshowControlBarAdapter.cs" Link="Source\ViewModels\Showcase\Widgets\SlideshowControlBarAdapter.cs" />
     <Compile Include="..\..\source\ViewModels\Showcase\Widgets\ShowcaseControlBarStates.cs" Link="Source\ViewModels\Showcase\Widgets\ShowcaseControlBarStates.cs" />
     <Compile Include="..\..\source\ViewModels\Items\GridControlBarModels.cs" Link="Source\ViewModels\Items\GridControlBarModels.cs" />
+    <Compile Include="..\..\source\ViewModels\Items\GridControlBarOrder.cs" Link="Source\ViewModels\Items\GridControlBarOrder.cs" />
     <Compile Include="..\..\source\ViewModels\Items\ProviderPlatformFilter.cs" Link="Source\ViewModels\Items\ProviderPlatformFilter.cs" />
     <Compile Include="..\..\source\ViewModels\ScoreCardViewModel.cs" Link="Source\ViewModels\ScoreCardViewModel.cs" />
+    <Compile Include="..\..\source\ViewModels\Items\BadgeCountItem.cs" Link="Source\ViewModels\Items\BadgeCountItem.cs" />
     <Compile Include="..\..\source\ViewModels\Showcase\Widgets\ScoreHistoryAxis.cs" Link="Source\ViewModels\Showcase\Widgets\ScoreHistoryAxis.cs" />
+    <Compile Include="..\..\source\ViewModels\Showcase\Widgets\GameMosaicTileLayout.cs" Link="Source\ViewModels\Showcase\Widgets\GameMosaicTileLayout.cs" />
     <Compile Include="..\..\source\ViewModels\Items\ScoreSegmentViewModel.cs" Link="Source\ViewModels\Items\ScoreSegmentViewModel.cs" />
     <Compile Include="..\..\source\ViewModels\Items\ManualAchievementEditItem.cs" Link="Source\ViewModels\Items\ManualAchievementEditItem.cs" />
     <Compile Include="..\..\source\ViewModels\AchievementToastViewModel.cs" Link="Source\ViewModels\AchievementToastViewModel.cs" />
@@ -412,6 +627,8 @@
     <Compile Include="..\..\source\Views\Converters\ImageFitDimensionConverter.cs" Link="Source\Views\Converters\ImageFitDimensionConverter.cs" />
     <Compile Include="..\..\source\Views\Converters\ProviderIconConverter.cs" Link="Source\Views\Converters\ProviderIconConverter.cs" />
     <Compile Include="..\..\source\Views\Converters\AchievementStatusToolTipConverter.cs" Link="Source\Views\Converters\AchievementStatusToolTipConverter.cs" />
+    <Compile Include="..\..\source\Views\Converters\ScrollBarThumbViewportConverter.cs" Link="Source\Views\Converters\ScrollBarThumbViewportConverter.cs" />
+    <Compile Include="..\..\source\Views\Converters\NullableNumericTextConverters.cs" Link="Source\Views\Converters\NullableNumericTextConverters.cs" />
     <Compile Include="..\..\source\Models\AuthOutcome.cs" Link="Source\Models\AuthOutcome.cs" />
     <Compile Include="..\..\source\Models\AuthProbeResult.cs" Link="Source\Models\AuthProbeResult.cs" />
     <Compile Include="..\..\source\Models\CacheDeltaEventArgs.cs" Link="Source\Models\CacheDeltaEventArgs.cs" />
@@ -425,14 +642,73 @@
     <Compile Include="..\..\source\Models\SelectedGameBindingContext.cs" Link="Source\Models\SelectedGameBindingContext.cs" />
     <Compile Include="..\..\source\Models\Friends\FriendModels.cs" Link="Source\Models\Friends\FriendModels.cs" />
     <Compile Include="..\..\source\Models\Settings\AchievementHotkeyGesture.cs" Link="Source\Models\Settings\AchievementHotkeyGesture.cs" />
+    <Compile Include="..\..\source\Models\Settings\ControllerHotkeyGesture.cs" Link="Source\Models\Settings\ControllerHotkeyGesture.cs" />
+    <Compile Include="..\..\source\Services\UI\Controller\ControllerChords.cs" Link="Source\Services\UI\Controller\ControllerChords.cs" />
     <Compile Include="..\..\source\Models\Settings\FriendSettingsEntry.cs" Link="Source\Models\Settings\FriendSettingsEntry.cs" />
     <Compile Include="..\..\source\Models\Settings\ManageSidebarStatGroups.cs" Link="Source\Models\Settings\ManageSidebarStatGroups.cs" />
     <Compile Include="..\..\source\Models\Settings\PersistedSettings.cs" Link="Source\Models\Settings\PersistedSettings.cs" />
+    <Compile Include="..\..\source\Models\Settings\LibraryLink.cs" Link="Source\Models\Settings\LibraryLink.cs" />
     <Compile Include="..\..\source\Models\Settings\PersistedSettings.GridCompatibility.cs" Link="Source\Models\Settings\PersistedSettings.GridCompatibility.cs" />
+    <Compile Include="..\..\source\Models\Settings\PersistedSettings.Metadata.cs" Link="Source\Models\Settings\PersistedSettings.Metadata.cs" />
+    <Compile Include="..\..\source\Models\Settings\PersistedSettings.ScreenCapture.cs" Link="Source\Models\Settings\PersistedSettings.ScreenCapture.cs" />
+    <Compile Include="..\..\source\Models\Settings\MetadataConsoleVersion.cs" Link="Source\Models\Settings\MetadataConsoleVersion.cs" />
+    <Compile Include="..\..\source\Models\Settings\MetadataLinkData.cs" Link="Source\Models\Settings\MetadataLinkData.cs" />
+    <Compile Include="..\..\source\Models\Settings\LinkedFileSchema.cs" Link="Source\Models\Settings\LinkedFileSchema.cs" />
+    <Compile Include="..\..\source\Models\Settings\LinkedFileLink.cs" Link="Source\Models\Settings\LinkedFileLink.cs" />
+    <Compile Include="..\..\source\Services\DelimitedTextReader.cs" Link="Source\Services\DelimitedTextReader.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileTable.cs" Link="Source\Services\LinkedFiles\LinkedFileTable.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileTextDecoder.cs" Link="Source\Services\LinkedFiles\LinkedFileTextDecoder.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileTableReaders.cs" Link="Source\Services\LinkedFiles\LinkedFileTableReaders.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\Readers\DelimitedTableReader.cs" Link="Source\Services\LinkedFiles\Readers\DelimitedTableReader.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\Readers\JsonTableReader.cs" Link="Source\Services\LinkedFiles\Readers\JsonTableReader.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\Readers\TomlTableReader.cs" Link="Source\Services\LinkedFiles\Readers\TomlTableReader.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\Readers\XlsxTableReader.cs" Link="Source\Services\LinkedFiles\Readers\XlsxTableReader.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\Readers\XmlTableReader.cs" Link="Source\Services\LinkedFiles\Readers\XmlTableReader.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\Readers\IniTableReader.cs" Link="Source\Services\LinkedFiles\Readers\IniTableReader.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\Readers\BinaryTableReader.cs" Link="Source\Services\LinkedFiles\Readers\BinaryTableReader.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileValueParser.cs" Link="Source\Services\LinkedFiles\LinkedFileValueParser.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileMatcher.cs" Link="Source\Services\LinkedFiles\LinkedFileMatcher.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileMatchFinder.cs" Link="Source\Services\LinkedFiles\LinkedFileMatchFinder.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileApplier.cs" Link="Source\Services\LinkedFiles\LinkedFileApplier.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileColumnGuesser.cs" Link="Source\Services\LinkedFiles\LinkedFileColumnGuesser.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileSchemaValidator.cs" Link="Source\Services\LinkedFiles\LinkedFileSchemaValidator.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileSchemaStore.cs" Link="Source\Services\LinkedFiles\LinkedFileSchemaStore.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFilePassScope.cs" Link="Source\Services\LinkedFiles\LinkedFilePassScope.cs" />
+    <Compile Include="..\..\source\Services\LinkedFiles\LinkedFileBaselineGuard.cs" Link="Source\Services\LinkedFiles\LinkedFileBaselineGuard.cs" />
+    <Compile Include="..\..\source\ViewModels\Items\LinkedFileItems.cs" Link="Source\ViewModels\Items\LinkedFileItems.cs" />
+    <Compile Include="..\..\source\ViewModels\ManageAchievements\MatchPickerItem.cs" Link="Source\ViewModels\ManageAchievements\MatchPickerItem.cs" />
+    <Compile Include="..\..\source\ViewModels\LinkedFileStatusText.cs" Link="Source\ViewModels\LinkedFileStatusText.cs" />
+    <Compile Include="..\..\source\ViewModels\AchievementSpoilerMask.cs" Link="Source\ViewModels\AchievementSpoilerMask.cs" />
+    <Compile Include="..\..\source\ViewModels\LinkedFileMappingViewModel.cs" Link="Source\ViewModels\LinkedFileMappingViewModel.cs" />
+    <Compile Include="..\..\source\ViewModels\LinkedFileMappingViewModel.Achievements.cs" Link="Source\ViewModels\LinkedFileMappingViewModel.Achievements.cs" />
+    <Compile Include="..\..\source\ViewModels\LinkedFileMappingViewModel.Match.cs" Link="Source\ViewModels\LinkedFileMappingViewModel.Match.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataLinkStore.cs" Link="Source\Services\Metadata\MetadataLinkStore.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataStateStore.cs" Link="Source\Services\Metadata\MetadataStateStore.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataSourcePageStore.cs" Link="Source\Services\Metadata\MetadataSourcePageStore.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataFolderRetirement.cs" Link="Source\Services\Metadata\MetadataFolderRetirement.cs" />
+    <Compile Include="..\..\source\Services\Cache\IMetadataStateDatabase.cs" Link="Source\Services\Cache\IMetadataStateDatabase.cs" />
+    <Compile Include="..\..\source\Services\Database\Rows\MetadataStateRows.cs" Link="Source\Services\Database\Rows\MetadataStateRows.cs" />
+    <Compile Include="..\..\source\Services\GameCustomData\CapstoneArtRecordRow.cs" Link="Source\Services\GameCustomData\CapstoneArtRecordRow.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataSourceSnapshotStore.cs" Link="Source\Services\Metadata\MetadataSourceSnapshotStore.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataOverlay.cs" Link="Source\Services\Metadata\MetadataOverlay.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataRunTimings.cs" Link="Source\Services\Metadata\MetadataRunTimings.cs" />
+    <Compile Include="..\..\source\Services\Metadata\DataLayers.cs" Link="Source\Services\Metadata\DataLayers.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataListFetch.cs" Link="Source\Services\Metadata\MetadataListFetch.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataPageSearch.cs" Link="Source\Services\Metadata\MetadataPageSearch.cs" />
+    <Compile Include="..\..\source\Services\Metadata\EnglishTitlePairing.cs" Link="Source\Services\Metadata\EnglishTitlePairing.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataPageCandidate.cs" Link="Source\Services\Metadata\MetadataPageCandidate.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataPageChoice.cs" Link="Source\Services\Metadata\MetadataPageChoice.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataSubGame.cs" Link="Source\Services\Metadata\MetadataSubGame.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataFoundNames.cs" Link="Source\Services\Metadata\MetadataFoundNames.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataLookupHealth.cs" Link="Source\Services\Metadata\MetadataLookupHealth.cs" />
+    <Compile Include="..\..\source\Services\Metadata\MetadataLinkResolver.cs" Link="Source\Services\Metadata\MetadataLinkResolver.cs" />
     <Compile Include="..\..\source\Models\Settings\PersistedSettings.GridCompatibility.Notifications.cs" Link="Source\Models\Settings\PersistedSettings.GridCompatibility.Notifications.cs" />
     <Compile Include="..\..\source\Models\Settings\PersistedSettings.ForkCompatibility.cs" Link="Source\Models\Settings\PersistedSettings.ForkCompatibility.cs" />
-    <Compile Include="..\..\source\Models\Settings\ProgressBadgeSource.cs" Link="Source\Models\Settings\ProgressBadgeSource.cs" />
+    <Compile Include="..\..\source\Models\Settings\PersistedSettings.EstimatedValues.cs" Link="Source\Models\Settings\PersistedSettings.EstimatedValues.cs" />
+    <Compile Include="..\..\source\Models\Settings\ProgressDetailStyle.cs" Link="Source\Models\Settings\ProgressDetailStyle.cs" />
+    <Compile Include="..\..\source\Models\Settings\CompletionBadgeKind.cs" Link="Source\Models\Settings\CompletionBadgeKind.cs" />
     <Compile Include="..\..\source\Models\Settings\ProviderNotificationOverride.cs" Link="Source\Models\Settings\ProviderNotificationOverride.cs" />
+    <Compile Include="..\..\source\Models\Settings\GameNotificationOverrides.cs" Link="Source\Models\Settings\GameNotificationOverrides.cs" />
     <Compile Include="..\..\source\Models\Settings\FrameVignetteStyle.cs" Link="Source\Models\Settings\FrameVignetteStyle.cs" />
     <Compile Include="..\..\source\Models\Settings\NotificationLineEmphasis.cs" Link="Source\Models\Settings\NotificationLineEmphasis.cs" />
     <Compile Include="..\..\source\Models\Settings\NotificationKind.cs" Link="Source\Models\Settings\NotificationKind.cs" />
@@ -440,7 +716,6 @@
     <Compile Include="..\..\source\Models\Settings\NotificationStyleSettingsMigration.cs" Link="Source\Models\Settings\NotificationStyleSettingsMigration.cs" />
     <Compile Include="..\..\source\Models\Settings\RecordingEnums.cs" Link="Source\Models\Settings\RecordingEnums.cs" />
     <Compile Include="..\..\source\Models\Settings\ScreenshotResolution.cs" Link="Source\Models\Settings\ScreenshotResolution.cs" />
-    <Compile Include="..\..\source\Models\Settings\SanScreenshotView.cs" Link="Source\Models\Settings\SanScreenshotView.cs" />
     <Compile Include="..\..\source\Models\Settings\RarityColorSettings.cs" Link="Source\Models\Settings\RarityColorSettings.cs" />
     <Compile Include="..\..\source\Models\Settings\UnlockSoundSettings.cs" Link="Source\Models\Settings\UnlockSoundSettings.cs" />
     <Compile Include="..\..\source\Models\Settings\ResourceOverrideDescriptor.cs" Link="Source\Models\Settings\ResourceOverrideDescriptor.cs" />
@@ -455,17 +730,26 @@
     <Compile Include="..\..\source\Models\Settings\FriendNameDisplayMode.cs" Link="Source\Models\Settings\FriendNameDisplayMode.cs" />
     <Compile Include="..\..\source\Models\Settings\PlaytimeDisplayMode.cs" Link="Source\Models\Settings\PlaytimeDisplayMode.cs" />
     <Compile Include="..\..\source\Models\Settings\CategoryCompletionBadgeMode.cs" Link="Source\Models\Settings\CategoryCompletionBadgeMode.cs" />
+    <Compile Include="..\..\source\Models\Settings\IconScaleMode.cs" Link="Source\Models\Settings\IconScaleMode.cs" />
+    <Compile Include="..\..\source\Models\Settings\CategoryColumnDisplay.cs" Link="Source\Models\Settings\CategoryColumnDisplay.cs" />
     <Compile Include="..\..\source\Models\Settings\ToastScreenCorner.cs" Link="Source\Models\Settings\ToastScreenCorner.cs" />
+    <Compile Include="..\..\source\Models\Settings\ToastHorizontalAlignment.cs" Link="Source\Models\Settings\ToastHorizontalAlignment.cs" />
+    <Compile Include="..\..\source\Models\Settings\ToastMotion.cs" Link="Source\Models\Settings\ToastMotion.cs" />
     <Compile Include="..\..\source\Models\Settings\GridVerticalAlignment.cs" Link="Source\Models\Settings\GridVerticalAlignment.cs" />
     <Compile Include="..\..\source\Models\Settings\CompactListSortMode.cs" Link="Source\Models\Settings\CompactListSortMode.cs" />
+    <Compile Include="..\..\source\Models\Settings\AchievementNameColorSource.cs" Link="Source\Models\Settings\AchievementNameColorSource.cs" />
+    <Compile Include="..\..\source\Models\Settings\AchievementTagDisplay.cs" Link="Source\Models\Settings\AchievementTagDisplay.cs" />
+    <Compile Include="..\..\source\Models\Settings\AchievementStatusColorMode.cs" Link="Source\Models\Settings\AchievementStatusColorMode.cs" />
     <Compile Include="..\..\source\Models\Settings\GameSummariesSortMode.cs" Link="Source\Models\Settings\GameSummariesSortMode.cs" />
     <Compile Include="..\..\source\Models\Settings\GamesOverviewSortMode.cs" Link="Source\Models\Settings\GamesOverviewSortMode.cs" />
     <Compile Include="..\..\source\Models\Settings\FriendSummariesSortMode.cs" Link="Source\Models\Settings\FriendSummariesSortMode.cs" />
     <Compile Include="..\..\source\Models\Settings\GridOptions.cs" Link="Source\Models\Settings\GridOptions.cs" />
+    <Compile Include="..\..\source\Models\Settings\GridSortColumns.cs" Link="Source\Models\Settings\GridSortColumns.cs" />
     <Compile Include="..\..\source\Views\Settings\Controls\GridDisplaySurfaces.cs" Link="Source\Views\Settings\Controls\GridDisplaySurfaces.cs" />
     <Compile Include="..\..\source\Models\Settings\OverviewSettingsMigration.cs" Link="Source\Models\Settings\OverviewSettingsMigration.cs" />
     <Compile Include="..\..\source\Models\Settings\GridOptionsSettingsMigration.cs" Link="Source\Models\Settings\GridOptionsSettingsMigration.cs" />
     <Compile Include="..\..\source\Models\Settings\AppearanceSettingsMigration.cs" Link="Source\Models\Settings\AppearanceSettingsMigration.cs" />
+    <Compile Include="..\..\source\Models\Settings\MetadataSettingsMigration.cs" Link="Source\Models\Settings\MetadataSettingsMigration.cs" />
     <Compile Include="..\..\source\Models\Settings\UnlockSoundSettingsMigration.cs" Link="Source\Models\Settings\UnlockSoundSettingsMigration.cs" />
     <Compile Include="..\..\source\Models\Settings\StartPageWidgetKind.cs" Link="Source\Models\Settings\StartPageWidgetKind.cs" />
     <Compile Include="..\..\source\Models\Settings\StartPageWidgetSettings.cs" Link="Source\Models\Settings\StartPageWidgetSettings.cs" />
@@ -474,28 +758,40 @@
     <Compile Include="..\..\source\Services\Showcase\ShowcaseGeometry.cs" Link="Source\Services\Showcase\ShowcaseGeometry.cs" />
     <Compile Include="..\..\source\Services\Showcase\ShowcaseLayoutService.cs" Link="Source\Services\Showcase\ShowcaseLayoutService.cs" />
     <Compile Include="..\..\source\Services\Showcase\ShowcaseLayoutService.Tracks.cs" Link="Source\Services\Showcase\ShowcaseLayoutService.Tracks.cs" />
+    <Compile Include="..\..\source\Services\Showcase\OverviewMiniShowcaseLayout.cs" Link="Source\Services\Showcase\OverviewMiniShowcaseLayout.cs" />
     <Compile Include="..\..\source\Services\Showcase\ShowcasePagePortableStore.cs" Link="Source\Services\Showcase\ShowcasePagePortableStore.cs" />
     <Compile Include="..\..\source\Services\Showcase\ShowcaseImageStore.cs" Link="Source\Services\Showcase\ShowcaseImageStore.cs" />
     <Compile Include="..\..\source\Views\Controls\ClampedDesiredSizeGrid.cs" Link="Source\Views\Controls\ClampedDesiredSizeGrid.cs" />
     <Compile Include="..\..\source\Views\Controls\OverlayLayoutHost.cs" Link="Source\Views\Controls\OverlayLayoutHost.cs" />
+    <Compile Include="..\..\source\Views\Controls\ControlBarLayoutPanel.cs" Link="Source\Views\Controls\ControlBarLayoutPanel.cs" />
+    <Compile Include="..\..\source\Views\Controls\CenteredWrapPanel.cs" Link="Source\Views\Controls\CenteredWrapPanel.cs" />
+    <Compile Include="..\..\source\Views\Helpers\TagChipLayout.cs" Link="Source\Views\Helpers\TagChipLayout.cs" />
+    <Compile Include="..\..\source\Services\UI\IcoFontCatalog.cs" Link="Source\Services\UI\IcoFontCatalog.cs" />
+    <Compile Include="..\..\source\Services\UI\CaptureVisibilityPolicy.cs" Link="Source\Services\UI\CaptureVisibilityPolicy.cs" />
     <Compile Include="..\..\source\Services\Showcase\ShowcasePinService.cs" Link="Source\Services\Showcase\ShowcasePinService.cs" />
     <Compile Include="..\..\source\Services\Showcase\ShowcaseWidgetProjectionService.cs" Link="Source\Services\Showcase\ShowcaseWidgetProjectionService.cs" />
     <Compile Include="..\..\source\Services\Showcase\ShowcaseProfileResolver.cs" Link="Source\Services\Showcase\ShowcaseProfileResolver.cs" />
     <Compile Include="..\..\source\Services\Showcase\GameCapstoneRarityResolver.cs" Link="Source\Services\Showcase\GameCapstoneRarityResolver.cs" />
     <Compile Include="..\..\source\Models\Settings\AchievementOverride.cs" Link="Source\Models\Settings\AchievementOverride.cs" />
     <Compile Include="..\..\source\Models\Achievements\IAchievementOverrideTarget.cs" Link="Source\Models\Achievements\IAchievementOverrideTarget.cs" />
-    <Compile Include="..\..\source\Services\Achievements\AchievementOverrideApplier.cs" Link="Source\Services\Achievements\AchievementOverrideApplier.cs" />
     <Compile Include="..\..\source\ViewModels\ManageAchievements\AchievementEditorFieldRules.cs" Link="Source\ViewModels\ManageAchievements\AchievementEditorFieldRules.cs" />
     <Compile Include="..\..\source\ViewModels\ManageAchievements\AchievementCustomization.cs" Link="Source\ViewModels\ManageAchievements\AchievementCustomization.cs" />
     <Compile Include="..\..\source\ViewModels\ManageAchievements\ManageOverviewSummaryBuilder.cs" Link="Source\ViewModels\ManageAchievements\ManageOverviewSummaryBuilder.cs" />
     <Compile Include="..\..\source\Models\Settings\CapstoneAssignment.cs" Link="Source\Models\Settings\CapstoneAssignment.cs" />
     <Compile Include="..\..\source\Models\Settings\GameCustomDataFile.cs" Link="Source\Models\Settings\GameCustomDataFile.cs" />
+    <Compile Include="..\..\source\Models\Settings\RuleClaim.cs" Link="Source\Models\Settings\RuleClaim.cs" />
+    <Compile Include="..\..\source\Services\Rules\RuleReconciler.cs" Link="Source\Services\Rules\RuleReconciler.cs" />
+    <Compile Include="..\..\source\Services\Rules\FilterExclusionRuleService.cs" Link="Source\Services\Rules\FilterExclusionRuleService.cs" />
     <Compile Include="..\..\source\Models\Settings\GameCustomDataPortableFile.cs" Link="Source\Models\Settings\GameCustomDataPortableFile.cs" />
+    <Compile Include="..\..\source\Models\Settings\PortableGameKey.cs" Link="Source\Models\Settings\PortableGameKey.cs" />
     <Compile Include="..\..\source\Models\Settings\CustomAchievementDefinition.cs" Link="Source\Models\Settings\CustomAchievementDefinition.cs" />
     <Compile Include="..\..\source\Models\Settings\CustomProviderDefinition.cs" Link="Source\Models\Settings\CustomProviderDefinition.cs" />
     <Compile Include="..\..\source\Services\CustomProviders\CustomProviderKeys.cs" Link="Source\Services\CustomProviders\CustomProviderKeys.cs" />
     <Compile Include="..\..\source\Services\CustomProviders\SvgGeometryImporter.cs" Link="Source\Services\CustomProviders\SvgGeometryImporter.cs" />
     <Compile Include="..\..\source\Models\Settings\OverviewPieSmallSliceMode.cs" Link="Source\Models\Settings\OverviewPieSmallSliceMode.cs" />
+    <Compile Include="..\..\source\Models\Settings\PieCenterMode.cs" Link="Source\Models\Settings\PieCenterMode.cs" />
+    <Compile Include="..\..\source\Models\Settings\PieLegendPosition.cs" Link="Source\Models\Settings\PieLegendPosition.cs" />
+    <Compile Include="..\..\source\Models\Settings\ScoreCardBadgePosition.cs" Link="Source\Models\Settings\ScoreCardBadgePosition.cs" />
     <Compile Include="..\..\source\Models\Settings\SettingsExtensions.cs" Link="Source\Models\Settings\SettingsExtensions.cs" />
     <Compile Include="..\..\source\Models\AchievementUnlockedEventArgs.cs" Link="Source\Models\AchievementUnlockedEventArgs.cs" />
     <Compile Include="..\..\source\Models\Achievements\UnlockCaptureRarityFilter.cs" Link="Source\Models\Achievements\UnlockCaptureRarityFilter.cs" />
@@ -507,29 +803,49 @@
     <Compile Include="..\..\source\Services\Achievements\TimelineBucketing.cs" Link="Source\Services\Achievements\TimelineBucketing.cs" />
     <Compile Include="..\..\source\Services\Achievements\TimelineAxisTicks.cs" Link="Source\Services\Achievements\TimelineAxisTicks.cs" />
     <Compile Include="..\..\source\Services\Overview\UnlockDayCounts.cs" Link="Source\Services\Overview\UnlockDayCounts.cs" />
+    <Compile Include="..\..\source\Services\Achievements\UnlockStreaks.cs" Link="Source\Services\Achievements\UnlockStreaks.cs" />
+    <Compile Include="..\..\source\Models\YearReview\YearReviewModels.cs" Link="Source\Models\YearReview\YearReviewModels.cs" />
+    <Compile Include="..\..\source\Services\YearReview\YearReviewBuilder.cs" Link="Source\Services\YearReview\YearReviewBuilder.cs" />
+    <Compile Include="..\..\source\Services\Overview\TimelinePlatformSeries.cs" Link="Source\Services\Overview\TimelinePlatformSeries.cs" />
+    <Compile Include="..\..\source\Services\Overview\TimelineTierSeries.cs" Link="Source\Services\Overview\TimelineTierSeries.cs" />
+    <Compile Include="..\..\source\Services\Overview\OverviewLinkedSnapshots.cs" Link="Source\Services\Overview\OverviewLinkedSnapshots.cs" />
+    <Compile Include="..\..\source\Services\Achievements\TimelineSeriesCounts.cs" Link="Source\Services\Achievements\TimelineSeriesCounts.cs" />
     <Compile Include="..\..\source\Services\Overview\OverviewDataSnapshot.cs" Link="Source\Services\Overview\OverviewDataSnapshot.cs" />
+    <Compile Include="..\..\source\Services\Overview\CompletionBreakdown.cs" Link="Source\Services\Overview\CompletionBreakdown.cs" />
+    <Compile Include="..\..\source\Services\Overview\ProgressFilterChoices.cs" Link="Source\Services\Overview\ProgressFilterChoices.cs" />
     <Compile Include="..\..\source\Services\Overview\UnlockNextCandidateSelector.cs" Link="Source\Services\Overview\UnlockNextCandidateSelector.cs" />
-    <Compile Include="..\..\source\Services\StartPage\StartPageDataCoordinator.cs" Link="Source\Services\StartPage\StartPageDataCoordinator.cs" />
     <Compile Include="..\..\source\Services\Widgets\WidgetDataCoordinator.cs" Link="Source\Services\Widgets\WidgetDataCoordinator.cs" />
     <Compile Include="..\..\source\Services\StartPage\StartPageViewCatalog.cs" Link="Source\Services\StartPage\StartPageViewCatalog.cs" />
     <Compile Include="..\..\source\Models\Achievements\AchievementIconResolver.cs" Link="Source\Models\Achievements\AchievementIconResolver.cs" />
     <Compile Include="..\..\source\Models\Tagging\TaggingSettings.cs" Link="Source\Models\Tagging\TaggingSettings.cs" />
     <Compile Include="..\..\source\Models\Tagging\TagType.cs" Link="Source\Models\Tagging\TagType.cs" />
+    <Compile Include="..\..\source\Models\Tagging\CustomizationArea.cs" Link="Source\Models\Tagging\CustomizationArea.cs" />
+    <Compile Include="..\..\source\Models\Tagging\CustomizationTagAreas.cs" Link="Source\Models\Tagging\CustomizationTagAreas.cs" />
+    <Compile Include="..\..\source\Services\GameCustomData\CustomizationAreaClassifier.cs" Link="Source\Services\GameCustomData\CustomizationAreaClassifier.cs" />
     <Compile Include="..\..\source\Services\Tagging\DefaultTagNameCatalog.cs" Link="Source\Services\Tagging\DefaultTagNameCatalog.cs" />
+    <Compile Include="..\..\source\Services\Tagging\ManagedLibraryField.cs" Link="Source\Services\Tagging\ManagedLibraryField.cs" />
+    <Compile Include="..\..\source\Services\Tagging\LibraryFieldSyncTarget.cs" Link="Source\Services\Tagging\LibraryFieldSyncTarget.cs" />
     <Compile Include="..\..\source\Services\Localization\LocalizedDefaultStringCatalog.cs" Link="Source\Services\Localization\LocalizedDefaultStringCatalog.cs" />
     <Compile Include="..\..\source\Services\UI\NotificationHeaderTextService.cs" Link="Source\Services\UI\NotificationHeaderTextService.cs" />
     <Compile Include="..\..\source\Services\UI\NotificationStyleResolver.cs" Link="Source\Services\UI\NotificationStyleResolver.cs" />
     <Compile Include="..\..\source\Models\Settings\ThemeMigrationCacheEntry.cs" Link="Source\Models\Settings\ThemeMigrationCacheEntry.cs" />
     <Compile Include="..\..\source\Models\Settings\ManualAchievementLink.cs" Link="Source\Models\Settings\ManualAchievementLink.cs" />
     <Compile Include="..\..\source\Models\Achievements\AchievementRarityResolver.cs" Link="Source\Models\Achievements\AchievementRarityResolver.cs" />
+    <Compile Include="..\..\source\Models\Achievements\RaritySource.cs" Link="Source\Models\Achievements\RaritySource.cs" />
     <Compile Include="..\..\source\Models\Achievements\RarityAppearanceHelper.cs" Link="Source\Models\Achievements\RarityAppearanceHelper.cs" />
     <Compile Include="..\..\source\Models\Achievements\RarityAppearanceHelper.RayGlow.cs" Link="Source\Models\Achievements\RarityAppearanceHelper.RayGlow.cs" />
     <Compile Include="..\..\source\Views\Controls\RayGlow\RayArrowLayout.cs" Link="Source\Views\Controls\RayGlow\RayArrowLayout.cs" />
+    <Compile Include="..\..\source\Views\Controls\RayGlow\RayQuadRasterizer.cs" Link="Source\Views\Controls\RayGlow\RayQuadRasterizer.cs" />
     <Compile Include="..\..\source\Models\Achievements\AchievementRarityStats.cs" Link="Source\Models\Achievements\AchievementRarityStats.cs" />
     <Compile Include="..\..\source\Models\Achievements\AchievementRarityStatsCombiner.cs" Link="Source\Models\Achievements\AchievementRarityStatsCombiner.cs" />
     <Compile Include="..\..\source\Models\Achievements\AchievementCompletionPercentCalculator.cs" Link="Source\Models\Achievements\AchievementCompletionPercentCalculator.cs" />
     <Compile Include="..\..\source\Models\Achievements\Scoring\AchievementLevelCurveSettings.cs" Link="Source\Models\Achievements\Scoring\AchievementLevelCurveSettings.cs" />
     <Compile Include="..\..\source\Models\Achievements\Scoring\AchievementLevelCalculator.cs" Link="Source\Models\Achievements\Scoring\AchievementLevelCalculator.cs" />
+    <Compile Include="..\..\source\Models\Achievements\Scoring\ScoreCardType.cs" Link="Source\Models\Achievements\Scoring\ScoreCardType.cs" />
+    <Compile Include="..\..\source\Models\Achievements\Scoring\PlatformScoreTotals.cs" Link="Source\Models\Achievements\Scoring\PlatformScoreTotals.cs" />
+    <Compile Include="..\..\source\Models\Achievements\Scoring\PointsFamilies.cs" Link="Source\Models\Achievements\Scoring\PointsFamilies.cs" />
+    <Compile Include="..\..\source\Models\Achievements\Scoring\ScoreCardChoices.cs" Link="Source\Models\Achievements\Scoring\ScoreCardChoices.cs" />
+    <Compile Include="..\..\source\Services\Achievements\PointsFamilyNames.cs" Link="Source\Services\Achievements\PointsFamilyNames.cs" />
     <Compile Include="..\..\source\Models\Achievements\Scoring\AchievementLevelSnapshot.cs" Link="Source\Models\Achievements\Scoring\AchievementLevelSnapshot.cs" />
     <Compile Include="..\..\source\Models\Achievements\Scoring\AchievementRank.cs" Link="Source\Models\Achievements\Scoring\AchievementRank.cs" />
     <Compile Include="..\..\source\Models\Achievements\Scoring\AchievementRankDebugRow.cs" Link="Source\Models\Achievements\Scoring\AchievementRankDebugRow.cs" />
@@ -543,6 +859,7 @@
     <Compile Include="..\..\source\Models\ThemeIntegration\DynamicThemeViewState.cs" Link="Source\Models\ThemeIntegration\DynamicThemeViewState.cs" />
     <Compile Include="..\..\source\Models\ThemeIntegration\LegacyThemeBindings.cs" Link="Source\Models\ThemeIntegration\LegacyThemeBindings.cs" />
     <Compile Include="..\..\source\Models\ThemeIntegration\LibraryRuntimeState.cs" Link="Source\Models\ThemeIntegration\LibraryRuntimeState.cs" />
+    <Compile Include="..\..\source\Models\ThemeIntegration\PointsScoreItem.cs" Link="Source\Models\ThemeIntegration\PointsScoreItem.cs" />
     <Compile Include="..\..\source\Models\ThemeIntegration\FriendRuntimeState.cs" Link="Source\Models\ThemeIntegration\FriendRuntimeState.cs" />
     <Compile Include="..\..\source\Models\ThemeIntegration\ModernThemeBindings.cs" Link="Source\Models\ThemeIntegration\ModernThemeBindings.cs" />
     <Compile Include="..\..\source\Models\ThemeIntegration\SelectedGameRuntimeState.cs" Link="Source\Models\ThemeIntegration\SelectedGameRuntimeState.cs" />
@@ -551,14 +868,18 @@
     <Compile Include="..\..\source\Views\Helpers\ContextMenuStyleHelper.cs" Link="Source\Views\Helpers\ContextMenuStyleHelper.cs" />
     <Compile Include="..\..\source\Views\Helpers\DataGridHoverScrollBarBehavior.cs" Link="Source\Views\Helpers\DataGridHoverScrollBarBehavior.cs" />
     <Compile Include="..\..\source\Views\Helpers\DataGridColumnLayoutService.cs" Link="Source\Views\Helpers\DataGridColumnLayoutService.cs" />
+    <Compile Include="..\..\source\Views\Helpers\SelectorSearch.cs" Link="Source\Views\Helpers\SelectorSearch.cs" />
     <Compile Include="..\..\source\Views\Helpers\DataGridColumnGripperBehavior.cs" Link="Source\Views\Helpers\DataGridColumnGripperBehavior.cs" />
     <Compile Include="..\..\source\Views\Helpers\ColumnResizeWidthAdorner.cs" Link="Source\Views\Helpers\ColumnResizeWidthAdorner.cs" />
     <Compile Include="..\..\source\Views\Helpers\ColumnWidthNormalization.cs" Link="Source\Views\Helpers\ColumnWidthNormalization.cs" />
     <Compile Include="..\..\source\Views\Helpers\ColumnSizingPlanner.cs" Link="Source\Views\Helpers\ColumnSizingPlanner.cs" />
     <Compile Include="..\..\source\Views\Helpers\GridAlignmentMapping.cs" Link="Source\Views\Helpers\GridAlignmentMapping.cs" />
+    <Compile Include="..\..\source\Views\Helpers\MarkdownEditing.cs" Link="Source\Views\Helpers\MarkdownEditing.cs" />
     <Compile Include="..\..\source\Views\Helpers\VisualTreeHelpers.cs" Link="Source\Views\Helpers\VisualTreeHelpers.cs" />
     <Compile Include="..\..\source\Services\ThemeIntegration\LibraryRuntimeStateBuilder.cs" Link="Source\Services\ThemeIntegration\LibraryRuntimeStateBuilder.cs" />
     <Compile Include="..\..\source\Services\ThemeIntegration\SelectedGameRuntimeStateBuilder.cs" Link="Source\Services\ThemeIntegration\SelectedGameRuntimeStateBuilder.cs" />
+    <Compile Include="..\..\source\Services\ThemeIntegration\AchievementTagStatsBuilder.cs" Link="Source\Services\ThemeIntegration\AchievementTagStatsBuilder.cs" />
+    <Compile Include="..\..\source\Models\ThemeIntegration\AchievementTagStats.cs" Link="Source\Models\ThemeIntegration\AchievementTagStats.cs" />
     <Compile Include="..\..\source\Services\ThemeIntegration\DynamicThemeFilterEvaluator.cs" Link="Source\Services\ThemeIntegration\DynamicThemeFilterEvaluator.cs" />
     <Compile Include="..\..\source\Models\ThemeIntegration\DynamicThemeFilterExpression.cs" Link="Source\Models\ThemeIntegration\DynamicThemeFilterExpression.cs" />
     <Compile Include="..\..\source\Services\ThemeIntegration\DynamicThemeLabels.cs" Link="Source\Services\ThemeIntegration\DynamicThemeLabels.cs" />
@@ -577,16 +898,19 @@
     <Compile Include="..\..\source\Services\Refresh\RebuildOutcome.cs" Link="Source\Services\Refresh\RebuildOutcome.cs" />
     <Compile Include="..\..\source\Services\Refresh\RefreshRequestPlanner.cs" Link="Source\Services\Refresh\RefreshRequestPlanner.cs" />
     <Compile Include="..\..\source\Services\Refresh\RefreshRuntime.cs" Link="Source\Services\Refresh\RefreshRuntime.cs" />
+    <Compile Include="..\..\source\Services\Refresh\RefreshRuntime.SantodanPolling.cs" Link="Source\Services\Refresh\RefreshRuntime.SantodanPolling.cs" />
     <Compile Include="..\..\source\Services\Refresh\FriendRefreshCoordinator.cs" Link="Source\Services\Refresh\FriendRefreshCoordinator.cs" />
     <Compile Include="..\..\source\Services\Refresh\FriendRefreshWorkPolicy.cs" Link="Source\Services\Refresh\FriendRefreshWorkPolicy.cs" />
+    <Compile Include="..\..\source\Services\Refresh\SteamExophaseOwnershipSupplement.cs" Link="Source\Services\Refresh\SteamExophaseOwnershipSupplement.cs" />
     <Compile Include="..\..\source\Services\Refresh\RefreshStateManager.cs" Link="Source\Services\Refresh\RefreshStateManager.cs" />
     <Compile Include="..\..\source\Services\Refresh\TargetSelectionResolver.cs" Link="Source\Services\Refresh\TargetSelectionResolver.cs" />
     <Compile Include="..\..\source\Services\Logging\RealtimePollingLogScope.cs" Link="Source\Services\Logging\RealtimePollingLogScope.cs" />
     <Compile Include="..\..\source\Services\ProgressReporting\ProgressReportingService.cs" Link="Source\Services\ProgressReporting\ProgressReportingService.cs" />
     <Compile Include="..\..\source\Services\ProgressReporting\RefreshProgressReporter.cs" Link="Source\Services\ProgressReporting\RefreshProgressReporter.cs" />
     <Compile Include="..\..\source\Services\Friends\FriendCacheModels.cs" Link="Source\Services\Friends\FriendCacheModels.cs" />
-    <Compile Include="..\..\source\Services\Friends\FriendsOverviewDataCoordinator.cs" Link="Source\Services\Friends\FriendsOverviewDataCoordinator.cs" />
-    <Compile Include="..\..\source\Services\Friends\FriendsOverviewDerivations.cs" Link="Source\Services\Friends\FriendsOverviewDerivations.cs" />
+    <Compile Include="..\..\source\Services\Friends\FriendsOverviewLists.cs" Link="Source\Services\Friends\FriendsOverviewLists.cs" />
+    <Compile Include="..\..\source\Services\Friends\FriendListsSource.cs" Link="Source\Services\Friends\FriendListsSource.cs" />
+    <Compile Include="..\..\source\Services\Friends\FriendsOverviewReads.cs" Link="Source\Services\Friends\FriendsOverviewReads.cs" />
     <Compile Include="..\..\source\Services\Friends\FriendDisplayNameResolver.cs" Link="Source\Services\Friends\FriendDisplayNameResolver.cs" />
     <Compile Include="..\..\source\Services\Friends\FriendOverviewProjection.cs" Link="Source\Services\Friends\FriendOverviewProjection.cs" />
     <Compile Include="..\..\source\Services\Friends\FriendImageCacheKeys.cs" Link="Source\Services\Friends\FriendImageCacheKeys.cs" />
@@ -594,6 +918,8 @@
     <Compile Include="..\..\source\Services\ThemeMigration\ControlMappings.cs" Link="Source\Services\ThemeMigration\ControlMappings.cs" />
     <Compile Include="..\..\source\Services\ThemeMigration\CustomMigrationSelection.cs" Link="Source\Services\ThemeMigration\CustomMigrationSelection.cs" />
     <Compile Include="..\..\source\Services\ThemeMigration\MigrationMode.cs" Link="Source\Services\ThemeMigration\MigrationMode.cs" />
+    <Compile Include="..\..\source\Services\ThemeMigration\ThemeDiscoveryService.SantodanCache.cs" Link="Source\Services\ThemeMigration\ThemeDiscoveryService.SantodanCache.cs" />
+    <Compile Include="..\..\source\Services\ThemeMigration\ThemeDiscoveryCache.cs" Link="Source\Services\ThemeMigration\ThemeDiscoveryCache.cs" />
     <Compile Include="..\..\source\Services\ThemeMigration\ThemeDiscoveryService.cs" Link="Source\Services\ThemeMigration\ThemeDiscoveryService.cs" />
     <Compile Include="..\..\source\Services\ThemeMigration\ThemeMigrationResult.cs" Link="Source\Services\ThemeMigration\ThemeMigrationResult.cs" />
     <Compile Include="..\..\source\Services\ThemeMigration\ThemeMigrationService.cs" Link="Source\Services\ThemeMigration\ThemeMigrationService.cs" />
@@ -604,8 +930,12 @@
     <Compile Include="..\..\source\Common\MonotonicUtcClock.cs" Link="Source\Common\MonotonicUtcClock.cs" />
     <Compile Include="..\..\source\Common\ServerClockOffset.cs" Link="Source\Common\ServerClockOffset.cs" />
     <Compile Include="..\..\source\Services\Capture\ToastOverlayTrack.cs" Link="Source\Services\Capture\ToastOverlayTrack.cs" />
+    <Compile Include="..\..\source\Services\Capture\ToastBlurPatch.cs" Link="Source\Services\Capture\ToastBlurPatch.cs" />
+    <Compile Include="..\..\source\Services\Capture\BoxBlur.cs" Link="Source\Services\Capture\BoxBlur.cs" />
+    <Compile Include="..\..\source\Services\Capture\LiveBackdropMath.cs" Link="Source\Services\Capture\LiveBackdropMath.cs" />
     <Compile Include="..\..\source\Services\Capture\OverlayBlitMath.cs" Link="Source\Services\Capture\OverlayBlitMath.cs" />
     <Compile Include="..\..\source\Services\Capture\FrameChromeImage.cs" Link="Source\Services\Capture\FrameChromeImage.cs" />
+    <Compile Include="..\..\source\Services\Capture\FrameChromeAnimation.cs" Link="Source\Services\Capture\FrameChromeAnimation.cs" />
     <Compile Include="..\..\source\Services\Capture\FramedClipTiming.cs" Link="Source\Services\Capture\FramedClipTiming.cs" />
     <Compile Include="..\..\source\Services\Capture\StaticNv12Overlay.cs" Link="Source\Services\Capture\StaticNv12Overlay.cs" />
     <Compile Include="..\..\source\Services\Capture\ToastOverlayExportMath.cs" Link="Source\Services\Capture\ToastOverlayExportMath.cs" />
@@ -620,14 +950,66 @@
     <Compile Include="..\..\source\Services\Recording\HapticEndpointClassifier.cs" Link="Source\Services\Recording\HapticEndpointClassifier.cs" />
     <Compile Include="..\..\source\Services\Recording\ChimeCompositeDecision.cs" Link="Source\Services\Recording\ChimeCompositeDecision.cs" />
     <Compile Include="..\..\source\Services\Recording\SurroundDownmix.cs" Link="Source\Services\Recording\SurroundDownmix.cs" />
-    <Compile Include="..\..\source\Services\UI\ControllerPadIds.cs" Link="Source\Services\UI\ControllerPadIds.cs" />
+    <Compile Include="..\..\source\Services\UI\Controller\ControllerPadIds.cs" Link="Source\Services\UI\Controller\ControllerPadIds.cs" />
     <Compile Include="..\..\source\Services\UI\GameWindowRanking.cs" Link="Source\Services\UI\GameWindowRanking.cs" />
     <Compile Include="..\..\source\Services\UI\AchievementHotkeyTargetResolver.cs" Link="Source\Services\UI\AchievementHotkeyTargetResolver.cs" />
     <Compile Include="..\..\source\Services\UI\AchievementToastTemplateResolver.cs" Link="Source\Services\UI\AchievementToastTemplateResolver.cs" />
+    <Compile Include="..\..\source\Services\UI\XamlTemplateSanitizer.cs" Link="Source\Services\UI\XamlTemplateSanitizer.cs" />
+    <Compile Include="..\..\source\Common\PortablePackage.cs" Link="Source\Common\PortablePackage.cs" />
     <Compile Include="..\..\source\Services\UI\UnlockSoundResolver.cs" Link="Source\Services\UI\UnlockSoundResolver.cs" />
+    <Compile Include="..\..\source\Services\Sound\UnlockSoundPortableStore.cs" Link="Source\Services\Sound\UnlockSoundPortableStore.cs" />
+    <Compile Include="..\..\source\Services\Workshop\BundlePortableStore.cs" Link="Source\Services\Workshop\BundlePortableStore.cs" />
+    <Compile Include="..\..\source\Services\Workshop\ColorPackPortableStore.cs" Link="Source\Services\Workshop\ColorPackPortableStore.cs" />
+    <Compile Include="..\..\source\Services\Workshop\PackagePresetStore.cs" Link="Source\Services\Workshop\PackagePresetStore.cs" />
+    <Compile Include="..\..\source\Views\Controls\GlyphIcon.cs" Link="Source\Views\Controls\GlyphIcon.cs" />
+    <Compile Include="..\..\source\Common\HttpClientFactory.cs" Link="Source\Common\HttpClientFactory.cs" />
+    <Compile Include="..\..\source\Services\Workshop\WorkshopModels.cs" Link="Source\Services\Workshop\WorkshopModels.cs" />
+    <Compile Include="..\..\source\Services\Workshop\WorkshopClient.cs" Link="Source\Services\Workshop\WorkshopClient.cs" />
+    <Compile Include="..\..\source\Services\Workshop\WorkshopIdentityStore.cs" Link="Source\Services\Workshop\WorkshopIdentityStore.cs" />
+    <Compile Include="..\..\source\Services\Workshop\WorkshopBaselineStore.cs" Link="Source\Services\Workshop\WorkshopBaselineStore.cs" />
+    <Compile Include="..\..\source\Services\Workshop\WorkshopGameMatcher.cs" Link="Source\Services\Workshop\WorkshopGameMatcher.cs" />
+    <Compile Include="..\..\source\Services\Workshop\WorkshopSubmissionClient.cs" Link="Source\Services\Workshop\WorkshopSubmissionClient.cs" />
+    <Compile Include="..\..\source\Services\Workshop\WorkshopStatsClient.cs" Link="Source\Services\Workshop\WorkshopStatsClient.cs" />
+    <Compile Include="..\..\source\Services\Workshop\WorkshopStatsStore.cs" Link="Source\Services\Workshop\WorkshopStatsStore.cs" />
+    <Compile Include="..\..\source\Services\Workshop\WorkshopTags.cs" Link="Source\Services\Workshop\WorkshopTags.cs" />
+    <Compile Include="..\..\source\ViewModels\Workshop\WorkshopItemViewModel.cs" Link="Source\ViewModels\Workshop\WorkshopItemViewModel.cs" />
+    <Compile Include="..\..\source\Services\Workshop\GameCustomDataThreeWayMerge.cs" Link="Source\Services\Workshop\GameCustomDataThreeWayMerge.cs" />
+    <Compile Include="..\..\source\Services\Workshop\Preview\GameCustomDataPreviewDiff.cs" Link="Source\Services\Workshop\Preview\GameCustomDataPreviewDiff.cs" />
+    <Compile Include="..\..\source\Services\Workshop\Preview\GameCustomDataPreviewDiffBuilder.cs" Link="Source\Services\Workshop\Preview\GameCustomDataPreviewDiffBuilder.cs" />
+    <Compile Include="..\..\source\Services\Workshop\Preview\GameCustomDataPreviewSource.cs" Link="Source\Services\Workshop\Preview\GameCustomDataPreviewSource.cs" />
+    <Compile Include="..\..\source\Services\Workshop\Preview\WorkshopPreviewContext.cs" Link="Source\Services\Workshop\Preview\WorkshopPreviewContext.cs" />
+    <Compile Include="..\..\source\Services\Workshop\Preview\WorkshopPreviewModel.cs" Link="Source\Services\Workshop\Preview\WorkshopPreviewModel.cs" />
+    <Compile Include="..\..\source\Services\Workshop\Preview\WorkshopPreviewModelBuilder.cs" Link="Source\Services\Workshop\Preview\WorkshopPreviewModelBuilder.cs" />
+    <Compile Include="..\..\source\Services\Library\JsonThreeWayMerge.cs" Link="Source\Services\Library\JsonThreeWayMerge.cs" />
+    <Compile Include="..\..\source\Services\Library\LibraryModels.cs" Link="Source\Services\Library\LibraryModels.cs" />
+    <Compile Include="..\..\source\Services\Library\LibraryStore.cs" Link="Source\Services\Library\LibraryStore.cs" />
+    <Compile Include="..\..\source\Services\Library\LibraryMigration.cs" Link="Source\Services\Library\LibraryMigration.cs" />
+    <Compile Include="..\..\source\Services\Library\LibraryFolderMigration.cs" Link="Source\Services\Library\LibraryFolderMigration.cs" />
+    <Compile Include="..\..\source\Services\Library\LibraryTargetKeys.cs" Link="Source\Services\Library\LibraryTargetKeys.cs" />
+    <Compile Include="..\..\source\Services\Library\LibraryTargetNavigation.cs" Link="Source\Services\Library\LibraryTargetNavigation.cs" />
+    <Compile Include="..\..\source\Models\Settings\SettingsNavigationRequest.cs" Link="Source\Models\Settings\SettingsNavigationRequest.cs" />
+    <Compile Include="..\..\source\Models\Settings\NotificationSurface.cs" Link="Source\Models\Settings\NotificationSurface.cs" />
+    <Compile Include="..\..\source\Services\Library\GameLinkStore.cs" Link="Source\Services\Library\GameLinkStore.cs" />
+    <Compile Include="..\..\source\Services\Library\GameDataLinkService.cs" Link="Source\Services\Library\GameDataLinkService.cs" />
+    <Compile Include="..\..\source\Services\Library\LibraryBaselineStore.cs" Link="Source\Services\Library\LibraryBaselineStore.cs" />
+    <Compile Include="..\..\source\Services\Library\ILibraryAdapter.cs" Link="Source\Services\Library\ILibraryAdapter.cs" />
+    <Compile Include="..\..\source\Services\Library\LibraryApplyService.cs" Link="Source\Services\Library\LibraryApplyService.cs" />
+    <Compile Include="..\..\source\Services\Library\ColorsLibraryAdapter.cs" Link="Source\Services\Library\ColorsLibraryAdapter.cs" />
+    <Compile Include="..\..\source\Services\Library\SoundsLibraryAdapter.cs" Link="Source\Services\Library\SoundsLibraryAdapter.cs" />
+    <Compile Include="..\..\source\Services\Library\SoundsLibraryTargets.cs" Link="Source\Services\Library\SoundsLibraryTargets.cs" />
+    <Compile Include="..\..\source\Services\Sound\UnlockSoundScope.cs" Link="Source\Services\Sound\UnlockSoundScope.cs" />
+    <Compile Include="..\..\source\Services\Library\ILibraryPackageFolder.cs" Link="Source\Services\Library\ILibraryPackageFolder.cs" />
+    <Compile Include="..\..\source\Services\Library\LibraryUpdateService.cs" Link="Source\Services\Library\LibraryUpdateService.cs" />
+    <Compile Include="..\..\source\Services\Library\LibraryFileTokens.cs" Link="Source\Services\Library\LibraryFileTokens.cs" />
+    <Compile Include="..\..\source\Services\Library\ILibraryTargetResolver.cs" Link="Source\Services\Library\ILibraryTargetResolver.cs" />
+    <Compile Include="..\..\source\Services\Library\NotificationStyleLibraryAdapter.cs" Link="Source\Services\Library\NotificationStyleLibraryAdapter.cs" />
+    <Compile Include="..\..\source\Services\Library\NotificationLibraryTargets.cs" Link="Source\Services\Library\NotificationLibraryTargets.cs" />
+    <Compile Include="..\..\source\Services\Library\ShowcaseLibraryAdapter.cs" Link="Source\Services\Library\ShowcaseLibraryAdapter.cs" />
+    <Compile Include="..\..\source\Services\Notifications\NotificationStyleScope.cs" Link="Source\Services\Notifications\NotificationStyleScope.cs" />
     <Compile Include="..\..\source\Services\Sound\SoundHostProtocol.cs" Link="Source\Services\Sound\SoundHostProtocol.cs" />
     <Compile Include="..\..\source\Services\Sound\SoundHostRestartPolicy.cs" Link="Source\Services\Sound\SoundHostRestartPolicy.cs" />
     <Compile Include="..\..\source\Services\UI\PlayAchResourceService.cs" Link="Source\Services\UI\PlayAchResourceService.cs" />
+    <Compile Include="..\..\source\Services\UI\PlayAchRuntimeResources.cs" Link="Source\Services\UI\PlayAchRuntimeResources.cs" />
     <Compile Include="..\..\source\Services\UI\ProviderNotificationPolicy.cs" Link="Source\Services\UI\ProviderNotificationPolicy.cs" />
     <Compile Include="..\..\source\Services\UI\ScreenshotFrameCompositor.cs" Link="Source\Services\UI\ScreenshotFrameCompositor.cs" />
     <Compile Include="..\..\source\Services\UI\ScreenshotVariants.cs" Link="Source\Services\UI\ScreenshotVariants.cs" />
@@ -635,9 +1017,11 @@
     <Compile Include="..\..\source\Services\UI\UnlockScreenshotVariantPolicy.cs" Link="Source\Services\UI\UnlockScreenshotVariantPolicy.cs" />
     <Compile Include="..\..\source\Services\UI\UnlockClipVariantPolicy.cs" Link="Source\Services\UI\UnlockClipVariantPolicy.cs" />
     <Compile Include="..\..\source\Services\UI\ToastWindowPlacer.cs" Link="Source\Services\UI\ToastWindowPlacer.cs" />
+    <Compile Include="..\..\source\Services\UI\ToastMotionStoryboardFactory.cs" Link="Source\Services\UI\ToastMotionStoryboardFactory.cs" />
     <Compile Include="..\..\source\Services\UI\UnlockScreenshotService.cs" Link="Source\Services\UI\UnlockScreenshotService.cs" />
     <Compile Include="..\..\source\Providers\Local\LocalSettings.cs" Link="Source\Providers\Local\LocalSettings.cs" />
-    <Compile Include="..\..\source\Services\Local\LocalAchievementScreenshotService.cs" Link="Source\Services\Local\LocalAchievementScreenshotService.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\LocalOfflineSchemaCache.cs" Link="Source\Providers\Local\Santodan\LocalOfflineSchemaCache.cs" />
+    <Compile Include="..\..\source\Providers\Local\NotificationProgressBarDefinition.cs" Link="Source\Providers\Local\NotificationProgressBarDefinition.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamAsyncConfigTokenHelper.cs" Link="Source\Providers\Steam\SteamAsyncConfigTokenHelper.cs" />
 
     <Reference Include="Playnite.SDK">
@@ -646,6 +1030,14 @@
     </Reference>
     <Reference Include="SQLNado">
       <HintPath>..\..\source\packages\SQLNado.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="SharpDX">
+      <HintPath>..\..\source\packages\SharpDX.4.2.0\lib\net45\SharpDX.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="SharpDX.MediaFoundation">
+      <HintPath>..\..\source\packages\SharpDX.MediaFoundation.4.2.0\lib\net45\SharpDX.MediaFoundation.dll</HintPath>
       <Private>true</Private>
     </Reference>
   </ItemGroup>
@@ -663,11 +1055,27 @@
     <None Include="Fixtures\Steam\*.html">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="Fixtures\Steam\Achievements\*.*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Fixtures\TrueGaming\*.html">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Fixtures\Webm\*.webm">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Fixtures\SqlNado\*.sql">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <Content Include="..\..\source\Resources\UnlockedAchIcon.png" Link="Resources\UnlockedAchIcon.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="..\..\source\Resources\Hoyoverse\**\*.png" Link="Resources\Hoyoverse\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Security" />
   </ItemGroup>
 </Project>

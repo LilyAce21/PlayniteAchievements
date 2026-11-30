@@ -150,6 +150,25 @@ namespace PlayniteAchievements.Tests.Services
         }
 
         [TestMethod]
+        public void HydrateAll_ClearTrophyTypeAndDescription_RemovesTheProviderValues()
+        {
+            // Choosing None stores a cleared state rather than an empty record: an empty record
+            // falls back to the provider's tier, which made None snap back to the imported value.
+            var details = Details("alpha");
+            details[0].TrophyType = "gold";
+            details[0].Description = "Provider text";
+
+            Hydrate(details, WithOverride("alpha", new AchievementOverride
+            {
+                ClearTrophyType = true,
+                ClearDescription = true
+            }));
+
+            Assert.IsNull(details[0].TrophyType);
+            Assert.IsNull(details[0].Description);
+        }
+
+        [TestMethod]
         public void HydrateAll_Overrides_NeverChangeUnlockStatusOrRarity()
         {
             // Unlock status and rarity are provider-owned: an override must not be able to move
@@ -217,22 +236,6 @@ namespace PlayniteAchievements.Tests.Services
             Assert.AreEqual(true, new AchievementOverride { Hidden = true }.Clone().Hidden);
         }
 
-        [TestMethod]
-        public void HydrateAll_LegacyMirrorMapsOnly_StillResolveCustomization()
-        {
-            // A caller that populated only the legacy maps must still resolve its customization
-            // while both shapes are live.
-            var details = Details("alpha");
-            Hydrate(details, new ResolvedGameCustomData
-            {
-                AchievementNotes = new Dictionary<string, string> { ["alpha"] = "legacy note" },
-                AchievementCategoryOverrides = new Dictionary<string, string> { ["alpha"] = "Story" }
-            });
-
-            Assert.AreEqual("legacy note", details[0].AchievementNote);
-            Assert.AreEqual("Story", details[0].Category);
-        }
-
         private static ResolvedGameCustomData WithOverride(string apiName, AchievementOverride entry)
         {
             return new ResolvedGameCustomData
@@ -243,11 +246,7 @@ namespace PlayniteAchievements.Tests.Services
 
         private static void Hydrate(List<AchievementDetail> details, ResolvedGameCustomData customData)
         {
-            new AchievementDetailHydrator(new PlayniteAchievementsSettings()).HydrateAllWithCapstoneOverride(
-                details,
-                Guid.Empty,
-                "steam",
-                customData);
+            AchievementDetailHydrator.ApplyOverlays(details, "steam", customData);
         }
 
         private static List<AchievementDetail> Details(params string[] apiNames)

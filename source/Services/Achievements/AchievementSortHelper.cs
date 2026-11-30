@@ -5,6 +5,7 @@ using System.Linq;
 using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Models.ThemeIntegration;
+using PlayniteAchievements.Services.Database;
 using PlayniteAchievements.ViewModels;
 using PlayniteAchievements.ViewModels.Items;
 
@@ -31,21 +32,20 @@ namespace PlayniteAchievements.Services.Achievements
     public struct AchievementSortSpec
     {
         public AchievementSortSpec(CompactListSortMode mode, ListSortDirection direction)
+            : this(GridSortColumns.FromAchievementMode(mode), direction)
         {
-            Mode = mode;
+        }
+
+        /// <param name="sortMemberPath">A grid column's sort member path; empty keeps the source order.</param>
+        public AchievementSortSpec(string sortMemberPath, ListSortDirection direction)
+        {
+            SortMemberPath = GridSortColumns.IsSourceOrder(sortMemberPath) ? null : sortMemberPath;
             Direction = direction;
         }
 
-        public CompactListSortMode Mode { get; }
-
         public ListSortDirection Direction { get; }
 
-        public string SortMemberPath => Mode switch
-        {
-            CompactListSortMode.UnlockTime => nameof(AchievementDisplayItem.UnlockTime),
-            CompactListSortMode.Rarity => nameof(AchievementDisplayItem.RaritySortValue),
-            _ => null
-        };
+        public string SortMemberPath { get; }
 
         public bool PreservesSourceOrder => string.IsNullOrWhiteSpace(SortMemberPath);
     }
@@ -140,19 +140,20 @@ namespace PlayniteAchievements.Services.Achievements
                     settings.CompactLockedListSortMode,
                     settings.CompactLockedListSortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending),
                 AchievementSortSurface.OverviewSelectedGame => new AchievementSortSpec(
-                    settings.OverviewSelectedGameGridSortMode,
+                    settings.OverviewSelectedGameGridSortColumn,
                     settings.OverviewSelectedGameGridSortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending),
+                // Default (None) keeps the source order, newest unlock first.
                 AchievementSortSurface.OverviewRecentAchievements => new AchievementSortSpec(
-                    CompactListSortMode.UnlockTime,
-                    ListSortDirection.Descending),
+                    settings.OverviewRecentAchievementsGridSortColumn,
+                    settings.OverviewRecentAchievementsGridSortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending),
                 AchievementSortSurface.SingleGame => new AchievementSortSpec(
-                    settings.SingleGameGridSortMode,
+                    settings.SingleGameGridSortColumn,
                     settings.SingleGameGridSortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending),
                 AchievementSortSurface.AchievementDataGrid => new AchievementSortSpec(
-                    settings.AchievementDataGridSortMode,
+                    settings.AchievementDataGridSortColumn,
                     settings.AchievementDataGridSortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending),
                 AchievementSortSurface.FriendsOverviewRecentAchievements => new AchievementSortSpec(
-                    settings.FriendsOverviewAchievementsGridSortMode,
+                    settings.FriendsOverviewAchievementsGridSortColumn,
                     settings.FriendsOverviewAchievementsGridSortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending),
                 _ => new AchievementSortSpec(CompactListSortMode.None, ListSortDirection.Ascending)
             };
@@ -182,17 +183,57 @@ namespace PlayniteAchievements.Services.Achievements
                 configuredSort.PreservesSourceOrder ? (ListSortDirection?)null : configuredSort.Direction);
         }
 
+        /// <summary>
+        /// Resolves a header click, or a Sort By request, into a sort action. A result that
+        /// removes the sort is recorded on <paramref name="sortEvent"/>, so Sort By can show no sort.
+        /// </summary>
         internal static AchievementGridSortAction ResolveGridSortAction(
             string clickedSortMemberPath,
             string currentSortPath,
             ListSortDirection? currentSortDirection,
             PersistedSettings settings,
             AchievementSortSurface surface,
-            ListSortDirection? visibleSortDirection = null)
+            ListSortDirection? visibleSortDirection = null,
+            System.Windows.Controls.DataGridSortingEventArgs sortEvent = null)
         {
+            var action = ResolveGridSortActionCore(
+                clickedSortMemberPath,
+                currentSortPath,
+                currentSortDirection,
+                settings,
+                surface,
+                visibleSortDirection,
+                GridSortRequestEventArgs.Of(sortEvent));
+            if (action.Kind == AchievementGridSortActionKind.ResetToDefault)
+            {
+                GridSortRequestEventArgs.MarkReset(sortEvent);
+            }
+
+            return action;
+        }
+
+        private static AchievementGridSortAction ResolveGridSortActionCore(
+            string clickedSortMemberPath,
+            string currentSortPath,
+            ListSortDirection? currentSortDirection,
+            PersistedSettings settings,
+            AchievementSortSurface surface,
+            ListSortDirection? visibleSortDirection,
+            GridSortRequestEventArgs request)
+        {
+            if (request?.IsReset == true)
+            {
+                return AchievementGridSortAction.ResetToDefault();
+            }
+
             if (string.IsNullOrWhiteSpace(clickedSortMemberPath))
             {
                 return AchievementGridSortAction.None();
+            }
+
+            if (request != null)
+            {
+                return AchievementGridSortAction.ApplySort(clickedSortMemberPath, request.Direction.Value);
             }
 
             var configuredSort = GetGridInteractionDefaultSort(settings, surface);
@@ -305,36 +346,6 @@ namespace PlayniteAchievements.Services.Achievements
             }
         }
 
-        internal static List<AchievementDetail> ResolveLibraryAchievements(
-            LibraryRuntimeState state,
-            string sortKey,
-            string sortDirectionKey)
-        {
-            if (state == null || !state.HasData)
-            {
-                return new List<AchievementDetail>();
-            }
-
-            var direction = string.Equals(sortDirectionKey, DynamicThemeViewKeys.Ascending, StringComparison.Ordinal)
-                ? ListSortDirection.Ascending
-                : ListSortDirection.Descending;
-            var source = GetDefaultLibraryAchievements(state);
-            if (source.Count == 0)
-            {
-                return source;
-            }
-
-            var effectiveSortKey = string.IsNullOrWhiteSpace(sortKey)
-                ? DynamicThemeViewKeys.UnlockTime
-                : sortKey;
-            return CreateGoalsFirstDetailList(
-                CreateSortedDetailList(
-                    source,
-                    GetDynamicAchievementSortMemberPath(effectiveSortKey),
-                    direction,
-                    includeGameNameTieBreak: true));
-        }
-
         public static bool IsSelectedGameAchievementsPropertyName(string propertyName)
         {
             return propertyName == nameof(ModernThemeBindings.AchievementDefaultOrder) ||
@@ -367,15 +378,55 @@ namespace PlayniteAchievements.Services.Achievements
             var comparison = GetComparison(configuredSort.SortMemberPath, configuredSort.Direction, scope);
             if (comparison != null)
             {
-                items.Sort(WithStableOrder(comparison, stableOrder));
+                SortUnlessOrdered(items, WithStableOrder(comparison, stableOrder));
             }
+        }
+
+        /// <summary>
+        /// Orders one game's achievement rows for a grid surface: the active column sort when one
+        /// is set, otherwise the surface's configured default sort (skipped when
+        /// <paramref name="useSourceOrder"/> is true), then goals first. <paramref name="items"/>
+        /// must arrive in source order (custom order when configured, provider order otherwise);
+        /// that order breaks ties, so the result does not depend on any earlier sort.
+        /// </summary>
+        public static void OrderGameAchievementItems(
+            List<AchievementDisplayItem> items,
+            string columnSortPath,
+            ListSortDirection? columnSortDirection,
+            bool useSourceOrder,
+            PersistedSettings settings,
+            AchievementSortSurface surface)
+        {
+            if (items == null || items.Count == 0)
+            {
+                return;
+            }
+
+            var sourceOrder = CreateStableOrderMap(items);
+            var columnComparison = !string.IsNullOrWhiteSpace(columnSortPath) && columnSortDirection.HasValue
+                ? GetComparison(columnSortPath, columnSortDirection.Value, AchievementSortScope.GameAchievements)
+                : null;
+            if (columnComparison != null)
+            {
+                SortUnlessOrdered(items, WithStableOrder(columnComparison, sourceOrder));
+            }
+            else if (!useSourceOrder)
+            {
+                ApplyConfiguredDefaultSort(
+                    items,
+                    settings,
+                    surface,
+                    AchievementSortScope.GameAchievements,
+                    stableOrder: sourceOrder);
+            }
+
+            ApplyGoalsFirst(items);
         }
 
         /// <summary>
         /// Stable-partitions goal achievements to the front of an already-sorted list, ordered by
         /// the user's goal order. Applied after sorting rather than folded into the comparators so
-        /// it survives the <see cref="TrySortItems{TItem}"/> reverse fast path and cannot disturb
-        /// the relative order of everything else.
+        /// it cannot disturb the relative order of everything else.
         /// </summary>
         public static void ApplyGoalsFirst<TItem>(List<TItem> items)
             where TItem : AchievementDisplayItem
@@ -517,17 +568,19 @@ namespace PlayniteAchievements.Services.Achievements
                     propertyName == nameof(PersistedSettings.CompactLockedListSortMode) ||
                     propertyName == nameof(PersistedSettings.CompactLockedListSortDescending),
                 AchievementSortSurface.OverviewSelectedGame =>
-                    propertyName == nameof(PersistedSettings.OverviewSelectedGameGridSortMode) ||
+                    propertyName == nameof(PersistedSettings.OverviewSelectedGameGridSortColumn) ||
                     propertyName == nameof(PersistedSettings.OverviewSelectedGameGridSortDescending),
-                AchievementSortSurface.OverviewRecentAchievements => false,
+                AchievementSortSurface.OverviewRecentAchievements =>
+                    propertyName == nameof(PersistedSettings.OverviewRecentAchievementsGridSortColumn) ||
+                    propertyName == nameof(PersistedSettings.OverviewRecentAchievementsGridSortDescending),
                 AchievementSortSurface.SingleGame =>
-                    propertyName == nameof(PersistedSettings.SingleGameGridSortMode) ||
+                    propertyName == nameof(PersistedSettings.SingleGameGridSortColumn) ||
                     propertyName == nameof(PersistedSettings.SingleGameGridSortDescending),
                 AchievementSortSurface.AchievementDataGrid =>
-                    propertyName == nameof(PersistedSettings.AchievementDataGridSortMode) ||
+                    propertyName == nameof(PersistedSettings.AchievementDataGridSortColumn) ||
                     propertyName == nameof(PersistedSettings.AchievementDataGridSortDescending),
                 AchievementSortSurface.FriendsOverviewRecentAchievements =>
-                    propertyName == nameof(PersistedSettings.FriendsOverviewAchievementsGridSortMode) ||
+                    propertyName == nameof(PersistedSettings.FriendsOverviewAchievementsGridSortColumn) ||
                     propertyName == nameof(PersistedSettings.FriendsOverviewAchievementsGridSortDescending),
                 _ => false
             };
@@ -551,7 +604,52 @@ namespace PlayniteAchievements.Services.Achievements
             return new AchievementSortSpec(mode, direction);
         }
 
-        private static string GetDynamicAchievementSortMemberPath(string sortKey)
+        /// <summary>
+        /// A header click on a grid of a theme list its query sorts: the list's next sort key and
+        /// direction, cycling as the other achievement grids do back to the list's default,
+        /// newest unlock first. Null when the query cannot sort by the column.
+        /// </summary>
+        internal static (string Key, string Direction)? ResolveDynamicAchievementHeaderSort(
+            string clickedSortMemberPath,
+            string sortKey,
+            string sortDirectionKey,
+            ListSortDirection? visibleSortDirection = null,
+            System.Windows.Controls.DataGridSortingEventArgs sortEvent = null)
+        {
+            var current = string.Equals(GetDynamicAchievementSortKey(clickedSortMemberPath), sortKey, StringComparison.Ordinal)
+                ? clickedSortMemberPath
+                : GetDynamicAchievementSortMemberPath(sortKey);
+            var action = ResolveGridSortAction(
+                clickedSortMemberPath,
+                current,
+                string.Equals(sortDirectionKey, DynamicThemeViewKeys.Ascending, StringComparison.Ordinal) ? ListSortDirection.Ascending : ListSortDirection.Descending,
+                null,
+                AchievementSortSurface.FriendsOverviewRecentAchievements,
+                visibleSortDirection,
+                sortEvent);
+            if (action.Kind == AchievementGridSortActionKind.ResetToDefault)
+            {
+                return (DynamicThemeViewKeys.UnlockTime, DynamicThemeViewKeys.Descending);
+            }
+
+            var key = GetDynamicAchievementSortKey(action.SortMemberPath);
+            return key == null || !action.Direction.HasValue
+                ? ((string, string)?)null
+                : (key, action.Direction == ListSortDirection.Ascending ? DynamicThemeViewKeys.Ascending : DynamicThemeViewKeys.Descending);
+        }
+
+        /// <summary>
+        /// The theme sort key that orders a list as the column does; for a column no theme sort key
+        /// names, the column itself, a key only the list's query reads. Null when the query cannot
+        /// sort by the column.
+        /// </summary>
+        internal static string GetDynamicAchievementSortKey(string sortMemberPath) =>
+            AchievementQuery.SortOfColumn(sortMemberPath) is AchievementSort sort
+                ? DynamicThemeOptionGroups.LibraryAchievementSortKeys.FirstOrDefault(key =>
+                    AchievementQuery.SortOfColumn(GetDynamicAchievementSortMemberPath(key)) == sort) ?? sortMemberPath
+                : null;
+
+        internal static string GetDynamicAchievementSortMemberPath(string sortKey)
         {
             switch (sortKey)
             {
@@ -589,7 +687,8 @@ namespace PlayniteAchievements.Services.Achievements
                 case DynamicThemeViewKeys.Capstone:
                     return nameof(AchievementDisplayItem.IsCapstone);
                 default:
-                    return null;
+                    // A column as a sort key, as a header click on a column no key names sets it.
+                    return AchievementQuery.SortOfColumn(sortKey) != null ? sortKey : null;
             }
         }
 
@@ -602,16 +701,24 @@ namespace PlayniteAchievements.Services.Achievements
                 return new List<AchievementDetail>();
             }
 
-            return configuredSort.Mode switch
+            switch (configuredSort.SortMemberPath)
             {
-                CompactListSortMode.UnlockTime => configuredSort.Direction == ListSortDirection.Descending
-                    ? GetAvailableAchievements(theme.AchievementsNewestFirst, GetDefaultSelectedGameAchievements(theme))
-                    : GetAvailableAchievements(theme.AchievementsOldestFirst, GetDefaultSelectedGameAchievements(theme)),
-                CompactListSortMode.Rarity => configuredSort.Direction == ListSortDirection.Descending
-                    ? GetAvailableAchievements(theme.AchievementsRarityDesc, GetDefaultSelectedGameAchievements(theme))
-                    : GetAvailableAchievements(theme.AchievementsRarityAsc, GetDefaultSelectedGameAchievements(theme)),
-                _ => GetDefaultSelectedGameAchievements(theme)
-            };
+                case null:
+                    return GetDefaultSelectedGameAchievements(theme);
+                case nameof(AchievementDisplayItem.UnlockTime):
+                    return configuredSort.Direction == ListSortDirection.Descending
+                        ? GetAvailableAchievements(theme.AchievementsNewestFirst, GetDefaultSelectedGameAchievements(theme))
+                        : GetAvailableAchievements(theme.AchievementsOldestFirst, GetDefaultSelectedGameAchievements(theme));
+                case nameof(AchievementDisplayItem.RaritySortValue):
+                    return configuredSort.Direction == ListSortDirection.Descending
+                        ? GetAvailableAchievements(theme.AchievementsRarityDesc, GetDefaultSelectedGameAchievements(theme))
+                        : GetAvailableAchievements(theme.AchievementsRarityAsc, GetDefaultSelectedGameAchievements(theme));
+                default:
+                    return CreateSortedDetailList(
+                        GetDefaultSelectedGameAchievements(theme),
+                        configuredSort.SortMemberPath,
+                        configuredSort.Direction);
+            }
         }
 
         private static List<AchievementDetail> ResolveSelectedGameAchievements(
@@ -623,16 +730,24 @@ namespace PlayniteAchievements.Services.Achievements
                 return new List<AchievementDetail>();
             }
 
-            return configuredSort.Mode switch
+            switch (configuredSort.SortMemberPath)
             {
-                CompactListSortMode.UnlockTime => configuredSort.Direction == ListSortDirection.Descending
-                    ? GetAvailableAchievements(state.AchievementsNewestFirst, GetDefaultSelectedGameAchievements(state))
-                    : GetAvailableAchievements(state.AchievementsOldestFirst, GetDefaultSelectedGameAchievements(state)),
-                CompactListSortMode.Rarity => configuredSort.Direction == ListSortDirection.Descending
-                    ? GetAvailableAchievements(state.AchievementsRarityDesc, GetDefaultSelectedGameAchievements(state))
-                    : GetAvailableAchievements(state.AchievementsRarityAsc, GetDefaultSelectedGameAchievements(state)),
-                _ => GetDefaultSelectedGameAchievements(state)
-            };
+                case null:
+                    return GetDefaultSelectedGameAchievements(state);
+                case nameof(AchievementDisplayItem.UnlockTime):
+                    return configuredSort.Direction == ListSortDirection.Descending
+                        ? GetAvailableAchievements(state.AchievementsNewestFirst, GetDefaultSelectedGameAchievements(state))
+                        : GetAvailableAchievements(state.AchievementsOldestFirst, GetDefaultSelectedGameAchievements(state));
+                case nameof(AchievementDisplayItem.RaritySortValue):
+                    return configuredSort.Direction == ListSortDirection.Descending
+                        ? GetAvailableAchievements(state.AchievementsRarityDesc, GetDefaultSelectedGameAchievements(state))
+                        : GetAvailableAchievements(state.AchievementsRarityAsc, GetDefaultSelectedGameAchievements(state));
+                default:
+                    return CreateSortedDetailList(
+                        GetDefaultSelectedGameAchievements(state),
+                        configuredSort.SortMemberPath,
+                        configuredSort.Direction);
+            }
         }
 
         private static List<AchievementDetail> GetDefaultSelectedGameAchievements(ModernThemeBindings theme)
@@ -643,11 +758,6 @@ namespace PlayniteAchievements.Services.Achievements
         private static List<AchievementDetail> GetDefaultSelectedGameAchievements(SelectedGameRuntimeState state)
         {
             return GetAvailableAchievements(state?.AchievementDefaultOrder, state?.AllAchievements);
-        }
-
-        private static List<AchievementDetail> GetDefaultLibraryAchievements(LibraryRuntimeState state)
-        {
-            return state?.AllAchievements ?? new List<AchievementDetail>();
         }
 
         private static List<AchievementDetail> GetAvailableAchievements(
@@ -682,16 +792,6 @@ namespace PlayniteAchievements.Services.Achievements
                 return false;
             }
 
-            if (SupportsQuickReverse(sortMemberPath) &&
-                currentSortPath == sortMemberPath &&
-                currentSortDirection == ListSortDirection.Ascending &&
-                direction == ListSortDirection.Descending)
-            {
-                items.Reverse();
-                currentSortDirection = direction;
-                return true;
-            }
-
             var comparison = GetComparison(sortMemberPath, direction, scope);
             if (comparison == null)
             {
@@ -700,7 +800,7 @@ namespace PlayniteAchievements.Services.Achievements
 
             currentSortPath = sortMemberPath;
             currentSortDirection = direction;
-            items.Sort(WithStableOrder(comparison, stableOrder));
+            SortUnlessOrdered(items, WithStableOrder(comparison, stableOrder));
             return true;
         }
 
@@ -724,8 +824,14 @@ namespace PlayniteAchievements.Services.Achievements
                 "ProviderKey" => ApplyDirection(
                     (a, b) => CompareText(a?.ProviderKey, b?.ProviderKey),
                     direction),
-                "CategoryType" => ApplyDirection(
-                    (a, b) => CompareByCategoryTypeThenUnlock(a, b, scope),
+                "FriendName" => ApplyDirection(
+                    (a, b) => CompareText(
+                        (a as FriendAchievementDisplayItem)?.FriendName,
+                        (b as FriendAchievementDisplayItem)?.FriendName),
+                    direction),
+                "CategoryType" => ApplyDirection(CreateTagCountComparison(scope), direction),
+                "CategoryKind" => ApplyDirection(
+                    (a, b) => CompareByCategoryKindThenUnlock(a, b, scope),
                     direction),
                 "CategoryLabel" => ApplyDirection(
                     (a, b) => CompareByCategoryLabelThenUnlock(a, b, scope),
@@ -832,6 +938,37 @@ namespace PlayniteAchievements.Services.Achievements
             return indexed.Select(item => item.Detail).ToList();
         }
 
+        /// <summary>
+        /// Sorts <paramref name="items"/> unless they already are in order. Filtering an ordered
+        /// list keeps it ordered, so a grid re-filtered under an unchanged sort pays one linear
+        /// check instead of a full sort; a list already in order also keeps its order of ties.
+        /// </summary>
+        public static void SortUnlessOrdered<TItem>(List<TItem> items, Comparison<TItem> comparison)
+        {
+            if (items != null && comparison != null && !IsOrdered(items, comparison))
+            {
+                items.Sort(comparison);
+            }
+        }
+
+        /// <summary>
+        /// Whether no neighbouring pair of <paramref name="items"/> is out of order. A list in
+        /// order comes out of a stable sort unchanged, so a caller can skip building the
+        /// tie-break map as well as the sort.
+        /// </summary>
+        public static bool IsOrdered<TItem>(IReadOnlyList<TItem> items, Comparison<TItem> comparison)
+        {
+            for (var i = 1; i < items.Count; i++)
+            {
+                if (comparison(items[i - 1], items[i]) > 0)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         public static Comparison<TItem> WithStableOrder<TItem>(
             Comparison<AchievementDisplayItem> comparison,
             IReadOnlyDictionary<TItem, int> stableOrder)
@@ -863,22 +1000,6 @@ namespace PlayniteAchievements.Services.Achievements
 
                 return 0;
             };
-        }
-
-        public static List<AchievementDisplayItem> CreateDefaultSortedList(
-            IEnumerable<AchievementDisplayItem> items,
-            AchievementSortScope scope)
-        {
-            var list = items?.ToList() ?? new List<AchievementDisplayItem>();
-            if (list.Count == 0)
-            {
-                return list;
-            }
-
-            list.Sort(scope == AchievementSortScope.RecentAchievements
-                ? GetComparison(nameof(AchievementDisplayItem.UnlockTime), ListSortDirection.Descending, scope)
-                : CompareByDefaultGameOrder);
-            return list;
         }
 
         public static List<AchievementDetail> CreateDefaultSortedDetailList(
@@ -931,12 +1052,6 @@ namespace PlayniteAchievements.Services.Achievements
             };
         }
 
-        private static bool SupportsQuickReverse(string sortMemberPath)
-        {
-            return !string.Equals(sortMemberPath, nameof(AchievementDisplayItem.UnlockTime), StringComparison.Ordinal) &&
-                   !string.Equals(sortMemberPath, nameof(AchievementDisplayItem.TrophyType), StringComparison.Ordinal);
-        }
-
         private static Comparison<AchievementDisplayItem> ApplyDirection(
             Comparison<AchievementDisplayItem> comparison,
             ListSortDirection direction)
@@ -969,17 +1084,61 @@ namespace PlayniteAchievements.Services.Achievements
                 b?.SortingName ?? b?.GameName);
         }
 
-        private static int CompareByCategoryTypeThenUnlock(
+        /// <summary>
+        /// The Tags column's order: by how many tags an achievement shows, then by the tags
+        /// themselves so equal sets sit together, then by unlock time. Each row's tags resolve
+        /// once per sort, since resolving them on every comparison made sorting large lists lag.
+        /// </summary>
+        private static Comparison<AchievementDisplayItem> CreateTagCountComparison(AchievementSortScope scope)
+        {
+            var keys = new Dictionary<AchievementDisplayItem, KeyValuePair<int, string>>();
+
+            KeyValuePair<int, string> KeyOf(AchievementDisplayItem item)
+            {
+                if (item == null)
+                {
+                    return new KeyValuePair<int, string>(0, string.Empty);
+                }
+
+                if (!keys.TryGetValue(item, out var key))
+                {
+                    var tags = AchievementTagRegistry.ResolveVisible(item.Tags, item.PlayniteGameId);
+                    key = new KeyValuePair<int, string>(
+                        tags.Count,
+                        string.Join(", ", tags.Select(AchievementTagRegistry.GetName)));
+                    keys[item] = key;
+                }
+
+                return key;
+            }
+
+            return (a, b) =>
+            {
+                var keyA = KeyOf(a);
+                var keyB = KeyOf(b);
+                var comparison = keyA.Key.CompareTo(keyB.Key);
+                if (comparison == 0)
+                {
+                    comparison = CompareText(keyA.Value, keyB.Value);
+                }
+
+                return comparison != 0
+                    ? comparison
+                    : CompareByUnlockTime(a, b, ListSortDirection.Ascending, scope);
+            };
+        }
+
+        private static int CompareByCategoryKindThenUnlock(
             AchievementDisplayItem a,
             AchievementDisplayItem b,
             AchievementSortScope scope)
         {
-            var typeComparison = CompareText(
-                AchievementCategoryTypeHelper.ToDisplayText(a?.CategoryType),
-                AchievementCategoryTypeHelper.ToDisplayText(b?.CategoryType));
-            if (typeComparison != 0)
+            var kindComparison = string.CompareOrdinal(
+                CategoryKindHelper.ToSortKey(a?.CategoryKind),
+                CategoryKindHelper.ToSortKey(b?.CategoryKind));
+            if (kindComparison != 0)
             {
-                return typeComparison;
+                return kindComparison;
             }
 
             return CompareByUnlockTime(a, b, ListSortDirection.Ascending, scope);
@@ -1010,9 +1169,9 @@ namespace PlayniteAchievements.Services.Achievements
                 return indexComparison;
             }
 
-            return CompareText(
-                AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(a?.CategoryLabel),
-                AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(b?.CategoryLabel));
+            return CompareCategoryLabel(
+                AchievementCategoryHelper.NormalizeCategoryOrDefault(a?.CategoryLabel),
+                AchievementCategoryHelper.NormalizeCategoryOrDefault(b?.CategoryLabel));
         }
 
         private static int CompareByAchievementNote(
@@ -1267,8 +1426,9 @@ namespace PlayniteAchievements.Services.Achievements
                 gameCoverPath: null);
             item.ProviderKey = detail?.ProviderKey ?? item.ProviderKey;
             item.PointsValue = detail?.ScaledPoints ?? detail?.Points;
-            item.CategoryType = AchievementCategoryTypeHelper.NormalizeOrDefault(detail?.CategoryType);
-            item.CategoryLabel = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(detail?.Category);
+            item.Tags = AchievementTagHelper.Normalize(detail?.Tags);
+            item.CategoryKind = CategoryKindHelper.Normalize(detail?.CategoryKind);
+            item.CategoryLabel = AchievementCategoryHelper.NormalizeCategoryOrDefault(detail?.Category);
             item.CategoryOrderIndex = detail?.CategoryOrderIndex ?? int.MaxValue;
             return item;
         }
@@ -1370,6 +1530,19 @@ namespace PlayniteAchievements.Services.Achievements
         private static int CompareText(string a, string b)
         {
             return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Category labels are case-sensitive, so labels differing only in case are distinct
+        /// categories: they sort together by their case-insensitive text, then by exact text so
+        /// their relative order is stable.
+        /// </summary>
+        private static int CompareCategoryLabel(string a, string b)
+        {
+            var comparison = string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+            return comparison != 0
+                ? comparison
+                : string.Compare(a, b, CategoryPathHelper.LabelComparison);
         }
     }
 }

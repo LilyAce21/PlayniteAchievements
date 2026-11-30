@@ -1,17 +1,30 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using PlayniteAchievements.Models.Achievements.Scoring;
 using Newtonsoft.Json.Linq;
 using PlayniteAchievements.Models;
 using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Models.Tagging;
+using PlayniteAchievements.Providers.Metadata;
+using PlayniteAchievements.Services.Showcase;
 
 namespace PlayniteAchievements.Models.Tests
 {
     [TestClass]
     public class PersistedSettingsDefaultsTests
     {
+        [TestMethod]
+        public void StatsControl_ShowsRarityAndTagsByDefault()
+        {
+            var defaults = new PersistedSettings();
+
+            Assert.IsTrue(defaults.StatsControlShowRarity);
+            Assert.IsTrue(defaults.StatsControlShowTags);
+        }
+
         [TestMethod]
         public void Constructor_DefaultsCaptureRaritiesToAll()
         {
@@ -84,6 +97,204 @@ namespace PlayniteAchievements.Models.Tests
         }
 
         [TestMethod]
+        public void ProgressDetails_DefaultIsRarityTrophyPointsWithOnlyRarityEnabled()
+        {
+            var details = new PersistedSettings().ProgressDetails;
+
+            CollectionAssert.AreEqual(
+                new[] { ProgressDetailStyle.Rarity, ProgressDetailStyle.Trophy, ProgressDetailStyle.Points },
+                details.Select(entry => entry.Style).ToArray());
+            CollectionAssert.AreEqual(
+                new[] { true, false, false },
+                details.Select(entry => entry.Enabled).ToArray());
+        }
+
+        [TestMethod]
+        public void ProgressDetails_NormalizesPartialAndDuplicateLists()
+        {
+            var settings = new PersistedSettings
+            {
+                ProgressDetails = new List<ProgressDetailEntry>
+                {
+                    new ProgressDetailEntry { Style = ProgressDetailStyle.Points, Enabled = true },
+                    null,
+                    new ProgressDetailEntry { Style = ProgressDetailStyle.Points, Enabled = false },
+                    new ProgressDetailEntry { Style = (ProgressDetailStyle)99, Enabled = true }
+                }
+            };
+
+            CollectionAssert.AreEqual(
+                new[] { ProgressDetailStyle.Points, ProgressDetailStyle.Rarity, ProgressDetailStyle.Trophy },
+                settings.ProgressDetails.Select(entry => entry.Style).ToArray());
+            // Rarity is always on, even when it was appended as missing.
+            CollectionAssert.AreEqual(
+                new[] { true, true, false },
+                settings.ProgressDetails.Select(entry => entry.Enabled).ToArray());
+        }
+
+        [TestMethod]
+        public void ProgressDetails_RarityCannotBeTurnedOff()
+        {
+            var settings = new PersistedSettings
+            {
+                ProgressDetails = new List<ProgressDetailEntry>
+                {
+                    new ProgressDetailEntry { Style = ProgressDetailStyle.Trophy, Enabled = true },
+                    new ProgressDetailEntry { Style = ProgressDetailStyle.Rarity, Enabled = false }
+                }
+            };
+
+            Assert.IsTrue(settings.ProgressDetails.Single(entry => entry.Style == ProgressDetailStyle.Rarity).Enabled);
+        }
+
+        [TestMethod]
+        public void ProgressDetails_JsonRoundTripReplacesDefaults()
+        {
+            var source = new PersistedSettings
+            {
+                ProgressDetails = new List<ProgressDetailEntry>
+                {
+                    new ProgressDetailEntry { Style = ProgressDetailStyle.Trophy, Enabled = true },
+                    new ProgressDetailEntry { Style = ProgressDetailStyle.Points, Enabled = true },
+                    new ProgressDetailEntry { Style = ProgressDetailStyle.Rarity, Enabled = false }
+                }
+            };
+
+            var json = Newtonsoft.Json.JsonConvert.SerializeObject(source);
+            var loaded = Newtonsoft.Json.JsonConvert.DeserializeObject<PersistedSettings>(json);
+
+            CollectionAssert.AreEqual(
+                new[] { ProgressDetailStyle.Trophy, ProgressDetailStyle.Points, ProgressDetailStyle.Rarity },
+                loaded.ProgressDetails.Select(entry => entry.Style).ToArray());
+            CollectionAssert.AreEqual(
+                new[] { true, true, true },
+                loaded.ProgressDetails.Select(entry => entry.Enabled).ToArray());
+        }
+
+        [TestMethod]
+        public void CloneAndCopyFrom_PreserveRaritySpoilerToggles()
+        {
+            var source = new PersistedSettings
+            {
+                ShowHiddenRarity = false,
+                ShowLockedRarity = false
+            };
+
+            var clone = source.Clone();
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            foreach (var copy in new[] { clone, target })
+            {
+                Assert.IsFalse(copy.ShowHiddenRarity);
+                Assert.IsFalse(copy.ShowLockedRarity);
+            }
+        }
+
+        [TestMethod]
+        public void CloneAndCopyFrom_PreserveYearReviewCardProfile()
+        {
+            var source = new PersistedSettings
+            {
+                YearReviewDisplayName = "Mara",
+                YearReviewAvatarPath = @"C:\pictures\me.png"
+            };
+
+            var clone = source.Clone();
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            foreach (var copy in new[] { clone, target })
+            {
+                Assert.AreEqual("Mara", copy.YearReviewDisplayName);
+                Assert.AreEqual(@"C:\pictures\me.png", copy.YearReviewAvatarPath);
+            }
+        }
+
+        [TestMethod]
+        public void CloneAndCopyFrom_PreserveControlBarStates()
+        {
+            var source = new PersistedSettings
+            {
+                ControlBarStates = new Dictionary<string, string> { ["Overview"] = "{\"Activity\":[1]}" }
+            };
+
+            var clone = source.Clone();
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            foreach (var copy in new[] { clone, target })
+            {
+                Assert.AreEqual("{\"Activity\":[1]}", copy.ControlBarStates["overview"]);
+                Assert.AreNotSame(source.ControlBarStates, copy.ControlBarStates);
+            }
+        }
+
+        [TestMethod]
+        public void CloneAndCopyFrom_PreserveProgressDetails()
+        {
+            var source = new PersistedSettings
+            {
+                ProgressDetails = new List<ProgressDetailEntry>
+                {
+                    new ProgressDetailEntry { Style = ProgressDetailStyle.Points, Enabled = true },
+                    new ProgressDetailEntry { Style = ProgressDetailStyle.Rarity, Enabled = false },
+                    new ProgressDetailEntry { Style = ProgressDetailStyle.Trophy, Enabled = true }
+                }
+            };
+
+            var clone = source.Clone();
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            foreach (var copy in new[] { clone, target })
+            {
+                CollectionAssert.AreEqual(
+                    new[] { ProgressDetailStyle.Points, ProgressDetailStyle.Rarity, ProgressDetailStyle.Trophy },
+                    copy.ProgressDetails.Select(entry => entry.Style).ToArray());
+                CollectionAssert.AreEqual(
+                    new[] { true, true, true },
+                    copy.ProgressDetails.Select(entry => entry.Enabled).ToArray());
+                Assert.AreNotSame(source.ProgressDetails[0], copy.ProgressDetails[0]);
+            }
+        }
+
+        [TestMethod]
+        public void ProgressDetailShownCount_DefaultsToOneAndClampsToStyleCount()
+        {
+            var settings = new PersistedSettings();
+            Assert.AreEqual(1, settings.ProgressDetailShownCount);
+
+            settings.ProgressDetailShownCount = 0;
+            Assert.AreEqual(1, settings.ProgressDetailShownCount);
+
+            settings.ProgressDetailShownCount = 7;
+            Assert.AreEqual(3, settings.ProgressDetailShownCount);
+
+            settings.ProgressDetailShownCount = 2;
+            Assert.AreEqual(2, settings.ProgressDetailShownCount);
+        }
+
+        [TestMethod]
+        public void ProgressDetailShownCount_SurvivesJsonCloneCopyAndResets()
+        {
+            var source = new PersistedSettings { ProgressDetailShownCount = 3 };
+
+            var loaded = Newtonsoft.Json.JsonConvert.DeserializeObject<PersistedSettings>(
+                Newtonsoft.Json.JsonConvert.SerializeObject(source));
+            var clone = source.Clone();
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            Assert.AreEqual(3, loaded.ProgressDetailShownCount);
+            Assert.AreEqual(3, clone.ProgressDetailShownCount);
+            Assert.AreEqual(3, target.ProgressDetailShownCount);
+
+            source.ResetDisplaySettingsToDefaults();
+            Assert.AreEqual(1, source.ProgressDetailShownCount);
+        }
+
+        [TestMethod]
         public void CloneAndCopyFrom_PreservePerSectionCaptureRarities()
         {
             var source = new PersistedSettings
@@ -111,6 +322,191 @@ namespace PlayniteAchievements.Models.Tests
                 Assert.IsFalse(copy.UnlockScreenshotFramedAlwaysCaptureCompletion);
                 Assert.AreEqual(RaritySelection.Common, copy.UnlockRecordingRarities);
             }
+        }
+
+        [TestMethod]
+        public void CloneAndCopyFrom_PreserveMetadataChoices()
+        {
+            var source = new PersistedSettings
+            {
+                MetadataDefaults = new MetadataChoices { Icons = "PlayStation", Categories = "", Rarity = "", CapstoneArt = "" },
+                MetadataPlatformChoices = new Dictionary<string, MetadataChoices>
+                {
+                    ["Xbox"] = new MetadataChoices { Rarity = "Exophase" }
+                },
+                MetadataChoicesSeeded = false
+            };
+
+            var clone = source.Clone();
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            foreach (var copy in new[] { clone, target })
+            {
+                Assert.AreEqual("PlayStation", copy.MetadataDefaults.Icons);
+                Assert.AreEqual("Exophase", copy.MetadataPlatformChoices["xbox"].Rarity);
+                Assert.IsFalse(copy.MetadataChoicesSeeded);
+                Assert.AreNotSame(source.MetadataDefaults, copy.MetadataDefaults);
+                Assert.AreNotSame(source.MetadataPlatformChoices["Xbox"], copy.MetadataPlatformChoices["Xbox"]);
+            }
+        }
+
+        [TestMethod]
+        public void MetadataChoices_PlatformFieldsOverrideTheDefaults()
+        {
+            var settings = new PersistedSettings
+            {
+                MetadataDefaults = new MetadataChoices
+                {
+                    Icons = "PlayStation",
+                    Categories = "SteamHunters",
+                    Rarity = "",
+                    CapstoneArt = ""
+                },
+                MetadataPlatformChoices = new Dictionary<string, MetadataChoices>
+                {
+                    ["Xbox"] = new MetadataChoices { Icons = "", Rarity = "Exophase" },
+                    ["Steam"] = new MetadataChoices { Rarity = "Exophase" }
+                }
+            };
+
+            var xbox = settings.ResolveMetadataChoices("Xbox");
+            Assert.AreEqual("", xbox.Icons);
+            Assert.AreEqual("SteamHunters", xbox.Categories);
+            Assert.AreEqual("PlayStation", settings.ResolveMetadataChoices("Epic").Icons);
+
+            Assert.AreEqual("Exophase", settings.ResolveMetadataChoices("Xbox").Rarity);
+            Assert.AreEqual("", settings.ResolveMetadataChoices("Epic").Rarity);
+            // Steam has rarity of its own, whatever its row says.
+            Assert.AreEqual("", settings.ResolveMetadataChoices("Steam").Rarity);
+        }
+
+        [TestMethod]
+        public void CloneAndCopyFrom_PreserveExclusionFilterPresets()
+        {
+            var refreshPreset = Guid.NewGuid();
+            var summaryPreset = Guid.NewGuid();
+            var source = new PersistedSettings
+            {
+                RefreshExclusionFilterPresetIds = new HashSet<Guid> { refreshPreset, Guid.Empty },
+                SummaryExclusionFilterPresetIds = new HashSet<Guid> { summaryPreset }
+            };
+
+            var clone = source.Clone();
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            foreach (var copy in new[] { clone, target })
+            {
+                CollectionAssert.AreEquivalent(new[] { refreshPreset }, copy.RefreshExclusionFilterPresetIds.ToList());
+                CollectionAssert.AreEquivalent(new[] { summaryPreset }, copy.SummaryExclusionFilterPresetIds.ToList());
+                Assert.AreNotSame(source.RefreshExclusionFilterPresetIds, copy.RefreshExclusionFilterPresetIds);
+            }
+        }
+
+        [TestMethod]
+        public void CloneAndCopyFrom_PreserveAutoCapstoneTags()
+        {
+            var source = new PersistedSettings
+            {
+                AutoCapstoneGameTags = "Completion|u-1234abcd",
+                AutoCapstoneCategoryTags = "Missable",
+                AutoCapstoneAppliedTags = "Completion|u-1234abcd\u001fMissable"
+            };
+
+            var clone = source.Clone();
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            foreach (var copy in new[] { clone, target })
+            {
+                Assert.AreEqual("Completion|u-1234abcd", copy.AutoCapstoneGameTags);
+                Assert.AreEqual("Missable", copy.AutoCapstoneCategoryTags);
+                Assert.AreEqual("Completion|u-1234abcd\u001fMissable", copy.AutoCapstoneAppliedTags);
+            }
+        }
+
+        [TestMethod]
+        public void ExclusionFilterPresets_DefaultEmpty()
+        {
+            var settings = new PersistedSettings();
+
+            Assert.AreEqual(0, settings.RefreshExclusionFilterPresetIds.Count);
+            Assert.AreEqual(0, settings.SummaryExclusionFilterPresetIds.Count);
+        }
+
+        [TestMethod]
+        public void CloneAndCopyFrom_PreserveProviderUnlockSounds()
+        {
+            var source = new PersistedSettings();
+            source.SetProviderUnlockSounds("Steam", new UnlockSoundSettings { Rare = "steam-rare.wav" });
+
+            var clone = source.Clone();
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            foreach (var copy in new[] { clone, target })
+            {
+                Assert.AreEqual("steam-rare.wav", copy.GetProviderUnlockSounds("steam")?.Rare);
+                Assert.AreNotSame(source.GetProviderUnlockSounds("Steam"), copy.GetProviderUnlockSounds("Steam"));
+            }
+        }
+
+        [TestMethod]
+        public void CloneAndCopyFrom_PreserveOverviewMiniShowcase()
+        {
+            var source = new PersistedSettings
+            {
+                OverviewMiniShowcaseHeight = 300,
+                ShowOverviewMiniShowcase = false
+            };
+            var firstPie = source.OverviewMiniShowcase.WidgetInstances.First(widget => widget.Kind == ShowcaseWidgetKind.Pie);
+            ShowcaseWidgetOptions.SetPieMode(firstPie, ShowcasePieMode.Trophy);
+
+            var clone = source.Clone();
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            foreach (var copy in new[] { clone, target })
+            {
+                Assert.AreEqual(300d, copy.OverviewMiniShowcaseHeight);
+                Assert.IsFalse(copy.ShowOverviewMiniShowcase);
+                Assert.AreNotSame(source.OverviewMiniShowcase, copy.OverviewMiniShowcase);
+                Assert.AreEqual(
+                    ShowcasePieMode.Trophy,
+                    ShowcaseWidgetOptions.GetPieMode(copy.OverviewMiniShowcase.WidgetInstances
+                        .First(widget => widget.InstanceId == firstPie.InstanceId)));
+            }
+        }
+
+        [TestMethod]
+        public void Constructor_DefaultsOverviewMiniShowcaseToTheChartStrip()
+        {
+            var settings = new PersistedSettings();
+            var page = settings.OverviewMiniShowcase.Pages.Single();
+            var kinds = page.Blocks
+                .OrderBy(block => block.Column)
+                .Select(block => settings.OverviewMiniShowcase.WidgetInstances
+                    .Single(widget => widget.InstanceId == block.WidgetInstanceId))
+                .ToList();
+
+            Assert.IsTrue(settings.ShowOverviewMiniShowcase);
+            Assert.AreEqual(225d, settings.OverviewMiniShowcaseHeight);
+            Assert.AreEqual(1, page.RowCount);
+            CollectionAssert.AreEqual(
+                new[] { ShowcasePieMode.CompletedGames, ShowcasePieMode.Provider, ShowcasePieMode.Rarity, ShowcasePieMode.Trophy },
+                kinds.Take(4).Select(ShowcaseWidgetOptions.GetPieMode).ToList());
+            Assert.AreEqual(ShowcaseWidgetKind.Timeline, kinds[4].Kind);
+        }
+
+        [TestMethod]
+        public void OverviewMiniShowcaseHeight_ClampsToItsRange()
+        {
+            var settings = new PersistedSettings { OverviewMiniShowcaseHeight = 10 };
+            Assert.AreEqual(OverviewMiniShowcaseLayout.MinHeight, settings.OverviewMiniShowcaseHeight);
+
+            settings.OverviewMiniShowcaseHeight = 5000;
+            Assert.AreEqual(OverviewMiniShowcaseLayout.MaxHeight, settings.OverviewMiniShowcaseHeight);
         }
 
         [TestMethod]
@@ -453,6 +849,37 @@ namespace PlayniteAchievements.Models.Tests
         }
 
         [TestMethod]
+        public void IconScaleMode_DefaultsToStretchAndSurvivesCloneCopyAndReset()
+        {
+            Assert.AreEqual(IconScaleMode.Stretch, new PersistedSettings().IconScaleMode);
+
+            var source = new PersistedSettings { IconScaleMode = IconScaleMode.OwnSizeMax };
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+
+            Assert.AreEqual(IconScaleMode.OwnSizeMax, source.Clone().IconScaleMode);
+            Assert.AreEqual(IconScaleMode.OwnSizeMax, target.IconScaleMode);
+
+            source.ResetDisplaySettingsToDefaults();
+            Assert.AreEqual(IconScaleMode.Stretch, source.IconScaleMode);
+        }
+
+        [TestMethod]
+        public void CategoryColumnDisplay_DefaultsToSubcategoryAndSurvivesCloneCopyAndReset()
+        {
+            Assert.AreEqual(CategoryColumnDisplay.Subcategory, new PersistedSettings().CategoryColumnDisplay);
+
+            var source = new PersistedSettings { CategoryColumnDisplay = CategoryColumnDisplay.FullPath };
+            var target = new PersistedSettings();
+            target.CopyFrom(source);
+            Assert.AreEqual(CategoryColumnDisplay.FullPath, source.Clone().CategoryColumnDisplay);
+            Assert.AreEqual(CategoryColumnDisplay.FullPath, target.CategoryColumnDisplay);
+
+            source.ResetDisplaySettingsToDefaults();
+            Assert.AreEqual(CategoryColumnDisplay.Subcategory, source.CategoryColumnDisplay);
+        }
+
+        [TestMethod]
         public void CloneAndCopyFrom_PreserveProgressColumnAlignmentDefaultedFlag()
         {
             var source = new PersistedSettings { ProgressColumnAlignmentDefaulted = false };
@@ -514,6 +941,7 @@ namespace PlayniteAchievements.Models.Tests
                 ToastDurationSeconds = 8,
                 NotificationDelaySeconds = 0.4,
                 CaptureDelaySeconds = 0.7,
+                CaptureAtUnlockAndAfterDelay = true,
                 MaxConcurrentToasts = 4,
                 ToastPosition = ToastScreenCorner.TopLeft
             };
@@ -574,6 +1002,13 @@ namespace PlayniteAchievements.Models.Tests
 
             settings.CaptureDelaySeconds = 120;
             Assert.AreEqual(120, settings.CaptureDelaySeconds);
+        }
+
+        [TestMethod]
+        public void Constructor_DefaultsCaptureAtUnlockAndAfterDelayOff()
+        {
+            Assert.IsFalse(new PersistedSettings().CaptureAtUnlockAndAfterDelay);
+            Assert.IsFalse(new GameCaptureOverride().CaptureAtUnlockAndAfterDelay);
         }
 
         [TestMethod]
@@ -642,8 +1077,14 @@ namespace PlayniteAchievements.Models.Tests
         {
             var settings = new PersistedSettings();
 
-            Assert.IsTrue(settings.ShowOverviewCollectionScoreCard);
-            Assert.IsTrue(settings.ShowOverviewPrestigeScoreCard);
+            Assert.IsTrue(settings.ShowOverviewScoreCard1);
+            Assert.IsTrue(settings.ShowOverviewScoreCard2);
+            Assert.AreEqual(ShowcaseWidgetKind.Scores, settings.OverviewScoreCard1.Kind);
+            Assert.AreEqual(ScoreCardType.Collection, ShowcaseWidgetOptions.GetScoreCardType(settings.OverviewScoreCard1));
+            Assert.AreEqual(ScoreCardType.Prestige, ShowcaseWidgetOptions.GetScoreCardType(settings.OverviewScoreCard2));
+            Assert.AreEqual(ScoreCardBadgePosition.Left, ShowcaseWidgetOptions.GetScoreCardBadgePosition(settings.OverviewScoreCard1));
+            Assert.IsTrue(ShowcaseWidgetOptions.GetScoreCardShowTotal(settings.OverviewScoreCard1));
+            Assert.IsFalse(ShowcaseWidgetOptions.GetScoreCardUseCustomColors(settings.OverviewScoreCard2));
         }
 
         [TestMethod]
@@ -653,8 +1094,6 @@ namespace PlayniteAchievements.Models.Tests
 
             Assert.AreEqual(TimeWindow.FromPreset(TimelineRange.OneYear), settings.ViewAchievementsTimeWindow);
             Assert.AreEqual(TimelineGranularity.Auto, settings.ViewAchievementsTimelineGranularity);
-            Assert.AreEqual(TimeWindow.FromPreset(TimelineRange.OneYear), settings.OverviewTimeWindow);
-            Assert.AreEqual(TimelineGranularity.Auto, settings.OverviewTimelineGranularity);
             Assert.IsFalse(settings.ViewAchievementsTimelineVisible);
         }
 
@@ -739,6 +1178,7 @@ namespace PlayniteAchievements.Models.Tests
             Assert.IsTrue(settings.EnableOpenSettingsHotkey);
             Assert.IsTrue(settings.EnableCategoryModeHotkey);
             Assert.IsTrue(settings.EnableTestUnlockHotkey);
+            Assert.IsTrue(settings.EnableWorkshopHotkey);
 
             // Off by default: a retrigger captures into the game's own folder, and the test folder
             // is the opt-in that turns it into throwaway output instead.
@@ -749,6 +1189,48 @@ namespace PlayniteAchievements.Models.Tests
             Assert.AreEqual(PersistedSettings.DefaultOpenSettingsHotkey, settings.OpenSettingsHotkey);
             Assert.AreEqual(PersistedSettings.DefaultCategoryModeHotkey, settings.CategoryModeHotkey);
             Assert.AreEqual(PersistedSettings.DefaultTestUnlockHotkey, settings.TestUnlockHotkey);
+            Assert.AreEqual(PersistedSettings.DefaultWorkshopHotkey, settings.WorkshopHotkey);
+        }
+
+        [TestMethod]
+        public void Constructor_DefaultsControllerHotkeysOffWithBindings()
+        {
+            var settings = new PersistedSettings();
+
+            Assert.IsFalse(settings.EnableControllerHotkeys);
+            Assert.AreEqual("XInput: View+Y", settings.ViewAchievementsControllerHotkey);
+            Assert.AreEqual("XInput: View+X", settings.ManageAchievementsControllerHotkey);
+            Assert.AreEqual("XInput: View+B", settings.OverviewControllerHotkey);
+            Assert.AreEqual("XInput: View+LB", settings.TestUnlockControllerHotkey);
+            Assert.AreEqual(string.Empty, settings.OpenSettingsControllerHotkey);
+            Assert.AreEqual(string.Empty, settings.CategoryModeControllerHotkey);
+            Assert.AreEqual(string.Empty, settings.WorkshopControllerHotkey);
+            Assert.AreEqual(string.Empty, settings.AchievementEditorControllerHotkey);
+        }
+
+        [TestMethod]
+        public void ControllerHotkeys_SurviveCloneAndCopy()
+        {
+            var settings = new PersistedSettings
+            {
+                EnableControllerHotkeys = true,
+                ViewAchievementsControllerHotkey = "DInput: 10+4",
+                WorkshopControllerHotkey = "XInput: Xbox+A"
+            };
+
+            var clone = settings.Clone();
+            Assert.IsTrue(clone.EnableControllerHotkeys);
+            Assert.AreEqual("DInput: 4+10", clone.ViewAchievementsControllerHotkey);
+            Assert.AreEqual("XInput: Xbox+A", clone.WorkshopControllerHotkey);
+
+            var target = new PersistedSettings();
+            target.CopyFrom(settings);
+            Assert.IsTrue(target.EnableControllerHotkeys);
+            Assert.AreEqual("DInput: 4+10", target.ViewAchievementsControllerHotkey);
+            Assert.AreEqual("XInput: Xbox+A", target.WorkshopControllerHotkey);
+
+            settings.ViewAchievementsControllerHotkey = "XInput: Nope";
+            Assert.AreEqual(string.Empty, settings.ViewAchievementsControllerHotkey);
         }
 
         [TestMethod]
@@ -1038,6 +1520,8 @@ namespace PlayniteAchievements.Models.Tests
                 EnableAchievementCompactLockedListControl = !defaults.EnableAchievementCompactLockedListControl,
                 EnableAchievementProgressBarControl = !defaults.EnableAchievementProgressBarControl,
                 EnableAchievementStatsControl = !defaults.EnableAchievementStatsControl,
+                StatsControlShowRarity = !defaults.StatsControlShowRarity,
+                StatsControlShowTags = !defaults.StatsControlShowTags,
                 EnableAchievementButtonControl = !defaults.EnableAchievementButtonControl,
                 EnableAchievementViewItemControl = !defaults.EnableAchievementViewItemControl,
                 EnableAchievementPieChartControl = !defaults.EnableAchievementPieChartControl,
@@ -1087,6 +1571,8 @@ namespace PlayniteAchievements.Models.Tests
                 Assert.AreEqual(source.EnableAchievementCompactLockedListControl, copy.EnableAchievementCompactLockedListControl);
                 Assert.AreEqual(source.EnableAchievementProgressBarControl, copy.EnableAchievementProgressBarControl);
                 Assert.AreEqual(source.EnableAchievementStatsControl, copy.EnableAchievementStatsControl);
+                Assert.AreEqual(source.StatsControlShowRarity, copy.StatsControlShowRarity);
+                Assert.AreEqual(source.StatsControlShowTags, copy.StatsControlShowTags);
                 Assert.AreEqual(source.EnableAchievementButtonControl, copy.EnableAchievementButtonControl);
                 Assert.AreEqual(source.EnableAchievementViewItemControl, copy.EnableAchievementViewItemControl);
                 Assert.AreEqual(source.EnableAchievementPieChartControl, copy.EnableAchievementPieChartControl);
@@ -1112,20 +1598,30 @@ namespace PlayniteAchievements.Models.Tests
         [TestMethod]
         public void CloneAndCopyFrom_PreserveOverviewScoreCardVisibility()
         {
-            var source = new PersistedSettings
-            {
-                ShowOverviewCollectionScoreCard = false,
-                ShowOverviewPrestigeScoreCard = false
-            };
+            var source = new PersistedSettings { ShowOverviewScoreCard2 = false };
+            ShowcaseWidgetOptions.SetScoreCardType(source.OverviewScoreCard1, ScoreCardType.Points("Xbox"));
+            ShowcaseWidgetOptions.SetScoreCardShowTotal(source.OverviewScoreCard1, false);
+            ShowcaseWidgetOptions.SetScoreCardBadgePosition(source.OverviewScoreCard1, ScoreCardBadgePosition.Right);
+            ShowcaseWidgetOptions.SetScoreCardUseCustomColors(source.OverviewScoreCard2, true);
 
             var clone = source.Clone();
             var target = new PersistedSettings();
             target.CopyFrom(source);
 
-            Assert.IsFalse(clone.ShowOverviewCollectionScoreCard);
-            Assert.IsFalse(clone.ShowOverviewPrestigeScoreCard);
-            Assert.IsFalse(target.ShowOverviewCollectionScoreCard);
-            Assert.IsFalse(target.ShowOverviewPrestigeScoreCard);
+            foreach (var copy in new[] { clone, target })
+            {
+                Assert.AreEqual("Points:Xbox", ShowcaseWidgetOptions.GetScoreCardType(copy.OverviewScoreCard1).Key);
+                Assert.IsFalse(ShowcaseWidgetOptions.GetScoreCardShowTotal(copy.OverviewScoreCard1));
+                Assert.AreEqual(ScoreCardBadgePosition.Right, ShowcaseWidgetOptions.GetScoreCardBadgePosition(copy.OverviewScoreCard1));
+                Assert.IsTrue(ShowcaseWidgetOptions.GetScoreCardUseCustomColors(copy.OverviewScoreCard2));
+                Assert.IsTrue(copy.ShowOverviewScoreCard1);
+                Assert.IsFalse(copy.ShowOverviewScoreCard2);
+                Assert.AreNotSame(source.OverviewScoreCard1, copy.OverviewScoreCard1);
+            }
+
+            // The copies are deep: editing one leaves the source alone.
+            ShowcaseWidgetOptions.SetScoreCardShowTotal(clone.OverviewScoreCard1, true);
+            Assert.IsFalse(ShowcaseWidgetOptions.GetScoreCardShowTotal(source.OverviewScoreCard1));
         }
 
         [TestMethod]
@@ -1164,13 +1660,15 @@ namespace PlayniteAchievements.Models.Tests
                 EnableOpenSettingsHotkey = false,
                 EnableCategoryModeHotkey = false,
                 EnableTestUnlockHotkey = false,
+                EnableWorkshopHotkey = false,
                 EnableCaptureTestFolder = true,
                 ViewAchievementsHotkey = "F8",
                 ManageAchievementsHotkey = "Shift+F9",
                 OverviewHotkey = "F10",
                 OpenSettingsHotkey = "F11",
                 CategoryModeHotkey = "Shift+G",
-                TestUnlockHotkey = "Ctrl+Alt+K"
+                TestUnlockHotkey = "Ctrl+Alt+K",
+                WorkshopHotkey = "Ctrl+Shift+W"
             };
 
             var clone = source.Clone();
@@ -1185,6 +1683,7 @@ namespace PlayniteAchievements.Models.Tests
             Assert.IsFalse(clone.EnableOpenSettingsHotkey);
             Assert.IsFalse(clone.EnableCategoryModeHotkey);
             Assert.IsFalse(clone.EnableTestUnlockHotkey);
+            Assert.IsFalse(clone.EnableWorkshopHotkey);
             Assert.IsTrue(clone.EnableCaptureTestFolder);
             Assert.AreEqual("F8", clone.ViewAchievementsHotkey);
             Assert.AreEqual("Shift+F9", clone.ManageAchievementsHotkey);
@@ -1192,6 +1691,7 @@ namespace PlayniteAchievements.Models.Tests
             Assert.AreEqual("F11", clone.OpenSettingsHotkey);
             Assert.AreEqual("Shift+G", clone.CategoryModeHotkey);
             Assert.AreEqual("Ctrl+Alt+K", clone.TestUnlockHotkey);
+            Assert.AreEqual("Ctrl+Shift+W", clone.WorkshopHotkey);
 
             Assert.IsFalse(target.EnableAchievementHotkeys);
             Assert.IsTrue(target.EnableGlobalAchievementHotkeys);
@@ -1201,6 +1701,7 @@ namespace PlayniteAchievements.Models.Tests
             Assert.IsFalse(target.EnableOpenSettingsHotkey);
             Assert.IsFalse(target.EnableCategoryModeHotkey);
             Assert.IsFalse(target.EnableTestUnlockHotkey);
+            Assert.IsFalse(target.EnableWorkshopHotkey);
             Assert.IsTrue(target.EnableCaptureTestFolder);
             Assert.AreEqual("F8", target.ViewAchievementsHotkey);
             Assert.AreEqual("Shift+F9", target.ManageAchievementsHotkey);
@@ -1208,6 +1709,7 @@ namespace PlayniteAchievements.Models.Tests
             Assert.AreEqual("F11", target.OpenSettingsHotkey);
             Assert.AreEqual("Shift+G", target.CategoryModeHotkey);
             Assert.AreEqual("Ctrl+Alt+K", target.TestUnlockHotkey);
+            Assert.AreEqual("Ctrl+Shift+W", target.WorkshopHotkey);
         }
 
         [TestMethod]
@@ -1556,6 +2058,7 @@ namespace PlayniteAchievements.Models.Tests
                 },
                 EnablePeriodicUpdates = false,
                 IncludeHiddenGamesInBulkScans = false,
+                IncludeHiddenGamesInSummaries = false,
                 PeriodicUpdateHours = 48,
                 RecentRefreshGamesCount = 7,
                 FirstTimeSetupCompleted = true,
@@ -1568,27 +2071,6 @@ namespace PlayniteAchievements.Models.Tests
                         ThemePath = "C:\\Theme",
                         MigratedThemeVersion = "2.0",
                         MigratedAtUtc = new DateTime(2026, 1, 1)
-                    }
-                },
-                ExcludedGameIds = new HashSet<Guid> { excludedGameId },
-                ExcludedFromSummariesGameIds = new HashSet<Guid> { gameId },
-                ManualCapstones = new Dictionary<Guid, string> { [gameId] = "capstone" },
-                AchievementOrderOverrides = new Dictionary<Guid, List<string>>
-                {
-                    [gameId] = new List<string> { "first", "second" }
-                },
-                AchievementCategoryOverrides = new Dictionary<Guid, Dictionary<string, string>>
-                {
-                    [gameId] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["first"] = "DLC"
-                    }
-                },
-                AchievementCategoryTypeOverrides = new Dictionary<Guid, Dictionary<string, string>>
-                {
-                    [gameId] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["first"] = "Base"
                     }
                 },
                 WindowPlacements = new Dictionary<string, WindowPlacementState>(StringComparer.OrdinalIgnoreCase)
@@ -1616,6 +2098,8 @@ namespace PlayniteAchievements.Models.Tests
                 ShowHiddenPoints = false,
                 ShowLockedTrophy = false,
                 ShowLockedPoints = false,
+                ShowHiddenRarity = false,
+                ShowLockedRarity = false,
                 OverviewRecentAchievementsShowRarityGlow = false,
                 OverviewSelectedGameShowRarityGlow = false,
                 ViewAchievementsAchievementGridShowRarityGlow = false,
@@ -1627,16 +2111,19 @@ namespace PlayniteAchievements.Models.Tests
                 RoundRarityPercentages = true,
                 OverviewGameSummariesUseCoverImages = false,
                 OverviewRecentAchievementsUseCoverImages = false,
-                ShowOverviewCollectionScoreCard = false,
-                ShowOverviewPrestigeScoreCard = false,
-                ShowOverviewPieCharts = false,
-                ShowOverviewBarCharts = false,
+                OverviewScoreCard1 = PersistedSettings.CreateOverviewScoreCard(ScoreCardType.Points("RetroAchievements")),
+                ShowOverviewScoreCard2 = false,
+                ShowOverviewMiniShowcase = false,
+                OverviewMiniShowcaseHeight = 400d,
                 ShowOverviewGameMetadataPlatform = false,
                 ShowOverviewGameMetadataPlaytime = false,
                 ShowOverviewGameMetadataRegion = false,
                 ShowTopMenuBarButton = false,
+                ShowSidebarButton = false,
                 ShowCompletedProgressColoring = false,
                 ShowCompactListRarityBar = false,
+                ShowCompactLockedListRarityBar = false,
+                ShowCompactUnlockedListRarityBar = false,
                 ShowCompletionGlow = false,
                 ShowOverviewGameSummariesGridColumnHeaders = false,
                 ShowOverviewRecentAchievementsGridColumnHeaders = false,
@@ -1658,9 +2145,9 @@ namespace PlayniteAchievements.Models.Tests
                 GridCellAlignment = GridAlignment.Center,
                 GridCellVerticalAlignment = GridVerticalAlignment.Bottom,
                 EnableAchievementDataGridControl = false,
-                OverviewGameSummariesGridSortMode = GameSummariesSortMode.Alphabetical,
+                OverviewGameSummariesGridSortColumn = GridSortColumns.FromGameSummariesMode(GameSummariesSortMode.Alphabetical),
                 OverviewGameSummariesGridSortDescending = false,
-                OverviewSelectedGameGridSortMode = CompactListSortMode.Rarity,
+                OverviewSelectedGameGridSortColumn = GridSortColumns.FromAchievementMode(CompactListSortMode.Rarity),
                 OverviewSelectedGameGridSortDescending = false,
                 AchievementDataGridMaxHeight = 333d,
                 OverviewGameSummariesGridRowHeight = 64d,
@@ -1725,6 +2212,8 @@ namespace PlayniteAchievements.Models.Tests
             Assert.AreEqual(defaults.ShowHiddenPoints, settings.ShowHiddenPoints);
             Assert.AreEqual(defaults.ShowLockedTrophy, settings.ShowLockedTrophy);
             Assert.AreEqual(defaults.ShowLockedPoints, settings.ShowLockedPoints);
+            Assert.AreEqual(defaults.ShowHiddenRarity, settings.ShowHiddenRarity);
+            Assert.AreEqual(defaults.ShowLockedRarity, settings.ShowLockedRarity);
             Assert.AreEqual(defaults.OverviewRecentAchievementsShowRarityGlow, settings.OverviewRecentAchievementsShowRarityGlow);
             Assert.AreEqual(defaults.OverviewSelectedGameShowRarityGlow, settings.OverviewSelectedGameShowRarityGlow);
             Assert.AreEqual(defaults.ViewAchievementsAchievementGridShowRarityGlow, settings.ViewAchievementsAchievementGridShowRarityGlow);
@@ -1736,20 +2225,21 @@ namespace PlayniteAchievements.Models.Tests
             Assert.AreEqual(defaults.RoundRarityPercentages, settings.RoundRarityPercentages);
             Assert.AreEqual(defaults.OverviewGameSummariesUseCoverImages, settings.OverviewGameSummariesUseCoverImages);
             Assert.AreEqual(defaults.OverviewRecentAchievementsUseCoverImages, settings.OverviewRecentAchievementsUseCoverImages);
-            Assert.AreEqual(defaults.ShowOverviewCollectionScoreCard, settings.ShowOverviewCollectionScoreCard);
-            Assert.AreEqual(defaults.ShowOverviewPrestigeScoreCard, settings.ShowOverviewPrestigeScoreCard);
-            Assert.AreEqual(defaults.ShowOverviewPieCharts, settings.ShowOverviewPieCharts);
-            Assert.AreEqual(defaults.ShowOverviewGamesPieChart, settings.ShowOverviewGamesPieChart);
-            Assert.AreEqual(defaults.ShowOverviewProviderPieChart, settings.ShowOverviewProviderPieChart);
-            Assert.AreEqual(defaults.ShowOverviewRarityPieChart, settings.ShowOverviewRarityPieChart);
-            Assert.AreEqual(defaults.ShowOverviewTrophyPieChart, settings.ShowOverviewTrophyPieChart);
-            Assert.AreEqual(defaults.ShowOverviewBarCharts, settings.ShowOverviewBarCharts);
+            Assert.AreEqual(
+                ShowcaseWidgetOptions.GetScoreCardType(defaults.OverviewScoreCard1),
+                ShowcaseWidgetOptions.GetScoreCardType(settings.OverviewScoreCard1));
+            Assert.AreEqual(defaults.ShowOverviewScoreCard2, settings.ShowOverviewScoreCard2);
+            Assert.AreEqual(defaults.ShowOverviewMiniShowcase, settings.ShowOverviewMiniShowcase);
+            Assert.AreEqual(defaults.OverviewMiniShowcaseHeight, settings.OverviewMiniShowcaseHeight);
             Assert.AreEqual(defaults.ShowOverviewGameMetadataPlatform, settings.ShowOverviewGameMetadataPlatform);
             Assert.AreEqual(defaults.ShowOverviewGameMetadataPlaytime, settings.ShowOverviewGameMetadataPlaytime);
             Assert.AreEqual(defaults.ShowOverviewGameMetadataRegion, settings.ShowOverviewGameMetadataRegion);
             Assert.AreEqual(defaults.ShowTopMenuBarButton, settings.ShowTopMenuBarButton);
+            Assert.AreEqual(defaults.ShowSidebarButton, settings.ShowSidebarButton);
             Assert.AreEqual(defaults.ShowCompletedProgressColoring, settings.ShowCompletedProgressColoring);
             Assert.AreEqual(defaults.ShowCompactListRarityBar, settings.ShowCompactListRarityBar);
+            Assert.AreEqual(defaults.ShowCompactLockedListRarityBar, settings.ShowCompactLockedListRarityBar);
+            Assert.AreEqual(defaults.ShowCompactUnlockedListRarityBar, settings.ShowCompactUnlockedListRarityBar);
             Assert.AreEqual(defaults.ShowCompletionGlow, settings.ShowCompletionGlow);
             Assert.AreEqual(defaults.ShowOverviewGameSummariesGridColumnHeaders, settings.ShowOverviewGameSummariesGridColumnHeaders);
             Assert.AreEqual(defaults.ShowOverviewRecentAchievementsGridColumnHeaders, settings.ShowOverviewRecentAchievementsGridColumnHeaders);
@@ -1771,9 +2261,9 @@ namespace PlayniteAchievements.Models.Tests
             Assert.AreEqual(defaults.GridCellAlignment, settings.GridCellAlignment);
             Assert.AreEqual(defaults.GridCellVerticalAlignment, settings.GridCellVerticalAlignment);
             Assert.AreEqual(defaults.EnableAchievementDataGridControl, settings.EnableAchievementDataGridControl);
-            Assert.AreEqual(defaults.OverviewGameSummariesGridSortMode, settings.OverviewGameSummariesGridSortMode);
+            Assert.AreEqual(defaults.OverviewGameSummariesGridSortColumn, settings.OverviewGameSummariesGridSortColumn);
             Assert.AreEqual(defaults.OverviewGameSummariesGridSortDescending, settings.OverviewGameSummariesGridSortDescending);
-            Assert.AreEqual(defaults.OverviewSelectedGameGridSortMode, settings.OverviewSelectedGameGridSortMode);
+            Assert.AreEqual(defaults.OverviewSelectedGameGridSortColumn, settings.OverviewSelectedGameGridSortColumn);
             Assert.AreEqual(defaults.OverviewSelectedGameGridSortDescending, settings.OverviewSelectedGameGridSortDescending);
             Assert.AreEqual(defaults.AchievementDataGridMaxHeight, settings.AchievementDataGridMaxHeight);
             Assert.AreEqual(defaults.OverviewGameSummariesGridRowHeight, settings.OverviewGameSummariesGridRowHeight);
@@ -1833,19 +2323,12 @@ namespace PlayniteAchievements.Models.Tests
             Assert.AreEqual("secret", settings.ProviderSettings["Steam"]["ApiKey"].Value<string>());
             Assert.IsFalse(settings.EnablePeriodicUpdates);
             Assert.IsFalse(settings.IncludeHiddenGamesInBulkScans);
+            Assert.IsFalse(settings.IncludeHiddenGamesInSummaries);
             Assert.AreEqual(48, settings.PeriodicUpdateHours);
             Assert.AreEqual(7, settings.RecentRefreshGamesCount);
             Assert.IsTrue(settings.FirstTimeSetupCompleted);
             Assert.IsTrue(settings.SeenThemeMigration);
             Assert.AreEqual("2.0", settings.ThemeMigrationVersionCache["theme"].MigratedThemeVersion);
-            Assert.IsTrue(settings.ExcludedGameIds.Contains(excludedGameId));
-            Assert.IsTrue(settings.ExcludedFromSummariesGameIds.Contains(gameId));
-            Assert.AreEqual("capstone", settings.ManualCapstones[gameId]);
-            CollectionAssert.AreEqual(
-                new List<string> { "first", "second" },
-                settings.AchievementOrderOverrides[gameId]);
-            Assert.AreEqual("DLC", settings.AchievementCategoryOverrides[gameId]["first"]);
-            Assert.AreEqual("Base", settings.AchievementCategoryTypeOverrides[gameId]["first"]);
             Assert.AreEqual(900d, settings.WindowPlacements["overview"].Width);
             Assert.IsTrue(settings.WindowPlacements["overview"].IsMaximized);
             Assert.IsTrue(settings.TaggingSettings.EnableTagging);
@@ -1877,6 +2360,7 @@ namespace PlayniteAchievements.Models.Tests
             Assert.AreEqual(expected.ToastDurationSeconds, actual.ToastDurationSeconds);
             Assert.AreEqual(expected.NotificationDelaySeconds, actual.NotificationDelaySeconds);
             Assert.AreEqual(expected.CaptureDelaySeconds, actual.CaptureDelaySeconds);
+            Assert.AreEqual(expected.CaptureAtUnlockAndAfterDelay, actual.CaptureAtUnlockAndAfterDelay);
             Assert.AreEqual(expected.MaxConcurrentToasts, actual.MaxConcurrentToasts);
             Assert.AreEqual(expected.ToastPosition, actual.ToastPosition);
         }

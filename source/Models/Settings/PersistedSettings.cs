@@ -17,13 +17,15 @@ using PlayniteAchievements.Services.Showcase;
 
 using ObservableObject = PlayniteAchievements.Common.ObservableObject;
 
+using PlayniteAchievements.Models.Achievements.Scoring;
+
 namespace PlayniteAchievements.Models.Settings
 {
     /// <summary>
     /// Persisted user settings for PlayniteAchievements plugin.
     /// These settings are serialized to the plugin settings JSON file.
     /// </summary>
-    public partial class PersistedSettings : ObservableObject
+    public partial class PersistedSettings : ObservableObject, IUnlockCaptureRarities
     {
         private bool _preserveCachedUnlocksOnRefresh = true;
         public bool PreserveCachedUnlocksOnRefresh
@@ -52,6 +54,16 @@ namespace PlayniteAchievements.Models.Settings
         public const string DefaultOpenSettingsHotkey = "Ctrl+Alt+P";
         public const string DefaultCategoryModeHotkey = "C";
         public const string DefaultTestUnlockHotkey = "Ctrl+Alt+T";
+        public const string DefaultWorkshopHotkey = "Ctrl+Alt+W";
+        public const string DefaultAchievementEditorHotkey = "Ctrl+Alt+E";
+        public const string DefaultViewAchievementsControllerHotkey = "XInput: View+Y";
+        public const string DefaultManageAchievementsControllerHotkey = "XInput: View+X";
+        public const string DefaultOverviewControllerHotkey = "XInput: View+B";
+        public const string DefaultOpenSettingsControllerHotkey = "";
+        public const string DefaultCategoryModeControllerHotkey = "";
+        public const string DefaultTestUnlockControllerHotkey = "XInput: View+LB";
+        public const string DefaultWorkshopControllerHotkey = "";
+        public const string DefaultAchievementEditorControllerHotkey = "";
 
         /// <summary>
         /// Column key of the Progress column in game-summaries grids (matches the XAML ColumnKey and
@@ -69,18 +81,28 @@ namespace PlayniteAchievements.Models.Settings
 
         private string _globalLanguage = "english";
         private bool _enablePeriodicUpdates = true;
+        private bool _showYearReviewInOverview = true;
         private bool _includeHiddenGamesInBulkScans = true;
+        private bool _includeHiddenGamesInSummaries = true;
+        private HashSet<Guid> _refreshExclusionFilterPresetIds = new HashSet<Guid>();
+        private HashSet<Guid> _summaryExclusionFilterPresetIds = new HashSet<Guid>();
         private int _periodicUpdateHours = 6;
         private bool _enableFriendsPeriodicUpdates = false;
         private int _friendsPeriodicUpdateHours = 24;
         private bool _enableInGamePolling = true;
         private bool _enableAutoCapstoneGeneration = false;
+        private bool _hideLockedPlayStationAutoCapstones = false;
         private string _autoCapstoneGameNameTemplate;
+        private string _yearReviewDisplayName;
+        private string _yearReviewAvatarPath;
         private string _autoCapstoneGameDescriptionTemplate;
         private string _autoCapstoneCategoryNameTemplate;
         private string _autoCapstoneCategoryDescriptionTemplate;
         private List<string> _autoCapstoneTemplateHistory = new List<string>();
         private string _autoCapstoneAppliedTemplates;
+        private string _autoCapstoneGameTags;
+        private string _autoCapstoneCategoryTags;
+        private string _autoCapstoneAppliedTags;
         private int _inGamePollIntervalSeconds = 15;
         private bool _inGamePollRefreshFriends = false;
         private int _inGameFriendRefreshMultiplier = 4;
@@ -89,6 +111,8 @@ namespace PlayniteAchievements.Models.Settings
         private bool _enableUnlockToasts = true;
         private bool _enableFriendUnlockToasts = true;
         private bool _enableProgressToasts = true;
+        private bool _skipCompletionNotificationAfterCapstone = true;
+        private int _progressToastIntervalPercent;
         private NotificationStyleSettings _notificationStyle;
         private bool _toastUseThemeStyling = true;
         private bool _frameUseThemeStyling = true;
@@ -96,7 +120,16 @@ namespace PlayniteAchievements.Models.Settings
         private int _toastDurationSeconds = 6;
         private double _notificationDelaySeconds = 0;
         private double _captureDelaySeconds = 0;
+        private bool _captureAtUnlockAndAfterDelay = false;
         private int _maxConcurrentToasts = 3;
+        private bool _sanStackCommon = true;
+        private bool _sanStackUncommon = true;
+        private bool _sanStackRare = false;
+        private bool _sanStackUltraRare = false;
+        private bool _sanStackCapstone = false;
+        private bool _sanStackCompletion = false;
+        private bool _sanSkipCompletionWithCapstone = false;
+        private bool _singleCustomNotification;
         private bool _enableControllerVibration = false;
         private int _controllerVibrationStrengthPercent = 50;
         private int _controllerVibrationDurationMs = 650;
@@ -105,6 +138,7 @@ namespace PlayniteAchievements.Models.Settings
         private bool _allowThemeUnlockSounds = true;
         private int _unlockSoundVolumePercent = 50;
         private UnlockSoundSettings _unlockSounds = UnlockSoundSettings.CreateDefault();
+        private Dictionary<string, UnlockSoundSettings> _providerUnlockSounds;
         private bool _unlockSoundsSeededFromUniPlaySong = false;
         private bool _enableUnlockScreenshots = false;
         private bool _unlockScreenshotClean = false;
@@ -114,6 +148,9 @@ namespace PlayniteAchievements.Models.Settings
         private string _unlockScreenshotSuffixWithToast = "notification";
         private string _unlockScreenshotSuffixFramed = "framed";
         private string _unlockScreenshotDirectory;
+        private string _iconCacheDirectory;
+        private Dictionary<string, LibraryLink> _libraryLinks =
+            new Dictionary<string, LibraryLink>(StringComparer.OrdinalIgnoreCase);
         private ScreenshotResolution _screenshotResolution = ScreenshotResolution.Native;
         private RaritySelection _unlockScreenshotCleanRarities = RaritySelection.All;
         private bool _unlockScreenshotCleanAlwaysCaptureCompletion = true;
@@ -143,6 +180,8 @@ namespace PlayniteAchievements.Models.Settings
         private Dictionary<string, ProviderNotificationOverride> _providerNotificationOverrides =
             new Dictionary<string, ProviderNotificationOverride>(StringComparer.OrdinalIgnoreCase);
         private ToastScreenCorner _toastPosition = ToastScreenCorner.BottomRight;
+        private ToastScreenCorner _captureNotificationPosition = ToastScreenCorner.BottomRight;
+        private NotificationRenderMode _notificationRenderMode = NotificationRenderMode.Performance;
         private int _recentRefreshGamesCount = 10;
         private RefreshModeType _defaultOverviewRefreshMode = RefreshModeType.Installed;
         private bool _enableAchievementHotkeys = true;
@@ -153,6 +192,8 @@ namespace PlayniteAchievements.Models.Settings
         private bool _enableOpenSettingsHotkey = true;
         private bool _enableCategoryModeHotkey = true;
         private bool _enableTestUnlockHotkey = true;
+        private bool _enableWorkshopHotkey = true;
+        private bool _enableAchievementEditorHotkey = true;
         private bool _enableCaptureTestFolder = false;
         private string _viewAchievementsHotkey = DefaultViewAchievementsHotkey;
         private string _manageAchievementsHotkey = DefaultManageAchievementsHotkey;
@@ -160,6 +201,17 @@ namespace PlayniteAchievements.Models.Settings
         private string _openSettingsHotkey = DefaultOpenSettingsHotkey;
         private string _categoryModeHotkey = DefaultCategoryModeHotkey;
         private string _testUnlockHotkey = DefaultTestUnlockHotkey;
+        private string _workshopHotkey = DefaultWorkshopHotkey;
+        private string _achievementEditorHotkey = DefaultAchievementEditorHotkey;
+        private bool _enableControllerHotkeys = false;
+        private string _viewAchievementsControllerHotkey = DefaultViewAchievementsControllerHotkey;
+        private string _manageAchievementsControllerHotkey = DefaultManageAchievementsControllerHotkey;
+        private string _overviewControllerHotkey = DefaultOverviewControllerHotkey;
+        private string _openSettingsControllerHotkey = DefaultOpenSettingsControllerHotkey;
+        private string _categoryModeControllerHotkey = DefaultCategoryModeControllerHotkey;
+        private string _testUnlockControllerHotkey = DefaultTestUnlockControllerHotkey;
+        private string _workshopControllerHotkey = DefaultWorkshopControllerHotkey;
+        private string _achievementEditorControllerHotkey = DefaultAchievementEditorControllerHotkey;
         private bool _showHiddenIcon = false;
         private bool _showHiddenTitle = false;
         private bool _showHiddenDescription = false;
@@ -171,8 +223,9 @@ namespace PlayniteAchievements.Models.Settings
         private bool _showHiddenPoints = true;
         private bool _showLockedTrophy = true;
         private bool _showLockedPoints = true;
+        private bool _showHiddenRarity = true;
+        private bool _showLockedRarity = true;
         private bool _useSeparateLockedIconsWhenAvailable = false;
-        private HashSet<Guid> _separateLockedIconEnabledGameIds = new HashSet<Guid>();
         private string _lockedFallbackIconPath = null;
         private string _hiddenFallbackIconPath = null;
         private bool _modernCompactListShowRarityGlow = true;
@@ -190,30 +243,38 @@ namespace PlayniteAchievements.Models.Settings
         private bool _useTrophiesForRarity = false;
         private bool _roundRarityPercentages = false;
         private RarityColorSettings _rarityColors = RarityColorSettings.CreateDefault();
+        private RarityIconOverrideSettings _rarityIconOverrides = RarityIconOverrideSettings.CreateDefault();
+        private bool _capstonesUsePlatinumRarity = false;
+        private int _platinumIconScalePercent = 100;
+        private int _goldIconScalePercent = 100;
+        private int _silverIconScalePercent = 100;
+        private int _bronzeIconScalePercent = 100;
+        private int _ultraRareIconScalePercent = 100;
+        private int? _commonIconScalePercent;
+        private int? _uncommonIconScalePercent;
+        private int? _rareIconScalePercent;
+        private int? _completedIconScalePercent;
+        private int? _mythicIconScalePercent;
+        private int? _capstonePlatinumIconScalePercent;
         private Dictionary<string, string> _providerColorOverrides =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private bool _includeUnplayedGames = true;
-        private bool _showOverviewCollectionScoreCard = true;
-        private bool _showOverviewPrestigeScoreCard = true;
-        private bool _showOverviewPieCharts = true;
-        private bool _showOverviewGamesPieChart = true;
-        private bool _showOverviewProviderPieChart = true;
-        private bool _showOverviewRarityPieChart = true;
-        private bool _showOverviewTrophyPieChart = true;
-        private bool _showOverviewPiePercentages = true;
+        private ShowcaseWidgetInstanceSettings _overviewScoreCard1 = CreateOverviewScoreCard(ScoreCardType.Collection);
+        private ShowcaseWidgetInstanceSettings _overviewScoreCard2 = CreateOverviewScoreCard(ScoreCardType.Prestige);
+        private bool _showOverviewScoreCard1 = true;
+        private bool _showOverviewScoreCard2 = true;
         private bool _showFriendSpoilers;
         private int _friendsOverviewRecentUnlockLimit = 200;
-        private OverviewPieSmallSliceMode _overviewPieSmallSliceMode = OverviewPieSmallSliceMode.Round;
-        private bool _overviewPieIncludeLocked = true;
-        private bool _overviewPieChartVisibilityInitializedFromIndividualSettings;
-        private bool _showOverviewBarCharts = true;
         private bool _showTopMenuBarButton = true;
+        private bool _showSidebarButton = true;
         private bool _showCompletedProgressColoring = true;
-        private bool _tintMissableLocks = true;
         private bool _showCompactListRarityBar = true;
+        private bool _showCompactLockedListRarityBar = true;
+        private bool _showCompactUnlockedListRarityBar = true;
         private bool _progressColumnAlignmentDefaulted = false;
         private bool _inlineSurfaceTransparencySeeded = true;
         private bool _commonGlowTierCleared = true;
+        private bool _surfaceOverrideMovedToPanel = true;
         private bool _categoryProgressColumnAlignmentDefaulted = true;
 
         private GridAlignment _gridColumnHeaderAlignment = GridAlignment.Center;
@@ -222,7 +283,17 @@ namespace PlayniteAchievements.Models.Settings
         private DateDisplayMode _unlockDateDisplayMode = DateDisplayMode.DateAndTime;
         private PlaytimeDisplayMode _playtimeDisplayMode = PlaytimeDisplayMode.HoursAndMinutes;
         private CategoryCompletionBadgeMode _categoryCompletionBadgeMode = CategoryCompletionBadgeMode.All;
-        private ProgressBadgeSource _progressBadgeSource = ProgressBadgeSource.TrophyWhenAvailable;
+        private IconScaleMode _iconScaleMode = IconScaleMode.Stretch;
+        private int _cornerRoundingRadius = 6;
+        private int? _achievementIconCornerRadius;
+        private bool _roundGameArtCorners;
+        private bool _roundAchievementIconCorners;
+        private bool _roundLayoutCorners = true;
+        private int _layoutCornerRadius = 4;
+        private CategoryColumnDisplay _categoryColumnDisplay = CategoryColumnDisplay.Subcategory;
+        private List<ProgressDetailEntry> _progressDetails = ProgressDetailOrder.Default();
+        private int _progressDetailShownCount = ProgressDetailOrder.MinShownCount;
+        private ProgressTopDetail _progressTopDetail = ProgressTopDetail.None;
         private FriendNameDisplayMode _friendNameDisplayMode = FriendNameDisplayMode.PersonaAndNickname;
         private bool _enableAchievementCompactListControl = true;
         private bool _enableAchievementDataGridControl = true;
@@ -230,6 +301,8 @@ namespace PlayniteAchievements.Models.Settings
         private bool _enableAchievementCompactLockedListControl = true;
         private bool _enableAchievementProgressBarControl = true;
         private bool _enableAchievementStatsControl = true;
+        private bool _statsControlShowRarity = true;
+        private bool _statsControlShowTags = true;
         private bool _enableAchievementButtonControl = true;
         private bool _enableAchievementViewItemControl = true;
         private bool _enableAchievementPieChartControl = true;
@@ -238,6 +311,11 @@ namespace PlayniteAchievements.Models.Settings
         private StartPageRecentUnlocksGridSettings _startPageRecentUnlocksGrid;
         private StartPageFriendsRecentUnlocksGridSettings _startPageFriendsRecentUnlocksGrid;
         private ShowcaseSettings _showcase;
+        private ShowcaseSettings _overviewMiniShowcase;
+        private double _overviewMiniShowcaseHeight = OverviewMiniShowcaseLayout.DefaultHeight;
+        private bool _showOverviewMiniShowcase = true;
+        private Dictionary<string, string> _controlBarStates =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private GridOptionsCatalog _gridOptions = new GridOptionsCatalog();
         private GameActivityScope _startPageActivityScope = DefaultStartPageActivityScope;
         private GameProgressScope _startPageProgressScope = DefaultStartPageProgressScope;
@@ -251,13 +329,12 @@ namespace PlayniteAchievements.Models.Settings
         private Dictionary<string, ResourceOverrideSetting> _resourceOverrides =
             new Dictionary<string, ResourceOverrideSetting>(StringComparer.OrdinalIgnoreCase);
         private List<CustomRefreshPreset> _customRefreshPresets = new List<CustomRefreshPreset>();
+        private List<AchievementTagDefinition> _achievementTags;
         private double _overviewLeftColumnRatio = DefaultOverviewLeftColumnRatio;
         private double _friendsOverviewFriendColumnRatio = DefaultFriendsOverviewFriendColumnRatio;
         private double _friendsOverviewGameColumnRatio = DefaultFriendsOverviewGameColumnRatio;
         private Dictionary<string, WindowPlacementState> _windowPlacements =
             new Dictionary<string, WindowPlacementState>(StringComparer.OrdinalIgnoreCase);
-        private TimeWindow _overviewTimeWindow = TimeWindow.FromPreset(TimelineRange.OneYear);
-        private TimelineGranularity _overviewTimelineGranularity = TimelineGranularity.Auto;
         private TimeWindow _viewAchievementsTimeWindow = TimeWindow.FromPreset(TimelineRange.OneYear);
         private TimelineGranularity _viewAchievementsTimelineGranularity = TimelineGranularity.Auto;
         private bool _viewAchievementsTimelineVisible = false;
@@ -265,14 +342,6 @@ namespace PlayniteAchievements.Models.Settings
         private bool _seenThemeMigration = false;
         private bool _enableAutomaticThemeMigration = true;
         private bool _usePlayniteContextMenuOnStartPage = false;
-        private HashSet<Guid> _excludedGameIds = new HashSet<Guid>();
-        private HashSet<Guid> _excludedFromSummariesGameIds = new HashSet<Guid>();
-        private Dictionary<Guid, string> _manualCapstones = new Dictionary<Guid, string>();
-        private Dictionary<Guid, List<string>> _achievementOrderOverrides = new Dictionary<Guid, List<string>>();
-        private Dictionary<Guid, Dictionary<string, string>> _achievementCategoryOverrides =
-            new Dictionary<Guid, Dictionary<string, string>>();
-        private Dictionary<Guid, Dictionary<string, string>> _achievementCategoryTypeOverrides =
-            new Dictionary<Guid, Dictionary<string, string>>();
         private Dictionary<string, ThemeMigrationCacheEntry> _themeMigrationVersionCache =
             new Dictionary<string, ThemeMigrationCacheEntry>(StringComparer.OrdinalIgnoreCase);
         private CompactListSortMode _compactListSortMode = CompactListSortMode.None;
@@ -859,6 +928,37 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// When false, games marked hidden in Playnite are left out of the Overview window,
+        /// showcase widgets and theme library data. Their own views keep working.
+        /// </summary>
+        public bool IncludeHiddenGamesInSummaries
+        {
+            get => _includeHiddenGamesInSummaries;
+            set => SetValue(ref _includeHiddenGamesInSummaries, value);
+        }
+
+        /// <summary>
+        /// Playnite saved filter presets whose matching games are excluded from refreshes. The
+        /// exclusion is written to each game and taken back when the game stops matching; a game
+        /// the user included or excluded by hand keeps the user's choice.
+        /// </summary>
+        public HashSet<Guid> RefreshExclusionFilterPresetIds
+        {
+            get => _refreshExclusionFilterPresetIds ?? (_refreshExclusionFilterPresetIds = new HashSet<Guid>());
+            set => SetValue(ref _refreshExclusionFilterPresetIds, NormalizeGuidSet(value));
+        }
+
+        /// <summary>
+        /// Playnite saved filter presets whose matching games are excluded from summaries, with
+        /// the same ownership rules as <see cref="RefreshExclusionFilterPresetIds"/>.
+        /// </summary>
+        public HashSet<Guid> SummaryExclusionFilterPresetIds
+        {
+            get => _summaryExclusionFilterPresetIds ?? (_summaryExclusionFilterPresetIds = new HashSet<Guid>());
+            set => SetValue(ref _summaryExclusionFilterPresetIds, NormalizeGuidSet(value));
+        }
+
+        /// <summary>
         /// Hours between periodic background updates.
         /// </summary>
         public int PeriodicUpdateHours
@@ -902,6 +1002,17 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// Hides an auto capstone while it is locked when it stands on a PlayStation metadata
+        /// platinum (the platinum's art, text or matched achievement), so its title and
+        /// description stay a surprise until it unlocks.
+        /// </summary>
+        public bool HideLockedPlayStationAutoCapstones
+        {
+            get => _hideLockedPlayStationAutoCapstones;
+            set => SetValue(ref _hideLockedPlayStationAutoCapstones, value);
+        }
+
+        /// <summary>
         /// The whole-game auto capstone's title template ({0} = game), or null to follow the
         /// language's default.
         /// </summary>
@@ -909,6 +1020,36 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _autoCapstoneGameNameTemplate;
             set => SetValue(ref _autoCapstoneGameNameTemplate, value);
+        }
+
+        /// <summary>
+        /// The name on the Year in Review card, as edited there; null to use the profile widget's
+        /// name or the platform identity's.
+        /// </summary>
+        public string YearReviewDisplayName
+        {
+            get => _yearReviewDisplayName;
+            set => SetValue(ref _yearReviewDisplayName, value);
+        }
+
+        /// <summary>
+        /// The picture on the Year in Review card, as chosen there; null to use the profile
+        /// widget's avatar or the platform identity's.
+        /// </summary>
+        public string YearReviewAvatarPath
+        {
+            get => _yearReviewAvatarPath;
+            set => SetValue(ref _yearReviewAvatarPath, value);
+        }
+
+        /// <summary>
+        /// Whether the Overview shows its Year in Review button in December and January. Set from
+        /// the Year in Review window.
+        /// </summary>
+        public bool ShowYearReviewInOverview
+        {
+            get => _showYearReviewInOverview;
+            set => SetValue(ref _showYearReviewInOverview, value);
         }
 
         /// <summary>
@@ -960,6 +1101,37 @@ namespace PlayniteAchievements.Models.Settings
             get => _autoCapstoneAppliedTemplates;
             set => SetValue(ref _autoCapstoneAppliedTemplates, value);
         }
+
+        /// <summary>
+        /// Global tag keys (pipe-joined) every whole-game auto capstone carries besides the tags of
+        /// the achievements it stands for. Null for none.
+        /// </summary>
+        public string AutoCapstoneGameTags
+        {
+            get => _autoCapstoneGameTags;
+            set => SetValue(ref _autoCapstoneGameTags, value);
+        }
+
+        /// <summary>
+        /// Global tag keys (pipe-joined) every category auto capstone carries besides the tags of
+        /// the achievements it stands for. Null for none.
+        /// </summary>
+        public string AutoCapstoneCategoryTags
+        {
+            get => _autoCapstoneCategoryTags;
+            set => SetValue(ref _autoCapstoneCategoryTags, value);
+        }
+
+        /// <summary>
+        /// The configured capstone tags the library's auto capstones were last brought in line
+        /// with, so startup and a settings save know whether a change still has to be applied.
+        /// </summary>
+        public string AutoCapstoneAppliedTags
+        {
+            get => _autoCapstoneAppliedTags;
+            set => SetValue(ref _autoCapstoneAppliedTags, value);
+        }
+
         public int InGamePollIntervalSeconds
         {
             get => _inGamePollIntervalSeconds;
@@ -1003,6 +1175,21 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// The global achievement tag list edited in Settings &gt; Metadata. Null until the user first
+        /// edits it, which means the built-in list; see <see cref="ResolveAchievementTags"/>. Kept null
+        /// by default because deserialization appends to a non-null list rather than replacing it.
+        /// </summary>
+        public List<AchievementTagDefinition> AchievementTags
+        {
+            get => _achievementTags;
+            set => SetValue(ref _achievementTags, AchievementTagHelper.NormalizeDefinitions(value, ensureSystemTags: true));
+        }
+
+        /// <summary>The effective global tag list: <see cref="AchievementTags"/>, or the built-ins.</summary>
+        public List<AchievementTagDefinition> ResolveAchievementTags() =>
+            AchievementTags ?? AchievementTagHelper.CreateDefaultDefinitions();
+
+        /// <summary>
         /// Saved presets for Custom Refresh dialog.
         /// </summary>
         public List<CustomRefreshPreset> CustomRefreshPresets
@@ -1011,7 +1198,7 @@ namespace PlayniteAchievements.Models.Settings
             set
             {
                 var normalized = new List<CustomRefreshPreset>(
-                    CustomRefreshPreset.NormalizePresets(value, CustomRefreshPreset.MaxPresetCount));
+                    CustomRefreshPreset.NormalizePresets(value));
                 SetValue(ref _customRefreshPresets, normalized);
             }
         }
@@ -1094,6 +1281,24 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// Enables the Workshop shortcut individually. Gated by <see cref="EnableAchievementHotkeys"/>.
+        /// </summary>
+        public bool EnableWorkshopHotkey
+        {
+            get => _enableWorkshopHotkey;
+            set => SetValue(ref _enableWorkshopHotkey, value);
+        }
+
+        /// <summary>
+        /// Enables the Achievement Editor shortcut individually. Gated by <see cref="EnableAchievementHotkeys"/>.
+        /// </summary>
+        public bool EnableAchievementEditorHotkey
+        {
+            get => _enableAchievementEditorHotkey;
+            set => SetValue(ref _enableAchievementEditorHotkey, value);
+        }
+
+        /// <summary>
         /// Routes retriggered captures into the shared "Test" subfolder of the capture root instead of
         /// the game's own folder. The capture library hides that subfolder, so retriggers become
         /// throwaway test output rather than part of the game's collection.
@@ -1163,6 +1368,109 @@ namespace PlayniteAchievements.Models.Settings
             set => SetValue(ref _testUnlockHotkey, NormalizeHotkeyText(value));
         }
 
+        /// <summary>
+        /// Shortcut that opens, focuses, or toggles the Workshop window. In-app only: it is never
+        /// registered as a global hotkey.
+        /// </summary>
+        public string WorkshopHotkey
+        {
+            get => _workshopHotkey;
+            set => SetValue(ref _workshopHotkey, NormalizeHotkeyText(value));
+        }
+
+        /// <summary>
+        /// Shortcut that opens, focuses, or closes the Achievement Editor window. In-app only: it is
+        /// never registered as a global hotkey.
+        /// </summary>
+        public string AchievementEditorHotkey
+        {
+            get => _achievementEditorHotkey;
+            set => SetValue(ref _achievementEditorHotkey, NormalizeHotkeyText(value));
+        }
+
+        /// <summary>
+        /// Enables controller button combinations for the achievement shortcuts. Independent of
+        /// <see cref="EnableAchievementHotkeys"/>; each action still honours its own Enable flag, and
+        /// <see cref="EnableGlobalAchievementHotkeys"/> decides whether combinations work while a game has focus.
+        /// </summary>
+        public bool EnableControllerHotkeys
+        {
+            get => _enableControllerHotkeys;
+            set => SetValue(ref _enableControllerHotkeys, value);
+        }
+
+        /// <summary>
+        /// Controller combination for the same action as <see cref="ViewAchievementsHotkey"/>.
+        /// </summary>
+        public string ViewAchievementsControllerHotkey
+        {
+            get => _viewAchievementsControllerHotkey;
+            set => SetValue(ref _viewAchievementsControllerHotkey, ControllerHotkeyGesture.NormalizeText(value));
+        }
+
+        /// <summary>
+        /// Controller combination for the same action as <see cref="ManageAchievementsHotkey"/>.
+        /// </summary>
+        public string ManageAchievementsControllerHotkey
+        {
+            get => _manageAchievementsControllerHotkey;
+            set => SetValue(ref _manageAchievementsControllerHotkey, ControllerHotkeyGesture.NormalizeText(value));
+        }
+
+        /// <summary>
+        /// Controller combination for the same action as <see cref="OverviewHotkey"/>.
+        /// </summary>
+        public string OverviewControllerHotkey
+        {
+            get => _overviewControllerHotkey;
+            set => SetValue(ref _overviewControllerHotkey, ControllerHotkeyGesture.NormalizeText(value));
+        }
+
+        /// <summary>
+        /// Controller combination for the same action as <see cref="OpenSettingsHotkey"/>.
+        /// </summary>
+        public string OpenSettingsControllerHotkey
+        {
+            get => _openSettingsControllerHotkey;
+            set => SetValue(ref _openSettingsControllerHotkey, ControllerHotkeyGesture.NormalizeText(value));
+        }
+
+        /// <summary>
+        /// Controller combination for the same action as <see cref="CategoryModeHotkey"/>.
+        /// </summary>
+        public string CategoryModeControllerHotkey
+        {
+            get => _categoryModeControllerHotkey;
+            set => SetValue(ref _categoryModeControllerHotkey, ControllerHotkeyGesture.NormalizeText(value));
+        }
+
+        /// <summary>
+        /// Controller combination for the same action as <see cref="TestUnlockHotkey"/>.
+        /// </summary>
+        public string TestUnlockControllerHotkey
+        {
+            get => _testUnlockControllerHotkey;
+            set => SetValue(ref _testUnlockControllerHotkey, ControllerHotkeyGesture.NormalizeText(value));
+        }
+
+        /// <summary>
+        /// Controller combination for the same action as <see cref="WorkshopHotkey"/>.
+        /// </summary>
+        public string WorkshopControllerHotkey
+        {
+            get => _workshopControllerHotkey;
+            set => SetValue(ref _workshopControllerHotkey, ControllerHotkeyGesture.NormalizeText(value));
+        }
+
+        /// <summary>
+        /// Controller combination for the same action as <see cref="AchievementEditorHotkey"/>.
+        /// </summary>
+        public string AchievementEditorControllerHotkey
+        {
+            get => _achievementEditorControllerHotkey;
+            set => SetValue(ref _achievementEditorControllerHotkey, ControllerHotkeyGesture.NormalizeText(value));
+        }
+
         #endregion
 
         #region Notification Settings
@@ -1197,6 +1505,27 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _enableProgressToasts;
             set => SetValue(ref _enableProgressToasts, value);
+        }
+
+        /// <summary>
+        /// Drop the standalone 100% notification when the unlock that reached 100% is a capstone
+        /// outside DLC and subset categories, whose own notification already marks the completion.
+        /// Applies to the user's and friends' unlocks alike.
+        /// </summary>
+        public bool SkipCompletionNotificationAfterCapstone
+        {
+            get => _skipCompletionNotificationAfterCapstone;
+            set => SetValue(ref _skipCompletionNotificationAfterCapstone, value);
+        }
+
+        /// <summary>
+        /// A progress notification fires only when progress passes another multiple of this
+        /// percentage of the goal. 0 notifies on every advance. Clamped to 0-99.
+        /// </summary>
+        public int ProgressToastIntervalPercent
+        {
+            get => _progressToastIntervalPercent;
+            set => SetValue(ref _progressToastIntervalPercent, Math.Max(0, Math.Min(99, value)));
         }
 
         /// <summary>
@@ -1275,6 +1604,71 @@ namespace PlayniteAchievements.Models.Settings
             set => SetValue(ref _captureDelaySeconds, Math.Max(0, value));
         }
 
+        public bool SingleCustomNotification
+        {
+            get => _singleCustomNotification;
+            set => SetValue(ref _singleCustomNotification, value);
+        }
+
+
+        /// <summary>
+        /// Whether a SAN notification of this rarity tier may start while another one is still on
+        /// screen. Capstone and 100% notifications always wait for the achievement that triggered them.
+        /// </summary>
+        public bool SanStackCommon
+        {
+            get => _sanStackCommon;
+            set => SetValue(ref _sanStackCommon, value);
+        }
+
+        public bool SanStackUncommon
+        {
+            get => _sanStackUncommon;
+            set => SetValue(ref _sanStackUncommon, value);
+        }
+
+        public bool SanStackRare
+        {
+            get => _sanStackRare;
+            set => SetValue(ref _sanStackRare, value);
+        }
+
+        public bool SanStackUltraRare
+        {
+            get => _sanStackUltraRare;
+            set => SetValue(ref _sanStackUltraRare, value);
+        }
+
+        public bool SanStackCapstone
+        {
+            get => _sanStackCapstone;
+            set => SetValue(ref _sanStackCapstone, value);
+        }
+
+        public bool SanStackCompletion
+        {
+            get => _sanStackCompletion;
+            set => SetValue(ref _sanStackCompletion, value);
+        }
+
+        public bool SanSkipCompletionWithCapstone
+        {
+            get => _sanSkipCompletionWithCapstone;
+            set => SetValue(ref _sanSkipCompletionWithCapstone, value);
+        }
+
+        /// <summary>
+        /// With a capture delay configured, also takes the captures a delay of zero would take:
+        /// each unlock then saves one set at the unlock and a second set after the delay. The
+        /// unlock set is written first and takes the normal file names; the delayed set lands
+        /// on the duplicate names. Has no effect while <see cref="CaptureDelaySeconds"/> is zero.
+        /// </summary>
+        public bool CaptureAtUnlockAndAfterDelay
+        {
+            get => _captureAtUnlockAndAfterDelay;
+            set => SetValue(ref _captureAtUnlockAndAfterDelay, value);
+        }
+
         public int MaxConcurrentToasts
         {
             get => _maxConcurrentToasts;
@@ -1285,6 +1679,27 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _toastPosition;
             set => SetValue(ref _toastPosition, value);
+        }
+
+        /// <summary>
+        /// Where the notification card is drawn in unlock screenshots and clips when a custom (SAN)
+        /// notification is what the player sees on screen. The on-screen position belongs to the
+        /// notification itself; this is only the captured card's position.
+        /// </summary>
+        public ToastScreenCorner CaptureNotificationPosition
+        {
+            get => _captureNotificationPosition;
+            set => SetValue(ref _captureNotificationPosition, value);
+        }
+
+        /// <summary>
+        /// Whether a shown notification takes realtime GPU scheduling (Quality) or leaves the game
+        /// its frame rate (Performance).
+        /// </summary>
+        public NotificationRenderMode NotificationRenderMode
+        {
+            get => _notificationRenderMode;
+            set => SetValue(ref _notificationRenderMode, value);
         }
 
         /// <summary>
@@ -1361,6 +1776,60 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _unlockSounds;
             set => SetValue(ref _unlockSounds, value ?? UnlockSoundSettings.CreateDefault());
+        }
+
+        /// <summary>
+        /// Per-provider whole sound packs keyed by provider key. Only customized providers are
+        /// stored; absent providers follow <see cref="UnlockSounds"/>. Presence means the provider
+        /// owns all six tiers: a blank tier in its pack falls to the theme and bundled sounds,
+        /// never to the global pack.
+        /// </summary>
+        public Dictionary<string, UnlockSoundSettings> ProviderUnlockSounds
+        {
+            get => _providerUnlockSounds ??
+                   (_providerUnlockSounds =
+                       new Dictionary<string, UnlockSoundSettings>(StringComparer.OrdinalIgnoreCase));
+            set => SetValue(ref _providerUnlockSounds, NormalizeProviderUnlockSounds(value));
+        }
+
+        /// <summary>The provider's own sound pack, or null when it follows <see cref="UnlockSounds"/>.</summary>
+        public UnlockSoundSettings GetProviderUnlockSounds(string providerKey)
+        {
+            providerKey = NormalizeProviderKeyToken(providerKey);
+            return providerKey != null &&
+                   ProviderUnlockSounds.TryGetValue(providerKey, out var value)
+                ? value
+                : null;
+        }
+
+        /// <summary>
+        /// Stores a clone of the provider's sound pack, removing the entry when the value is null.
+        /// Reassigns the dictionary so PropertyChanged is raised.
+        /// </summary>
+        public void SetProviderUnlockSounds(string providerKey, UnlockSoundSettings value)
+        {
+            providerKey = NormalizeProviderKeyToken(providerKey);
+            if (string.IsNullOrWhiteSpace(providerKey))
+            {
+                return;
+            }
+
+            var packs = new Dictionary<string, UnlockSoundSettings>(
+                ProviderUnlockSounds,
+                StringComparer.OrdinalIgnoreCase);
+            if (value == null)
+            {
+                if (!packs.Remove(providerKey))
+                {
+                    return;
+                }
+            }
+            else
+            {
+                packs[providerKey] = value.Clone();
+            }
+
+            ProviderUnlockSounds = packs;
         }
 
         /// <summary>
@@ -1452,6 +1921,87 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _unlockScreenshotDirectory;
             set => SetValue(ref _unlockScreenshotDirectory, value);
+        }
+
+        /// <summary>
+        /// The folder holding the icon cache; empty for icon_cache in the plugin data folder. Only
+        /// a move through the Maintenance settings changes it, since the files move with it.
+        /// </summary>
+        public string IconCacheDirectory
+        {
+            get => _iconCacheDirectory;
+            set => SetValue(ref _iconCacheDirectory, value);
+        }
+
+        /// <summary>
+        /// The library items that settings-backed targets follow, keyed by target key (colors,
+        /// sounds, toast:global, frame:provider:&lt;key&gt;, showcase:&lt;pageId&gt; and so on).
+        /// Kept here rather than in a file so that Cancel undoes a value and its link together.
+        /// Keys this version does not know are kept.
+        /// </summary>
+        public Dictionary<string, LibraryLink> LibraryLinks
+        {
+            get => _libraryLinks ??
+                   (_libraryLinks = new Dictionary<string, LibraryLink>(StringComparer.OrdinalIgnoreCase));
+            set => SetValue(ref _libraryLinks, NormalizeLibraryLinks(value));
+        }
+
+        /// <summary>The link of a target, or null when the target follows no library item.</summary>
+        public LibraryLink GetLibraryLink(string targetKey)
+        {
+            return !string.IsNullOrWhiteSpace(targetKey) && LibraryLinks.TryGetValue(targetKey, out var link)
+                ? link
+                : null;
+        }
+
+        /// <summary>
+        /// Stores a copy of the link of a target, or removes it when <paramref name="link"/> is
+        /// null. Reassigns the dictionary so PropertyChanged is raised.
+        /// </summary>
+        public void SetLibraryLink(string targetKey, LibraryLink link)
+        {
+            if (string.IsNullOrWhiteSpace(targetKey))
+            {
+                return;
+            }
+
+            var links = new Dictionary<string, LibraryLink>(LibraryLinks, StringComparer.OrdinalIgnoreCase);
+            if (link == null)
+            {
+                if (!links.Remove(targetKey))
+                {
+                    return;
+                }
+            }
+            else
+            {
+                links[targetKey] = link.Clone();
+            }
+
+            LibraryLinks = links;
+        }
+
+        /// <summary>
+        /// The links as stored: a case-insensitive dictionary without blank keys or empty links.
+        /// Every other key is kept, so links written by a newer version survive.
+        /// </summary>
+        private static Dictionary<string, LibraryLink> NormalizeLibraryLinks(IDictionary<string, LibraryLink> links)
+        {
+            var result = new Dictionary<string, LibraryLink>(StringComparer.OrdinalIgnoreCase);
+            if (links == null)
+            {
+                return result;
+            }
+
+            foreach (var pair in links)
+            {
+                if (!string.IsNullOrWhiteSpace(pair.Key) && pair.Value != null)
+                {
+                    result[pair.Key] = pair.Value;
+                }
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -1917,6 +2467,24 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// When true, the rarity of a hidden achievement is shown before reveal.
+        /// </summary>
+        public bool ShowHiddenRarity
+        {
+            get => _showHiddenRarity;
+            set => SetValue(ref _showHiddenRarity, value);
+        }
+
+        /// <summary>
+        /// When true, the rarity of a locked achievement is shown before reveal.
+        /// </summary>
+        public bool ShowLockedRarity
+        {
+            get => _showLockedRarity;
+            set => SetValue(ref _showLockedRarity, value);
+        }
+
+        /// <summary>
         /// When true, providers with distinct locked icons will cache and use them instead of grayscaling the unlocked icon.
         /// Changes apply on the next refresh for newly cached icons.
         /// </summary>
@@ -1924,33 +2492,6 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _useSeparateLockedIconsWhenAvailable;
             set => SetValue(ref _useSeparateLockedIconsWhenAvailable, value);
-        }
-
-        /// <summary>
-        /// Game IDs that always use separate locked icons when available, regardless of the global default.
-        /// When absent, the game falls back to the global UseSeparateLockedIconsWhenAvailable setting.
-        /// </summary>
-        [JsonIgnore]
-        [DontSerialize]
-        public HashSet<Guid> SeparateLockedIconEnabledGameIds
-        {
-            get => _separateLockedIconEnabledGameIds;
-            set => SetValue(ref _separateLockedIconEnabledGameIds, value ?? new HashSet<Guid>());
-        }
-
-        /// <summary>
-        /// Resolves whether a game should use separate locked icons after applying the per-game override.
-        /// </summary>
-        public bool ShouldUseSeparateLockedIcons(Guid? playniteGameId)
-        {
-            if (UseSeparateLockedIconsWhenAvailable)
-            {
-                return true;
-            }
-
-            return playniteGameId.HasValue &&
-                   playniteGameId.Value != Guid.Empty &&
-                   SeparateLockedIconEnabledGameIds?.Contains(playniteGameId.Value) == true;
         }
 
         /// <summary>
@@ -2109,6 +2650,125 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// Optional custom image files replacing the drawn rarity, completed and trophy icons
+        /// everywhere they appear. Unset entries keep the built-in icon.
+        /// </summary>
+        public RarityIconOverrideSettings RarityIconOverrides
+        {
+            get => _rarityIconOverrides;
+            set => SetValue(ref _rarityIconOverrides, value?.Clone() ?? RarityIconOverrideSettings.CreateDefault());
+        }
+
+        /// <summary>
+        /// When true, auto and PSN capstones always take the top (Platinum / Ultra Rare) rarity tier
+        /// regardless of their rarity percentage. Normal achievements are unaffected.
+        /// </summary>
+        public bool CapstonesUsePlatinumRarity
+        {
+            get => _capstonesUsePlatinumRarity;
+            set => SetValue(ref _capstonesUsePlatinumRarity, value);
+        }
+
+        /// <summary>
+        /// Size of the Platinum trophy in small views (footer under completion bars, pie charts,
+        /// showcase), as a percentage of the normal icon size. 100 keeps the default size.
+        /// </summary>
+        public int PlatinumIconScalePercent
+        {
+            get => _platinumIconScalePercent;
+            set => SetValue(ref _platinumIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+        /// <summary>Gold trophy size in small views, as a percentage of normal (100 = default).</summary>
+        public int GoldIconScalePercent
+        {
+            get => _goldIconScalePercent;
+            set => SetValue(ref _goldIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+        /// <summary>Silver trophy size in small views, as a percentage of normal (100 = default).</summary>
+        public int SilverIconScalePercent
+        {
+            get => _silverIconScalePercent;
+            set => SetValue(ref _silverIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+        /// <summary>Ultra Rare icon (the blue trophy in trophy mode) size in small views, as a percentage of normal (100 = default).</summary>
+        public int UltraRareIconScalePercent
+        {
+            get => _ultraRareIconScalePercent;
+            set => SetValue(ref _ultraRareIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+        /// <summary>Bronze trophy size in small views, as a percentage of normal (100 = default).</summary>
+        public int BronzeIconScalePercent
+        {
+            get => _bronzeIconScalePercent;
+            set => SetValue(ref _bronzeIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+
+        /// <summary>
+        /// Size of the Common rarity icon in small views, as a percentage of the normal icon size. Until it is
+        /// set, it keeps the size the Bronze icon size setting gave it before icons had their own sliders.
+        /// </summary>
+        public int CommonIconScalePercent
+        {
+            get => _commonIconScalePercent ?? BronzeIconScalePercent;
+            set => SetValue(ref _commonIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+        /// <summary>
+        /// Size of the Uncommon rarity icon in small views, as a percentage of the normal icon size. Until it is
+        /// set, it keeps the size the Silver icon size setting gave it before icons had their own sliders.
+        /// </summary>
+        public int UncommonIconScalePercent
+        {
+            get => _uncommonIconScalePercent ?? SilverIconScalePercent;
+            set => SetValue(ref _uncommonIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+        /// <summary>
+        /// Size of the Rare rarity icon in small views, as a percentage of the normal icon size. Until it is
+        /// set, it keeps the size the Gold icon size setting gave it before icons had their own sliders.
+        /// </summary>
+        public int RareIconScalePercent
+        {
+            get => _rareIconScalePercent ?? GoldIconScalePercent;
+            set => SetValue(ref _rareIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+        /// <summary>
+        /// Size of the plain completed badge in small views, as a percentage of the normal icon size. Until it is
+        /// set, it keeps the size the Platinum icon size setting gave it before icons had their own sliders.
+        /// </summary>
+        public int CompletedIconScalePercent
+        {
+            get => _completedIconScalePercent ?? PlatinumIconScalePercent;
+            set => SetValue(ref _completedIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+        /// <summary>
+        /// Size of the mythic completion badge in small views, as a percentage of the normal icon size. Until it is
+        /// set, it keeps the size the default (100) setting gave it before icons had their own sliders.
+        /// </summary>
+        public int MythicIconScalePercent
+        {
+            get => _mythicIconScalePercent ?? 100;
+            set => SetValue(ref _mythicIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+        /// <summary>
+        /// Size of the capstone platinum image on the finish badge in small views, as a percentage of the normal icon size. Until it is
+        /// set, it keeps the size the Platinum icon size setting gave it before icons had their own sliders.
+        /// </summary>
+        public int CapstonePlatinumIconScalePercent
+        {
+            get => _capstonePlatinumIconScalePercent ?? PlatinumIconScalePercent;
+            set => SetValue(ref _capstonePlatinumIconScalePercent, Math.Max(50, Math.Min(200, value)));
+        }
+
+        /// <summary>
         /// User-selected provider colors keyed by provider key. Providers without an entry use
         /// the brand color supplied by their IDataProvider implementation.
         /// </summary>
@@ -2129,149 +2789,93 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
-        /// When true, shows the collection score card in the overview header.
+        /// The overview header's first score card: its type, badge side, show-total, color, rarity
+        /// badge and game art options and a points card's filters, stored as a Scores widget's
+        /// options (the filters under its instance ID) and edited from the card's right-click
+        /// menu. Replaced on load so the seeded default is not populated. Profiles saved with the
+        /// old card slots are converted by OverviewSettingsMigration.
         /// </summary>
-        public bool ShowOverviewCollectionScoreCard
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public ShowcaseWidgetInstanceSettings OverviewScoreCard1
         {
-            get => _showOverviewCollectionScoreCard;
-            set => SetValue(ref _showOverviewCollectionScoreCard, value);
+            get => _overviewScoreCard1;
+            set => SetValue(ref _overviewScoreCard1, NormalizeOverviewScoreCard(value, ScoreCardType.Collection));
         }
 
-        /// <summary>
-        /// When true, shows the prestige score card in the overview header.
-        /// </summary>
-        public bool ShowOverviewPrestigeScoreCard
+        /// <summary>The overview header's second score card; see <see cref="OverviewScoreCard1"/>.</summary>
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public ShowcaseWidgetInstanceSettings OverviewScoreCard2
         {
-            get => _showOverviewPrestigeScoreCard;
-            set => SetValue(ref _showOverviewPrestigeScoreCard, value);
+            get => _overviewScoreCard2;
+            set => SetValue(ref _overviewScoreCard2, NormalizeOverviewScoreCard(value, ScoreCardType.Prestige));
         }
 
-        /// <summary>
-        /// Legacy aggregate toggle for overview pie charts.
-        /// New builds use per-chart visibility settings, but this is preserved for migration.
-        /// </summary>
-        public bool ShowOverviewPieCharts
+        /// <summary>When true, the overview header shows its first score card.</summary>
+        public bool ShowOverviewScoreCard1
         {
-            get => _showOverviewPieCharts;
-            set
+            get => _showOverviewScoreCard1;
+            set => SetValue(ref _showOverviewScoreCard1, value);
+        }
+
+        /// <summary>When true, the overview header shows its second score card.</summary>
+        public bool ShowOverviewScoreCard2
+        {
+            get => _showOverviewScoreCard2;
+            set => SetValue(ref _showOverviewScoreCard2, value);
+        }
+
+        /// <summary>The first card's slot key for seeding the default showcase: its card key, or None when hidden.</summary>
+        [JsonIgnore]
+        internal string OverviewScoreCard1SeedKey => GetOverviewScoreCardSeedKey(OverviewScoreCard1, ShowOverviewScoreCard1);
+
+        /// <summary>The second card's slot key for seeding the default showcase.</summary>
+        [JsonIgnore]
+        internal string OverviewScoreCard2SeedKey => GetOverviewScoreCardSeedKey(OverviewScoreCard2, ShowOverviewScoreCard2);
+
+        internal static ShowcaseWidgetInstanceSettings CreateOverviewScoreCard(ScoreCardType type)
+        {
+            var card = new ShowcaseWidgetInstanceSettings { Kind = ShowcaseWidgetKind.Scores };
+            ShowcaseWidgetOptions.SetScoreCardType(card, type);
+            ShowcaseWidgetOptions.SetScoreCardBadgePosition(card, ScoreCardBadgePosition.Left);
+            return card;
+        }
+
+        private static ShowcaseWidgetInstanceSettings NormalizeOverviewScoreCard(
+            ShowcaseWidgetInstanceSettings value,
+            ScoreCardType fallbackType)
+        {
+            if (value == null)
             {
-                if (_showOverviewPieCharts == value)
-                {
-                    return;
-                }
-
-                SetValue(ref _showOverviewPieCharts, value);
-                if (_overviewPieChartVisibilityInitializedFromIndividualSettings)
-                {
-                    return;
-                }
-
-                ShowOverviewGamesPieChart = value;
-                ShowOverviewProviderPieChart = value;
-                ShowOverviewRarityPieChart = value;
-                ShowOverviewTrophyPieChart = value;
+                return CreateOverviewScoreCard(fallbackType);
             }
+
+            value.Kind = ShowcaseWidgetKind.Scores;
+            return value;
         }
 
-        /// <summary>
-        /// When true, shows the completed-games pie chart in the overview.
-        /// </summary>
-        public bool ShowOverviewGamesPieChart
+        private static string GetOverviewScoreCardSeedKey(ShowcaseWidgetInstanceSettings card, bool shown)
         {
-            get => _showOverviewGamesPieChart;
-            set
-            {
-                _overviewPieChartVisibilityInitializedFromIndividualSettings = true;
-                SetValue(ref _showOverviewGamesPieChart, value);
-            }
+            return shown && card != null
+                ? ShowcaseWidgetOptions.GetScoreCardType(card).Key
+                : ScoreCardSlots.NoneKey;
         }
 
         /// <summary>
-        /// When true, shows the platform/provider pie chart in the overview.
-        /// </summary>
-        public bool ShowOverviewProviderPieChart
-        {
-            get => _showOverviewProviderPieChart;
-            set
-            {
-                _overviewPieChartVisibilityInitializedFromIndividualSettings = true;
-                SetValue(ref _showOverviewProviderPieChart, value);
-            }
-        }
-
-        /// <summary>
-        /// When true, shows the rarity pie chart in the overview.
-        /// </summary>
-        public bool ShowOverviewRarityPieChart
-        {
-            get => _showOverviewRarityPieChart;
-            set
-            {
-                _overviewPieChartVisibilityInitializedFromIndividualSettings = true;
-                SetValue(ref _showOverviewRarityPieChart, value);
-            }
-        }
-
-        /// <summary>
-        /// When true, shows the trophy pie chart in the overview.
-        /// </summary>
-        public bool ShowOverviewTrophyPieChart
-        {
-            get => _showOverviewTrophyPieChart;
-            set
-            {
-                _overviewPieChartVisibilityInitializedFromIndividualSettings = true;
-                SetValue(ref _showOverviewTrophyPieChart, value);
-            }
-        }
-
-        /// <summary>
-        /// When true, shows the center percentage text on overview pie charts.
-        /// </summary>
-        public bool ShowOverviewPiePercentages
-        {
-            get => _showOverviewPiePercentages;
-            set => SetValue(ref _showOverviewPiePercentages, value);
-        }
-
-        /// <summary>
-        /// Determines how overview pie charts handle slices below five percent.
-        /// </summary>
-        public OverviewPieSmallSliceMode OverviewPieSmallSliceMode
-        {
-            get => _overviewPieSmallSliceMode;
-            set => SetValue(ref _overviewPieSmallSliceMode, value);
-        }
-
-        /// <summary>
-        /// When true, the overview rarity, provider and trophy pies draw a trailing locked
-        /// slice. The completions pie is unaffected: its trailing slice counts unfinished games,
-        /// not locked achievements. Hiding the locked slice also hides the centre percentage,
-        /// which measures unlocked against a total the pie would no longer show.
-        /// </summary>
-        public bool OverviewPieIncludeLocked
-        {
-            get => _overviewPieIncludeLocked;
-            set => SetValue(ref _overviewPieIncludeLocked, value);
-        }
-
-        /// <summary>
-        /// When true, shows the timeline bar chart at the bottom of the right overview.
-        /// When false, the achievements list takes the full space.
-        /// </summary>
-        public bool ShowOverviewBarCharts
-        {
-            get => _showOverviewBarCharts;
-            set => SetValue(ref _showOverviewBarCharts, value);
-        }
-
-        /// <summary>
-        /// When true, shows the top menu bar button for opening the achievements window.
+        /// When true, shows the Playnite top panel button that opens the achievements overview.
         /// </summary>
         public bool ShowTopMenuBarButton
         {
             get => _showTopMenuBarButton;
             set => SetValue(ref _showTopMenuBarButton, value);
+        }
+
+        /// <summary>
+        /// When true, shows the Playnite sidebar button that opens the achievements overview.
+        /// </summary>
+        public bool ShowSidebarButton
+        {
+            get => _showSidebarButton;
+            set => SetValue(ref _showSidebarButton, value);
         }
 
         /// <summary>
@@ -2282,16 +2886,6 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _showCompletedProgressColoring;
             set => SetValue(ref _showCompletedProgressColoring, value);
-        }
-
-        /// <summary>
-        /// When true, the status column draws the lock of a locked Missable achievement in red
-        /// instead of the glyph color.
-        /// </summary>
-        public bool TintMissableLocks
-        {
-            get => _tintMissableLocks;
-            set => SetValue(ref _tintMissableLocks, value);
         }
 
         /// <summary>
@@ -2321,6 +2915,25 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _showCompactListRarityBar;
             set => SetValue(ref _showCompactListRarityBar, value);
+        }
+
+        /// <summary>
+        /// When true, shows the rarity bar at the bottom of compact locked list achievement items.
+        /// </summary>
+        public bool ShowCompactLockedListRarityBar
+        {
+            get => _showCompactLockedListRarityBar;
+            set => SetValue(ref _showCompactLockedListRarityBar, value);
+        }
+
+        /// <summary>
+        /// When true, shows the rarity bar at the bottom of compact unlocked list and compact
+        /// latest achievement items.
+        /// </summary>
+        public bool ShowCompactUnlockedListRarityBar
+        {
+            get => _showCompactUnlockedListRarityBar;
+            set => SetValue(ref _showCompactUnlockedListRarityBar, value);
         }
 
         /// <summary>
@@ -2364,6 +2977,19 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _commonGlowTierCleared;
             set => SetValue(ref _commonGlowTierCleared, value);
+        }
+
+        /// <summary>
+        /// True when this config's Surface and Panel resource overrides use the current split:
+        /// Panel colors cards and containers, Surface colors inputs. Cards drew on Surface before,
+        /// so the migration moves a saved Surface override to Panel once, for configs whose JSON
+        /// lacks this flag. Defaults true because every config this build writes already uses the
+        /// split, so a Surface color chosen in the very first session is never moved.
+        /// </summary>
+        public bool SurfaceOverrideMovedToPanel
+        {
+            get => _surfaceOverrideMovedToPanel;
+            set => SetValue(ref _surfaceOverrideMovedToPanel, value);
         }
 
         /// <summary>
@@ -2436,18 +3062,119 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
-        /// Which badges the progress column footer shows: a game's trophies when it has them, or
-        /// its rarity spread regardless.
+        /// Whether art in resizable grid columns stretches to fill the cell or stops at its own
+        /// pixel size.
+        /// </summary>
+        public IconScaleMode IconScaleMode
+        {
+            get => _iconScaleMode;
+            set => SetValue(ref _iconScaleMode, value);
+        }
+        /// <summary>
+        /// Corner radius in pixels for rounded game art and category art. Each surface caps it at
+        /// half its own shorter side.
+        /// </summary>
+        public int CornerRoundingRadius
+        {
+            get => _cornerRoundingRadius;
+            set => SetValue(ref _cornerRoundingRadius, Math.Max(0, value));
+        }
+
+        /// <summary>
+        /// Corner radius in pixels for rounded achievement icons. Settings saved while one radius
+        /// covered both kinds hold no value for it, so the first read takes CornerRoundingRadius
+        /// and keeps it; from then on the two are independent.
+        /// </summary>
+        public int AchievementIconCornerRadius
+        {
+            get
+            {
+                if (_achievementIconCornerRadius == null)
+                {
+                    _achievementIconCornerRadius = _cornerRoundingRadius;
+                }
+
+                return _achievementIconCornerRadius.Value;
+            }
+            set => SetValue(ref _achievementIconCornerRadius, Math.Max(0, value));
+        }
+
+        /// <summary>Whether game and category art is drawn with CornerRoundingRadius corners.</summary>
+        public bool RoundGameArtCorners
+        {
+            get => _roundGameArtCorners;
+            set => SetValue(ref _roundGameArtCorners, value);
+        }
+
+        /// <summary>Whether achievement icons are drawn with AchievementIconCornerRadius corners.</summary>
+        public bool RoundAchievementIconCorners
+        {
+            get => _roundAchievementIconCorners;
+            set => SetValue(ref _roundAchievementIconCorners, value);
+        }
+
+        /// <summary>
+        /// Whether layout surfaces (text boxes, dropdowns, buttons, cards, menus) are drawn with
+        /// LayoutCornerRadius corners. Square when off.
+        /// </summary>
+        public bool RoundLayoutCorners
+        {
+            get => _roundLayoutCorners;
+            set => SetValue(ref _roundLayoutCorners, value);
+        }
+
+        /// <summary>Corner radius in pixels for rounded layout surfaces.</summary>
+        public int LayoutCornerRadius
+        {
+            get => _layoutCornerRadius;
+            set => SetValue(ref _layoutCornerRadius, Math.Max(0, value));
+        }
+
+        /// <summary>
+        /// Which part of a nested category the grids' Category column shows: the subcategory, the
+        /// top level, or the full path.
+        /// </summary>
+        public CategoryColumnDisplay CategoryColumnDisplay
+        {
+            get => _categoryColumnDisplay;
+            set => SetValue(ref _categoryColumnDisplay, value);
+        }
+
+        /// <summary>
+        /// The progress column footer's detail styles in priority order, each enabled or not. A
+        /// game shows the first enabled styles it has data for, up to
+        /// <see cref="ProgressDetailShownCount"/>.
         /// </summary>
         /// <remarks>
-        /// Written out even at its zero value, so choosing Rarity cannot round-trip as unset and
-        /// silently revert to the default.
+        /// Always exactly one entry per style (see <see cref="ProgressDetailOrder.Normalize"/>).
+        /// Edits assign a new list rather than changing this one, so listeners see a property change.
         /// </remarks>
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
-        public ProgressBadgeSource ProgressBadgeSource
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public List<ProgressDetailEntry> ProgressDetails
         {
-            get => _progressBadgeSource;
-            set => SetValue(ref _progressBadgeSource, value);
+            get => _progressDetails;
+            set => SetValue(ref _progressDetails, ProgressDetailOrder.Normalize(value));
+        }
+
+        /// <summary>
+        /// How many of <see cref="ProgressDetails"/> a game shows side by side: the first enabled
+        /// styles it has data for, up to this many. One shows a single style with the later rows
+        /// as fallbacks.
+        /// </summary>
+        public int ProgressDetailShownCount
+        {
+            get => _progressDetailShownCount;
+            set => SetValue(ref _progressDetailShownCount, ProgressDetailOrder.ClampShownCount(value));
+        }
+
+        /// <summary>
+        /// The detail style a game's progress column shows on its own row above the bar, mirroring
+        /// the row beneath it. That style is left out of the row beneath the bar.
+        /// </summary>
+        public ProgressTopDetail ProgressTopDetail
+        {
+            get => _progressTopDetail;
+            set => SetValue(ref _progressTopDetail, value);
         }
 
         /// <summary>
@@ -2512,6 +3239,24 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _enableAchievementStatsControl;
             set => SetValue(ref _enableAchievementStatsControl, value);
+        }
+
+        /// <summary>
+        /// When true, the modern stats control lists the rarity tier rows.
+        /// </summary>
+        public bool StatsControlShowRarity
+        {
+            get => _statsControlShowRarity;
+            set => SetValue(ref _statsControlShowRarity, value);
+        }
+
+        /// <summary>
+        /// When true, the modern stats control lists one row per achievement tag.
+        /// </summary>
+        public bool StatsControlShowTags
+        {
+            get => _statsControlShowTags;
+            set => SetValue(ref _statsControlShowTags, value);
         }
 
         /// <summary>
@@ -2620,8 +3365,8 @@ namespace PlayniteAchievements.Models.Settings
                 if (_showcase == null)
                 {
                     _showcase = ShowcaseLayoutService.CreateDefault(
-                        ShowOverviewCollectionScoreCard,
-                        ShowOverviewPrestigeScoreCard);
+                    OverviewScoreCard1SeedKey,
+                    OverviewScoreCard2SeedKey);
                     ShowcaseLayoutService.Normalize(_showcase);
                 }
 
@@ -2630,11 +3375,64 @@ namespace PlayniteAchievements.Models.Settings
             set
             {
                 var normalized = value?.Clone() ?? ShowcaseLayoutService.CreateDefault(
-                    ShowOverviewCollectionScoreCard,
-                    ShowOverviewPrestigeScoreCard);
+                    OverviewScoreCard1SeedKey,
+                    OverviewScoreCard2SeedKey);
                 ShowcaseLayoutService.Normalize(normalized);
                 SetValue(ref _showcase, normalized);
             }
+        }
+
+        /// <summary>
+        /// The overview's one-row mini-showcase of linked widgets. Replaced on load for the same
+        /// reason as <see cref="Showcase"/>: the getter seeds a default.
+        /// </summary>
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public ShowcaseSettings OverviewMiniShowcase
+        {
+            get
+            {
+                if (_overviewMiniShowcase == null)
+                {
+                    _overviewMiniShowcase = OverviewMiniShowcaseLayout.CreateDefault();
+                }
+
+                return _overviewMiniShowcase;
+            }
+            set
+            {
+                var normalized = value?.Clone() ?? OverviewMiniShowcaseLayout.CreateDefault();
+                OverviewMiniShowcaseLayout.Normalize(normalized);
+                SetValue(ref _overviewMiniShowcase, normalized);
+            }
+        }
+
+        /// <summary>Height of the mini-showcase row in pixels; its widgets fit this height.</summary>
+        public double OverviewMiniShowcaseHeight
+        {
+            get => _overviewMiniShowcaseHeight;
+            set => SetValue(ref _overviewMiniShowcaseHeight, OverviewMiniShowcaseLayout.ClampHeight(value));
+        }
+
+        /// <summary>Shows the mini-showcase row under the overview grids.</summary>
+        public bool ShowOverviewMiniShowcase
+        {
+            get => _showOverviewMiniShowcase;
+            set => SetValue(ref _showOverviewMiniShowcase, value);
+        }
+
+        /// <summary>
+        /// Saved control bar state of the grids outside the showcase, keyed by grid surface, as a
+        /// ControlBarFilterState in JSON. Widgets keep theirs in their own options.
+        /// </summary>
+        [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+        public Dictionary<string, string> ControlBarStates
+        {
+            get => _controlBarStates;
+            set => SetValue(
+                ref _controlBarStates,
+                value != null
+                    ? new Dictionary<string, string>(value, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
         }
 
         public GridOptionsCatalog GridOptions
@@ -2770,24 +3568,6 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
-        /// Last selected window for the overview achievements-over-time chart: a rolling preset or
-        /// a custom date range. Legacy integer <c>OverviewTimelineRange</c> values are read by the converter.
-        /// </summary>
-        [JsonConverter(typeof(TimeWindowJsonConverter))]
-        public TimeWindow OverviewTimeWindow
-        {
-            get => _overviewTimeWindow;
-            set => SetValue(ref _overviewTimeWindow, value ?? TimeWindow.FromPreset(TimelineRange.OneYear));
-        }
-
-        /// <summary>Bar-width override for the overview achievements-over-time chart.</summary>
-        public TimelineGranularity OverviewTimelineGranularity
-        {
-            get => _overviewTimelineGranularity;
-            set => SetValue(ref _overviewTimelineGranularity, value);
-        }
-
-        /// <summary>
         /// Last selected window for the single-game achievements window timeline chart.
         /// </summary>
         [JsonConverter(typeof(TimeWindowJsonConverter))]
@@ -2837,6 +3617,35 @@ namespace PlayniteAchievements.Models.Settings
             set => SetValue(ref _seenThemeMigration, value);
         }
 
+        private bool _themeMigrationUseScrollableAchievements;
+        public bool ThemeMigrationUseScrollableAchievements
+        {
+            get => _themeMigrationUseScrollableAchievements;
+            set => SetValue(ref _themeMigrationUseScrollableAchievements, value);
+        }
+
+        private bool _themeMigrationHighlightLatestAchievement = true;
+        public bool ThemeMigrationHighlightLatestAchievement
+        {
+            get => _themeMigrationHighlightLatestAchievement;
+            set => SetValue(ref _themeMigrationHighlightLatestAchievement, value);
+        }
+
+        private Services.ThemeMigration.MigrationMode _themeMigrationMode = Services.ThemeMigration.MigrationMode.Full;
+        public Services.ThemeMigration.MigrationMode ThemeMigrationMode
+        {
+            get => _themeMigrationMode;
+            set => SetValue(ref _themeMigrationMode, value);
+        }
+
+        private Dictionary<string, bool> _themeMigrationControlOptions = new Dictionary<string, bool>();
+        public Dictionary<string, bool> ThemeMigrationControlOptions
+        {
+            get => _themeMigrationControlOptions;
+            set => SetValue(ref _themeMigrationControlOptions,
+                value != null ? new Dictionary<string, bool>(value) : new Dictionary<string, bool>());
+        }
+
         /// <summary>
         /// Whether newly discovered and upgraded themes are migrated automatically at startup.
         /// </summary>
@@ -2875,82 +3684,6 @@ namespace PlayniteAchievements.Models.Settings
         #endregion
 
         #region User Preferences (Survive Cache Clear)
-
-        /// <summary>
-        /// Game IDs that the user has explicitly excluded from achievement tracking.
-        /// These exclusions persist across cache clears.
-        /// </summary>
-        [JsonIgnore]
-        [DontSerialize]
-        public HashSet<Guid> ExcludedGameIds
-        {
-            get => _excludedGameIds;
-            set => SetValue(ref _excludedGameIds, value ?? new HashSet<Guid>());
-        }
-
-        /// <summary>
-        /// Game IDs that are excluded from all summary surfaces.
-        /// These exclusions persist across cache clears.
-        /// </summary>
-        [JsonIgnore]
-        [DontSerialize]
-        public HashSet<Guid> ExcludedFromSummariesGameIds
-        {
-            get => _excludedFromSummariesGameIds;
-            set => SetValue(ref _excludedFromSummariesGameIds, value ?? new HashSet<Guid>());
-        }
-
-        /// <summary>
-        /// Manual capstone selections. Key = Playnite Game ID, Value = Achievement ApiName.
-        /// These selections persist across cache clears.
-        /// </summary>
-        [JsonIgnore]
-        [DontSerialize]
-        public Dictionary<Guid, string> ManualCapstones
-        {
-            get => _manualCapstones;
-            set => SetValue(ref _manualCapstones, value ?? new Dictionary<Guid, string>());
-        }
-
-        /// <summary>
-        /// Manual achievement order per game.
-        /// Key = Playnite Game ID, Value = full ordered list of achievement ApiName values.
-        /// These overrides persist across cache clears.
-        /// </summary>
-        [JsonIgnore]
-        [DontSerialize]
-        public Dictionary<Guid, List<string>> AchievementOrderOverrides
-        {
-            get => _achievementOrderOverrides;
-            set => SetValue(ref _achievementOrderOverrides, NormalizeAchievementOrderOverrides(value));
-        }
-
-        /// <summary>
-        /// Manual achievement category overrides per game.
-        /// Key = Playnite Game ID, Value = map of Achievement ApiName -> Category.
-        /// These overrides persist across cache clears.
-        /// </summary>
-        [JsonIgnore]
-        [DontSerialize]
-        public Dictionary<Guid, Dictionary<string, string>> AchievementCategoryOverrides
-        {
-            get => _achievementCategoryOverrides;
-            set => SetValue(ref _achievementCategoryOverrides, NormalizeAchievementCategoryOverrides(value));
-        }
-
-        /// <summary>
-        /// Manual achievement category type overrides per game.
-        /// Key = Playnite Game ID, Value = map of Achievement ApiName -> CategoryType.
-        /// Allowed values: Base, DLC, Singleplayer, Multiplayer.
-        /// These overrides persist across cache clears.
-        /// </summary>
-        [JsonIgnore]
-        [DontSerialize]
-        public Dictionary<Guid, Dictionary<string, string>> AchievementCategoryTypeOverrides
-        {
-            get => _achievementCategoryTypeOverrides;
-            set => SetValue(ref _achievementCategoryTypeOverrides, NormalizeAchievementCategoryTypeOverrides(value));
-        }
 
         #endregion
 
@@ -3111,6 +3844,7 @@ namespace PlayniteAchievements.Models.Settings
             {
                 // Provider Settings Dictionary (contains all provider-specific settings)
                 ProviderSettings = clonedProviderSettings,
+                PreserveCachedUnlocksOnRefresh = this.PreserveCachedUnlocksOnRefresh,
                 EnableFriendsFeatures = this.EnableFriendsFeatures,
                 AutoDiscoverFriendProviderKeys = this.AutoDiscoverFriendProviderKeys != null
                     ? new HashSet<string>(this.AutoDiscoverFriendProviderKeys, StringComparer.OrdinalIgnoreCase)
@@ -3132,25 +3866,40 @@ namespace PlayniteAchievements.Models.Settings
                 // Update and Refresh Settings
                 EnablePeriodicUpdates = this.EnablePeriodicUpdates,
                 IncludeHiddenGamesInBulkScans = this.IncludeHiddenGamesInBulkScans,
+                IncludeHiddenGamesInSummaries = this.IncludeHiddenGamesInSummaries,
+                RefreshExclusionFilterPresetIds = new HashSet<Guid>(this.RefreshExclusionFilterPresetIds),
+                SummaryExclusionFilterPresetIds = new HashSet<Guid>(this.SummaryExclusionFilterPresetIds),
                 PeriodicUpdateHours = this.PeriodicUpdateHours,
                 EnableFriendsPeriodicUpdates = this.EnableFriendsPeriodicUpdates,
                 FriendsPeriodicUpdateHours = this.FriendsPeriodicUpdateHours,
                 EnableInGamePolling = this.EnableInGamePolling,
                 EnableAutoCapstoneGeneration = this.EnableAutoCapstoneGeneration,
+                HideLockedPlayStationAutoCapstones = this.HideLockedPlayStationAutoCapstones,
                 AutoCapstoneGameNameTemplate = this.AutoCapstoneGameNameTemplate,
+                YearReviewDisplayName = this.YearReviewDisplayName,
+                YearReviewAvatarPath = this.YearReviewAvatarPath,
+                ShowYearReviewInOverview = this.ShowYearReviewInOverview,
                 AutoCapstoneGameDescriptionTemplate = this.AutoCapstoneGameDescriptionTemplate,
                 AutoCapstoneCategoryNameTemplate = this.AutoCapstoneCategoryNameTemplate,
                 AutoCapstoneCategoryDescriptionTemplate = this.AutoCapstoneCategoryDescriptionTemplate,
                 AutoCapstoneTemplateHistory = new List<string>(this.AutoCapstoneTemplateHistory ?? new List<string>()),
                 AutoCapstoneAppliedTemplates = this.AutoCapstoneAppliedTemplates,
+                AutoCapstoneGameTags = this.AutoCapstoneGameTags,
+                AutoCapstoneCategoryTags = this.AutoCapstoneCategoryTags,
+                AutoCapstoneAppliedTags = this.AutoCapstoneAppliedTags,
+                MetadataDefaults = (this.MetadataDefaults ?? MetadataChoices.CreateDefaults()).Clone(),
+                MetadataPlatformChoices = ClonePlatformChoices(this.MetadataPlatformChoices),
+                MetadataChoicesSeeded = this.MetadataChoicesSeeded,
+                MetadataConsoleVersion = this.MetadataConsoleVersion,
                 InGamePollIntervalSeconds = this.InGamePollIntervalSeconds,
                 InGamePollRefreshFriends = this.InGamePollRefreshFriends,
                 InGameFriendRefreshMultiplier = this.InGameFriendRefreshMultiplier,
                 InGameFriendBatchSize = this.InGameFriendBatchSize,
                 RecentRefreshGamesCount = this.RecentRefreshGamesCount,
                 DefaultOverviewRefreshMode = this.DefaultOverviewRefreshMode,
+                AchievementTags = AchievementTagHelper.NormalizeDefinitions(this.AchievementTags, ensureSystemTags: true),
                 CustomRefreshPresets = this.CustomRefreshPresets != null
-                    ? new List<CustomRefreshPreset>(CustomRefreshPreset.NormalizePresets(this.CustomRefreshPresets, CustomRefreshPreset.MaxPresetCount))
+                    ? new List<CustomRefreshPreset>(CustomRefreshPreset.NormalizePresets(this.CustomRefreshPresets))
                     : new List<CustomRefreshPreset>(),
 
                 // Hotkey Settings
@@ -3162,12 +3911,25 @@ namespace PlayniteAchievements.Models.Settings
                 EnableOpenSettingsHotkey = this.EnableOpenSettingsHotkey,
                 EnableCategoryModeHotkey = this.EnableCategoryModeHotkey,
                 EnableTestUnlockHotkey = this.EnableTestUnlockHotkey,
+                EnableWorkshopHotkey = this.EnableWorkshopHotkey,
+                EnableAchievementEditorHotkey = this.EnableAchievementEditorHotkey,
                 ViewAchievementsHotkey = this.ViewAchievementsHotkey,
                 ManageAchievementsHotkey = this.ManageAchievementsHotkey,
                 OverviewHotkey = this.OverviewHotkey,
                 OpenSettingsHotkey = this.OpenSettingsHotkey,
                 CategoryModeHotkey = this.CategoryModeHotkey,
                 TestUnlockHotkey = this.TestUnlockHotkey,
+                WorkshopHotkey = this.WorkshopHotkey,
+                AchievementEditorHotkey = this.AchievementEditorHotkey,
+                EnableControllerHotkeys = this.EnableControllerHotkeys,
+                ViewAchievementsControllerHotkey = this.ViewAchievementsControllerHotkey,
+                ManageAchievementsControllerHotkey = this.ManageAchievementsControllerHotkey,
+                OverviewControllerHotkey = this.OverviewControllerHotkey,
+                OpenSettingsControllerHotkey = this.OpenSettingsControllerHotkey,
+                CategoryModeControllerHotkey = this.CategoryModeControllerHotkey,
+                TestUnlockControllerHotkey = this.TestUnlockControllerHotkey,
+                WorkshopControllerHotkey = this.WorkshopControllerHotkey,
+                AchievementEditorControllerHotkey = this.AchievementEditorControllerHotkey,
                 EnableCaptureTestFolder = this.EnableCaptureTestFolder,
 
                 HiddenManageSidebarStatGroups = this.HiddenManageSidebarStatGroups,
@@ -3177,6 +3939,8 @@ namespace PlayniteAchievements.Models.Settings
                 EnableUnlockToasts = this.EnableUnlockToasts,
                 EnableFriendUnlockToasts = this.EnableFriendUnlockToasts,
                 EnableProgressToasts = this.EnableProgressToasts,
+                SkipCompletionNotificationAfterCapstone = this.SkipCompletionNotificationAfterCapstone,
+                ProgressToastIntervalPercent = this.ProgressToastIntervalPercent,
                 NotificationStyle = this.NotificationStyle?.Clone() ?? NotificationStyleSettings.CreateDefault(),
                 ToastUseThemeStyling = this.ToastUseThemeStyling,
                 FrameUseThemeStyling = this.FrameUseThemeStyling,
@@ -3189,8 +3953,19 @@ namespace PlayniteAchievements.Models.Settings
                 ToastDurationSeconds = this.ToastDurationSeconds,
                 NotificationDelaySeconds = this.NotificationDelaySeconds,
                 CaptureDelaySeconds = this.CaptureDelaySeconds,
+                CaptureAtUnlockAndAfterDelay = this.CaptureAtUnlockAndAfterDelay,
                 MaxConcurrentToasts = this.MaxConcurrentToasts,
+                SanStackCommon = this.SanStackCommon,
+                SanStackUncommon = this.SanStackUncommon,
+                SanStackRare = this.SanStackRare,
+                SanStackUltraRare = this.SanStackUltraRare,
+                SanStackCapstone = this.SanStackCapstone,
+                SanStackCompletion = this.SanStackCompletion,
+                SanSkipCompletionWithCapstone = this.SanSkipCompletionWithCapstone,
+                SingleCustomNotification = this.SingleCustomNotification,
                 ToastPosition = this.ToastPosition,
+                CaptureNotificationPosition = this.CaptureNotificationPosition,
+                NotificationRenderMode = this.NotificationRenderMode,
                 EnableControllerVibration = this.EnableControllerVibration,
                 ControllerVibrationStrengthPercent = this.ControllerVibrationStrengthPercent,
                 ControllerVibrationDurationMs = this.ControllerVibrationDurationMs,
@@ -3199,6 +3974,10 @@ namespace PlayniteAchievements.Models.Settings
                 AllowThemeUnlockSounds = this.AllowThemeUnlockSounds,
                 UnlockSoundVolumePercent = this.UnlockSoundVolumePercent,
                 UnlockSounds = this.UnlockSounds?.Clone() ?? UnlockSoundSettings.CreateDefault(),
+                ProviderUnlockSounds = this.ProviderUnlockSounds.ToDictionary(
+                    kvp => kvp.Key,
+                    kvp => kvp.Value?.Clone(),
+                    StringComparer.OrdinalIgnoreCase),
                 UnlockSoundsSeededFromUniPlaySong = this.UnlockSoundsSeededFromUniPlaySong,
                 EnableUnlockScreenshots = this.EnableUnlockScreenshots,
                 UnlockScreenshotClean = this.UnlockScreenshotClean,
@@ -3208,6 +3987,8 @@ namespace PlayniteAchievements.Models.Settings
                 UnlockScreenshotSuffixWithToast = this.UnlockScreenshotSuffixWithToast,
                 UnlockScreenshotSuffixFramed = this.UnlockScreenshotSuffixFramed,
                 UnlockScreenshotDirectory = this.UnlockScreenshotDirectory,
+                IconCacheDirectory = this.IconCacheDirectory,
+                LibraryLinks = LibraryLink.CloneAll(this.LibraryLinks),
                 ScreenshotResolution = this.ScreenshotResolution,
                 UnlockScreenshotCleanRarities = this.UnlockScreenshotCleanRarities,
                 UnlockScreenshotCleanAlwaysCaptureCompletion = this.UnlockScreenshotCleanAlwaysCaptureCompletion,
@@ -3253,6 +4034,22 @@ namespace PlayniteAchievements.Models.Settings
                     : new Dictionary<Guid, string>(),
                 ExtraLocalPaths = this.ExtraLocalPaths,
                 ExcludedLocalPaths = this.ExcludedLocalPaths,
+                EstimatedValuesEnabled = this.EstimatedValuesEnabled,
+                NotificationsVisibleToScreenCapture = this.NotificationsVisibleToScreenCapture,
+                EstimatedValuesResearchEnabled = this.EstimatedValuesResearchEnabled,
+                EstimatedValuesResearchBatchSize = this.EstimatedValuesResearchBatchSize,
+                EstimatedValuesResearchModel = this.EstimatedValuesResearchModel,
+                EstimatedValuesResearchProvider = this.EstimatedValuesResearchProvider,
+                EstimatedValuesTavilyKey = this.EstimatedValuesTavilyKey,
+                EstimatedValuesSearchCreditsPerMonth = this.EstimatedValuesSearchCreditsPerMonth,
+                EstimatedValuesSearchesPerGame = this.EstimatedValuesSearchesPerGame,
+                EstimatedValuesGenerateTrophies = this.EstimatedValuesGenerateTrophies,
+                EstimatedValuesGenerateGamerscore = this.EstimatedValuesGenerateGamerscore,
+                EstimatedValuesBudgetPreset = this.EstimatedValuesBudgetPreset,
+                EstimatedValuesTrophyBudget = this.EstimatedValuesTrophyBudget,
+                EstimatedValuesGeminiModel = this.EstimatedValuesGeminiModel,
+                EstimatedValuesGeminiKey = this.EstimatedValuesGeminiKey,
+                EstimatedValuesRequestIntervalSeconds = this.EstimatedValuesRequestIntervalSeconds,
                 LastAllGamesCollectorScore = this.LastAllGamesCollectorScore,
                 LastAllGamesCollectorLevel = this.LastAllGamesCollectorLevel,
                 LastAllGamesCollectorLevelProgress = this.LastAllGamesCollectorLevelProgress,
@@ -3313,6 +4110,8 @@ namespace PlayniteAchievements.Models.Settings
                 ShowHiddenPoints = this.ShowHiddenPoints,
                 ShowLockedTrophy = this.ShowLockedTrophy,
                 ShowLockedPoints = this.ShowLockedPoints,
+                ShowHiddenRarity = this.ShowHiddenRarity,
+                ShowLockedRarity = this.ShowLockedRarity,
                 UseSeparateLockedIconsWhenAvailable = this.UseSeparateLockedIconsWhenAvailable,
                 LockedFallbackIconPath = this.LockedFallbackIconPath,
                 HiddenFallbackIconPath = this.HiddenFallbackIconPath,
@@ -3329,32 +4128,41 @@ namespace PlayniteAchievements.Models.Settings
                 UseTrophiesForRarity = this.UseTrophiesForRarity,
                 RoundRarityPercentages = this.RoundRarityPercentages,
                 RarityColors = this.RarityColors?.Clone() ?? RarityColorSettings.CreateDefault(),
+                RarityIconOverrides = this.RarityIconOverrides?.Clone() ?? RarityIconOverrideSettings.CreateDefault(),
+                CapstonesUsePlatinumRarity = this.CapstonesUsePlatinumRarity,
+                PlatinumIconScalePercent = this.PlatinumIconScalePercent,
+                GoldIconScalePercent = this.GoldIconScalePercent,
+                SilverIconScalePercent = this.SilverIconScalePercent,
+                BronzeIconScalePercent = this.BronzeIconScalePercent,
+                UltraRareIconScalePercent = this.UltraRareIconScalePercent,
+                CommonIconScalePercent = this.CommonIconScalePercent,
+                UncommonIconScalePercent = this.UncommonIconScalePercent,
+                RareIconScalePercent = this.RareIconScalePercent,
+                CompletedIconScalePercent = this.CompletedIconScalePercent,
+                MythicIconScalePercent = this.MythicIconScalePercent,
+                CapstonePlatinumIconScalePercent = this.CapstonePlatinumIconScalePercent,
                 ProviderColorOverrides = this.ProviderColorOverrides != null
                     ? new Dictionary<string, string>(
                         this.ProviderColorOverrides,
                         StringComparer.OrdinalIgnoreCase)
                     : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 IncludeUnplayedGames = this.IncludeUnplayedGames,
-                ShowOverviewCollectionScoreCard = this.ShowOverviewCollectionScoreCard,
-                ShowOverviewPrestigeScoreCard = this.ShowOverviewPrestigeScoreCard,
-                ShowOverviewPieCharts = this.ShowOverviewPieCharts,
-                ShowOverviewGamesPieChart = this.ShowOverviewGamesPieChart,
-                ShowOverviewProviderPieChart = this.ShowOverviewProviderPieChart,
-                ShowOverviewRarityPieChart = this.ShowOverviewRarityPieChart,
-                ShowOverviewTrophyPieChart = this.ShowOverviewTrophyPieChart,
-                ShowOverviewPiePercentages = this.ShowOverviewPiePercentages,
-                OverviewPieSmallSliceMode = this.OverviewPieSmallSliceMode,
-                OverviewPieIncludeLocked = this.OverviewPieIncludeLocked,
-                ShowOverviewBarCharts = this.ShowOverviewBarCharts,
+                OverviewScoreCard1 = this.OverviewScoreCard1?.Clone(),
+                OverviewScoreCard2 = this.OverviewScoreCard2?.Clone(),
+                ShowOverviewScoreCard1 = this.ShowOverviewScoreCard1,
+                ShowOverviewScoreCard2 = this.ShowOverviewScoreCard2,
                 ShowTopMenuBarButton = this.ShowTopMenuBarButton,
+                ShowSidebarButton = this.ShowSidebarButton,
                 ShowCompletedProgressColoring = this.ShowCompletedProgressColoring,
-                TintMissableLocks = this.TintMissableLocks,
                 ShowFriendSpoilers = this.ShowFriendSpoilers,
                 FriendsOverviewRecentUnlockLimit = this.FriendsOverviewRecentUnlockLimit,
                 ShowCompactListRarityBar = this.ShowCompactListRarityBar,
+                ShowCompactLockedListRarityBar = this.ShowCompactLockedListRarityBar,
+                ShowCompactUnlockedListRarityBar = this.ShowCompactUnlockedListRarityBar,
                 ProgressColumnAlignmentDefaulted = this.ProgressColumnAlignmentDefaulted,
                 InlineSurfaceTransparencySeeded = this.InlineSurfaceTransparencySeeded,
                 CommonGlowTierCleared = this.CommonGlowTierCleared,
+                SurfaceOverrideMovedToPanel = this.SurfaceOverrideMovedToPanel,
                 CategoryProgressColumnAlignmentDefaulted = this.CategoryProgressColumnAlignmentDefaulted,
                 GridColumnHeaderAlignment = this.GridColumnHeaderAlignment,
                 GridCellAlignment = this.GridCellAlignment,
@@ -3362,7 +4170,17 @@ namespace PlayniteAchievements.Models.Settings
                 UnlockDateDisplayMode = this.UnlockDateDisplayMode,
                 PlaytimeDisplayMode = this.PlaytimeDisplayMode,
                 CategoryCompletionBadgeMode = this.CategoryCompletionBadgeMode,
-                ProgressBadgeSource = this.ProgressBadgeSource,
+                IconScaleMode = this.IconScaleMode,
+                CornerRoundingRadius = this.CornerRoundingRadius,
+                AchievementIconCornerRadius = this.AchievementIconCornerRadius,
+                RoundGameArtCorners = this.RoundGameArtCorners,
+                RoundAchievementIconCorners = this.RoundAchievementIconCorners,
+                RoundLayoutCorners = this.RoundLayoutCorners,
+                LayoutCornerRadius = this.LayoutCornerRadius,
+                CategoryColumnDisplay = this.CategoryColumnDisplay,
+                ProgressDetails = ProgressDetailOrder.Normalize(this.ProgressDetails),
+                ProgressDetailShownCount = this.ProgressDetailShownCount,
+                ProgressTopDetail = this.ProgressTopDetail,
                 FriendNameDisplayMode = this.FriendNameDisplayMode,
                 EnableAchievementCompactListControl = this.EnableAchievementCompactListControl,
                 EnableAchievementDataGridControl = this.EnableAchievementDataGridControl,
@@ -3370,6 +4188,8 @@ namespace PlayniteAchievements.Models.Settings
                 EnableAchievementCompactLockedListControl = this.EnableAchievementCompactLockedListControl,
                 EnableAchievementProgressBarControl = this.EnableAchievementProgressBarControl,
                 EnableAchievementStatsControl = this.EnableAchievementStatsControl,
+                StatsControlShowRarity = this.StatsControlShowRarity,
+                StatsControlShowTags = this.StatsControlShowTags,
                 EnableAchievementButtonControl = this.EnableAchievementButtonControl,
                 EnableAchievementViewItemControl = this.EnableAchievementViewItemControl,
                 EnableAchievementPieChartControl = this.EnableAchievementPieChartControl,
@@ -3381,8 +4201,12 @@ namespace PlayniteAchievements.Models.Settings
                 CompactLockedListSortMode = this.CompactLockedListSortMode,
                 CompactLockedListSortDescending = this.CompactLockedListSortDescending,
                 Showcase = this.Showcase?.Clone() ?? ShowcaseLayoutService.CreateDefault(
-                    this.ShowOverviewCollectionScoreCard,
-                    this.ShowOverviewPrestigeScoreCard),
+                    this.OverviewScoreCard1SeedKey,
+                    this.OverviewScoreCard2SeedKey),
+                OverviewMiniShowcase = this.OverviewMiniShowcase?.Clone() ?? OverviewMiniShowcaseLayout.CreateDefault(),
+                OverviewMiniShowcaseHeight = this.OverviewMiniShowcaseHeight,
+                ShowOverviewMiniShowcase = this.ShowOverviewMiniShowcase,
+                ControlBarStates = this.ControlBarStates,
                 GridOptions = this.GridOptions?.Clone() ?? new GridOptionsCatalog(),
                 StartPageActivityScope = this.StartPageActivityScope,
                 StartPageProgressScope = this.StartPageProgressScope,
@@ -3406,8 +4230,6 @@ namespace PlayniteAchievements.Models.Settings
                         kvp => kvp.Value?.Clone(),
                         StringComparer.OrdinalIgnoreCase)
                     : new Dictionary<string, WindowPlacementState>(StringComparer.OrdinalIgnoreCase),
-                OverviewTimeWindow = this.OverviewTimeWindow,
-                OverviewTimelineGranularity = this.OverviewTimelineGranularity,
                 ViewAchievementsTimeWindow = this.ViewAchievementsTimeWindow,
                 ViewAchievementsTimelineGranularity = this.ViewAchievementsTimelineGranularity,
                 ViewAchievementsTimelineVisible = this.ViewAchievementsTimelineVisible,
@@ -3416,6 +4238,10 @@ namespace PlayniteAchievements.Models.Settings
                 FirstTimeSetupCompleted = this.FirstTimeSetupCompleted,
                 SeenThemeMigration = this.SeenThemeMigration,
                 EnableAutomaticThemeMigration = this.EnableAutomaticThemeMigration,
+                ThemeMigrationUseScrollableAchievements = this.ThemeMigrationUseScrollableAchievements,
+                ThemeMigrationHighlightLatestAchievement = this.ThemeMigrationHighlightLatestAchievement,
+                ThemeMigrationMode = this.ThemeMigrationMode,
+                ThemeMigrationControlOptions = this.ThemeMigrationControlOptions,
                 UsePlayniteContextMenuOnStartPage = this.UsePlayniteContextMenuOnStartPage,
                 ThemeMigrationVersionCache = this.ThemeMigrationVersionCache != null
                     ? this.ThemeMigrationVersionCache.ToDictionary(
@@ -3433,41 +4259,6 @@ namespace PlayniteAchievements.Models.Settings
                     : new Dictionary<string, ThemeMigrationCacheEntry>(StringComparer.OrdinalIgnoreCase),
 
                 // User Preferences (Survive Cache Clear)
-                ExcludedGameIds = this.ExcludedGameIds != null
-                    ? new HashSet<Guid>(this.ExcludedGameIds)
-                    : new HashSet<Guid>(),
-                ExcludedFromSummariesGameIds = this.ExcludedFromSummariesGameIds != null
-                    ? new HashSet<Guid>(this.ExcludedFromSummariesGameIds)
-                    : new HashSet<Guid>(),
-                SeparateLockedIconEnabledGameIds = this.SeparateLockedIconEnabledGameIds != null
-                    ? new HashSet<Guid>(this.SeparateLockedIconEnabledGameIds)
-                    : new HashSet<Guid>(),
-                ManualCapstones = this.ManualCapstones != null
-                    ? new Dictionary<Guid, string>(this.ManualCapstones)
-                    : new Dictionary<Guid, string>(),
-                AchievementOrderOverrides = this.AchievementOrderOverrides != null
-                    ? this.AchievementOrderOverrides.ToDictionary(
-                        kvp => kvp.Key,
-                        kvp => kvp.Value != null
-                            ? new List<string>(kvp.Value)
-                            : new List<string>())
-                    : new Dictionary<Guid, List<string>>(),
-                AchievementCategoryOverrides = this.AchievementCategoryOverrides != null
-                    ? this.AchievementCategoryOverrides.ToDictionary(
-                        kvp => kvp.Key,
-                        kvp => kvp.Value != null
-                            ? new Dictionary<string, string>(kvp.Value, StringComparer.OrdinalIgnoreCase)
-                            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
-                    : new Dictionary<Guid, Dictionary<string, string>>(),
-                AchievementCategoryTypeOverrides = this.AchievementCategoryTypeOverrides != null
-                    ? this.AchievementCategoryTypeOverrides.ToDictionary(
-                        kvp => kvp.Key,
-                        kvp => kvp.Value != null
-                            ? new Dictionary<string, string>(kvp.Value, StringComparer.OrdinalIgnoreCase)
-                            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
-                    : new Dictionary<Guid, Dictionary<string, string>>(),
-
-                // Tagging Settings
                 TaggingSettings = this.TaggingSettings?.Clone() ?? new TaggingSettings()
             };
         }
@@ -3487,9 +4278,10 @@ namespace PlayniteAchievements.Models.Settings
             ShowHiddenPoints = defaults.ShowHiddenPoints;
             ShowLockedTrophy = defaults.ShowLockedTrophy;
             ShowLockedPoints = defaults.ShowLockedPoints;
+            ShowHiddenRarity = defaults.ShowHiddenRarity;
+            ShowLockedRarity = defaults.ShowLockedRarity;
             ShowFriendSpoilers = defaults.ShowFriendSpoilers;
             UseSeparateLockedIconsWhenAvailable = defaults.UseSeparateLockedIconsWhenAvailable;
-            SeparateLockedIconEnabledGameIds = new HashSet<Guid>();
             LockedFallbackIconPath = defaults.LockedFallbackIconPath;
             HiddenFallbackIconPath = defaults.HiddenFallbackIconPath;
             ModernCompactListShowRarityGlow = defaults.ModernCompactListShowRarityGlow;
@@ -3505,24 +4297,35 @@ namespace PlayniteAchievements.Models.Settings
             UseTrophiesForRarity = defaults.UseTrophiesForRarity;
             RoundRarityPercentages = defaults.RoundRarityPercentages;
             RarityColors = RarityColorSettings.CreateDefault();
+            RarityIconOverrides = RarityIconOverrideSettings.CreateDefault();
+            CapstonesUsePlatinumRarity = defaults.CapstonesUsePlatinumRarity;
+            PlatinumIconScalePercent = defaults.PlatinumIconScalePercent;
+            GoldIconScalePercent = defaults.GoldIconScalePercent;
+            SilverIconScalePercent = defaults.SilverIconScalePercent;
+            BronzeIconScalePercent = defaults.BronzeIconScalePercent;
+            UltraRareIconScalePercent = defaults.UltraRareIconScalePercent;
+            CommonIconScalePercent = defaults.CommonIconScalePercent;
+            UncommonIconScalePercent = defaults.UncommonIconScalePercent;
+            RareIconScalePercent = defaults.RareIconScalePercent;
+            CompletedIconScalePercent = defaults.CompletedIconScalePercent;
+            MythicIconScalePercent = defaults.MythicIconScalePercent;
+            CapstonePlatinumIconScalePercent = defaults.CapstonePlatinumIconScalePercent;
             ProviderColorOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             ResourceOverrides = CreateDefaultResourceOverrides();
 
-            ShowOverviewCollectionScoreCard = defaults.ShowOverviewCollectionScoreCard;
-            ShowOverviewPrestigeScoreCard = defaults.ShowOverviewPrestigeScoreCard;
-            ShowOverviewPieCharts = defaults.ShowOverviewPieCharts;
-            ShowOverviewGamesPieChart = defaults.ShowOverviewGamesPieChart;
-            ShowOverviewProviderPieChart = defaults.ShowOverviewProviderPieChart;
-            ShowOverviewRarityPieChart = defaults.ShowOverviewRarityPieChart;
-            ShowOverviewTrophyPieChart = defaults.ShowOverviewTrophyPieChart;
-            ShowOverviewPiePercentages = defaults.ShowOverviewPiePercentages;
-            OverviewPieSmallSliceMode = defaults.OverviewPieSmallSliceMode;
-            OverviewPieIncludeLocked = defaults.OverviewPieIncludeLocked;
-            ShowOverviewBarCharts = defaults.ShowOverviewBarCharts;
+            // The colors are the defaults now, not the library item they followed.
+            SetLibraryLink(Services.Library.LibraryTargetKeys.Colors, null);
+
+            OverviewScoreCard1 = defaults.OverviewScoreCard1;
+            OverviewScoreCard2 = defaults.OverviewScoreCard2;
+            ShowOverviewScoreCard1 = defaults.ShowOverviewScoreCard1;
+            ShowOverviewScoreCard2 = defaults.ShowOverviewScoreCard2;
             ShowTopMenuBarButton = defaults.ShowTopMenuBarButton;
+            ShowSidebarButton = defaults.ShowSidebarButton;
             ShowCompletedProgressColoring = defaults.ShowCompletedProgressColoring;
-            TintMissableLocks = defaults.TintMissableLocks;
             ShowCompactListRarityBar = defaults.ShowCompactListRarityBar;
+            ShowCompactLockedListRarityBar = defaults.ShowCompactLockedListRarityBar;
+            ShowCompactUnlockedListRarityBar = defaults.ShowCompactUnlockedListRarityBar;
 
             GridColumnHeaderAlignment = defaults.GridColumnHeaderAlignment;
             GridCellAlignment = defaults.GridCellAlignment;
@@ -3530,7 +4333,16 @@ namespace PlayniteAchievements.Models.Settings
             UnlockDateDisplayMode = defaults.UnlockDateDisplayMode;
             PlaytimeDisplayMode = defaults.PlaytimeDisplayMode;
             CategoryCompletionBadgeMode = defaults.CategoryCompletionBadgeMode;
-            ProgressBadgeSource = defaults.ProgressBadgeSource;
+            IconScaleMode = defaults.IconScaleMode;
+            CornerRoundingRadius = defaults.CornerRoundingRadius;
+            AchievementIconCornerRadius = defaults.AchievementIconCornerRadius;
+            RoundGameArtCorners = defaults.RoundGameArtCorners;
+            RoundAchievementIconCorners = defaults.RoundAchievementIconCorners;
+            RoundLayoutCorners = defaults.RoundLayoutCorners;
+            LayoutCornerRadius = defaults.LayoutCornerRadius;
+            CategoryColumnDisplay = defaults.CategoryColumnDisplay;
+            ProgressDetailShownCount = defaults.ProgressDetailShownCount;
+            ProgressTopDetail = defaults.ProgressTopDetail;
             FriendNameDisplayMode = defaults.FriendNameDisplayMode;
 
             EnableAchievementCompactListControl = defaults.EnableAchievementCompactListControl;
@@ -3539,6 +4351,8 @@ namespace PlayniteAchievements.Models.Settings
             EnableAchievementCompactLockedListControl = defaults.EnableAchievementCompactLockedListControl;
             EnableAchievementProgressBarControl = defaults.EnableAchievementProgressBarControl;
             EnableAchievementStatsControl = defaults.EnableAchievementStatsControl;
+            StatsControlShowRarity = defaults.StatsControlShowRarity;
+            StatsControlShowTags = defaults.StatsControlShowTags;
             EnableAchievementButtonControl = defaults.EnableAchievementButtonControl;
             EnableAchievementViewItemControl = defaults.EnableAchievementViewItemControl;
             EnableAchievementPieChartControl = defaults.EnableAchievementPieChartControl;
@@ -3553,8 +4367,12 @@ namespace PlayniteAchievements.Models.Settings
 
 
             Showcase = ShowcaseLayoutService.CreateDefault(
-                defaults.ShowOverviewCollectionScoreCard,
-                defaults.ShowOverviewPrestigeScoreCard);
+                    defaults.OverviewScoreCard1SeedKey,
+                    defaults.OverviewScoreCard2SeedKey);
+            OverviewMiniShowcase = OverviewMiniShowcaseLayout.CreateDefault();
+            OverviewMiniShowcaseHeight = defaults.OverviewMiniShowcaseHeight;
+            ShowOverviewMiniShowcase = defaults.ShowOverviewMiniShowcase;
+            ControlBarStates = null;
             GridOptions = new GridOptionsCatalog();
             StartPageActivityScope = defaults.StartPageActivityScope;
             StartPageProgressScope = defaults.StartPageProgressScope;
@@ -3731,6 +4549,41 @@ namespace PlayniteAchievements.Models.Settings
                 }
 
                 normalized[key] = pair.Value;
+            }
+
+            return normalized;
+        }
+
+        private static Dictionary<string, UnlockSoundSettings> NormalizeProviderUnlockSounds(
+            IEnumerable<KeyValuePair<string, UnlockSoundSettings>> value)
+        {
+            var normalized = new Dictionary<string, UnlockSoundSettings>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in value ?? Enumerable.Empty<KeyValuePair<string, UnlockSoundSettings>>())
+            {
+                var key = NormalizeProviderKeyToken(pair.Key);
+                if (key == null || pair.Value == null)
+                {
+                    continue;
+                }
+
+                normalized[key] = pair.Value;
+            }
+
+            return normalized;
+        }
+
+        private static HashSet<Guid> NormalizeGuidSet(IEnumerable<Guid> value)
+        {
+            var normalized = new HashSet<Guid>();
+            if (value != null)
+            {
+                foreach (var id in value)
+                {
+                    if (id != Guid.Empty)
+                    {
+                        normalized.Add(id);
+                    }
+                }
             }
 
             return normalized;
@@ -4104,99 +4957,6 @@ namespace PlayniteAchievements.Models.Settings
 
         private static string NormalizeNullableString(string value) =>
             string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
-        private static Dictionary<Guid, List<string>> NormalizeAchievementOrderOverrides(
-            Dictionary<Guid, List<string>> value)
-        {
-            var normalized = new Dictionary<Guid, List<string>>();
-            if (value == null)
-            {
-                return normalized;
-            }
-
-            foreach (var pair in value)
-            {
-                var order = Services.Achievements.AchievementOrderHelper.NormalizeApiNames(pair.Value);
-                if (order.Count > 0)
-                {
-                    normalized[pair.Key] = order;
-                }
-            }
-
-            return normalized;
-        }
-
-        private static Dictionary<Guid, Dictionary<string, string>> NormalizeAchievementCategoryOverrides(
-            Dictionary<Guid, Dictionary<string, string>> value)
-        {
-            var normalized = new Dictionary<Guid, Dictionary<string, string>>();
-            if (value == null)
-            {
-                return normalized;
-            }
-
-            foreach (var gamePair in value)
-            {
-                var categories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                if (gamePair.Value != null)
-                {
-                    foreach (var categoryPair in gamePair.Value)
-                    {
-                        var key = (categoryPair.Key ?? string.Empty).Trim();
-                        var category = (categoryPair.Value ?? string.Empty).Trim();
-                        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(category))
-                        {
-                            continue;
-                        }
-
-                        categories[key] = category;
-                    }
-                }
-
-                if (categories.Count > 0)
-                {
-                    normalized[gamePair.Key] = categories;
-                }
-            }
-
-            return normalized;
-        }
-
-        private static Dictionary<Guid, Dictionary<string, string>> NormalizeAchievementCategoryTypeOverrides(
-            Dictionary<Guid, Dictionary<string, string>> value)
-        {
-            var normalized = new Dictionary<Guid, Dictionary<string, string>>();
-            if (value == null)
-            {
-                return normalized;
-            }
-
-            foreach (var gamePair in value)
-            {
-                var categoryTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                if (gamePair.Value != null)
-                {
-                    foreach (var categoryTypePair in gamePair.Value)
-                    {
-                        var key = (categoryTypePair.Key ?? string.Empty).Trim();
-                        var categoryType = Services.Achievements.AchievementCategoryTypeHelper.Normalize(categoryTypePair.Value);
-                        if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(categoryType))
-                        {
-                            continue;
-                        }
-
-                        categoryTypes[key] = categoryType;
-                    }
-                }
-
-                if (categoryTypes.Count > 0)
-                {
-                    normalized[gamePair.Key] = categoryTypes;
-                }
-            }
-
-            return normalized;
-        }
 
         #endregion
     }

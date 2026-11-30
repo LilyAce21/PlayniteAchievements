@@ -322,7 +322,7 @@ namespace PlayniteAchievements.SqlNado.Tests
                     LockedIconUrl = "locked.png",
                     Points = 90,
                     Category = "Finale Pack",
-                    CategoryType = "DLC",
+                    CategoryKind = "DLC",
                     TrophyType = "platinum",
                     Hidden = true,
                     GlobalPercentUnlocked = 1.2,
@@ -342,7 +342,8 @@ namespace PlayniteAchievements.SqlNado.Tests
             Assert.AreEqual("locked.png", defs[0].LockedIconPath);
             Assert.AreEqual(90, defs[0].Points);
             Assert.AreEqual("Finale Pack", defs[0].Category);
-            Assert.AreEqual("DLC", defs[0].CategoryType);
+            Assert.AreEqual("DLC", defs[0].CategoryKind);
+            Assert.IsNull(defs[0].Tags);
             Assert.AreEqual("platinum", defs[0].TrophyType);
             Assert.IsTrue(defs[0].Hidden);
             Assert.IsTrue(defs[0].IsCapstone);
@@ -378,18 +379,18 @@ namespace PlayniteAchievements.SqlNado.Tests
         [TestMethod]
         public void ComputeDefinitionCategoryBackfills_FillsOnlyDefaultPlaceholders()
         {
-            var existing = new List<(long Id, string ApiName, string Category, string CategoryType)>
+            var existing = new List<(long Id, string ApiName, string Category, string Tags, string CategoryKind)>
             {
-                (1, "ach_blank", null, null),
-                (2, "ach_default", "Default", "Default"),
-                (3, "ach_categorized", "Base Game", "Base"),
-                (4, "ach_no_incoming", "Default", "Default")
+                (1, "ach_blank", null, null, null),
+                (2, "ach_default", "Default", null, null),
+                (3, "ach_categorized", "Base Game", null, "Base"),
+                (4, "ach_no_incoming", "Default", null, null)
             };
             var incoming = new List<AchievementDetail>
             {
-                new AchievementDetail { ApiName = "ach_blank", Category = "Phantom Liberty", CategoryType = "DLC" },
-                new AchievementDetail { ApiName = "ach_default", Category = "Phantom Liberty", CategoryType = "DLC" },
-                new AchievementDetail { ApiName = "ach_categorized", Category = "Renamed Group", CategoryType = "DLC" }
+                new AchievementDetail { ApiName = "ach_blank", Category = "Phantom Liberty", CategoryKind = "DLC" },
+                new AchievementDetail { ApiName = "ach_default", Category = "Phantom Liberty", CategoryKind = "DLC" },
+                new AchievementDetail { ApiName = "ach_categorized", Category = "Renamed Group", CategoryKind = "DLC" }
             };
 
             var backfills = SqlNadoCacheBehavior.ComputeDefinitionCategoryBackfills(existing, incoming);
@@ -397,46 +398,50 @@ namespace PlayniteAchievements.SqlNado.Tests
             Assert.AreEqual(2, backfills.Count);
             Assert.AreEqual(1L, backfills[0].DefinitionId);
             Assert.AreEqual("Phantom Liberty", backfills[0].Category);
-            Assert.AreEqual("DLC", backfills[0].CategoryType);
+            Assert.AreEqual("DLC", backfills[0].CategoryKind);
+            Assert.IsNull(backfills[0].Tags);
             Assert.AreEqual(2L, backfills[1].DefinitionId);
             Assert.AreEqual("Phantom Liberty", backfills[1].Category);
-            Assert.AreEqual("DLC", backfills[1].CategoryType);
+            Assert.AreEqual("DLC", backfills[1].CategoryKind);
+            Assert.IsNull(backfills[1].Tags);
         }
 
         [TestMethod]
         public void ComputeDefinitionCategoryBackfills_FillsPartiallyMissingFieldsIndependently()
         {
-            var existing = new List<(long Id, string ApiName, string Category, string CategoryType)>
+            var existing = new List<(long Id, string ApiName, string Category, string Tags, string CategoryKind)>
             {
-                (1, "ach_label_only", "Existing Label", "Default"),
-                (2, "ach_type_only", "Default", "DLC")
+                (1, "ach_label_only", "Existing Label", null, null),
+                (2, "ach_type_only", "Default", null, "DLC")
             };
             var incoming = new List<AchievementDetail>
             {
-                new AchievementDetail { ApiName = "ach_label_only", Category = "Incoming Label", CategoryType = "DLC" },
-                new AchievementDetail { ApiName = "ach_type_only", Category = "Incoming Label", CategoryType = "Base" }
+                new AchievementDetail { ApiName = "ach_label_only", Category = "Incoming Label", CategoryKind = "DLC" },
+                new AchievementDetail { ApiName = "ach_type_only", Category = "Incoming Label", CategoryKind = "Base" }
             };
 
             var backfills = SqlNadoCacheBehavior.ComputeDefinitionCategoryBackfills(existing, incoming);
 
             Assert.AreEqual(2, backfills.Count);
             Assert.AreEqual("Existing Label", backfills[0].Category);
-            Assert.AreEqual("DLC", backfills[0].CategoryType);
+            Assert.AreEqual("DLC", backfills[0].CategoryKind);
+            Assert.IsNull(backfills[0].Tags);
             Assert.AreEqual("Incoming Label", backfills[1].Category);
-            Assert.AreEqual("DLC", backfills[1].CategoryType);
+            Assert.AreEqual("DLC", backfills[1].CategoryKind);
+            Assert.IsNull(backfills[1].Tags);
         }
 
         [TestMethod]
         public void ComputeDefinitionCategoryBackfills_SkipsDefaultOnlyIncomingAndUnknownApiNames()
         {
-            var existing = new List<(long Id, string ApiName, string Category, string CategoryType)>
+            var existing = new List<(long Id, string ApiName, string Category, string Tags, string CategoryKind)>
             {
-                (1, "ach_one", null, null)
+                (1, "ach_one", null, null, null)
             };
             var incoming = new List<AchievementDetail>
             {
-                new AchievementDetail { ApiName = "ach_one", Category = "  ", CategoryType = "Default" },
-                new AchievementDetail { ApiName = "ach_unknown", Category = "DLC Pack", CategoryType = "DLC" },
+                new AchievementDetail { ApiName = "ach_one", Category = "  ", Tags = null },
+                new AchievementDetail { ApiName = "ach_unknown", Category = "DLC Pack", CategoryKind = "DLC" },
                 null
             };
 
@@ -615,35 +620,35 @@ namespace PlayniteAchievements.SqlNado.Tests
         }
 
         [TestMethod]
-        public void CacheStore_RewritesOnlyTheOverrideRowsThatMoved()
+        public void CustomLayerWrite_RewritesOnlyTheAchievementRowsThatMoved()
         {
-            var store = File.ReadAllText(FindRepoFile("source", "Services", "Database", "SqlNadoCacheStore.cs"));
-            var replace = Between(
-                store,
-                "public bool ReplaceAchievementOverrides(",
-                "public int ResyncAllAchievementOverrides(");
+            var repository = File.ReadAllText(FindRepoFile("source", "Services", "GameCustomData", "GameCustomDataRepository.cs"));
+            var write = Between(
+                repository,
+                "private static bool Write(",
+                "private static string CategorySignature(");
 
-            // ReplaceAchievementOverrides runs on the caller's thread inside the synchronous
-            // CustomDataChanged, which for an editor write is the UI thread. Deleting every one
-            // of a game's override rows and re-inserting them, to change one achievement's
-            // points or trophy grade, made that edit scale with how customized the game is.
+            // A save runs on the caller's thread, which for an editor write is the UI thread.
+            // Deleting every one of a game's achievement rows and re-inserting them, to change one
+            // achievement's points or trophy grade, made that edit scale with how customized the
+            // game is.
             Assert.IsFalse(
-                replace.Contains("DELETE FROM AchievementOverrides WHERE PlayniteGameId = ?;"),
+                write.Contains("DELETE FROM {AchievementLayerSql.AchievementsTable} WHERE PlayniteGameId = ?;"),
                 "The whole-game delete must not come back: the write has to be the rows that " +
                 "actually differ, not every row the game has.");
 
             StringAssert.Contains(
-                replace,
-                "DELETE FROM AchievementOverrides WHERE PlayniteGameId = ? AND ApiName = ?;",
-                "Rows are removed and rewritten one ApiName at a time.");
+                write,
+                "DELETE FROM {AchievementLayerSql.AchievementsTable} WHERE PlayniteGameId = ? AND ApiName = ? AND IsAuthored = ?;",
+                "Rows are removed and rewritten one row at a time.");
 
-            // The unchanged-save short circuit is what keeps a no-op write out of the WAL.
-            StringAssert.Contains(replace, "if (toWrite.Count == 0 && toDelete.Count == 0)");
+            // An unchanged row is skipped, which keeps a no-op save out of the WAL.
+            StringAssert.Contains(write, "string.Equals(stored.Signature(), row.Signature(), StringComparison.Ordinal)");
 
-            // The insert is INSERT OR IGNORE, so a changed row must lose its stored version
-            // first or the new values are silently dropped.
-            var deleteChanged = replace.IndexOf("foreach (var entry in toWrite)", StringComparison.Ordinal);
-            var insert = replace.IndexOf("InsertAchievementOverrideRows(", StringComparison.Ordinal);
+            // The insert is a plain INSERT under a UNIQUE key, so a changed row must lose its
+            // stored version first.
+            var deleteChanged = write.LastIndexOf("db.ExecuteNonQuery(deleteSql, idText, row.ApiName, row.IsAuthored);", StringComparison.Ordinal);
+            var insert = write.IndexOf("db.ExecuteNonQuery(insertSql", StringComparison.Ordinal);
             Assert.IsTrue(
                 deleteChanged >= 0 && insert > deleteChanged,
                 "Changed rows must be deleted before they are re-inserted.");
@@ -715,18 +720,18 @@ namespace PlayniteAchievements.SqlNado.Tests
         {
             var store = File.ReadAllText(FindRepoFile("source", "Services", "Database", "SqlNadoCacheStore.cs"));
 
-            StringAssert.Contains(store, "GameLogo = ResolveFriendGameIconPath(presentation, row.IconPath)");
-            StringAssert.Contains(store, "GameCoverPath = ResolveFriendGameCoverPath(presentation, row.CoverPath)");
-            StringAssert.Contains(store, "GameIconPath = ResolveFriendGameIconPath(presentation, row.IconPath)");
-            StringAssert.Contains(store, "GameCoverPath = ResolveFriendGameCoverPath(presentation, row.CoverPath)");
+            StringAssert.Contains(store, "GameLogo = presentation.IconPath ?? MakeAbsolutePath(row.IconPath)");
+            StringAssert.Contains(store, "GameCoverPath = presentation.CoverPath ?? MakeAbsolutePath(row.CoverPath)");
+            StringAssert.Contains(store, "GameIconPath = presentation.IconPath ?? MakeAbsolutePath(row.GameIconPath)");
+            StringAssert.Contains(store, "GameCoverPath = presentation.CoverPath ?? MakeAbsolutePath(row.GameCoverPath)");
         }
 
         [TestMethod]
         public void CacheStore_FriendAchievementRowsRequireCurrentOwnership()
         {
-            var store = File.ReadAllText(FindRepoFile("source", "Services", "Database", "SqlNadoCacheStore.cs"));
+            var sql = File.ReadAllText(FindRepoFile("source", "Services", "Database", "AchievementQuerySql.cs"));
 
-            StringAssert.Contains(store, "INNER JOIN FriendOwnership fo ON fo.UserId = u.Id AND fo.GameId = g.Id");
+            StringAssert.Contains(sql, "INNER JOIN FriendOwnership fo ON fo.UserId = r.UserId AND fo.GameId = r.GameId");
         }
 
         [TestMethod]
@@ -804,7 +809,7 @@ namespace PlayniteAchievements.SqlNado.Tests
             // Header banner is downloaded with the normalized cache key and stored as local icon+cover paths.
             StringAssert.Contains(runtime, "var cacheKey = GetProviderGameCacheKey(appId, providerGameKey);");
             StringAssert.Contains(runtime, "DownloadDefinitionGameImageAsync(providerKey, providerGameKey, appId, definition.IconUrl, definition.GameName, cancel, progress)");
-            StringAssert.Contains(runtime, "SaveProviderGameImagePaths(providerKey, cacheKey, appId, localPath, localPath);");
+            StringAssert.Contains(runtime, "SaveFriendGameImagePaths(providerKey, cacheKey, appId, localPath, localPath, ");
             StringAssert.Contains(runtime, "var gameKey = GetProviderGameCacheKey(source.AppId, source.ProviderGameKey)");
             StringAssert.Contains(store, "AND (ProviderGameKey = ? OR ProviderGameId = ?)");
             // The source URL is not persisted into the definition state.
@@ -820,7 +825,7 @@ namespace PlayniteAchievements.SqlNado.Tests
             StringAssert.Contains(store, "private static void MergeProviderOnlyDefinitionsIntoTarget");
             StringAssert.Contains(store, "AND NOT EXISTS");
             StringAssert.Contains(store, "target.GameId = ?");
-            StringAssert.Contains(store, "target.ApiName = AchievementDefinitions.ApiName");
+            StringAssert.Contains(store, "target.ApiName = PlatformDefinitions.ApiName");
             Assert.IsFalse(
                 store.Contains("MoveProviderOnlyDefinitionsIfTargetIsEmpty"),
                 "Promotion must merge missing definitions instead of skipping or failing when the target already has definitions.");
@@ -858,25 +863,22 @@ namespace PlayniteAchievements.SqlNado.Tests
         [TestMethod]
         public void CacheStore_FriendAchievementRowsCoverFullDefinitionSchema()
         {
-            var store = File.ReadAllText(FindRepoFile("source", "Services", "Database", "SqlNadoCacheStore.cs"));
+            var layers = File.ReadAllText(FindRepoFile("source", "Services", "Database", "AchievementLayerSql.cs"));
 
             // The friend+game view shows the game's full schema with the friend's unlock state
             // joined per definition, not just the rows the friend scrape happened to store.
-            StringAssert.Contains(store, "INNER JOIN AchievementDefinitions ad ON ad.GameId = g.Id");
-            StringAssert.Contains(store, "LEFT JOIN UserAchievements ua ON ua.UserGameProgressId = ugp.Id");
-            StringAssert.Contains(store, "AND ua.AchievementDefinitionId = ad.Id");
-            StringAssert.Contains(store, "COALESCE(ua.Unlocked, 0) AS Unlocked");
+            StringAssert.Contains(layers, "INNER JOIN \" + ViewName + @\" ad ON ad.GameId = ugp.GameId");
+            StringAssert.Contains(layers, "LEFT JOIN UserAchievements ua ON ua.UserGameProgressId = ugp.Id AND ua.AchievementDefinitionId = ad.Id");
         }
 
         [TestMethod]
         public void CacheStore_FriendAchievementRowsResolveMyUnlocksByPlayniteGameAndApiName()
         {
-            var store = File.ReadAllText(FindRepoFile("source", "Services", "Database", "SqlNadoCacheStore.cs"));
+            var sql = File.ReadAllText(FindRepoFile("source", "Services", "Database", "AchievementQuerySql.cs"));
 
-            StringAssert.Contains(store, "WITH CurrentUnlocks AS");
-            StringAssert.Contains(store, "GROUP BY cg.PlayniteGameId, cad.ApiName");
-            StringAssert.Contains(store, "LEFT JOIN CurrentUnlocks cu ON cu.PlayniteGameId = g.PlayniteGameId");
-            StringAssert.Contains(store, "AND cu.ApiName = ad.ApiName");
+            StringAssert.Contains(sql, "WITH SelfUnlocks AS");
+            StringAssert.Contains(sql, "GROUP BY s.PlayniteGameId, s.ApiName");
+            StringAssert.Contains(sql, "LEFT JOIN SelfUnlocks me ON me.PlayniteGameId = r.PlayniteGameId AND me.ApiName = r.ApiName");
         }
 
         [TestMethod]
@@ -885,13 +887,18 @@ namespace PlayniteAchievements.SqlNado.Tests
             var store = File.ReadAllText(FindRepoFile("source", "Services", "Database", "SqlNadoCacheStore.cs"));
 
             StringAssert.Contains(store, "var customDataByGameId = new Dictionary<Guid, ResolvedGameCustomData>();");
-            StringAssert.Contains(store, "ApplyCustomDataToFriendAchievement(item, customData);");
             StringAssert.Contains(store, "GameCustomDataLookup.ResolveGameCustomData(");
             StringAssert.Contains(store, "_plugin?.GameCustomDataStore");
-            StringAssert.Contains(store, "customData.AchievementCategoryOverrides");
-            StringAssert.Contains(store, "customData.AchievementCategoryTypeOverrides");
-            StringAssert.Contains(store, "AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(categoryOverride)");
-            StringAssert.Contains(store, "AchievementCategoryTypeHelper.NormalizeOrDefault(categoryTypeOverride)");
+            // Capstone, category kind and note come resolved from the achievement view.
+            var sql = File.ReadAllText(FindRepoFile("source", "Services", "Database", "AchievementQuerySql.cs"));
+            StringAssert.Contains(sql, "r.IsCapstone AS IsCapstone");
+            StringAssert.Contains(sql, "r.CategoryKind AS CategoryKind");
+            StringAssert.Contains(sql, "r.Note AS Note");
+            StringAssert.Contains(store, "AchievementNote = string.IsNullOrWhiteSpace(row.Note) ? null : row.Note.Trim(),");
+            // Category art is keyed by the category before the user's rename.
+            StringAssert.Contains(sql, "r.ProviderCategory AS ProviderCategory");
+            StringAssert.Contains(store, "AchievementCategoryHelper.NormalizeCategoryOrDefault(providerCategory),");
+            Assert.IsFalse(store.Contains("ApplyCustomDataToFriendAchievement"));
         }
 
         [TestMethod]

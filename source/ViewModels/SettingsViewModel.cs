@@ -44,7 +44,10 @@ namespace PlayniteAchievements.ViewModels
         public PlayniteAchievementsSettingsViewModel(PlayniteAchievementsPlugin plugin)
         {
             _plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
-            GameCustomDataStore = new GameCustomDataStore(_plugin.GetPluginUserDataPath(), _logger);
+            using (PerfScope.StartStartup(_logger, "SettingsLoad.CustomDataStore", thresholdMs: 20))
+            {
+                GameCustomDataStore = new GameCustomDataStore(_plugin.GetPluginUserDataPath(), _logger);
+            }
 
             // Load saved settings with migration support
             var savedSettings = LoadSettingsWithMigration();
@@ -54,7 +57,10 @@ namespace PlayniteAchievements.ViewModels
                 // Set the plugin reference for ISettings methods
                 Settings._plugin = _plugin;
                 // Initialize DontSerialize properties that are not persisted
-                Settings.InitializeThemeProperties();
+                using (PerfScope.StartStartup(_logger, "SettingsLoad.InitializeThemeProperties", thresholdMs: 20))
+                {
+                    Settings.InitializeThemeProperties();
+                }
                 _logger.Info($"Settings loaded from storage. EnablePeriodicUpdates={Settings.Persisted.EnablePeriodicUpdates}");
             }
             else
@@ -83,6 +89,7 @@ namespace PlayniteAchievements.ViewModels
 
                 // Read raw JSON and run migration
                 var rawJson = File.ReadAllText(settingsFilePath);
+                var migrateScope = PerfScope.StartStartup(_logger, "SettingsLoad.Migrate", thresholdMs: 20, context: $"bytes={rawJson.Length}");
                 var migratedJson = ProviderSettingsMigration.MigrateFromJson(rawJson);
                 var overviewMigratedJson = OverviewSettingsMigration.MigrateFromJson(migratedJson);
                 var gridOptionsMigratedJson = GridOptionsSettingsMigration.MigrateFromJson(overviewMigratedJson);
@@ -91,7 +98,9 @@ namespace PlayniteAchievements.ViewModels
                     appearanceMigratedJson,
                     UnlockSoundSettingsMigration.GetUniPlaySongConfigPath(_plugin.PlayniteApi?.Paths?.ExtensionsDataPath));
                 var notificationStyleMigratedJson = NotificationStyleSettingsMigration.MigrateFromJson(unlockSoundMigratedJson);
-                var fullyMigratedJson = GameCustomDataStore.MigrateLegacyConfig(notificationStyleMigratedJson);
+                var metadataMigratedJson = MetadataSettingsMigration.MigrateFromJson(notificationStyleMigratedJson);
+                var fullyMigratedJson = GameCustomDataStore.MigrateLegacyConfig(metadataMigratedJson);
+                migrateScope?.Dispose();
 
                 // If migration changed the JSON, save the migrated version
                 if (fullyMigratedJson != rawJson)
@@ -116,7 +125,10 @@ namespace PlayniteAchievements.ViewModels
                 }
 
                 // Deserialize the (potentially migrated) JSON
-                return Playnite.SDK.Data.Serialization.FromJson<PlayniteAchievementsSettings>(fullyMigratedJson);
+                using (PerfScope.StartStartup(_logger, "SettingsLoad.Deserialize", thresholdMs: 20))
+                {
+                    return Playnite.SDK.Data.Serialization.FromJson<PlayniteAchievementsSettings>(fullyMigratedJson);
+                }
             }
             catch (Exception ex)
             {
@@ -138,6 +150,12 @@ namespace PlayniteAchievements.ViewModels
         /// written.
         /// </summary>
         public bool IsEditSessionActive => _editingClone != null;
+
+        /// <summary>
+        /// The persisted settings a Cancel would restore, or null outside an edit session; for
+        /// cleanup that must keep what the snapshot still references.
+        /// </summary>
+        public PersistedSettings EditSnapshotPersisted => _editingClone?.Persisted;
 
         /// <summary>
         /// Applies <paramref name="update"/> to the live settings and, while a settings window is
@@ -162,8 +180,55 @@ namespace PlayniteAchievements.ViewModels
             }
         }
 
+        /// <summary>
+        /// Saves the tagging settings once they are written to the library (Apply and Sync, Remove
+        /// All), so a Cancel cannot restore names and ids the library no longer matches. While a
+        /// settings window is open they go into its edit snapshot and are written to disk when the
+        /// window closes, by Save or Cancel; otherwise they are written now.
+        /// </summary>
+        public void SaveTaggingSettings()
+        {
+            var tagging = Settings?.Persisted?.TaggingSettings;
+            if (tagging == null)
+            {
+                return;
+            }
+
+            if (_editingClone?.Persisted != null)
+            {
+                _editingClone.Persisted.TaggingSettings = tagging.Clone();
+            }
+
+            SaveSurvivingCancel();
+        }
+
+        /// <summary>
+        /// Applies <paramref name="update"/> as <see cref="UpdatePersistedIncludingEditSnapshot"/>
+        /// does, then saves it: now when no settings window is open, otherwise when the window
+        /// closes, by Save or Cancel.
+        /// </summary>
+        public void UpdatePersistedAndSave(Action<PersistedSettings> update)
+        {
+            UpdatePersistedIncludingEditSnapshot(update);
+            SaveSurvivingCancel();
+        }
+
+        private void SaveSurvivingCancel()
+        {
+            if (_editingClone == null)
+            {
+                _plugin.PersistSettingsForUi();
+            }
+            else
+            {
+                _saveOnCancel = true;
+            }
+        }
+
         public void BeginEdit()
         {
+            _saveOnCancel = false;
+
             // Only persisted settings need an edit snapshot; runtime/theme data can be large.
             _editingClone = new PlayniteAchievementsSettings(_plugin);
             _editingClone.CopyPersistedFrom(Settings);
@@ -191,6 +256,12 @@ namespace PlayniteAchievements.ViewModels
             _plugin.ProviderRegistry?.CancelEditSession();
             _plugin.ProviderRegistry?.SyncFromSettings(Settings.Persisted);
             SyncAchievementNotificationDebugLog();
+
+            if (_saveOnCancel)
+            {
+                _saveOnCancel = false;
+                _plugin.SavePluginSettings(Settings);
+            }
             GameCustomDataStore?.SyncRuntimeCaches();
             ApplyThemeResources();
         }
@@ -198,6 +269,7 @@ namespace PlayniteAchievements.ViewModels
         public void EndEdit()
         {
             _editingClone = null;
+            _saveOnCancel = false;
             _plugin.ProviderRegistry?.CommitEditSession(false);
             _plugin.PersistSettingsForUiSilently();
             _plugin.ReconfigureUnlockRecordingForSettingsSave();
@@ -208,8 +280,12 @@ namespace PlayniteAchievements.ViewModels
             GameCustomDataStore?.SyncRuntimeCaches();
             ApplyThemeResources();
 
+            // Provider settings (colors, names) are baked into the Overview snapshot and change
+            // without a persisted-settings property event, so a settings window save re-reads it.
+            _plugin.InvalidateStartPageDataForUi("settings window saved");
+
             // Notify listeners that settings have been saved (e.g., to refresh provider status in landing page)
-            PlayniteAchievementsPlugin.NotifySettingsSaved();
+            PlayniteAchievementsPlugin.NotifySettingsSaved(settingsWindow: true);
         }
 
         public bool VerifySettings(out List<string> errors)
@@ -230,6 +306,8 @@ namespace PlayniteAchievements.ViewModels
             AchievementNotificationDebugLog.Initialize(_plugin.GetPluginUserDataPath());
             var localSettings = Providers.ProviderRegistry.Settings<Providers.Local.LocalSettings>();
             AchievementNotificationDebugLog.SetEnabled(localSettings?.EnableOverlayDebugLogging == true);
+            PollingDebugLog.Configure(_plugin.GetPluginUserDataPath(), localSettings?.EnablePollingDebugLogging == true,
+                localSettings?.SampleProcessCpuThreads == true);
             AchievementNotificationDebugLog.LogSettingsSnapshot(
                 localSettings,
                 Settings?.Persisted,
@@ -244,6 +322,8 @@ namespace PlayniteAchievements.ViewModels
             var openSettingsLabel = L("LOCPlayAch_Landing_OpenSettings");
             var categoryModeLabel = L("LOCPlayAch_CategorySummaries_ToggleToolTip");
             var testUnlockLabel = L("LOCPlayAch_Hotkeys_FireTestNotification");
+            var workshopLabel = L("LOCPlayAch_Workshop_Title");
+            var editorLabel = L("LOCPlayAch_Menu_AchievementEditor");
             var invalidMessage = L("LOCPlayAch_Hotkeys_InvalidShortcut");
             var duplicateMessage = L("LOCPlayAch_Hotkeys_DuplicateShortcut");
 
@@ -253,6 +333,8 @@ namespace PlayniteAchievements.ViewModels
             var openSettingsValid = TryValidateHotkey(openSettingsLabel, persisted.OpenSettingsHotkey, invalidMessage, errors, out var openSettingsGesture);
             var categoryModeValid = TryValidateHotkey(categoryModeLabel, persisted.CategoryModeHotkey, invalidMessage, errors, out var categoryModeGesture);
             var testUnlockValid = TryValidateHotkey(testUnlockLabel, persisted.TestUnlockHotkey, invalidMessage, errors, out var testUnlockGesture);
+            var workshopValid = TryValidateHotkey(workshopLabel, persisted.WorkshopHotkey, invalidMessage, errors, out var workshopGesture);
+            var editorValid = TryValidateHotkey(editorLabel, persisted.AchievementEditorHotkey, invalidMessage, errors, out var editorGesture);
 
             var assignedGestures = new List<AchievementHotkeyGesture>();
             AddDuplicateHotkeyError(viewValid, viewGesture, assignedGestures, duplicateMessage, errors);
@@ -261,18 +343,47 @@ namespace PlayniteAchievements.ViewModels
             AddDuplicateHotkeyError(openSettingsValid, openSettingsGesture, assignedGestures, duplicateMessage, errors);
             AddDuplicateHotkeyError(categoryModeValid, categoryModeGesture, assignedGestures, duplicateMessage, errors);
             AddDuplicateHotkeyError(testUnlockValid, testUnlockGesture, assignedGestures, duplicateMessage, errors);
+            AddDuplicateHotkeyError(workshopValid, workshopGesture, assignedGestures, duplicateMessage, errors);
+            AddDuplicateHotkeyError(editorValid, editorGesture, assignedGestures, duplicateMessage, errors);
+
+            // Controller combinations are a separate namespace: a pad chord never collides with a key.
+            var assignedControllerGestures = new List<ControllerHotkeyGesture>();
+            foreach (var text in new[]
+            {
+                persisted.ViewAchievementsControllerHotkey,
+                persisted.ManageAchievementsControllerHotkey,
+                persisted.OverviewControllerHotkey,
+                persisted.OpenSettingsControllerHotkey,
+                persisted.CategoryModeControllerHotkey,
+                persisted.TestUnlockControllerHotkey,
+                persisted.WorkshopControllerHotkey,
+                persisted.AchievementEditorControllerHotkey,
+            })
+            {
+                if (!ControllerHotkeyGesture.TryParse(text, out var gesture) || gesture == null || gesture.IsEmpty)
+                {
+                    continue;
+                }
+
+                if (assignedControllerGestures.Contains(gesture))
+                {
+                    if (!errors.Contains(duplicateMessage))
+                    {
+                        errors.Add(duplicateMessage);
+                    }
+
+                    break;
+                }
+
+                assignedControllerGestures.Add(gesture);
+            }
         }
 
         private void ApplyThemeResources()
         {
-            var resources = Application.Current?.Resources;
-            if (resources != null)
-            {
-                PlayAchResourceService.Apply(
-                    resources,
-                    Settings?.Persisted?.ResourceOverrides,
-                    Settings?.Persisted);
-            }
+            PlayAchResourceService.ApplyToApplication(
+                Settings?.Persisted?.ResourceOverrides,
+                Settings?.Persisted);
         }
 
         private static void AddDuplicateHotkeyError(
@@ -331,5 +442,9 @@ namespace PlayniteAchievements.ViewModels
         }
 
         private PlayniteAchievementsSettings _editingClone;
+
+        // Set when settings already applied to the library were copied into the edit snapshot,
+        // so a Cancel still writes them to disk.
+        private bool _saveOnCancel;
     }
 }

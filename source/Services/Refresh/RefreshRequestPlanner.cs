@@ -72,6 +72,33 @@ namespace PlayniteAchievements.Services.Refresh
         }
 
         /// <summary>
+        /// Whether the request names games and every one reads its unlocks from a linked file.
+        /// The linked-file pass refreshes such a request with no provider, so a missing or
+        /// unauthenticated provider is not a failure for it.
+        /// </summary>
+        public bool NamesOnlyLinkedGames(RefreshRequest request)
+        {
+            if (request == null)
+            {
+                return false;
+            }
+
+            var mode = ResolveMode(request);
+            var scope = LinkedFiles.LinkedFilePassScope.FromRequest(
+                mode,
+                request.SingleGameId,
+                ResolveOptionsForRequest(request, mode),
+                request.GameIds);
+            return scope != null && !scope.IsLibraryWide && AllHaveLinkedFiles(scope.GameIds);
+        }
+
+        private static bool AllHaveLinkedFiles(IEnumerable<Guid> gameIds)
+        {
+            var ids = gameIds?.Where(id => id != Guid.Empty).ToList();
+            return ids != null && ids.Count > 0 && ids.All(id => GameCustomDataLookup.HasLinkedFile(id));
+        }
+
+        /// <summary>
         /// Returns the subset of enabled providers worth probing for authentication before this
         /// request runs: providers with at least one capable candidate game (or a forced
         /// per-game override), plus friend-capable providers when the request includes friends.
@@ -188,7 +215,10 @@ namespace PlayniteAchievements.Services.Refresh
                     Scope = RefreshGameScope.Explicit,
                     PlayniteGameIds = request.GameIds,
                     RespectUserExclusions = false,
-                    ForceBypassExclusionsForExplicitIncludes = true
+                    ForceBypassExclusionsForExplicitIncludes = true,
+                    // The in-game monitor sends GameIds with this set; keep it so its frequent
+                    // refreshes reuse stored definition data.
+                    PreferCachedDefinitions = request.Options?.PreferCachedDefinitions == true
                 }.Clone();
             }
 
@@ -389,9 +419,12 @@ namespace PlayniteAchievements.Services.Refresh
         {
             if (providers == null || providers.Count == 0)
             {
+                // Games that read a linked file need no provider; the linked-file pass covers them.
                 return new CurrentOptionResult
                 {
-                    UserMessage = ResourceProvider.GetString("LOCPlayAch_CustomRefresh_NoMatchingProviders")
+                    UserMessage = AllHaveLinkedFiles(options?.PlayniteGameIds)
+                        ? null
+                        : ResourceProvider.GetString("LOCPlayAch_CustomRefresh_NoMatchingProviders")
                 };
             }
 
@@ -421,6 +454,7 @@ namespace PlayniteAchievements.Services.Refresh
 
             var targetGameIds = new List<Guid>();
             var unserviceableGameNames = new List<string>();
+            var linkedOnlyCount = 0;
             foreach (var gameId in mergedIds)
             {
                 var game = _api.Database.Games.Get(gameId);
@@ -437,6 +471,11 @@ namespace PlayniteAchievements.Services.Refresh
                 {
                     targetGameIds.Add(game.Id);
                 }
+                else if (GameCustomDataLookup.HasLinkedFile(game.Id))
+                {
+                    // No provider, but the linked-file pass reads it.
+                    linkedOnlyCount++;
+                }
                 else
                 {
                     unserviceableGameNames.Add(game.Name);
@@ -447,7 +486,9 @@ namespace PlayniteAchievements.Services.Refresh
             {
                 return new CurrentOptionResult
                 {
-                    UserMessage = ResolveEmptyTargetsUserMessage(unserviceableGameNames),
+                    UserMessage = linkedOnlyCount > 0 && unserviceableGameNames.Count == 0
+                        ? null
+                        : ResolveEmptyTargetsUserMessage(unserviceableGameNames),
                     EmptySelectionLogMessage = ResolveEmptySelectionMessage(mode, options.Scope)
                 };
             }
@@ -528,7 +569,7 @@ namespace PlayniteAchievements.Services.Refresh
         }
 
         /// <summary>
-        /// Picks the empty-target dialog text: when candidates matched the request but every one
+        /// Picks the empty-target notice text: when candidates matched the request but every one
         /// was dropped because no enabled and authenticated provider services it, names those
         /// games; otherwise falls back to the generic no-matching-games message.
         /// </summary>

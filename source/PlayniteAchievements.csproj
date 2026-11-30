@@ -172,10 +172,6 @@
       <HintPath>packages\VirtualizingWrapPanel.1.5.4\lib\net45\VirtualizingWrapPanel.dll</HintPath>
       <Private>True</Private>
     </Reference>
-    <Reference Include="XamlAnimatedGif">
-      <HintPath>packages\XamlAnimatedGif.2.3.2\lib\net45\XamlAnimatedGif.dll</HintPath>
-      <Private>True</Private>
-    </Reference>
     <Reference Include="Playnite.SDK, Version=6.14.0.0, Culture=neutral, processorArchitecture=MSIL">
       <HintPath>packages\PlayniteSDK.6.14.0\lib\net462\Playnite.SDK.dll</HintPath>
       <Private>False</Private>
@@ -219,6 +215,28 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Compile Include="**\*.cs" Exclude="bin\**;obj\**;Helper\**;packages\**;**\*.g.cs;**\*.g.i.cs" />
+    <EmbeddedResource Include="Providers\Local\Santodan\NativeSources\AwnUplaySteam.json">
+      <LogicalName>PlayniteAchievements.AwnUplaySteam.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Providers\Local\Santodan\NativeSources\NativeX360Ports.json">
+      <LogicalName>PlayniteAchievements.NativeX360Ports.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Providers\Local\Santodan\NativeSources\NativePortDefinitions.json">
+      <LogicalName>PlayniteAchievements.NativePortDefinitions.json</LogicalName>
+    </EmbeddedResource>
+    <Content Include="Providers\Local\Santodan\NativeSources\THIRD-PARTY.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Providers\Local\Santodan\NativeSources\GPL-3.0.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Providers\Local\Santodan\NativeSources\AWN-*.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Resource Include="Providers\Local\Santodan\NativeSources\Icons\*.png" />
+    <Content Include="Providers\Local\Santodan\NativeSources\Icons\*.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
   <ItemGroup>
     <!-- Builds the unlock-sound host before this project (ReferenceOutputAssembly=false: the plugin
@@ -260,6 +278,12 @@
     <Resource Include="Resources\BrandingIcon.png" />
     <Resource Include="Resources\HiddenAchIcon.png" />
     <Resource Include="Resources\UnlockedAchIcon.png" />
+    <!-- Display face for the Year in Review numbers. The licence ships beside the plugin, as the
+         SIL Open Font License requires. -->
+    <Resource Include="Resources\Fonts\BigShouldersDisplay-900.ttf" />
+    <Content Include="Resources\Fonts\BigShouldersDisplay-OFL.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <!-- UnlockedAchIcon is needed as a loose file too: HoyoverseDefinitionClient resolves it by path
          as the icon fallback. HiddenAchIcon is only ever loaded through its pack:// URI, so it ships
          as a Resource alone. -->
@@ -271,6 +295,14 @@
     </Content>
     <Content Include="..\tools\notification-template-builder.html">
       <Link>Resources\Tools\notification-template-builder.html</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\tools\OfficialSan\san-host.html">
+      <Link>Resources\Tools\OfficialSan\san-host.html</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\tools\OfficialSan\runtime\**\*.*">
+      <Link>Resources\Tools\OfficialSan\runtime\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="..\tools\SAN-source\notify\**\*.*">
@@ -322,6 +354,9 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Providers\RetroAchievements\PlatformMapping\console-mappings.json" />
+    <EmbeddedResource Include="Resources\IcoFontNames.txt">
+      <LogicalName>PlayniteAchievements.Resources.IcoFontNames.txt</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Providers\Hoyoverse\Data\starrailstation.json">
       <LogicalName>PlayniteAchievements.Providers.Hoyoverse.Data.starrailstation.json</LogicalName>
     </EmbeddedResource>

@@ -1,15 +1,18 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Playnite.SDK;
 
 namespace PlayniteAchievements.Views.Settings.General
 {
     /// <summary>
-    /// General settings: Tagging section. Hosts tag enable toggles, tag name overrides, and
-    /// the apply-and-sync / remove-all actions backed by the tag sync service.
+    /// General settings: the Playnite Library page. Hosts the tag, feature and completion status
+    /// sections: enable switches, name overrides, and the apply-and-sync / remove-all actions
+    /// backed by the tag sync service.
     /// </summary>
     public partial class TaggingSettingsSection : UserControl
     {
@@ -80,28 +83,33 @@ namespace PlayniteAchievements.Views.Settings.General
         }
 
         /// <summary>
-        /// Commits pending tag name changes from text boxes to the source.
+        /// Commits pending name changes from text boxes to the source. Walks the page's tree so
+        /// the templated rows of every grid are covered; every TextBox on this page holds a tag
+        /// or feature name.
         /// </summary>
         private void CommitTagNameBindings()
         {
-            var textBoxes = new TextBox[]
+            foreach (var textBox in FindTextBoxes(this))
             {
-                HasAchievementsTagTextBox,
-                InProgressTagTextBox,
-                CompletedTagTextBox,
-                NoAchievementsTagTextBox,
-                CustomizedTagTextBox,
-                NotCustomizedTagTextBox,
-                ExcludedTagTextBox,
-                ExcludedFromSummariesTagTextBox
-            };
+                textBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+            }
+        }
 
-            foreach (var textBox in textBoxes)
+        private static IEnumerable<TextBox> FindTextBoxes(DependencyObject parent)
+        {
+            var count = VisualTreeHelper.GetChildrenCount(parent);
+            for (var i = 0; i < count; i++)
             {
-                var binding = textBox?.GetBindingExpression(TextBox.TextProperty);
-                if (binding != null)
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (child is TextBox textBox)
                 {
-                    binding.UpdateSource();
+                    yield return textBox;
+                    continue;
+                }
+
+                foreach (var nested in FindTextBoxes(child))
+                {
+                    yield return nested;
                 }
             }
         }
@@ -120,12 +128,16 @@ namespace PlayniteAchievements.Views.Settings.General
                     return;
                 }
 
-                // Sync all tags (handles orphan cleanup and re-tagging with new names)
-                tagSyncService.SyncAllTags();
+                // One pass over every enabled field: orphan cleanup and re-tagging with new names.
+                tagSyncService.SyncAll();
+
+                // The library now carries these names, so they are saved: a Cancel must not
+                // restore old names that the next sync would rename the items back to.
+                _plugin.SaveTaggingSettings();
             }
             catch (Exception ex)
             {
-                _logger?.Error(ex, "Failed to apply and sync tags.");
+                _logger?.Error(ex, "Failed to apply and sync the Playnite library fields.");
                 _plugin.PlayniteApi.Dialogs.ShowMessage(
                     LF("LOCPlayAch_Status_Failed", ex.Message),
                     L("LOCPlayAch_Title_PluginName"),
@@ -136,10 +148,20 @@ namespace PlayniteAchievements.Views.Settings.General
 
         private void RemoveAllTags_Click(object sender, RoutedEventArgs e)
         {
+            RemoveAll("LOCPlayAch_Tagging_RemoveAllConfirm", service => service.RemoveAllTags());
+        }
+
+        private void RemoveAllFeatures_Click(object sender, RoutedEventArgs e)
+        {
+            RemoveAll("LOCPlayAch_Tagging_RemoveAllFeaturesConfirm", service => service.RemoveAllFeatures());
+        }
+
+        private void RemoveAll(string confirmKey, Action<Services.Tagging.TagSyncService> remove)
+        {
             try
             {
                 var result = _plugin.PlayniteApi.Dialogs.ShowMessage(
-                    L("LOCPlayAch_Tagging_RemoveAllConfirm"),
+                    L(confirmKey),
                     L("LOCPlayAch_Title_PluginName"),
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
@@ -156,11 +178,12 @@ namespace PlayniteAchievements.Views.Settings.General
                     return;
                 }
 
-                tagSyncService.RemoveAllTags();
+                remove(tagSyncService);
+                _plugin.SaveTaggingSettings();
             }
             catch (Exception ex)
             {
-                _logger?.Error(ex, "Failed to remove tags.");
+                _logger?.Error(ex, "Failed to remove the Playnite library items.");
                 _plugin.PlayniteApi.Dialogs.ShowMessage(
                     LF("LOCPlayAch_Status_Failed", ex.Message),
                     L("LOCPlayAch_Title_PluginName"),

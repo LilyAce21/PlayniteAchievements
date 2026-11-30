@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -22,16 +23,19 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
         private readonly ILogger _logger;
         private readonly PlayniteAchievementsPlugin _plugin;
         private readonly PlayniteAchievementsSettings _settings;
-        private readonly ThemeDiscoveryService _themeDiscovery;
+        private readonly ThemeDiscoveryCache _discoveredThemes;
         private readonly ThemeMigrationService _themeMigration;
         private bool _themesLoaded;
+        private bool _themesLoading;
         private string _selectedThemePath = string.Empty;
         private string _selectedRevertThemePath = string.Empty;
         private bool _hasThemesToMigrate;
         private bool _hasRevertableThemes;
-        private bool _showNoThemesMessage = true;
-        private bool _showNoRevertableThemesMessage = true;
-        private bool _highlightLatestUnlockedAchievement = true;
+        public Models.Settings.PersistedSettings MigrationSettings => _settings.Persisted;
+
+        // Hidden until discovery finishes, so the "no themes" notes do not flash while loading.
+        private bool _showNoThemesMessage;
+        private bool _showNoRevertableThemesMessage;
 
         public ThemeMigrationController(
             PlayniteAchievementsSettings settings,
@@ -42,11 +46,12 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
             _plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
             _logger = logger;
 
-            _themeDiscovery = new ThemeDiscoveryService(_logger, _plugin.PlayniteApi);
+            _discoveredThemes = _plugin.DiscoveredThemes;
             _themeMigration = new ThemeMigrationService(
                 _logger,
                 _settings,
-                () => _plugin.SavePluginSettings(_settings));
+                () => _plugin.SavePluginSettings(_settings),
+                _discoveredThemes);
 
             InitializeCustomOptions();
         }
@@ -96,10 +101,29 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
             private set => SetValue(ref _showNoRevertableThemesMessage, value);
         }
 
+        public bool UseScrollableAchievements
+        {
+            get => MigrationSettings.ThemeMigrationUseScrollableAchievements;
+            set
+            {
+                MigrationSettings.ThemeMigrationUseScrollableAchievements = value;
+                foreach (var option in CustomOptions.Where(option =>
+                    ControlMappings.CompactAchievementListControlNames.Contains(option.Key)))
+                {
+                    option.IsModern = value;
+                }
+                OnPropertyChanged();
+            }
+        }
+
         public bool HighlightLatestUnlockedAchievement
         {
-            get => _highlightLatestUnlockedAchievement;
-            set => SetValue(ref _highlightLatestUnlockedAchievement, value);
+            get => MigrationSettings.ThemeMigrationHighlightLatestAchievement;
+            set
+            {
+                MigrationSettings.ThemeMigrationHighlightLatestAchievement = value;
+                OnPropertyChanged();
+            }
         }
 
         /// <summary>
@@ -108,58 +132,62 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
         /// </summary>
         public void EnsureThemesLoaded()
         {
-            if (_themesLoaded)
+            if (_themesLoaded || _themesLoading)
             {
                 return;
             }
 
-            LoadThemes();
+            _ = LoadThemesAsync();
         }
 
-        private void LoadThemes()
+        /// <summary>
+        /// Fills the lists from the session's theme discovery, which the startup scan has
+        /// usually finished; otherwise this waits on that same scan off the UI thread.
+        /// Migrate and Revert refresh the changed theme there before calling this again.
+        /// </summary>
+        private async Task LoadThemesAsync()
         {
+            if (_themesLoading)
+            {
+                return;
+            }
+
+            _themesLoading = true;
             try
             {
-                AvailableThemes.Clear();
-                RevertableThemes.Clear();
-
-                var themesPath = _themeDiscovery.GetDefaultThemesPath();
-                if (string.IsNullOrEmpty(themesPath))
-                {
-                    _logger?.Info("No themes path found for theme migration.");
-                    _themesLoaded = true;
-                    UpdateThemeMigrationState();
-                    return;
-                }
-
-                var cache = _settings?.Persisted?.ThemeMigrationVersionCache;
-                var themes = _themeDiscovery.DiscoverThemes(themesPath, cache);
-
-                // Include themes that still need conversion and already-migrated themes with a
-                // backup. The latter must remain selectable so migration options (such as the
-                // featured achievement row) can be changed without reverting the whole theme.
-                foreach (var theme in themes.Where(t => t.NeedsMigration || t.HasBackup))
-                {
-                    AvailableThemes.Add(theme);
-                }
-
-                // Themes that can be reverted (has backup)
-                foreach (var theme in themes.Where(t => t.HasBackup))
-                {
-                    RevertableThemes.Add(theme);
-                }
-
-                SelectConfiguredDesktopTheme();
-
-                UpdateThemeMigrationState();
-                _themesLoaded = true;
-
+                ApplyThemes(await _discoveredThemes.GetThemesAsync());
                 _logger?.Info($"Loaded {AvailableThemes.Count} themes to migrate, {RevertableThemes.Count} themes to revert.");
             }
             catch (Exception ex)
             {
                 _logger?.Error(ex, "Failed to load themes for migration.");
+                UpdateThemeMigrationState();
             }
+            finally
+            {
+                _themesLoading = false;
+            }
+        }
+
+        private void ApplyThemes(System.Collections.Generic.IEnumerable<ThemeDiscoveryService.ThemeInfo> themes)
+        {
+            AvailableThemes.Clear();
+            RevertableThemes.Clear();
+
+            // Themes that need migration (no backup, has SuccessStory)
+            foreach (var theme in themes.Where(t => t.NeedsMigration))
+            {
+                AvailableThemes.Add(theme);
+            }
+
+            // Themes that can be reverted (has backup)
+            foreach (var theme in themes.Where(t => t.HasBackup))
+            {
+                RevertableThemes.Add(theme);
+            }
+
+            _themesLoaded = true;
+            UpdateThemeMigrationState();
         }
 
         private void UpdateThemeMigrationState()
@@ -180,6 +208,11 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
 
         public async Task MigrateAsync(MigrationMode mode, CustomMigrationSelection customSelection = null)
         {
+            MigrationSettings.ThemeMigrationMode = mode;
+            if (mode == MigrationMode.Full && customSelection == null)
+            {
+                customSelection = BuildFullMigrationSelection();
+            }
             var selectedThemePath = SelectedThemePath;
             if (string.IsNullOrWhiteSpace(selectedThemePath))
             {
@@ -188,7 +221,7 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
             }
 
             var highlightLatest = customSelection?.HighlightLatestUnlockedAchievement;
-            _logger?.Info(
+            ForkLog.Wrap(_logger)?.Info(
                 $"User requested {mode} theme migration for: {selectedThemePath}; " +
                 $"highlightLatestUnlockedAchievement={highlightLatest?.ToString() ?? "not-applicable"}");
 
@@ -201,7 +234,7 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
 
                 if (result.Success)
                 {
-                    _logger?.Info($"Theme migration ({mode}) successful: {selectedThemePath}");
+                    ForkLog.Wrap(_logger)?.Info($"Theme migration ({mode}) successful: {selectedThemePath}");
 
                     // Only show restart dialog if files were actually modified
                     if (result.FilesBackedUp > 0)
@@ -223,7 +256,7 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
                     }
 
                     // Reload themes to update the lists
-                    LoadThemes();
+                    await LoadThemesAsync();
                 }
                 else
                 {
@@ -270,7 +303,7 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
                         MessageBoxImage.Information);
 
                     // Reload themes to update the lists
-                    LoadThemes();
+                    await LoadThemesAsync();
                 }
                 else
                 {
@@ -310,8 +343,8 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
 
             return new CustomMigrationSelection(modernControlNames, modernizeBindings: true)
             {
-                HighlightLatestUnlockedAchievement =
-                    HighlightLatestUnlockedAchievement
+                ModernizeCompactAchievementLists = MigrationSettings.ThemeMigrationUseScrollableAchievements,
+                HighlightLatestUnlockedAchievement = HighlightLatestUnlockedAchievement
             };
         }
 
@@ -344,7 +377,7 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
             }
             catch (Exception ex)
             {
-                _logger?.Debug(ex, "Failed to resolve the configured desktop theme.");
+                ForkLog.Wrap(_logger)?.Debug(ex, "Failed to resolve the configured desktop theme.");
             }
 
             var selected = AvailableThemes.FirstOrDefault(theme =>
@@ -364,7 +397,7 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
                 ControlMappings.LegacyToModernControlNames.Keys,
                 modernizeBindings: true)
             {
-                ModernizeCompactAchievementLists = true,
+                ModernizeCompactAchievementLists = MigrationSettings.ThemeMigrationUseScrollableAchievements,
                 HighlightLatestUnlockedAchievement = HighlightLatestUnlockedAchievement
             };
         }
@@ -402,15 +435,26 @@ namespace PlayniteAchievements.Views.Settings.Display.ThemeControls
                 "LOCPlayAch_Settings_ViewItemPreview"));
         }
 
-        private static ThemeMigrationElementOption CreateControlOption(
+        private ThemeMigrationElementOption CreateControlOption(
             string key,
             string resourceKey)
         {
-            return new ThemeMigrationElementOption(
+            var option = new ThemeMigrationElementOption(
                 key,
                 L(resourceKey),
                 isBindingOption: false,
-                isModern: true);
+                isModern: MigrationSettings.ThemeMigrationControlOptions.TryGetValue(key, out var saved)
+                    ? saved
+                    : !ControlMappings.CompactAchievementListControlNames.Contains(key) ||
+                      MigrationSettings.ThemeMigrationUseScrollableAchievements);
+            option.PropertyChanged += (sender, args) =>
+            {
+                var options = new System.Collections.Generic.Dictionary<string, bool>(MigrationSettings.ThemeMigrationControlOptions);
+                options[key] = option.IsModern;
+                MigrationSettings.ThemeMigrationControlOptions = options;
+                MigrationSettings.ThemeMigrationMode = MigrationMode.Custom;
+            };
+            return option;
         }
 
         private static string L(string key)

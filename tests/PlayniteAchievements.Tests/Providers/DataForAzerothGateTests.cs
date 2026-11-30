@@ -21,11 +21,17 @@ namespace PlayniteAchievements.Tests.Providers
     [TestClass]
     public class DataForAzerothGateTests
     {
-        private const string IndexUrl = "https://dataforazeroth.com/dynamic/index.json";
-        private const string RarityUrl = "https://dataforazeroth.com/dynamic/achievementsrarity.hash.json";
+        private const string IndexUrl = "https://www.dataforazeroth.com/retail/dynamic/index.json";
+        private const string RarityUrl = "https://www.dataforazeroth.com/retail/dynamic/achievementsrarity.hash.json";
 
         private const string IndexJson =
-            @"{""achievements"":""/dynamic/achievements.a.json"",""achievementsrarity"":""/dynamic/achievementsrarity.hash.json""}";
+            @"{""achievements"":""/retail/dynamic/achievements.a.json"",""achievementsrarity"":""/retail/dynamic/achievementsrarity.hash.json""}";
+
+        // What the site serves, with HTTP 200, for any path it does not hold once the gate is cleared.
+        private const string AppShellHtml =
+            "<!doctype html><html lang=\"en\"><head><title>Data for Azeroth</title>" +
+            "<script defer=\"defer\" src=\"/static/js/main.js\"></script></head>" +
+            "<body><div id=\"root\"></div></body></html>";
 
         private const string RarityJson =
             @"{""achievements"":{""6"":100,""157"":4.3049,""158"":22.5}}";
@@ -125,6 +131,25 @@ namespace PlayniteAchievements.Tests.Providers
         }
 
         [TestMethod]
+        public async Task LoadRarity_TreatsTheAppShellAsFailureRatherThanAGate()
+        {
+            var handler = ScriptedHandler.Serving(
+                (IndexUrl, HttpStatusCode.OK, "text/html", AppShellHtml));
+
+            using (var client = NewClient(handler, Cookie("dfa-captcha", "token-dfa-123")))
+            {
+                var first = await client.LoadRarityAsync(CancellationToken.None);
+                var second = await client.LoadRarityAsync(CancellationToken.None);
+
+                Assert.AreEqual(DataForAzerothStatus.Failed, first.Status);
+                Assert.AreEqual(DataForAzerothStatus.Failed, second.Status);
+            }
+
+            // No gate backoff: the second load went to the network again.
+            Assert.AreEqual(2, handler.Requests.Count);
+        }
+
+        [TestMethod]
         public async Task LoadRarity_TreatsAGenuineNotFoundAsFailureRatherThanAGate()
         {
             var handler = ScriptedHandler.Serving(
@@ -156,6 +181,67 @@ namespace PlayniteAchievements.Tests.Providers
                 Assert.AreEqual(DataForAzerothStatus.Failed, result.Status);
                 Assert.AreEqual(0, result.Rarity.Count);
             }
+        }
+
+        [TestMethod]
+        public async Task LoadRarity_Forever_ReadsTheForeverIndexAtItsOwnScale()
+        {
+            const string foreverIndexUrl = "https://www.dataforazeroth.com/forever/dynamic/index.json";
+            const string foreverRarityUrl = "https://www.dataforazeroth.com/forever/dynamic/achievementsrarity.hash.json";
+            var entries = string.Join(",", Enumerable.Range(0, 30).Select(i => $@"""{61990 + i}"":{i + 0.5}"));
+            var handler = ScriptedHandler.Serving(
+                (foreverIndexUrl, HttpStatusCode.OK, "application/json",
+                    @"{""achievements"":""/forever/dynamic/achievements.a.json"",""achievementsrarity"":""/forever/dynamic/achievementsrarity.hash.json""}"),
+                (foreverRarityUrl, HttpStatusCode.OK, "application/json", @"{""achievements"":{" + entries + "}}"));
+
+            using (var client = NewClient(handler))
+            {
+                // The version's own floor: Forever's catalog holds under 200 achievements, so a
+                // 30-entry map is complete there though retail would refuse it.
+                client.MinimumPlausibleRarityEntries = null;
+
+                var result = await client.LoadRarityAsync(WowVersion.Forever, CancellationToken.None);
+
+                Assert.AreEqual(DataForAzerothStatus.Ok, result.Status);
+                Assert.AreEqual(30, result.Rarity.Count);
+                Assert.AreEqual(0.5, result.Rarity["61990"]);
+            }
+
+            Assert.AreEqual(foreverIndexUrl, handler.Requests[0].Url);
+            Assert.AreEqual(foreverRarityUrl, handler.Requests[1].Url);
+        }
+
+        [TestMethod]
+        public async Task LoadRarity_Forever_RefusesAMapBelowItsFloor()
+        {
+            var handler = ScriptedHandler.Serving(
+                ("https://www.dataforazeroth.com/forever/dynamic/index.json", HttpStatusCode.OK, "application/json",
+                    @"{""achievementsrarity"":""/forever/dynamic/achievementsrarity.hash.json""}"),
+                ("https://www.dataforazeroth.com/forever/dynamic/achievementsrarity.hash.json", HttpStatusCode.OK, "application/json", RarityJson));
+
+            using (var client = NewClient(handler))
+            {
+                client.MinimumPlausibleRarityEntries = null;
+
+                var result = await client.LoadRarityAsync(WowVersion.Forever, CancellationToken.None);
+
+                Assert.AreEqual(DataForAzerothStatus.Failed, result.Status);
+            }
+        }
+
+        [TestMethod]
+        public async Task LoadRarity_Classic_RequestsNothing()
+        {
+            var handler = ScriptedHandler.Serving();
+
+            using (var client = NewClient(handler))
+            {
+                var result = await client.LoadRarityAsync(WowVersion.Classic, CancellationToken.None);
+
+                Assert.AreEqual(DataForAzerothStatus.Failed, result.Status);
+            }
+
+            Assert.AreEqual(0, handler.Requests.Count);
         }
 
         [TestMethod]
@@ -226,9 +312,10 @@ namespace PlayniteAchievements.Tests.Providers
         {
             Assert.IsTrue(DataForAzerothClient.IsGatedResponse(405, "text/html"));
             Assert.IsTrue(DataForAzerothClient.IsGatedResponse(405, null));
-            Assert.IsTrue(DataForAzerothClient.IsGatedResponse(200, "text/html"));
             Assert.IsTrue(DataForAzerothClient.IsGatedResponse(503, "text/html"));
 
+            // A 200 page is decided by its body: the app shell is not the gate.
+            Assert.IsFalse(DataForAzerothClient.IsGatedResponse(200, "text/html"));
             Assert.IsFalse(DataForAzerothClient.IsGatedResponse(200, "application/json"));
             Assert.IsFalse(DataForAzerothClient.IsGatedResponse(404, "text/html"));
             Assert.IsFalse(DataForAzerothClient.IsGatedResponse(500, "application/json"));

@@ -11,6 +11,10 @@ namespace PlayniteAchievements.Services
 {
     public static class PlayniteGameMetadataFormatter
     {
+        // U+1F3C6 TROPHY. WPF on .NET Framework has no color emoji, so it renders the monochrome
+        // fallback glyph (Segoe UI Symbol) in the text's foreground color.
+        private const string TrophyGlyph = "🏆";
+
         public static string GetPlatformText(Game game)
         {
             return JoinDisplayNames(game?.Platforms?.Select(platform => platform?.Name));
@@ -83,6 +87,12 @@ namespace PlayniteAchievements.Services
             }
 
             var culture = FormattingCulture.Current;
+            if (hours >= 1000)
+            {
+                // Matches the Showcase statistics widget ("23.4k h"); minutes are dropped at this scale.
+                return string.Format(culture, L("LOCPlayAch_Showcase_ThousandsHours"), totalMinutes / 60d / 1000d);
+            }
+
             var hoursText = hours.ToString("N0", culture);
 
             if (displayMode == PlaytimeDisplayMode.HoursOnly)
@@ -135,6 +145,69 @@ namespace PlayniteAchievements.Services
             bool showPlaytime,
             bool showRegion)
         {
+            return BuildOverviewMetadataText(
+                platformText,
+                playtimeText,
+                regionText,
+                totalAchievements: 0,
+                points: 0,
+                showPlatform: showPlatform,
+                showPlaytime: showPlaytime,
+                showRegion: showRegion,
+                showTotal: false,
+                showPoints: false);
+        }
+
+        public static string BuildOverviewMetadataText(
+            string platformText,
+            string playtimeText,
+            string regionText,
+            int totalAchievements,
+            int points,
+            bool showPlatform,
+            bool showPlaytime,
+            bool showRegion,
+            bool showTotal,
+            bool showPoints)
+        {
+            return BuildOverviewMetadataText(
+                platformText,
+                playtimeText,
+                regionText,
+                totalAchievements,
+                points,
+                collectionTotal: 0,
+                prestigeTotal: 0,
+                showPlatform: showPlatform,
+                showPlaytime: showPlaytime,
+                showRegion: showRegion,
+                showTotal: showTotal,
+                showPoints: showPoints,
+                showCollection: false,
+                showPrestige: false);
+        }
+
+        /// <summary>
+        /// Joins the enabled segments in order: platform, playtime, region, total achievement
+        /// count, total points, Collection score total, Prestige score total. Empty text, zero
+        /// playtime and zero counts are left out.
+        /// </summary>
+        public static string BuildOverviewMetadataText(
+            string platformText,
+            string playtimeText,
+            string regionText,
+            int totalAchievements,
+            int points,
+            int collectionTotal,
+            int prestigeTotal,
+            bool showPlatform,
+            bool showPlaytime,
+            bool showRegion,
+            bool showTotal,
+            bool showPoints,
+            bool showCollection,
+            bool showPrestige)
+        {
             var parts = new List<string>();
             if (showPlatform && !string.IsNullOrWhiteSpace(platformText))
             {
@@ -149,6 +222,35 @@ namespace PlayniteAchievements.Services
             if (showRegion && !string.IsNullOrWhiteSpace(regionText))
             {
                 parts.Add(regionText.Trim());
+            }
+
+            if (showTotal && totalAchievements > 0)
+            {
+                parts.Add(TrophyGlyph + " " + totalAchievements.ToString("N0", FormattingCulture.Current));
+            }
+
+            if (showPoints && points > 0)
+            {
+                parts.Add(string.Format(
+                    FormattingCulture.Current,
+                    L("LOCPlayAch_Score_PointsFormat"),
+                    points.ToString("N0", FormattingCulture.Current)));
+            }
+
+            if (showCollection && collectionTotal > 0)
+            {
+                parts.Add(string.Format(
+                    FormattingCulture.Current,
+                    L("LOCPlayAch_Score_CollectionFormat"),
+                    collectionTotal.ToString("N0", FormattingCulture.Current)));
+            }
+
+            if (showPrestige && prestigeTotal > 0)
+            {
+                parts.Add(string.Format(
+                    FormattingCulture.Current,
+                    L("LOCPlayAch_Score_PrestigeFormat"),
+                    prestigeTotal.ToString("N0", FormattingCulture.Current)));
             }
 
             return parts.Count > 0 ? string.Join(" • ", parts) : string.Empty;

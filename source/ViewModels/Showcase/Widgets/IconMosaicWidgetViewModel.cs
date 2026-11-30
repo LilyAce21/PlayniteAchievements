@@ -7,6 +7,7 @@ using PlayniteAchievements.Common;
 using PlayniteAchievements.Models;
 using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Services.Achievements;
+using PlayniteAchievements.Services.Database;
 using PlayniteAchievements.ViewModels.Items;
 
 namespace PlayniteAchievements.ViewModels.Showcase.Widgets
@@ -16,10 +17,11 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
     /// Icon size follows density (compact 32 / standard 42 / expanded 54); every size shows the
     /// same icons. Rarity-glow appearance comes from the widget's own per-instance options.
     /// </summary>
-    public sealed class IconMosaicWidgetViewModel : ShowcaseMosaicWidgetViewModelBase
+    public sealed class IconMosaicWidgetViewModel : ShowcaseMosaicWidgetViewModelBase, IDisposable
     {
         // The widget instance's shared adapter, so the filters survive view model swaps.
         private readonly ShowcaseControlBarSlot<CrossGameAchievementControlBarAdapter> _controlBarSlot;
+        private ShowcaseRows _rows;
         private double _iconSize = 42;
         private Thickness _tileMargin = new Thickness(6);
         private bool _showRarityGlow = true;
@@ -76,38 +78,76 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
 
         protected override void RefreshTiles()
         {
-            if (_controlBarSlot.Bind(Projection?.Instance?.InstanceId))
-            {
-                ControlBar = _controlBarSlot.Adapter.ControlBar;
-            }
+            _controlBarSlot.Bind(Projection?.Instance?.InstanceId);
+            // Unlock Next ranks its own tiles, so it offers no Sort By.
+            var sort = _controlBarSlot.Adapter.EnableSort();
+            MosaicSortChoices.BindAchievementSelector(
+                sort,
+                ShowcaseWidgetOptions.GetMosaicSort(Projection?.Instance),
+                ShowcaseWidgetOptions.GetMosaicSortDescending(Projection?.Instance),
+                RefreshTiles);
+            sort.IsVisible = ShowcaseWidgetOptions.GetMosaicSource(Projection?.Instance) != ShowcaseMosaicSource.UnlockNext;
+            _controlBarSlot.UpdateShownBar(Projection?.Instance);
+            ControlBar = _controlBarSlot.ShownBar;
 
             // The filter stays in effect while the bar is hidden. The dropdown lists the whole
             // library's platforms and rebuilds only when the library's games change.
             var adapter = _controlBarSlot.Adapter;
-            var list = (Projection?.MosaicAchievements ?? Array.Empty<AchievementDisplayItem>())
+            adapter.UpdateGames(Projection?.Snapshot?.GameSummaries);
+            adapter.GameFilter.SetScope(Projection?.Collection?.GameIds);
+            adapter.LocksRows = ShowcaseWidgetOptions.GetMosaicSource(Projection?.Instance) == ShowcaseMosaicSource.UnlockNext;
+            var list = (ReadRows(adapter) ?? Projection?.MosaicAchievements ?? Array.Empty<AchievementDisplayItem>())
                 .Where(item => item != null)
                 .ToList();
-            adapter.UpdateGames(Projection?.Snapshot?.GameSummaries);
 
-            var capped = adapter.Apply(list).Take(ShowcaseWidgetOptions.GetMosaicCount(Projection?.Instance)).ToList();
+            // Sorted before the Count cap, so a sort picks which tiles show (the rarest of every
+            // unlock, not of the newest few), as the grids do. Unlock Next keeps its ranking.
+            var capped = OrderAchievements(adapter.Apply(list))
+                .Take(ShowcaseWidgetOptions.GetMosaicCount(Projection?.Instance))
+                .ToList();
 
             // The widget's own copies of any revealable tiles, so a reveal stays in this widget.
-            CollectionHelper.Replace(Items, _reveals.Map(OrderAchievements(capped)));
+            CollectionHelper.Replace(Items, _reveals.Map(capped));
         }
 
+        // With a RowsQuery, the newest unlocks the bar keeps in its sort, up to Count.
+        private IReadOnlyList<AchievementDisplayItem> ReadRows(CrossGameAchievementControlBarAdapter adapter)
+        {
+            var query = Projection?.RowsQuery;
+            if (query == null)
+            {
+                return null;
+            }
+
+            var spec = BarSort();
+            query = adapter.ApplyTo(query);
+            query = !spec.PreservesSourceOrder && AchievementQuery.SortOfColumn(spec.SortMemberPath) is AchievementSort sort
+                ? query.OrderBy(sort, spec.Direction == ListSortDirection.Descending)
+                : query.OrderBy(AchievementSort.UnlockTime, descending: true);
+            return (_rows ??= new ShowcaseRows(RefreshTiles))
+                .For(query.Page(ShowcaseWidgetOptions.GetMosaicCount(Projection.Instance)));
+        }
+
+        private AchievementSortSpec BarSort() =>
+            MosaicSortChoices.TryGetBarSort(
+                _controlBarSlot.Adapter?.SortSelector,
+                out CompactListSortMode barMode,
+                out var barDirection)
+                ? new AchievementSortSpec(barMode, barDirection)
+                : new AchievementSortSpec(CompactListSortMode.None, ListSortDirection.Ascending);
+
+        public void Dispose() => _rows?.Dispose();
+
         /// <summary>
-        /// Applies the widget's configured sort over the projected tiles. None preserves the
-        /// source order the mosaic's Source produced, so sorting stays an opt-in re-arrangement
-        /// of one widget rather than a re-projection of the dashboard.
+        /// Applies the control bar's Sort By, which starts at the widget's configured sort, over
+        /// the projected tiles. Unsorted preserves the source order the mosaic's Source produced,
+        /// so sorting stays an opt-in re-arrangement of one widget rather than a re-projection of
+        /// the dashboard.
         /// </summary>
         private IEnumerable<AchievementDisplayItem> OrderAchievements(
             IEnumerable<AchievementDisplayItem> achievements)
         {
-            var spec = new AchievementSortSpec(
-                ShowcaseWidgetOptions.GetMosaicSort(Projection?.Instance),
-                ShowcaseWidgetOptions.GetMosaicSortDescending(Projection?.Instance)
-                    ? ListSortDirection.Descending
-                    : ListSortDirection.Ascending);
+            var spec = BarSort();
             // Unlock Next ranks during selection and hides the sort rows, so a sort stored while
             // another source was selected must not re-arrange its tiles.
             if (spec.PreservesSourceOrder ||
@@ -126,9 +166,13 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
                 return list;
             }
 
-            list.Sort(AchievementSortHelper.WithStableOrder(
-                comparison,
-                AchievementSortHelper.CreateStableOrderMap(list)));
+            if (!AchievementSortHelper.IsOrdered(list, comparison))
+            {
+                list.Sort(AchievementSortHelper.WithStableOrder(
+                    comparison,
+                    AchievementSortHelper.CreateStableOrderMap(list)));
+            }
+
             return list;
         }
     }

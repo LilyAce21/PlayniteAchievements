@@ -28,6 +28,12 @@ namespace PlayniteAchievements.Providers.Steam
         private readonly ILogger _logger;
 
         private const string CommunityEditInfoUrl = "https://steamcommunity.com/my/edit/info";
+        // Plain text on the community origin: the auth probe opens it, then reads the client
+        // token address with an in-page fetch so no page is rendered.
+        private const string CommunityAnchorUrl = "https://steamcommunity.com/robots.txt";
+        // The address the community pages name as TOKEN_URL in their config: a JSON object with
+        // logged_in, steamid and token for the signed-in session.
+        private const string CommunityClientTokenUrl = "https://steamcommunity.com/chat/clientjstoken";
 
         // Temporary state for interactive login dialog coordination
         private SteamWebAuthSession _authResult;
@@ -194,6 +200,7 @@ namespace PlayniteAchievements.Providers.Steam
                     }
                 }));
                 windowOpened = true;
+                _logger?.Info("[SteamAuth] Sign-in window opened.");
 
                 progress?.Report(AuthProgressStep.WaitingForUserLogin);
                 var completed = await Task.WhenAny(
@@ -205,6 +212,7 @@ namespace PlayniteAchievements.Providers.Steam
                     CloseInteractiveLoginView();
                     await Task.WhenAny(loginTcs.Task, Task.Delay(3000)).ConfigureAwait(false);
                     progress?.Report(AuthProgressStep.Failed);
+                    _logger?.Info("[SteamAuth] Sign-in ended: TimedOut.");
                     return AuthProbeResult.TimedOut(windowOpened);
                 }
 
@@ -220,11 +228,14 @@ namespace PlayniteAchievements.Providers.Steam
                 if (session?.IsComplete != true)
                 {
                     progress?.Report(AuthProgressStep.Failed);
+                    _logger?.Info(
+                        $"[SteamAuth] Sign-in ended: Cancelled (hasId={session?.HasSteamId == true} hasToken={session?.HasWebApiToken == true}).");
                     return AuthProbeResult.Cancelled(windowOpened);
                 }
 
                 PersistSteamUserId(session.SteamId64);
                 progress?.Report(AuthProgressStep.Completed);
+                _logger?.Info("[SteamAuth] Sign-in ended: Authenticated.");
 
                 return AuthProbeResult.Authenticated(session.SteamId64, windowOpened: windowOpened);
             }
@@ -292,10 +303,19 @@ namespace PlayniteAchievements.Providers.Steam
                 ct.ThrowIfCancellationRequested();
                 await _offscreenViews.WithNavigableViewAsync(async view =>
                 {
-                    await view.NavigateAndWaitAsync(url, timeoutMs: 15000);
-                    finalUrl = view.GetCurrentAddress();
-                    await Task.Delay(2000, ct).ConfigureAwait(false);
-                    html = await view.GetPageSourceAsync().ConfigureAwait(false);
+                    try
+                    {
+                        await view.NavigateAndWaitAsync(url, timeoutMs: 15000);
+                        finalUrl = view.GetCurrentAddress();
+                        await Task.Delay(2000, ct).ConfigureAwait(false);
+                        html = await view.GetPageSourceAsync().ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        // The view is shared for the refresh; the page's scripts stop here.
+                        await view.LeavePageAsync().ConfigureAwait(false);
+                    }
+
                     return true;
                 }, ct).ConfigureAwait(false);
             }
@@ -331,6 +351,17 @@ namespace PlayniteAchievements.Providers.Steam
                 ct.ThrowIfCancellationRequested();
                 return await _offscreenViews.WithNavigableViewAsync(async view =>
                 {
+                    // The fetch is final when it gives a complete session, or a signed-out one with
+                    // no session cookies. Session cookies with a signed-out answer mean an expired
+                    // access token: loading the page sends it through Steam's renewal, so that case,
+                    // a failed fetch and a session without a token are confirmed by loading the page.
+                    var fetched = await TryResolveWebAuthSessionByFetchAsync(view, ct).ConfigureAwait(false);
+                    if (fetched != null &&
+                        (fetched.IsComplete || (!fetched.HasSteamId && !fetched.HasSteamSessionCookies)))
+                    {
+                        return fetched;
+                    }
+
                     _logger?.Debug($"[SteamAuth] Navigating to {CommunityEditInfoUrl} to resolve web auth session...");
                     try
                     {
@@ -341,7 +372,7 @@ namespace PlayniteAchievements.Providers.Steam
                         SteamWebAuthSession session = null;
                         try
                         {
-                            session = await ResolveWebAuthSessionFromViewAsync(view).ConfigureAwait(false);
+                            session = await ResolveWebAuthSessionFromViewAsync(view, ct).ConfigureAwait(false);
                         }
                         catch (Exception inspectEx)
                         {
@@ -362,7 +393,7 @@ namespace PlayniteAchievements.Providers.Steam
                     }
 
                     await Task.Delay(500, ct).ConfigureAwait(false);
-                    return await ResolveWebAuthSessionFromViewAsync(view).ConfigureAwait(false);
+                    return await ResolveWebAuthSessionFromViewAsync(view, ct).ConfigureAwait(false);
                 }, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -381,13 +412,81 @@ namespace PlayniteAchievements.Providers.Steam
             }
         }
 
-        private async Task<SteamWebAuthSession> ResolveWebAuthSessionFromViewAsync(IWebView view)
+        /// <summary>
+        /// The web auth session from the client token address, read with an in-page fetch from
+        /// <see cref="CommunityAnchorUrl"/>; null when the fetch failed.
+        /// </summary>
+        private async Task<SteamWebAuthSession> TryResolveWebAuthSessionByFetchAsync(IWebView view, CancellationToken ct)
+        {
+            try
+            {
+                await view.NavigateAndWaitAsync(CommunityAnchorUrl, timeoutMs: 15000).ConfigureAwait(false);
+                var cookies = view.GetCookies();
+                var session = await TryFetchClientTokenSessionAsync(
+                    view,
+                    TryExtractSteamId64FromCookies(cookies),
+                    HasSteamSessionCookies(cookies),
+                    ct).ConfigureAwait(false);
+                if (session != null)
+                {
+                    ClearStaleSteamPoweredCookies(view, cookies, session.SteamId64);
+                }
+
+                return session;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, "[SteamAuth] Client token fetch failed; loading the page instead.");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The session <see cref="CommunityClientTokenUrl"/> reports, read with an in-page fetch;
+        /// the view must be on a steamcommunity.com page. Null when the request failed or the
+        /// answer is not that address's JSON, as when it is sent to sign-in.
+        /// </summary>
+        private async Task<SteamWebAuthSession> TryFetchClientTokenSessionAsync(
+            IWebView view,
+            string cookieSteamId,
+            bool hasSessionCookies,
+            CancellationToken ct)
+        {
+            var response = await InPageFetch.FetchAsync(view, CommunityClientTokenUrl, ct, 15000).ConfigureAwait(false);
+            var isTokenResponse = response != null &&
+                response.IsSuccess &&
+                response.Url.IndexOf("/chat/clientjstoken", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                response.Body.TrimStart().StartsWith("{", StringComparison.Ordinal);
+            if (!isTokenResponse)
+            {
+                _logger?.Debug(
+                    $"[SteamAuth] Client token read gave no answer (status={response?.Status.ToString() ?? "none"} cookies={hasSessionCookies}).");
+                return null;
+            }
+
+            var session = SteamWebAuthParser.ParseClientToken(response.Body, cookieSteamId, hasSessionCookies);
+            _logger?.Debug(
+                $"[SteamAuth] Session source=clientToken status={response.Status} cookies={hasSessionCookies} hasId={session.HasSteamId} hasToken={session.HasWebApiToken}");
+            return session;
+        }
+
+        /// <summary>
+        /// The session of the page the view shows: the page's own ID and token, then the client
+        /// token address when the page carries no token.
+        /// </summary>
+        private async Task<SteamWebAuthSession> ResolveWebAuthSessionFromViewAsync(IWebView view, CancellationToken ct = default)
         {
             if (view == null)
             {
                 return SteamWebAuthSession.Empty();
             }
 
+            // Read before the first await: the sign-in window's view answers on the UI thread.
+            var address = view.GetCurrentAddress();
             var cookies = view.GetCookies();
             var hasSessionCookies = HasSteamSessionCookies(cookies);
             var cookieSteamId = TryExtractSteamId64FromCookies(cookies);
@@ -403,6 +502,21 @@ namespace PlayniteAchievements.Providers.Steam
             }
 
             var session = SteamWebAuthParser.Parse(source, cookieSteamId, hasSessionCookies);
+            _logger?.Debug(
+                $"[SteamAuth] Session source=page address={DescribeAddress(address)} cookies={hasSessionCookies} hasId={session.HasSteamId} hasToken={session.HasWebApiToken}");
+
+            if (!session.HasWebApiToken && IsCommunityPageUrl(address) && !IsLoginPageUrl(address))
+            {
+                var fetched = await TryFetchClientTokenSessionAsync(view, cookieSteamId, hasSessionCookies, ct).ConfigureAwait(true);
+                if (fetched != null)
+                {
+                    session = new SteamWebAuthSession(
+                        fetched.SteamId64 ?? session.SteamId64,
+                        fetched.WebApiToken,
+                        hasSessionCookies);
+                }
+            }
+
             ClearStaleSteamPoweredCookies(view, cookies, session.SteamId64);
             return session;
         }
@@ -576,6 +690,24 @@ namespace PlayniteAchievements.Providers.Steam
                    url.IndexOf("/edit/info", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        private static bool IsCommunityPageUrl(string url)
+        {
+            return Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                   string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(uri.Host, "steamcommunity.com", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>An address as host and path for the log, without the profile it names or its query.</summary>
+        private static string DescribeAddress(string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            {
+                return "none";
+            }
+
+            return uri.Host + Regex.Replace(uri.AbsolutePath, @"^/(id|profiles)/[^/]+", "/$1/~", RegexOptions.IgnoreCase);
+        }
+
         private static bool IsSteamDomain(string domain)
         {
             if (string.IsNullOrWhiteSpace(domain)) return false;
@@ -679,11 +811,12 @@ namespace PlayniteAchievements.Providers.Steam
 
         public static bool HasSteamSessionCookies(IPlayniteAPI api, ILogger logger)
         {
+            using var browserCookies = PlayniteAchievements.Services.Logging.CefDebugTrace.Begin("cookie-probe");
             try
             {
                 return InvokeOnUi(api, () =>
                 {
-                    using (var view = api.WebViews.CreateOffscreenView())
+                    using (var view = PlayniteAchievements.Services.Logging.CefDebugTrace.Run("create-offscreen", () => api.WebViews.CreateOffscreenView()))
                     {
                         return HasSteamSessionCookies(view.GetCookies());
                     }
@@ -813,11 +946,12 @@ namespace PlayniteAchievements.Providers.Steam
 
         public static void ClearSteamCookiesFromCef(IPlayniteAPI api, ILogger logger)
         {
+            using var browserCookies = PlayniteAchievements.Services.Logging.CefDebugTrace.Begin("cookie-clear");
             try
             {
                 InvokeOnUi(api, () =>
                 {
-                    using (var view = api.WebViews.CreateOffscreenView())
+                    using (var view = PlayniteAchievements.Services.Logging.CefDebugTrace.Run("create-offscreen", () => api.WebViews.CreateOffscreenView()))
                     {
                         // Explicit host and dotted-domain clears are more reliable across CEF cookie stores.
                         view.DeleteDomainCookies(".steamcommunity.com");

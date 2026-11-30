@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -20,10 +20,11 @@ using PlayniteAchievements.Services.GameCustomData;
 using PlayniteAchievements.Services.Images;
 using PlayniteAchievements.ViewModels;
 using PlayniteAchievements.Views.Helpers;
+using PlayniteAchievements.Services.UI.Controller;
 
 namespace PlayniteAchievements.Services.UI
 {
-    internal sealed class ToastNotificationService : IDisposable
+    internal sealed partial class ToastNotificationService : IDisposable
     {
         private readonly IPlayniteAPI _api;
         private readonly PlayniteAchievementsSettings _settings;
@@ -41,8 +42,10 @@ namespace PlayniteAchievements.Services.UI
         // when the buffer cannot answer). Supplied by the recording service; lets the screenshot
         // depict the true unlock moment instead of the instant the toast fired.
         private readonly Func<AchievementUnlockedEventArgs, int, System.Drawing.Bitmap> _captureAnchorFrame;
-        private readonly Func<AchievementUnlockedEventArgs, FrameworkElement> _createCustomCaptureContent;
         private readonly Services.Sound.UnlockSoundService _unlockSounds;
+        // Supplies the capture surface for a SAN notification (the tapped live card). Null leaves
+        // every wave on the native card.
+        private readonly Func<AchievementUnlockedEventArgs, FrameworkElement> _createCustomCaptureContent;
         private readonly UnlockScreenshotService _screenshotService;
         private readonly ScreenshotFrameCompositor _frameCompositor;
         private readonly AchievementToastTemplateResolver _templateResolver;
@@ -88,6 +91,12 @@ namespace PlayniteAchievements.Services.UI
         // The corner the current wave uses, resolved once per wave (theme override or plugin
         // setting). Read by the per-frame positioning path so it isn't re-resolved every frame.
         private ToastScreenCorner _activePosition = ToastScreenCorner.BottomRight;
+        // The live SAN card's corner and edge reserve (physical pixels), when the wave's capture
+        // surface knows them: the capture then sits where the player saw the card, not at the
+        // capture-position setting. Per wave; null otherwise.
+        private ToastScreenCorner? _activeLiveCorner;
+        private double _activeLiveGapPhysX;
+        private double _activeLiveGapPhysY;
         private bool _activeUsesCustomCapture;
         // The transparent room the wave's stack reserves outside its card bodies, measured from
         // the laid-out cards once per wave (ToastSurfaceFactory.ApplyMeasuredCardGaps).
@@ -101,6 +110,9 @@ namespace PlayniteAchievements.Services.UI
         // toast placement key window resolution off this game so a wave from one running game
         // never anchors to another running game's window.
         private Guid? _activeWaveGameId;
+        // The current wave's game's own capture settings, resolved once per wave alongside
+        // _activeWaveGameId; null when the game follows its provider and the globals.
+        private GameCaptureOverride _activeWaveCaptures;
         // The anchor the toast is placed against, resolved once per wave: the running game's window
         // when a game is running, otherwise the current Playnite window. The toast is always realized
         // Per-Monitor-V2 aware and positioned in physical pixels (ToastWindowPlacer) relative to this
@@ -113,6 +125,11 @@ namespace PlayniteAchievements.Services.UI
         // the game's z-order; placement itself still runs, because the overlay track reads the
         // window's physical rect every frame.
         private bool _activeSuppressZOrder;
+        // Set for a revealed wave, whose window composites through DWM (ToastWindowSurface): it hides
+        // by cloaking rather than Window.Opacity, and passes clicks through outside the card only
+        // while the hit region is set. An unrevealed wave keeps the layered window, which is never
+        // shown and passes every click through.
+        private bool _activeDwmComposed;
         private double _activeMonitorScale = 1.0;
         // The anchor monitor's refresh rate (Hz), resolved with the scale above, or 0 when it can't be
         // read. Every on-screen cadence derives from it: the composition tick that drives the slide
@@ -127,6 +144,10 @@ namespace PlayniteAchievements.Services.UI
         // Per-wave rasterization surfaces for the track sampler, one per card; created with the
         // recorder, dropped in the wave's finally. Null while no wave is recording tracks.
         private Dictionary<AchievementToastViewModel, CardRenderScratch> _trackRenderScratch;
+
+        // The layers a held wave is shown from, which the track sampler then reads its cards
+        // from in place of the wave's own window. Null whenever that window is live.
+        private ToastHoldLayers _activeSampleLayers;
         // Shadow-layer captures this wave (each costs two with-effect renders); reported in the
         // sampling summary — a number near the sample count means the recapture guard failed.
         private int _waveShadowCaptureCount;
@@ -136,10 +157,32 @@ namespace PlayniteAchievements.Services.UI
         private int _wavePrimedSubmitCount;
         private FrameworkElement _activeSlideHost;
         private TranslateTransform _activeSlideTransform;
+
+        // A wave shown through a thumbnail presenter keeps its card still inside the cloaked window:
+        // the entrance and exit storyboards then animate this empty stand-in beside the card's host,
+        // and the presenter applies the stand-in's transform and opacity to the thumbnail. Null when
+        // the card's own host carries the motion, as it does without a presenter.
+        private FrameworkElement _activeMotionHost;
+        private ToastThumbnailPresenter _activePresenter;
+        private EventHandler _activePresenterTick;
+
+        // Per-frame work of a presented wave runs off this instead of CompositionTarget.Rendering.
+        private DwmFramePump _activeFramePump;
+
+        // The border glow's pulse while a split wave's own window stands still at the pulse's peak:
+        // the presenter dims that window's thumbnail by it instead.
+        private HoldPulse _activeHoldPulse;
         // Frame counter attached for a running slide's span. It does no work beyond counting: the slide
         // itself is a WPF storyboard, and this exists only so the [Toast] Slide line can still report the
         // cadence the motion actually got.
         private EventHandler _activeSlideTick;
+        // Starts the clock of a slide held at its start for a DWM reveal (RevealAtMotionStart).
+        private Action _releaseHeldSlide;
+        // Puts a held entrance's base values, seeded at its start pose, back at rest. Run once the
+        // entrance reaches its end and, as a backstop, before its storyboard is removed.
+        private Action _restoreRestBase;
+        // Set while a DWM-composed wave's entrance is held at its start ahead of the reveal.
+        private bool _activeEntranceBegun;
         // The running slide's frame bookkeeping, direction and requested duration, kept out of the tick
         // closure so the one diagnostic line each slide emits can be written from either exit: the slide
         // is routinely force-stopped (the post-slide snap, teardown) before its final frame runs.
@@ -166,6 +209,9 @@ namespace PlayniteAchievements.Services.UI
         // needs no travel room reserved. True for the built-in slide.
         private bool _activeSlideInTravels = true;
         private bool _activeSlideOutTravels = true;
+        // The style's entrance and exit motion for this wave, or null when the style sets none and
+        // the themeable storyboards above apply. Read from the first card's scope style.
+        private ToastMotionPlan _activeMotionPlan;
         // The storyboard currently running, so StopActiveSlide can stop the right one.
         private Storyboard _runningSlideStoryboard;
         // The quiet scope covering the running slide's span. Opened when a slide storyboard
@@ -190,8 +236,8 @@ namespace PlayniteAchievements.Services.UI
             GameCustomDataStore gameCustomDataStore = null,
             Func<AchievementUnlockedEventArgs, bool> needsOverlayTrack = null,
             Func<AchievementUnlockedEventArgs, int, System.Drawing.Bitmap> captureAnchorFrame = null,
-            Func<AchievementUnlockedEventArgs, FrameworkElement> createCustomCaptureContent = null,
-            Services.Sound.UnlockSoundService unlockSounds = null)
+            Services.Sound.UnlockSoundService unlockSounds = null,
+            Func<AchievementUnlockedEventArgs, FrameworkElement> createCustomCaptureContent = null)
         {
             _api = api;
             _settings = settings;
@@ -202,8 +248,8 @@ namespace PlayniteAchievements.Services.UI
             _gameCustomDataStore = gameCustomDataStore;
             _needsOverlayTrack = needsOverlayTrack;
             _captureAnchorFrame = captureAnchorFrame;
-            _createCustomCaptureContent = createCustomCaptureContent;
             _unlockSounds = unlockSounds;
+            _createCustomCaptureContent = createCustomCaptureContent;
             _screenshotService = new UnlockScreenshotService(logger);
             _frameCompositor = new ScreenshotFrameCompositor(logger);
             _templateResolver = new AchievementToastTemplateResolver(
@@ -233,6 +279,7 @@ namespace PlayniteAchievements.Services.UI
             IReadOnlyList<AchievementToastViewModel> wave,
             DateTime? soundPlayedUtc,
             DateTime? surfaceCaptureUtc,
+            DateTime? unlockCaptureUtc,
             string soundFilePath = null,
             double? soundFileGain = null,
             int? soundAlignmentDelayMs = null,
@@ -254,6 +301,7 @@ namespace PlayniteAchievements.Services.UI
                         CaptureTimelineClock.UtcNow,
                         soundPlayedUtc,
                         surfaceCaptureUtc,
+                        unlockCaptureUtc,
                         soundFilePath,
                         soundFileGain,
                         soundAlignmentDelayMs,
@@ -353,12 +401,58 @@ namespace PlayniteAchievements.Services.UI
             var dispatcher = GetDispatcher();
             if (dispatcher == null || dispatcher.CheckAccess())
             {
-                EnqueueOnUi(e, needsOverlayTrack);
+                TryEnqueueOnUi(e, needsOverlayTrack);
                 return;
             }
 
             dispatcher.BeginInvoke(
-                new Action(() => EnqueueOnUi(e, needsOverlayTrack)), DispatcherPriority.Background);
+                new Action(() => TryEnqueueOnUi(e, needsOverlayTrack)), DispatcherPriority.Background);
+        }
+
+        // Runs as a dispatcher callback outside any wave, so a throw here would reach Playnite's
+        // unhandled-exception handler; the one notification is dropped instead.
+        private void TryEnqueueOnUi(AchievementUnlockedEventArgs args, bool needsOverlayTrack)
+        {
+            try
+            {
+                EnqueueOnUi(args, needsOverlayTrack);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, $"Failed to enqueue notification for '{args?.ApiName}'.");
+            }
+        }
+
+        /// <summary>
+        /// Whether this unlock owes a card to a screenshot variant or a clip overlay track — the
+        /// part of <see cref="ShouldProcess"/> that does not depend on a toast showing. A SAN
+        /// notification asks this before it is shown, to decide whether to record itself for the
+        /// capture pipeline at all; when nothing is owed no frame is ever captured.
+        /// </summary>
+        internal bool WouldCaptureNotification(AchievementUnlockedEventArgs args)
+        {
+            if (args == null || args.IsPreview || args.IsFriendUnlock || args.IsProgressUpdate)
+            {
+                return false;
+            }
+
+            if (NeedsOverlayTrack(args))
+            {
+                return true;
+            }
+
+            var persisted = ResolveEffectiveScreenshotSettings();
+            var gameData = LoadGameData(args.PlayniteGameId);
+            if (string.IsNullOrWhiteSpace(persisted?.UnlockScreenshotDirectory) &&
+                string.IsNullOrWhiteSpace(gameData?.CaptureOverride?.CaptureDirectory))
+            {
+                return false;
+            }
+
+            return UnlockScreenshotVariantPolicy.Resolve(
+                ResolveRarity(args), IsCompletionUnlock(args), args.ProviderKey, persisted, gameData,
+                bypassRarity: args.IsTestFire)
+                != ScreenshotVariants.None;
         }
 
         /// <summary>
@@ -375,7 +469,7 @@ namespace PlayniteAchievements.Services.UI
                 return false;
             }
 
-            if (ShouldToast(args.IsPreview, args.IsFriendUnlock, args.IsProgressUpdate, args.ProviderKey, args.SuppressStandardToast))
+            if (ShouldToast(args.IsPreview, args.IsFriendUnlock, args.IsProgressUpdate, args.ProviderKey, args.PlayniteGameId, args.SuppressStandardToast))
             {
                 return true;
             }
@@ -394,15 +488,20 @@ namespace PlayniteAchievements.Services.UI
                 return true;
             }
 
+            // The variant policy ANDs the screenshots master switch (the game's own when it has
+            // capture settings) into every variant.
+            // A screenshot needs a folder: the global one, or the game's own.
             var persisted = ResolveEffectiveScreenshotSettings();
-            if (persisted?.EnableUnlockScreenshots != true ||
-                string.IsNullOrWhiteSpace(persisted.UnlockScreenshotDirectory))
+            var gameData = LoadGameData(args.PlayniteGameId);
+            if (string.IsNullOrWhiteSpace(persisted?.UnlockScreenshotDirectory) &&
+                string.IsNullOrWhiteSpace(gameData?.CaptureOverride?.CaptureDirectory))
             {
                 return false;
             }
 
             return UnlockScreenshotVariantPolicy.Resolve(
-                ResolveRarity(args), IsCompletionUnlock(args), args.ProviderKey, persisted)
+                ResolveRarity(args), IsCompletionUnlock(args), args.ProviderKey, persisted, gameData,
+                bypassRarity: args.IsTestFire)
                 != ScreenshotVariants.None;
         }
 
@@ -422,54 +521,65 @@ namespace PlayniteAchievements.Services.UI
             args.IsGameCompleted || args.IsCompletionAchievement || args.IsCapstone;
 
         /// <summary>
-        /// Memories is an independent screenshot configuration. Adapt it to the upstream capture
-        /// policy so live unlocks use the controls the user actually selected on that page.
+        /// Screenshots always use the upstream capture settings.
         /// </summary>
         private PersistedSettings ResolveEffectiveScreenshotSettings()
         {
-            var custom = Providers.ProviderRegistry.Settings<Providers.Local.LocalSettings>();
-            if (custom?.EnableUnlockScreenshots != true)
-            {
-                return _settings?.Persisted;
-            }
-
-            var effective = _settings?.Persisted?.Clone() ?? new PersistedSettings();
-            effective.EnableUnlockScreenshots = true;
-            effective.UnlockScreenshotDirectory = ResolveCustomScreenshotRoot(custom.EffectiveScreenshotSaveFolder);
-            effective.UnlockScreenshotClean = custom.ScreenshotClean;
-            effective.UnlockScreenshotWithToast = custom.ScreenshotWithNotification;
-            effective.UnlockScreenshotFramed = custom.ScreenshotFramed;
-            effective.UnlockScreenshotSuffixClean = custom.ScreenshotSuffixClean;
-            effective.UnlockScreenshotSuffixWithToast = custom.ScreenshotSuffixWithNotification;
-            effective.UnlockScreenshotSuffixFramed = custom.ScreenshotSuffixFramed;
-            effective.UnlockScreenshotCleanRarities = custom.ScreenshotCleanRarities;
-            effective.UnlockScreenshotCleanAlwaysCaptureCompletion = custom.ScreenshotCleanAlwaysCaptureCompletion;
-            effective.UnlockScreenshotWithToastRarities = custom.ScreenshotWithNotificationRarities;
-            effective.UnlockScreenshotWithToastAlwaysCaptureCompletion = custom.ScreenshotWithNotificationAlwaysCaptureCompletion;
-            effective.UnlockScreenshotFramedRarities = custom.ScreenshotFramedRarities;
-            effective.UnlockScreenshotFramedAlwaysCaptureCompletion = custom.ScreenshotFramedAlwaysCaptureCompletion;
-            return effective;
+            return _settings?.Persisted;
         }
 
-        private static string ResolveCustomScreenshotRoot(string configuredDirectory)
+        private const int SanCaptureReadyGraceMs = 1500;
+
+        /// <summary>
+        /// Waits (bounded) for each SAN capture surface's first recorded frame and shows it, so the
+        /// render that primes the track sees the card's first visible frame. A surface whose card
+        /// never recorded is dropped, which sends that item back to the native card — the behavior
+        /// before this existed.
+        /// </summary>
+        private async Task PrepareSanCaptureAsync(IReadOnlyList<AchievementToastViewModel> cardItems)
         {
-            var directory = configuredDirectory?.Trim();
-            if (string.IsNullOrWhiteSpace(directory))
+            var hosts = cardItems.Where(vm => vm.CustomCaptureContent is SanCaptureHost).ToList();
+            if (hosts.Count == 0)
             {
-                return directory;
+                return;
             }
 
-            // The Memories writer accepts a tokenized per-game directory. The upstream writer
-            // receives a library root and appends the sanitized game folder itself, so remove the
-            // final game token instead of passing an illegal '<gameName>' path to Path.Combine.
-            const string gameToken = "<gameName>";
-            if (directory.EndsWith(gameToken, StringComparison.OrdinalIgnoreCase))
+            await Task.WhenAny(
+                    Task.WhenAll(hosts.Select(vm => ((SanCaptureHost)vm.CustomCaptureContent).FirstFrameReady)),
+                    Task.Delay(SanCaptureReadyGraceMs))
+                .ConfigureAwait(true);
+
+            foreach (var vm in hosts)
             {
-                directory = directory.Substring(0, directory.Length - gameToken.Length)
-                    .TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+                var host = (SanCaptureHost)vm.CustomCaptureContent;
+                var ready = host.FirstFrameReady;
+                if (ready.IsCompleted && ready.Status == TaskStatus.RanToCompletion && ready.Result)
+                {
+                    host.ApplySize();
+                    host.Present(0);
+                    continue;
+                }
+
+                _logger?.Info("[Toast] SAN card has no recorded frame; this wave uses the native card for the capture.");
+                vm.CustomCaptureContent = null;
+                host.Dispose();
+            }
+        }
+
+        private static void DisposeCaptureContent(IEnumerable<AchievementToastViewModel> items)
+        {
+            if (items == null)
+            {
+                return;
             }
 
-            return directory;
+            foreach (var vm in items)
+            {
+                if (vm?.CustomCaptureContent is SanCaptureHost host)
+                {
+                    try { host.Dispose(); } catch { }
+                }
+            }
         }
 
         private static DataTemplate CreateCustomCaptureTemplate()
@@ -489,12 +599,7 @@ namespace PlayniteAchievements.Services.UI
         /// policy ANDs the EnableNotifications master switch into every toast flag and resolves
         /// all-false for null settings. Progress notifications have their own flag.
         /// </summary>
-        private bool ShouldToast(
-            bool isPreview,
-            bool isFriendUnlock,
-            bool isProgressUpdate,
-            string providerKey,
-            bool suppressStandardToast = false)
+        private bool ShouldToast(bool isPreview, bool isFriendUnlock, bool isProgressUpdate, string providerKey, Guid gameId, bool suppressStandardToast = false)
         {
             if (isPreview)
             {
@@ -506,7 +611,7 @@ namespace PlayniteAchievements.Services.UI
                 return false;
             }
 
-            var effective = ProviderNotificationPolicy.Resolve(_settings?.Persisted, providerKey);
+            var effective = ResolveEffective(providerKey, gameId);
             if (isProgressUpdate)
             {
                 return effective.ProgressToasts;
@@ -516,6 +621,16 @@ namespace PlayniteAchievements.Services.UI
                 ? effective.FriendUnlockToasts
                 : effective.UnlockToasts;
         }
+
+        /// <summary>
+        /// The effective notification settings for one unlock: the game's own behavior and capture
+        /// snapshots when it has them, else its provider's and the globals.
+        /// </summary>
+        private ProviderNotificationPolicy.EffectiveNotifications ResolveEffective(string providerKey, Guid gameId) =>
+            ProviderNotificationPolicy.Resolve(_settings?.Persisted, providerKey, LoadGameData(gameId));
+
+        private GameCustomDataFile LoadGameData(Guid gameId) =>
+            _gameCustomDataStore != null && _gameCustomDataStore.TryLoad(gameId, out var data) ? data : null;
 
         private void EnqueueOnUi(AchievementUnlockedEventArgs args, bool needsOverlayTrack)
         {
@@ -528,8 +643,12 @@ namespace PlayniteAchievements.Services.UI
 
             // Snapshotted at enqueue, mirroring the recording side's per-request snapshot, so both
             // sides agree per unlock and a mid-queue settings change never moves queued items.
+            var gameData = LoadGameData(args.PlayniteGameId);
             var notifyReadyAtUtc = AchievementToastViewModel.ComputeNotifyReadyUtc(
-                args, _settings?.Persisted, CaptureTimelineClock.UtcNow);
+                args,
+                ProviderNotificationPolicy.Resolve(_settings?.Persisted, args.ProviderKey, gameData)
+                    .Behavior?.NotificationDelaySeconds ?? 0,
+                CaptureTimelineClock.UtcNow);
 
             // Per-game monotonic clamp: per-game FIFO is a queue invariant, so a settings change
             // between two enqueues of the same game must not let the later unlock become ready
@@ -547,9 +666,19 @@ namespace PlayniteAchievements.Services.UI
                 }
             }
 
+            // A newer progress step for an achievement still waiting in the queue takes that
+            // item's place: one toast shows the latest count, its bar animating from the count
+            // last shown, instead of every intermediate step queueing a wave of its own.
+            var merged = FindQueuedProgressFor(args);
+            if (merged != null)
+            {
+                args.PreviousProgressNum = merged.PreviousProgressNum;
+                notifyReadyAtUtc = merged.NotifyReadyAtUtc;
+            }
+
             // PreviewStyleOverride is set only by settings fire-tests, so the fired notification
             // renders the exact style the editor mockup shows; real unlocks resolve normally.
-            var viewModel = new AchievementToastViewModel(
+            var vm = new AchievementToastViewModel(
                 args,
                 _settings?.Persisted,
                 styleOverride: args.PreviewStyleOverride,
@@ -557,20 +686,63 @@ namespace PlayniteAchievements.Services.UI
             {
                 NeedsOverlayTrack = needsOverlayTrack,
                 NeedsFramedClip = needsOverlayTrack &&
-                    (UnlockClipVariantPolicy.Resolve(args, _settings?.Persisted) & ScreenshotVariants.Framed) != 0,
+                    (UnlockClipVariantPolicy.Resolve(args, _settings?.Persisted, gameData) & ScreenshotVariants.Framed) != 0,
                 NotifyReadyAtUtc = notifyReadyAtUtc,
             };
-            if (args.SuppressStandardToast)
+            // A suppressed toast is only a hidden surface that the screenshot/recording pipeline
+            // samples. It uses the regular (upstream) toast template unless the SAN notification
+            // that was shown for this unlock supplies its own capture surface (the tapped live card).
+            if (args.SuppressStandardToast && !args.IsPreview)
             {
-                viewModel.CustomCaptureContent = _createCustomCaptureContent?.Invoke(args);
+                try
+                {
+                    vm.CustomCaptureContent = _createCustomCaptureContent?.Invoke(args);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Debug(ex, "SAN capture surface could not be created; using the native card.");
+                }
             }
 
-            _queue.Enqueue(viewModel);
+            if (merged != null)
+            {
+                var items = _queue.ToList();
+                _queue.Clear();
+                foreach (var item in items)
+                {
+                    _queue.Enqueue(ReferenceEquals(item, merged) ? vm : item);
+                }
+            }
+            else
+            {
+                _queue.Enqueue(vm);
+            }
+
             if (!_processing)
             {
                 _processing = true;
                 _ = ProcessQueueAsync();
             }
+        }
+
+        /// <summary>
+        /// The queued, not yet shown progress notification for the same achievement of the same
+        /// game, or null. Previews and test fires never merge.
+        /// </summary>
+        private AchievementToastViewModel FindQueuedProgressFor(AchievementUnlockedEventArgs args)
+        {
+            if (!args.IsProgressUpdate || args.IsPreview || args.IsTestFire ||
+                string.IsNullOrEmpty(args.ApiName))
+            {
+                return null;
+            }
+
+            return _queue.FirstOrDefault(queued =>
+                queued.IsProgressUpdate &&
+                !queued.IsPreview &&
+                !queued.IsTestFire &&
+                queued.PlayniteGameId == args.PlayniteGameId &&
+                string.Equals(queued.ApiName, args.ApiName, StringComparison.Ordinal));
         }
 
         /// <summary>
@@ -644,12 +816,14 @@ namespace PlayniteAchievements.Services.UI
         /// Resolved focus-first: a wave fires while the player is in the game, so the window they
         /// are looking at is the one to photograph and to place the notification over. This is not
         /// the same choice the video recorder makes — it has to pick a target during launch and
-        /// keep it — so the two ask the tracker different questions on purpose.
+        /// keep it — so the two ask the tracker different questions on purpose. Either way the
+        /// answer is the game's presentation window, which may be a layer the game stacks above
+        /// its focus window.
         /// </summary>
         private IntPtr ResolveWaveWindowHandle()
         {
             return _activeWaveGameId.HasValue && _windowTracker != null
-                ? _windowTracker.TryGetFocusedWindowHandle(_activeWaveGameId.Value)
+                ? _windowTracker.ResolvePresentationWindow(_activeWaveGameId.Value, focusFirst: true)
                 : IntPtr.Zero;
         }
 
@@ -787,17 +961,16 @@ namespace PlayniteAchievements.Services.UI
         /// Never disposes or mutates the base bitmap — the save pipeline owns it via the capture
         /// task.
         /// <para>
-        /// Contract the caller relies on: every card is rasterized SYNCHRONOUSLY, before this
-        /// method's first await. The caller invokes it without awaiting, so the rendering happens
-        /// while the wave is settled and the window alive, and only the blit onto the base frame is
-        /// deferred — which is what lets a delayed capture be waited on without holding the toast
-        /// on screen. Do not introduce an await ahead of the render loop.
+        /// Two steps. <see cref="RenderWaveToastOverlays"/> rasterizes every card SYNCHRONOUSLY,
+        /// while the wave is settled and the window alive. <see cref="BlitWaveToastOverlaysAsync"/>
+        /// then waits for a base frame and composites the cards onto it, which is what lets a
+        /// delayed capture be waited on without holding the toast on screen. One render feeds
+        /// every capture set of the wave: with both an unlock and a delayed set, the cards are
+        /// rasterized once and blitted onto each base in turn.
         /// </para>
         /// </summary>
-        private async Task<Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>> ComposeWaveWithToastAsync(
-            WaveScreenshotPlan plan, Window window, bool isTestFire,
-            Task<System.Drawing.Bitmap> baseCaptureTask,
-            Task<Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>> anchorFramesTask)
+        private WaveToastOverlays RenderWaveToastOverlays(
+            WaveScreenshotPlan plan, Window window, bool isTestFire)
         {
             var withToastVms = plan.Items
                 .Where(i => (i.Variants & ScreenshotVariants.WithToast) != 0)
@@ -808,11 +981,11 @@ namespace PlayniteAchievements.Services.UI
                 return null;
             }
 
-            // The base capture is deliberately NOT awaited yet. With a capture delay configured it
-            // is still pending, and the cards must be rendered from the live window now, while the
-            // wave is settled and laid out at its final size — waiting first would either render
-            // them against a window on its way out or hold the toast on screen for the delay.
-            // Only the blit at the end needs the base frame.
+            // No base capture is awaited here. With a capture delay configured it is still
+            // pending, and the cards must be rendered from the live window now, while the wave is
+            // settled and laid out at its final size — waiting first would either render them
+            // against a window on its way out or hold the toast on screen for the delay. Only the
+            // blit needs the base frame.
 
             // Geometry for placing cards into the base capture: the corner math runs against the
             // anchor rect (game client rect, or the work area for the out-of-game test fire) and
@@ -844,120 +1017,214 @@ namespace PlayniteAchievements.Services.UI
             // each variant carries its own rarity policy; an item with no realized card degrades
             // to the plain base clone.
             var itemsControl = _activeCardSurface;
-            var overlays = new List<(AchievementToastViewModel Vm, System.Drawing.Bitmap Overlay, System.Drawing.Rectangle Rect)>();
+            var overlays = new List<(AchievementToastViewModel Vm, System.Drawing.Bitmap Overlay, System.Drawing.Rectangle Rect, ToastBlurPatch Blur)>();
+            var sanCaptures = new Dictionary<AchievementToastViewModel, Task<System.Windows.Media.Imaging.BitmapSource>>();
             foreach (var vm in withToastVms)
             {
                 System.Drawing.Bitmap overlay = null;
                 var rect = System.Drawing.Rectangle.Empty;
+                ToastBlurPatch blur = null;
                 if (haveGeometry && itemsControl != null)
                 {
                     var container = itemsControl.ItemContainerGenerator.ContainerFromItem(vm) as FrameworkElement;
                     if (container != null)
                     {
-                        overlay = TryRenderToastItemOverlay(window, container, out var physSize);
+                        overlay = TryRenderToastItemOverlay(window, container, vm, out var physSize);
+                        // Fork: SAN cards are browser-rendered. Start the capture now, while the
+                        // window is alive and laid out, but do not wait for it here: the blit step
+                        // awaits it, which keeps this render step synchronous like upstream's.
+                        Task<System.Windows.Media.Imaging.BitmapSource> sanCapture = null;
                         if (vm.CustomCaptureContent?.Tag is Func<Task<System.Windows.Media.Imaging.BitmapSource>> captureSanScreenshot)
                         {
-                            var browserFrame = await captureSanScreenshot();
-                            if (browserFrame != null)
-                            {
-                                using (var stream = new System.IO.MemoryStream())
-                                {
-                                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                                    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(browserFrame));
-                                    encoder.Save(stream);
-                                    stream.Position = 0;
-                                    using (var decoded = new System.Drawing.Bitmap(stream))
-                                    {
-                                        overlay?.Dispose();
-                                        overlay = new System.Drawing.Bitmap(decoded);
-                                    }
-                                }
-                            }
+                            sanCapture = captureSanScreenshot();
+                            sanCaptures[vm] = sanCapture;
                         }
-                        if (overlay != null)
+                        if (overlay != null || sanCapture != null)
                         {
                             ToastWindowPlacer.ComputeCorner(
                                 anchorPhys, physSize.Width, physSize.Height, _activeMonitorScale,
-                                AlignRight(), AlignCenterHorizontally(), AlignBottom(), EffectiveGapDipX(), EffectiveGapDipY(),
+                                Horizontal(), AlignBottom(), EffectiveGapDipX(), EffectiveGapDipY(),
                                 out var ix, out var iy);
                             rect = new System.Drawing.Rectangle(ix, iy, physSize.Width, physSize.Height);
+                            if (vm.HasToastBlur)
+                            {
+                                blur = CreateBlurPatch(container, vm);
+                            }
                         }
                     }
                 }
 
-                overlays.Add((vm, overlay, rect));
+                overlays.Add((vm, overlay, rect, blur));
             }
 
-            // Now the base frame is needed. With a capture delay this is where the wait actually
-            // happens, off the display path — the cards above are already rasterized, so the toast
-            // is free to hold, slide out and close while this waits.
-            var baseBitmap = baseCaptureTask != null
-                ? await baseCaptureTask.ConfigureAwait(true)
-                : null;
-            // Items with a buffered anchor frame composite onto it instead of the shared live
-            // capture; the corner mapping scales through each bitmap's own dimensions, so the two
-            // may differ in size (screenshot cap vs recording cap) without drifting.
-            var anchorFrames = anchorFramesTask != null
-                ? await anchorFramesTask.ConfigureAwait(true)
-                : null;
-            if (baseBitmap == null && anchorFrames == null)
-            {
-                foreach (var entry in overlays)
-                {
-                    entry.Overlay?.Dispose();
-                }
+            return new WaveToastOverlays { Items = overlays, CapturePhys = capturePhys, SanCaptures = sanCaptures };
+        }
 
+        private static System.Drawing.Bitmap ConvertBitmapSourceToDrawingBitmap(System.Windows.Media.Imaging.BitmapSource source)
+        {
+            if (source == null)
+            {
                 return null;
             }
 
-            // Pool: GDI+ clone + composite per item. This completes before the save pipeline takes
-            // the base capture and the anchor frames, so nothing touches those bitmaps concurrently.
-            return await Task.Run(() =>
+            using (var stream = new System.IO.MemoryStream())
             {
-                var byVm = new Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>();
-                foreach (var entry in overlays)
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(source));
+                encoder.Save(stream);
+                stream.Position = 0;
+                using (var decoded = new System.Drawing.Bitmap(stream))
                 {
-                    var source = anchorFrames != null && anchorFrames.TryGetValue(entry.Vm, out var frame)
-                        ? frame
-                        : baseBitmap;
-                    if (source == null)
-                    {
-                        entry.Overlay?.Dispose();
-                        continue;
-                    }
+                    return new System.Drawing.Bitmap(decoded);
+                }
+            }
+        }
 
+        /// <summary>
+        /// The rendered cards of one wave, with the rect the base capture covers. Owned by the
+        /// last <see cref="BlitWaveToastOverlaysAsync"/> call made with them, which disposes them.
+        /// </summary>
+        private sealed class WaveToastOverlays
+        {
+            public List<(AchievementToastViewModel Vm, System.Drawing.Bitmap Overlay, System.Drawing.Rectangle Rect, ToastBlurPatch Blur)> Items;
+            public System.Drawing.Rectangle CapturePhys;
+            // Fork: pending browser captures of SAN cards, awaited and swapped in by the blit step.
+            public Dictionary<AchievementToastViewModel, Task<System.Windows.Media.Imaging.BitmapSource>> SanCaptures;
+        }
+
+        /// <summary>
+        /// Composites the rendered cards onto one capture set's base frame, returning an
+        /// independent clone per item. Waits for <paramref name="after"/> first when given, so two
+        /// sets sharing the overlays never touch them concurrently. Disposes the overlays when
+        /// <paramref name="disposeOverlays"/> is set, on every outcome.
+        /// </summary>
+        private async Task<Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>> BlitWaveToastOverlaysAsync(
+            WaveToastOverlays rendered,
+            Task<System.Drawing.Bitmap> baseCaptureTask,
+            Task<Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>> anchorFramesTask,
+            Task after,
+            bool disposeOverlays)
+        {
+            if (rendered == null)
+            {
+                return null;
+            }
+
+            var overlays = rendered.Items;
+            var capturePhys = rendered.CapturePhys;
+            try
+            {
+                if (after != null)
+                {
                     try
                     {
-                        // Clone(rect, format) preserves the capture's pixel format; new Bitmap(Image)
-                        // would convert it and change the alpha semantics.
-                        var full = new System.Drawing.Rectangle(0, 0, source.Width, source.Height);
-                        var clone = source.Clone(full, source.PixelFormat);
-                        if (entry.Overlay != null)
-                        {
-                            try
-                            {
-                                CompositeToastOverlay(clone, entry.Overlay, entry.Rect, capturePhys);
-                            }
-                            catch (Exception ex)
-                            {
-                                _logger?.Debug(ex, "Toast card composite failed; with-notification shot omits the toast.");
-                            }
-                        }
-
-                        byVm[entry.Vm] = clone;
+                        await after.ConfigureAwait(true);
                     }
                     catch (Exception ex)
                     {
-                        _logger?.Debug(ex, "Base capture clone failed; with-notification shot skipped for one item.");
+                        _logger?.Debug(ex, "Earlier with-notification composite failed; continuing with this set.");
                     }
-                    finally
+                }
+
+                if (rendered.SanCaptures != null && rendered.SanCaptures.Count > 0)
+                {
+                    for (var i = 0; i < overlays.Count; i++)
+                    {
+                        if (!rendered.SanCaptures.TryGetValue(overlays[i].Vm, out var sanTask))
+                        {
+                            continue;
+                        }
+
+                        rendered.SanCaptures.Remove(overlays[i].Vm);
+                        try
+                        {
+                            var browserFrame = await sanTask.ConfigureAwait(true);
+                            var converted = ConvertBitmapSourceToDrawingBitmap(browserFrame);
+                            if (converted != null)
+                            {
+                                overlays[i].Overlay?.Dispose();
+                                overlays[i] = (overlays[i].Vm, converted, overlays[i].Rect, overlays[i].Blur);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.Debug(ex, "SAN card capture failed; using the rendered card.");
+                        }
+                    }
+                }
+
+                // Now the base frame is needed. With a capture delay this is where the wait
+                // actually happens, off the display path — the cards are already rasterized, so
+                // the toast is free to hold, slide out and close while this waits.
+                var baseBitmap = baseCaptureTask != null
+                    ? await baseCaptureTask.ConfigureAwait(true)
+                    : null;
+                // Items with a buffered anchor frame composite onto it instead of the shared live
+                // capture; the corner mapping scales through each bitmap's own dimensions, so the
+                // two may differ in size (screenshot cap vs recording cap) without drifting.
+                var anchorFrames = anchorFramesTask != null
+                    ? await anchorFramesTask.ConfigureAwait(true)
+                    : null;
+                if (baseBitmap == null && anchorFrames == null)
+                {
+                    return null;
+                }
+
+                // Pool: GDI+ clone + composite per item. This completes before the save pipeline
+                // takes the base capture and the anchor frames, so nothing touches those bitmaps
+                // concurrently.
+                return await Task.Run(() =>
+                {
+                    var byVm = new Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>();
+                    foreach (var entry in overlays)
+                    {
+                        var source = anchorFrames != null && anchorFrames.TryGetValue(entry.Vm, out var frame)
+                            ? frame
+                            : baseBitmap;
+                        if (source == null)
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            // Clone(rect, format) preserves the capture's pixel format; new
+                            // Bitmap(Image) would convert it and change the alpha semantics.
+                            var full = new System.Drawing.Rectangle(0, 0, source.Width, source.Height);
+                            var clone = source.Clone(full, source.PixelFormat);
+                            if (entry.Overlay != null)
+                            {
+                                try
+                                {
+                                    CompositeToastOverlay(clone, entry.Overlay, entry.Rect, capturePhys, entry.Blur);
+                                }
+                                catch (Exception ex)
+                                {
+                                    _logger?.Debug(ex, "Toast card composite failed; with-notification shot omits the toast.");
+                                }
+                            }
+
+                            byVm[entry.Vm] = clone;
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.Debug(ex, "Base capture clone failed; with-notification shot skipped for one item.");
+                        }
+                    }
+
+                    return byVm.Count > 0 ? byVm : null;
+                }).ConfigureAwait(true);
+            }
+            finally
+            {
+                if (disposeOverlays)
+                {
+                    foreach (var entry in overlays)
                     {
                         entry.Overlay?.Dispose();
                     }
                 }
-
-                return byVm.Count > 0 ? byVm : null;
-            }).ConfigureAwait(true);
+            }
         }
 
         /// <summary>
@@ -1159,8 +1426,11 @@ namespace PlayniteAchievements.Services.UI
             CardRenderScratch scratch, Func<int, byte[]> takeBuffer, bool applyHostOpacity,
             double captureScale, string probeCase,
             out byte[] pixels, out int width, out int height,
-            out int cardWPhys, out int cardHPhys)
+            out int cardWPhys, out int cardHPhys, bool keepCardSurface = false,
+            FrameworkElement renderFrom = null, FrameworkElement renderOver = null)
         {
+            // renderFrom, then renderOver on top of it, are drawn in place of the container, which
+            // still gives the geometry: the same card's containers in a held wave's layer windows.
             pixels = null;
             width = 0;
             height = 0;
@@ -1202,7 +1472,7 @@ namespace PlayniteAchievements.Services.UI
                 // it. Only the still-image composites bake it in here; the clip track records it
                 // per sample instead and replays it at export, because its pixels are held frozen
                 // for a slide storyboard's whole span — which is exactly when a fade runs.
-                var hostOpacity = applyHostOpacity ? _activeSlideHost?.Opacity ?? 1d : 1d;
+                var hostOpacity = applyHostOpacity ? MotionHost()?.Opacity ?? 1d : 1d;
 
                 // The container's offset within its parent panel: zero for a single-card wave and
                 // for the first card of a stack, non-zero below that. Read before any temporary
@@ -1220,11 +1490,20 @@ namespace PlayniteAchievements.Services.UI
                 var rtb = ResolveRenderTarget(scratch, pw, ph, dpiX, dpiY);
                 var buffer = takeBuffer(stride * ph);
                 var direct = CanRenderDirect(offset);
-                var renderMs = direct
-                    ? RenderCardDirect(rtb, container, hostOpacity, buffer, stride)
-                    : RenderCardViaBrush(rtb, container, local, offset, hostOpacity, buffer, stride);
+                var source = renderFrom ?? container;
 
-                if (ToastCaptureProbe.Enabled && direct)
+                // Saved outputs blur their own frame under a blurred card, so its live background
+                // stays out of every render here (see ToastBlurLayers).
+                double renderMs;
+                using (ToastBlurLayers.HideForOutput(container, keepCardSurface))
+                using (ToastBlurLayers.HideForOutput(renderFrom, keepCardSurface))
+                {
+                    renderMs = direct
+                        ? RenderCardDirect(rtb, source, hostOpacity, buffer, stride, renderOver)
+                        : RenderCardViaBrush(rtb, source, local, offset, hostOpacity, buffer, stride, renderOver);
+                }
+
+                if (ToastCaptureProbe.Enabled && direct && renderFrom == null)
                 {
                     ProbeAgainstBrushRender(
                         container, local, offset, hostOpacity, pw, ph, dpiX, dpiY, stride,
@@ -1292,7 +1571,7 @@ namespace PlayniteAchievements.Services.UI
         /// </summary>
         private static double RenderCardDirect(
             System.Windows.Media.Imaging.RenderTargetBitmap rtb, FrameworkElement container,
-            double hostOpacity, byte[] buffer, int stride)
+            double hostOpacity, byte[] buffer, int stride, FrameworkElement over = null)
         {
             var fading = hostOpacity < 1d;
             var previousOpacity = container.Opacity;
@@ -1307,6 +1586,11 @@ namespace PlayniteAchievements.Services.UI
             {
                 rtb.Clear();
                 rtb.Render(container);
+                if (over != null)
+                {
+                    // A second render draws over what the target already holds.
+                    rtb.Render(over);
+                }
             }
             finally
             {
@@ -1337,7 +1621,8 @@ namespace PlayniteAchievements.Services.UI
         /// </summary>
         private static double RenderCardViaBrush(
             System.Windows.Media.Imaging.RenderTargetBitmap rtb, FrameworkElement container,
-            Size local, Vector offset, double hostOpacity, byte[] buffer, int stride)
+            Size local, Vector offset, double hostOpacity, byte[] buffer, int stride,
+            FrameworkElement over = null)
         {
             var fading = hostOpacity < 1d;
             var started = Stopwatch.GetTimestamp();
@@ -1358,6 +1643,17 @@ namespace PlayniteAchievements.Services.UI
                     Viewbox = new Rect(offset.X, offset.Y, local.Width, local.Height),
                 };
                 dc.DrawRectangle(brush, null, new Rect(0, 0, local.Width, local.Height));
+                if (over != null)
+                {
+                    dc.DrawRectangle(
+                        new VisualBrush(over)
+                        {
+                            Stretch = Stretch.Fill,
+                            ViewboxUnits = BrushMappingMode.Absolute,
+                            Viewbox = new Rect(offset.X, offset.Y, local.Width, local.Height),
+                        },
+                        null, new Rect(0, 0, local.Width, local.Height));
+                }
 
                 if (fading)
                 {
@@ -1406,18 +1702,30 @@ namespace PlayniteAchievements.Services.UI
         /// <summary>
         /// Renders one live toast card to a premultiplied-alpha GDI bitmap at its physical pixel
         /// size (see <see cref="TryRenderToastItemBytes"/>). Returns null (the caller degrades to
-        /// the plain game capture) when the card can't be rendered.
+        /// the plain game capture) when the card can't be rendered. The style's animated slot
+        /// images show their keyframe for the render (when the toast surface sets one) rather than
+        /// whatever frame is playing; the card on screen keeps animating.
         /// </summary>
         private System.Drawing.Bitmap TryRenderToastItemOverlay(
-            Window window, FrameworkElement container, out System.Drawing.Size physSize)
+            Window window, FrameworkElement container, AchievementToastViewModel vm,
+            out System.Drawing.Size physSize)
         {
             physSize = System.Drawing.Size.Empty;
-            if (!TryRenderToastItemBytes(
-                    window, container, scratch: null, len => new byte[len], applyHostOpacity: true,
-                    captureScale: 1.0, probeCase: "screenshot",
-                    out var pixels, out var pw, out var ph, out _, out _))
+            byte[] pixels;
+            int pw;
+            int ph;
+            using (AsyncImage.HoldStills(container, vm == null ? null : (Func<string, ImageSource>)vm.ToastCaptureStill))
             {
-                return null;
+                var rendered = vm != null && vm.HasToastBlur
+                    ? TryRenderBlurredCardBytes(window, container, out pixels, out pw, out ph)
+                    : TryRenderToastItemBytes(
+                        window, container, scratch: null, len => new byte[len], applyHostOpacity: true,
+                        captureScale: 1.0, probeCase: "screenshot",
+                        out pixels, out pw, out ph, out _, out _);
+                if (!rendered)
+                {
+                    return null;
+                }
             }
 
             var bitmap = CreatePArgbBitmap(pixels, pw, ph);
@@ -1427,6 +1735,48 @@ namespace PlayniteAchievements.Services.UI
             }
 
             return bitmap;
+        }
+
+        /// <summary>
+        /// A blurred card for the with-notification screenshot: the card without its blur layers
+        /// (tint and content over transparency, for the screenshot's own blur to show through) plus
+        /// its effects as a separate layer cast by the full opaque card shape. A single with-effects
+        /// render would instead cast the glow from the translucent tint, weak and showing through.
+        /// </summary>
+        private bool TryRenderBlurredCardBytes(
+            Window window, FrameworkElement container, out byte[] pixels, out int width, out int height)
+        {
+            pixels = null;
+            width = 0;
+            height = 0;
+            var effects = new List<KeyValuePair<FrameworkElement, Effect>>();
+            CollectEffects(container, effects);
+            if (!TryRenderEffectLayer(
+                    window, container, effects, applyHostOpacity: true, captureScale: 1.0, "screenshot-effects",
+                    out var effectLayer, out var effectW, out var effectH, out _, out _))
+            {
+                return false;
+            }
+
+            StripEffects(effects);
+            try
+            {
+                if (!TryRenderToastItemBytes(
+                        window, container, scratch: null, len => new byte[len], applyHostOpacity: true,
+                        captureScale: 1.0, probeCase: "screenshot",
+                        out pixels, out width, out height, out _, out _) ||
+                    width != effectW || height != effectH)
+                {
+                    return false;
+                }
+            }
+            finally
+            {
+                RestoreEffects(effects);
+            }
+
+            OverlayBlitMath.AddScaled(pixels, effectLayer, 1.0);
+            return true;
         }
 
         /// <summary>
@@ -1487,7 +1837,14 @@ namespace PlayniteAchievements.Services.UI
             // it. One read covers every card — the whole surface slides as one.
             var slideXPhys = (_activeSlideTransform?.X ?? 0d) * pxPerDipX;
             var slideYPhys = (_activeSlideTransform?.Y ?? 0d) * pxPerDipY;
-            var hostOpacity = Math.Max(0d, Math.Min(1d, _activeSlideHost?.Opacity ?? 1d));
+            var hostOpacity = Math.Max(0d, Math.Min(1d, MotionHost()?.Opacity ?? 1d));
+            // A zoom scales the host about the card's center; recorded like the opacity so export can
+            // replay it, since the card pixels are rendered without the host's transform.
+            var hostScale = SlideHostScale()?.ScaleX ?? 1d;
+
+            // A held wave's own window stands still under its layers, so the cards are read from
+            // the layer windows: the background's container with the content's drawn over it.
+            var layers = _activeSampleLayers;
 
             for (var i = 0; i < toastItems.Count; i++)
             {
@@ -1498,8 +1855,23 @@ namespace PlayniteAchievements.Services.UI
                     continue;
                 }
 
+                // A SAN capture surface replays the live card on the sampler's own clock.
+                (vm.CustomCaptureContent as SanCaptureHost)?.AdvanceTo(elapsedMs);
+
                 var scratch = GetCardScratch(vm);
                 var glowScale = ComputeGlowScale(scratch, hostOpacity);
+                if (layers != null && _activeHoldPulse != null)
+                {
+                    // The glow is held at its peak in the window while the presenter pulses it.
+                    glowScale *= _activeHoldPulse.Scale();
+                }
+
+                // The clip draws its own blur under a blurred card; the card's place in its frame
+                // does not change across the wave, so it is measured once.
+                if (vm.HasToastBlur && !recorder.HasBlur(vm))
+                {
+                    recorder.SetBlur(vm, CreateBlurPatch(container, vm));
+                }
 
                 // A frame primed before the slide substitutes for the first tick's rasterization:
                 // submitting it is only an enqueue, so the slide-in's early frames carry no render
@@ -1516,7 +1888,7 @@ namespace PlayniteAchievements.Services.UI
                             vm, primed, scratch.PrimedW, scratch.PrimedH,
                             scratch.LastCardWPhys, scratch.LastCardHPhys, slideXPhys, slideYPhys,
                             glowScale, hostOpacity,
-                            clientPhys.Width, clientPhys.Height, elapsedMs);
+                            clientPhys.Width, clientPhys.Height, elapsedMs, hostScale);
                         scratch.HasPixelFrame = true;
                         _wavePrimedSubmitCount++;
                         continue;
@@ -1553,7 +1925,7 @@ namespace PlayniteAchievements.Services.UI
                     recorder.Sample(
                         vm, null, 0, 0, scratch.LastCardWPhys, scratch.LastCardHPhys,
                         slideXPhys, slideYPhys, glowScale, hostOpacity,
-                        clientPhys.Width, clientPhys.Height, elapsedMs);
+                        clientPhys.Width, clientPhys.Height, elapsedMs, hostScale);
                     continue;
                 }
 
@@ -1566,7 +1938,19 @@ namespace PlayniteAchievements.Services.UI
                 var effects = new List<KeyValuePair<FrameworkElement, Effect>>();
                 var rayBursts = new List<Views.Controls.RarityRayBurst>();
                 CollectEffects(container, effects, rayBursts);
+                var layerUnder = layers?.CardContainer(layers.Background, i);
+                var layerOver = layers?.CardContainer(layers.Content, i);
+                var layerRays = layers?.CardContainer(layers.Rays, i);
+                var layered = layerUnder != null && layerOver != null;
+                var layerEffects = new List<KeyValuePair<FrameworkElement, Effect>>();
+                if (layered)
+                {
+                    CollectEffects(layerUnder, layerEffects);
+                    CollectEffects(layerOver, layerEffects);
+                }
+
                 StripEffects(effects);
+                StripEffects(layerEffects);
                 HideRayBursts(rayBursts);
                 byte[] pixels;
                 int pw, ph, cardWPhys, cardHPhys;
@@ -1576,11 +1960,13 @@ namespace PlayniteAchievements.Services.UI
                     rendered = TryRenderToastItemBytes(
                         window, container, scratch, len => recorder.RentBuffer(vm, len),
                         applyHostOpacity: false, captureScale, probeCase: null,
-                        out pixels, out pw, out ph, out cardWPhys, out cardHPhys);
+                        out pixels, out pw, out ph, out cardWPhys, out cardHPhys,
+                        renderFrom: layered ? layerUnder : null, renderOver: layered ? layerOver : null);
                 }
                 finally
                 {
                     RestoreRayBursts(rayBursts);
+                    RestoreEffects(layerEffects);
                     RestoreEffects(effects);
                 }
 
@@ -1596,7 +1982,8 @@ namespace PlayniteAchievements.Services.UI
                 // (Re)capture the halo when its inputs changed: the card's pixel size, or the set
                 // of effect instances (a trigger swapping the neutral shadow for the rarity glow).
                 // Rate-limited — the capture is the expensive path this design exists to avoid.
-                if (effects.Count > 0 &&
+                // Not from a held window, whose card is hidden: the halo it gave before stands.
+                if (!layered && effects.Count > 0 &&
                     elapsedMs - scratch.LastShadowCaptureMs >= ShadowRecaptureMinIntervalMs &&
                     (pw != scratch.ShadowW || ph != scratch.ShadowH ||
                      !SameEffectSignature(scratch.ShadowEffectSignature, effects)))
@@ -1615,13 +2002,17 @@ namespace PlayniteAchievements.Services.UI
                 byte[] rayDelta = null;
                 var rayW = 0;
                 var rayH = 0;
-                if (rayBursts.Count > 0 &&
+                if ((layered ? layerRays != null : rayBursts.Count > 0) &&
                     _runningSlideStoryboard == null &&
                     elapsedMs - scratch.LastRayCaptureMs >= RayLayerBaseIntervalMs * toastItems.Count)
                 {
-                    rayDelta = ComputeRayLayerDelta(
-                        recorder, window, container, vm, pixels, pw, ph, captureScale,
-                        out rayW, out rayH);
+                    rayDelta = layered
+                        ? ComputeLayeredRayDelta(
+                            recorder, window, container, layerRays, vm, pixels, pw, ph, captureScale,
+                            out rayW, out rayH)
+                        : ComputeRayLayerDelta(
+                            recorder, window, container, vm, pixels, pw, ph, captureScale,
+                            out rayW, out rayH);
                     if (rayDelta != null)
                     {
                         scratch.LastRayCaptureMs = elapsedMs;
@@ -1631,7 +2022,7 @@ namespace PlayniteAchievements.Services.UI
                 recorder.Sample(
                     vm, pixels, pw, ph, cardWPhys, cardHPhys, slideXPhys, slideYPhys,
                     glowScale, hostOpacity,
-                    clientPhys.Width, clientPhys.Height, elapsedMs);
+                    clientPhys.Width, clientPhys.Height, elapsedMs, hostScale);
                 if (rayDelta != null)
                 {
                     recorder.AttachRayLayer(vm, rayDelta, rayW, rayH, elapsedMs);
@@ -1685,6 +2076,56 @@ namespace PlayniteAchievements.Services.UI
             rayW = rw;
             rayH = rh;
             return withRays;
+        }
+
+        /// <summary>
+        /// The ray-burst difference layer of a held wave's card: its rays, rendered alone from
+        /// the rays layer's container, where this tick's bare render does not cover them. Equal
+        /// to what <see cref="ComputeRayLayerDelta"/> takes from a live card, whose rays are
+        /// drawn behind it. Null when the render fails or the sizes disagree.
+        /// </summary>
+        private byte[] ComputeLayeredRayDelta(
+            ToastOverlayTrackRecorder recorder, Window window, FrameworkElement container,
+            FrameworkElement raysContainer, AchievementToastViewModel vm, byte[] barePixels,
+            int pw, int ph, double captureScale, out int rayW, out int rayH)
+        {
+            rayW = 0;
+            rayH = 0;
+            if (!TryRenderToastItemBytes(
+                    window, container, scratch: null, len => recorder.RentBuffer(vm, len),
+                    applyHostOpacity: false, captureScale, probeCase: null,
+                    out var rays, out var rw, out var rh, out _, out _, renderFrom: raysContainer))
+            {
+                return null;
+            }
+
+            if (rw != pw || rh != ph || rays.Length != barePixels.Length)
+            {
+                recorder.ReturnRentedBuffer(vm, rays);
+                return null;
+            }
+
+            KeepWhereUncovered(rays, barePixels);
+            rayW = rw;
+            rayH = rh;
+            return rays;
+        }
+
+        /// <summary>
+        /// Leaves of <paramref name="under"/> what shows once <paramref name="cover"/> is drawn
+        /// over it. Both premultiplied BGRA of one size: each channel is scaled by the
+        /// transparency of the cover's pixel.
+        /// </summary>
+        internal static void KeepWhereUncovered(byte[] under, byte[] cover)
+        {
+            for (var i = 0; i + 3 < under.Length && i + 3 < cover.Length; i += 4)
+            {
+                var keep = 255 - cover[i + 3];
+                under[i] = (byte)((under[i] * keep) / 255);
+                under[i + 1] = (byte)((under[i + 1] * keep) / 255);
+                under[i + 2] = (byte)((under[i + 2] * keep) / 255);
+                under[i + 3] = (byte)((under[i + 3] * keep) / 255);
+            }
         }
 
         /// <summary>
@@ -1860,25 +2301,26 @@ namespace PlayniteAchievements.Services.UI
         }
 
         /// <summary>
-        /// Captures one card's shadow/glow halo as a difference layer: the card rendered with its
-        /// effects minus the card rendered without them, both in this same dispatcher callback so
-        /// the content (GIF frame, countdown) is identical in the pair. Host opacity is excluded
-        /// from both renders — the per-sample glow scale carries it instead, so a fade theme's
-        /// mid-fade capture doesn't bake a dimmed halo. This pays the software blur exactly once
-        /// per capture; every subsequent tick renders effect-free.
+        /// Renders what <paramref name="effects"/> add to the card as a premultiplied difference
+        /// layer: the card with its effects minus the card without them, both in this one dispatcher
+        /// callback so their content (GIF frame, countdown) is identical. Both renders keep the card
+        /// surface, so a blurred card's glow is cast by its full opaque shape (inside the card the
+        /// two renders agree and the layer is empty). Non-negative by construction.
         /// </summary>
-        private void CaptureShadowLayer(
-            ToastOverlayTrackRecorder recorder, Window window, FrameworkElement container,
-            AchievementToastViewModel vm, CardRenderScratch scratch,
-            List<KeyValuePair<FrameworkElement, Effect>> effects, double captureScale)
+        private bool TryRenderEffectLayer(
+            Window window, FrameworkElement container, List<KeyValuePair<FrameworkElement, Effect>> effects,
+            bool applyHostOpacity, double captureScale, string probeCase,
+            out byte[] layer, out int width, out int height, out int cardWPhys, out int cardHPhys)
         {
-            _waveShadowCaptureCount++;
+            layer = null;
+            width = 0;
+            height = 0;
             if (!TryRenderToastItemBytes(
-                    window, container, scratch: null, len => new byte[len], applyHostOpacity: false,
-                    captureScale, probeCase: "shadow", out var withEffects, out var pw1, out var ph1,
-                    out var cardWPhys, out var cardHPhys))
+                    window, container, scratch: null, len => new byte[len], applyHostOpacity,
+                    captureScale, probeCase, out var withEffects, out var pw1, out var ph1,
+                    out cardWPhys, out cardHPhys, keepCardSurface: true))
             {
-                return;
+                return false;
             }
 
             StripEffects(effects);
@@ -1888,9 +2330,9 @@ namespace PlayniteAchievements.Services.UI
             try
             {
                 rendered = TryRenderToastItemBytes(
-                    window, container, scratch: null, len => new byte[len], applyHostOpacity: false,
-                    captureScale, probeCase: "shadow-bare",
-                    out withoutEffects, out pw0, out ph0, out _, out _);
+                    window, container, scratch: null, len => new byte[len], applyHostOpacity,
+                    captureScale, probeCase + "-bare",
+                    out withoutEffects, out pw0, out ph0, out _, out _, keepCardSurface: true);
             }
             finally
             {
@@ -1899,7 +2341,7 @@ namespace PlayniteAchievements.Services.UI
 
             if (!rendered || pw0 != pw1 || ph0 != ph1)
             {
-                return;
+                return false;
             }
 
             // With-effects minus without, in place: non-negative in premultiplied space (an
@@ -1908,6 +2350,32 @@ namespace PlayniteAchievements.Services.UI
             {
                 var delta = withEffects[i] - withoutEffects[i];
                 withEffects[i] = delta > 0 ? (byte)delta : (byte)0;
+            }
+
+            layer = withEffects;
+            width = pw1;
+            height = ph1;
+            return true;
+        }
+
+        /// <summary>
+        /// Captures one card's shadow/glow halo as a difference layer (see
+        /// <see cref="TryRenderEffectLayer"/>). Host opacity is excluded from both renders — the
+        /// per-sample glow scale carries it instead, so a fade theme's mid-fade capture doesn't bake
+        /// a dimmed halo. This pays the software blur exactly once per capture; every subsequent
+        /// tick renders effect-free.
+        /// </summary>
+        private void CaptureShadowLayer(
+            ToastOverlayTrackRecorder recorder, Window window, FrameworkElement container,
+            AchievementToastViewModel vm, CardRenderScratch scratch,
+            List<KeyValuePair<FrameworkElement, Effect>> effects, double captureScale)
+        {
+            _waveShadowCaptureCount++;
+            if (!TryRenderEffectLayer(
+                    window, container, effects, applyHostOpacity: false, captureScale, "shadow",
+                    out var withEffects, out var pw1, out var ph1, out var cardWPhys, out var cardHPhys))
+            {
+                return;
             }
 
             recorder.SetShadowLayer(vm, withEffects, pw1, ph1);
@@ -1990,7 +2458,7 @@ namespace PlayniteAchievements.Services.UI
 
             ToastWindowPlacer.ComputeCorner(
                 clientPhys, physW, physH, _activeMonitorScale,
-                AlignRight(), AlignCenterHorizontally(), AlignBottom(), EffectiveGapDipX(), EffectiveGapDipY(),
+                Horizontal(), AlignBottom(), EffectiveGapDipX(), EffectiveGapDipY(),
                 out var cornerX, out var cornerY);
             WarnOnSettledCardDrift(toastItems.Count, cornerX - clientPhys.X, cornerY - clientPhys.Y,
                 settledRelX, settledRelY);
@@ -2036,14 +2504,16 @@ namespace PlayniteAchievements.Services.UI
         /// Draws the toast overlay onto the base capture at the given physical rect relative to
         /// the rect the capture covers (game client rect, or monitor bounds for the out-of-game
         /// test fire). Physical-pixel coordinates map 1:1 into the capture when it equals that
-        /// rect; the width/height ratio absorbs any rounding or DPI difference. Mutates
-        /// <paramref name="game"/> in place.
+        /// rect; the width/height ratio absorbs any rounding or DPI difference. A non-null
+        /// <paramref name="blur"/> first blurs the shot under the card, standing in for the live
+        /// background the card's render leaves out. Mutates <paramref name="game"/> in place.
         /// </summary>
         private static void CompositeToastOverlay(
             System.Drawing.Bitmap game,
             System.Drawing.Bitmap overlay,
             System.Drawing.Rectangle toastPhys,
-            System.Drawing.Rectangle clientPhys)
+            System.Drawing.Rectangle clientPhys,
+            ToastBlurPatch blur = null)
         {
             var sx = (double)game.Width / clientPhys.Width;
             var sy = (double)game.Height / clientPhys.Height;
@@ -2051,6 +2521,8 @@ namespace PlayniteAchievements.Services.UI
             var y = (int)Math.Round((toastPhys.Y - clientPhys.Y) * sy);
             var w = Math.Max(1, (int)Math.Round(overlay.Width * sx));
             var h = Math.Max(1, (int)Math.Round(overlay.Height * sy));
+
+            blur?.Apply(game, new System.Drawing.Rectangle(x, y, w, h), sx);
 
             using (var g = System.Drawing.Graphics.FromImage(game))
             {
@@ -2237,8 +2709,8 @@ namespace PlayniteAchievements.Services.UI
                    items[end].IsGameCompleted == anchor.IsGameCompleted &&
                    items[end].IsCapstone == anchor.IsCapstone &&
                    items[end].IsProgressUpdate == anchor.IsProgressUpdate &&
-                   ShouldToast(items[end].IsPreview, items[end].IsFriendUnlock, items[end].IsProgressUpdate, items[end].ProviderKey, items[end].SuppressStandardToast) ==
-                       ShouldToast(anchor.IsPreview, anchor.IsFriendUnlock, anchor.IsProgressUpdate, anchor.ProviderKey, anchor.SuppressStandardToast))
+                   ShouldToast(items[end].IsPreview, items[end].IsFriendUnlock, items[end].IsProgressUpdate, items[end].ProviderKey, items[end].PlayniteGameId, items[end].SuppressStandardToast) ==
+                       ShouldToast(anchor.IsPreview, anchor.IsFriendUnlock, anchor.IsProgressUpdate, anchor.ProviderKey, anchor.PlayniteGameId, anchor.SuppressStandardToast))
             {
                 result.Add(items[end]);
                 end++;
@@ -2342,7 +2814,7 @@ namespace PlayniteAchievements.Services.UI
             // toast, items that only produce capture output, or a mix (waves batch by friend/own
             // only).
             var toastItems = wave
-                .Where(vm => ShouldToast(vm.IsPreview, vm.IsFriendUnlock, vm.IsProgressUpdate, vm.ProviderKey, vm.SuppressStandardToast))
+                .Where(vm => ShouldToast(vm.IsPreview, vm.IsFriendUnlock, vm.IsProgressUpdate, vm.ProviderKey, vm.PlayniteGameId, vm.SuppressStandardToast))
                 .ToList();
             if (toastItems.Count > 0)
             {
@@ -2382,17 +2854,21 @@ namespace PlayniteAchievements.Services.UI
 
             var waveIsTestFire = wave[0].IsTestFire;
             _activeUsesCustomCapture = wave[0].SuppressStandardToast;
+            _activeLiveCorner = null;
             _activeToastThemeStylingEnabled = wave[0].ToastUseThemeStyling;
-            // Resolve the corner once for this wave: a theme override wins, otherwise the plugin
-            // setting. Positioning (including the per-frame game-window follow) and slide direction
-            // both read the resolved value.
-            _activePosition = EffectivePosition();
+            // A wave never mixes games, so its first item's game owns the wave's capture settings.
+            _activeWaveCaptures = LoadGameData(wave[0].PlayniteGameId)?.CaptureOverride;
+            // Resolve the corner once for this wave: the style's position, else a theme override,
+            // else the plugin setting. Positioning (including the per-frame game-window follow) and
+            // slide direction both read the resolved value.
+            _activePosition = EffectivePosition(wave[0].MotionSurface);
             // Same reason, and the reason it is here rather than at the slides: resolving the themeable
             // slide storyboards reaches the filesystem and the resource dictionaries, and doing that
             // inside SlideInPhysical/SlideOutPhysical put it on the UI thread on the very frame the
             // slide began. Called unconditionally so all four fields are always this wave's, never a
             // previous wave's. Only the storyboards' shape is resolved here; each is bound to this
             // wave's slide host at the slide itself, since the window does not exist yet.
+            _activeMotionPlan = ToastMotionStoryboardFactory.Resolve(wave[0].MotionSurface);
             ResolveWaveSlideTiming();
             ApplyCustomCaptureTransition();
             // Zero until the cards are laid out and measured; the pre-show placement pass has no
@@ -2420,7 +2896,7 @@ namespace PlayniteAchievements.Services.UI
             //
             // Previews and retriggers are exempt: both capture the instant they are asked for.
             var captureDelaySeconds = !waveIsTestFire && !wave[0].IsPreview
-                ? Math.Max(0, _settings?.Persisted?.CaptureDelaySeconds ?? 0)
+                ? Math.Max(0, _activeWaveCaptures?.CaptureDelaySeconds ?? _settings?.Persisted?.CaptureDelaySeconds ?? 0)
                 : 0;
 
             // The instant the base frame is aimed at, published to the recording service so a
@@ -2437,9 +2913,23 @@ namespace PlayniteAchievements.Services.UI
             // Stamped even when no screenshot is planned: a clip can be cut with screenshots
             // switched off entirely, and it still anchors here.
             var waveNotifyDelayed = wave[0].NotifyReadyAtUtc != default(DateTime);
+            var waveStartUtc = CaptureTimelineClock.UtcNow;
             var surfaceCaptureUtc = captureDelaySeconds > 0 || waveNotifyDelayed
-                ? CaptureTimelineClock.UtcNow.AddSeconds(captureDelaySeconds)
+                ? waveStartUtc.AddSeconds(captureDelaySeconds)
                 : (DateTime?)null;
+
+            // With a capture delay and the both-captures option, the wave produces two capture
+            // sets. The unlock set is exactly what a capture delay of zero would produce: aimed at
+            // the wave start when a notification delay held the wave, otherwise unscheduled and
+            // free to use the buffered unlock frames. The delayed set is the one described above.
+            // The unlock set is saved first, so it takes the normal file names and the delayed
+            // set lands on the duplicate names.
+            var dualCapture = captureDelaySeconds > 0 &&
+                (_activeWaveCaptures?.CaptureAtUnlockAndAfterDelay
+                    ?? _settings?.Persisted?.CaptureAtUnlockAndAfterDelay
+                    ?? false);
+            var unlockCaptureUtc = dualCapture && waveNotifyDelayed ? waveStartUtc : (DateTime?)null;
+            var primaryCaptureUtc = dualCapture ? unlockCaptureUtc : surfaceCaptureUtc;
 
             // Feeds every variant: clean saves it as-is, framed composites the frame onto it, and
             // with-notification composites each item's rendered card onto a copy of it.
@@ -2449,10 +2939,18 @@ namespace PlayniteAchievements.Services.UI
             // which is safe because a running game is captured per-window and the toast is a
             // separate window; the monitor capture that would catch the card is retrigger-only,
             // and retriggers never delay.
+            //
+            // baseCaptureTask is the wave's only set, or the unlock set when there are two;
+            // delayedCaptureTask is the second set and null otherwise.
             Task<System.Drawing.Bitmap> baseCaptureTask = null;
+            Task<System.Drawing.Bitmap> delayedCaptureTask = null;
             if (plan != null)
             {
-                baseCaptureTask = StartWaveSurfaceCaptureAsync(waveIsTestFire, surfaceCaptureUtc);
+                baseCaptureTask = StartWaveSurfaceCaptureAsync(waveIsTestFire, primaryCaptureUtc);
+                if (dualCapture)
+                {
+                    delayedCaptureTask = StartWaveSurfaceCaptureAsync(waveIsTestFire, surfaceCaptureUtc);
+                }
             }
 
             // Per-item buffered anchor frames: when a recording session covers this wave and no
@@ -2460,9 +2958,10 @@ namespace PlayniteAchievements.Services.UI
             // moment decoded out of the rolling buffer rather than the (possibly much later)
             // instant the toast fired. Items the buffer cannot answer for fall back to the shared
             // live capture above. Skipped whenever a delay applies — a delayed capture
-            // deliberately depicts a different instant, and the clip anchors there with it.
+            // deliberately depicts a different instant, and the clip anchors there with it. The
+            // unlock set of a two-set wave qualifies on the same terms as an undelayed wave.
             Task<Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>> anchorFramesTask = null;
-            if (plan != null && !waveIsTestFire && !surfaceCaptureUtc.HasValue && _captureAnchorFrame != null)
+            if (plan != null && !waveIsTestFire && !primaryCaptureUtc.HasValue && _captureAnchorFrame != null)
             {
                 anchorFramesTask = StartWaveAnchorFramesCapture(plan);
             }
@@ -2474,7 +2973,8 @@ namespace PlayniteAchievements.Services.UI
             {
                 if (plan != null)
                 {
-                    _ = SaveWaveScreenshotsAsync(plan, baseCaptureTask, anchorFramesTask, null);
+                    _ = SaveWaveScreenshotSetsAsync(
+                        plan, baseCaptureTask, anchorFramesTask, null, delayedCaptureTask, null);
                 }
 
                 // A windowless wave still owes the recording side its liveness bump and, in the
@@ -2482,7 +2982,7 @@ namespace PlayniteAchievements.Services.UI
                 // UnlockRecordingService.WouldRequestClip), the anchor instant the screenshots
                 // depict — instead of letting that clip burn its full silence budget and fall
                 // back to the unlock anchor.
-                RaiseWaveDisplayed(wave, null, surfaceCaptureUtc);
+                RaiseWaveDisplayed(wave, null, surfaceCaptureUtc, unlockCaptureUtc);
                 return;
             }
 
@@ -2515,8 +3015,32 @@ namespace PlayniteAchievements.Services.UI
             if (_disposed)
             {
                 DisposeCaptureTask(baseCaptureTask);
+                DisposeCaptureTask(delayedCaptureTask);
                 DisposeAnchorFramesTask(anchorFramesTask);
                 return;
+            }
+
+            // A SAN capture surface needs the live card's first recorded frame before the wave
+            // renders anything. Bounded like the image preparation above; a card that never
+            // recorded (renderer failed, queued behind another card) drops back to the native card.
+            await PrepareSanCaptureAsync(cardItems).ConfigureAwait(true);
+            if (_disposed)
+            {
+                DisposeCaptureTask(baseCaptureTask);
+                DisposeCaptureTask(delayedCaptureTask);
+                DisposeAnchorFramesTask(anchorFramesTask);
+                return;
+            }
+
+            // The live card's corner and edge reserve, once its card has recorded: the capture
+            // follows where the player saw it. Resolved again here because the position was first
+            // read at the top of the wave, before the card was necessarily on screen.
+            if (cardItems.Count > 0 && cardItems[0].CustomCaptureContent is SanCaptureHost placedHost && placedHost.HasLivePlacement)
+            {
+                _activeLiveCorner = placedHost.LiveCorner;
+                _activeLiveGapPhysX = placedHost.LiveGapPhysX;
+                _activeLiveGapPhysY = placedHost.LiveGapPhysY;
+                _activePosition = EffectivePosition(wave[0].MotionSurface);
             }
 
             var template = cardItems.All(vm => vm.CustomCaptureContent != null)
@@ -2536,14 +3060,16 @@ namespace PlayniteAchievements.Services.UI
             // at the pop-up. Absorb the overlap here, ahead of the chime, so the chime and the
             // reveal shift together and their alignment holds; bounded, so a stuck capture costs
             // latency, never the wave. A delayed capture runs after the card is on screen and
-            // never overlaps the pop-up in the first place.
-            if (baseCaptureTask != null && captureDelaySeconds <= 0)
+            // never overlaps the pop-up in the first place. The unlock set of a two-set wave is an
+            // undelayed capture, so it is absorbed here as well.
+            if (baseCaptureTask != null && (captureDelaySeconds <= 0 || dualCapture))
             {
                 await Task.WhenAny(baseCaptureTask, Task.Delay(BaseCaptureGraceMs))
                     .ConfigureAwait(true);
                 if (_disposed)
                 {
                     DisposeCaptureTask(baseCaptureTask);
+                    DisposeCaptureTask(delayedCaptureTask);
                     DisposeAnchorFramesTask(anchorFramesTask);
                     return;
                 }
@@ -2577,6 +3103,7 @@ namespace PlayniteAchievements.Services.UI
                 if (_disposed)
                 {
                     DisposeCaptureTask(baseCaptureTask);
+                    DisposeCaptureTask(delayedCaptureTask);
                     DisposeAnchorFramesTask(anchorFramesTask);
                     return;
                 }
@@ -2593,7 +3120,15 @@ namespace PlayniteAchievements.Services.UI
             var window = PlayniteUiProvider.CreateBorderlessTopmostWindow(
                 _api,
                 ResourceProvider.GetString("LOCPlayAch_Title_PluginName"));
+
+            // The card shows over a running game, while the glow gate holds library glows still.
+            GlowAnimationGate.SetIsExempt(window, true);
             _activeWindow = window;
+            _activeDwmComposed = visible;
+            if (_activeDwmComposed)
+            {
+                ToastWindowSurface.UseDwmComposition(window);
+            }
 
             // The card surface goes inside a slide host: the window stays put and the host translates,
             // so the slide never issues a window move and never leaves the window's own DIP space. The
@@ -2603,7 +3138,23 @@ namespace PlayniteAchievements.Services.UI
             _activeCardSurface = items;
             _activeSlideHost = slideHost;
             _activeSlideTransform = slideTransform;
-            window.Content = slideHost;
+            _activeMotionHost = null;
+            if (_activeDwmComposed && ToastThumbnailPresenter.IsSupported && WaveMotionIsPresentable())
+            {
+                // The motion's stand-in shares the card host's layout slot, so the two have the
+                // same size and a pivot measured on one holds for the other.
+                var motionHost = ToastSurfaceFactory.BuildSlideHost(null, out var motionTransform);
+                var root = new Grid { IsHitTestVisible = false };
+                root.Children.Add(motionHost);
+                root.Children.Add(slideHost);
+                _activeMotionHost = motionHost;
+                _activeSlideTransform = motionTransform;
+                window.Content = root;
+            }
+            else
+            {
+                window.Content = slideHost;
+            }
 
             // Resolve the anchor the toast follows. The toast is realized Per-Monitor-V2 and positioned
             // in physical pixels relative to that anchor, so it renders crisply on whatever monitor the
@@ -2664,16 +3215,33 @@ namespace PlayniteAchievements.Services.UI
             items.LayoutTransform = Math.Abs(contentScale - 1.0) > ContentScaleEpsilon
                 ? new ScaleTransform(contentScale, contentScale)
                 : null;
-            window.Opacity = 0;
+            if (!_activeDwmComposed)
+            {
+                window.Opacity = 0;
+            }
             // Do not move the window during Loaded: a SizeToContent window moved before it is first
             // presented at DPI > 100% gets an HWND sized from unscaled DIPs, which clips content
             // inside the card. Pre-place before Show() so the HWND is created at its final rect on
             // the anchor monitor; ContentRendered/shown/snap remain as post-presentation corrections.
-            window.ContentRendered += (s, e) => PlaceWindow(window, "rendered");
+            window.ContentRendered += (s, e) =>
+            {
+                try
+                {
+                    PlaceWindow(window, "rendered");
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Debug(ex, "Toast placement on ContentRendered failed.");
+                }
+            };
 
             EventHandler onRendering = null;
             EventHandler onTrackSample = null;
+            SizeChangedEventHandler onHoldSurfaceSized = null;
+            ToastLiveBackdrop liveBackdrop = null;
             ToastOverlayTrackRecorder trackRecorder = null;
+            ToastHoldLayers holdLayers = null;
+            var needsPerMonitorWindow = false;
             // Overlay-track sampling stats for the wave's diagnostic line: the composed frames the
             // sampler saw against the samples it actually took is what shows the cadence landing where
             // the recording frame rate asks for it rather than aliasing to half of it.
@@ -2693,14 +3261,14 @@ namespace PlayniteAchievements.Services.UI
                 // WM_DPICHANGED through WPF's shared DPI state in this system-aware host process,
                 // which has been observed to rescale sibling windows and hard-crash the process on
                 // single-monitor high-DPI setups.
-                var needsPerMonitorWindow = systemScale > 0 &&
+                needsPerMonitorWindow = systemScale > 0 &&
                     Math.Abs(_activeMonitorScale - systemScale) >= DpiSettleTolerance;
                 _logger?.Info(
                     $"[Toast] Fire: wave={waveSequence}, monitorScale={_activeMonitorScale:0.###}, " +
                     $"systemScale={systemScale:0.###}, perMonitorWindow={needsPerMonitorWindow}, " +
                     $"isGame={_activeIsGame}, revealed={visible}, mode={wavePlan.Mode}, " +
                     $"testFire={waveIsTestFire}, preview={previewSource.HasValue}, cards={cardItems.Count}, " +
-                    $"shots={plan != null}, recordings={_settings?.Persisted?.EnableUnlockRecordings ?? false}");
+                    $"shots={plan != null}, recordings={_activeWaveCaptures?.EnableUnlockRecordings ?? _settings?.Persisted?.EnableUnlockRecordings ?? false}");
                 if (needsPerMonitorWindow)
                 {
                     using (Common.DpiAwarenessScope.PerMonitorV2())
@@ -2713,8 +3281,27 @@ namespace PlayniteAchievements.Services.UI
                     new WindowInteropHelper(window).EnsureHandle();
                 }
 
+                // Cloaked from before Show to the reveal, as Opacity = 0 does for a layered window.
+                // DWM can still compose a newly shown window's first frame or two before the cloak
+                // takes hold (recorded: the card flashed at its pre-placement spot after Show), so the
+                // card stays hidden, laid out but not drawn, until the cloak has settled below.
+                if (_activeDwmComposed)
+                {
+                    ToastWindowSurface.SetCloaked(window, true);
+                    slideHost.Visibility = Visibility.Hidden;
+                }
+
                 PlaceWindow(window, "preshow");
                 window.Show();
+                if (_activeDwmComposed)
+                {
+                    ToastWindowSurface.SetCloaked(window, true);
+                }
+
+                if (_activeMotionHost != null)
+                {
+                    StartPresenter(window, needsPerMonitorWindow);
+                }
 
                 // Moving the per-monitor window onto the target monitor raises WM_DPICHANGED
                 // asynchronously; WPF then resizes/repositions the window. Wait for that to settle (the
@@ -2747,6 +3334,13 @@ namespace PlayniteAchievements.Services.UI
                 // close to the corner. Before ReserveSlideTravel, whose travel distance is the
                 // card surface's laid-out height.
                 _activeCardInset = ToastSurfaceFactory.ApplyMeasuredCardGaps(items);
+                // The SAN card's transparent margin sits inside its capture surface, behind a
+                // template that wraps it, so it cannot be measured; the tap knows it. Without this the
+                // visible card would sit that margin further from the corner than a native card does.
+                if (!_activeLiveCorner.HasValue && cardItems.Count > 0 && cardItems[0].CustomCaptureContent is SanCaptureHost sanHost)
+                {
+                    _activeCardInset = sanHost.CardInset;
+                }
 
                 // Reserve the slide's travel now that the card has its final laid-out size, so the
                 // window is large enough to hold the card at both ends of the slide. Placed between the
@@ -2756,16 +3350,74 @@ namespace PlayniteAchievements.Services.UI
                 ReserveSlideTravel(window, items);
                 PlaceWindow(window, "shown");
 
+                // A blurred card's live background starts while the window is still cloaked, so the
+                // capture is delivering frames by the time the slide-in begins. It follows the card
+                // through both slides and stops with the wave.
+                if (visible)
+                {
+                    liveBackdrop = ToastLiveBackdrop.TryStart(
+                        window, items, _activeIsGame ? _activeReferenceHwnd : IntPtr.Zero, out var blurSkipped,
+                        _settings?.Persisted?.NotificationsVisibleToScreenCapture ?? true);
+                    if (liveBackdrop != null && _activePresenter != null)
+                    {
+                        liveBackdrop.Motion = PresentedMotion;
+                    }
+
+                    if (blurSkipped != null)
+                    {
+                        _logger?.Info($"[Toast] Blur: not started ({blurSkipped}).");
+                    }
+                }
+
                 // Let the card actually reach the screen before the slide starts timing itself.
                 // ApplyDpiCompensation's UpdateLayout is measure/arrange, not pixels; on a monitor at
                 // the system scale the settle loop above does not await at all, so without this the
-                // slide's first frame is also the toast's first frame — the one paying for the layered
+                // slide's first frame is also the toast's first frame — the one paying for the
                 // window's surface, the template's visuals, text realization and the shadow effects.
                 // The slide reads progress from frame timestamps, so that cost does not slow the slide,
                 // it skips it: the second frame reports a clock that has already run most of the
                 // duration and the card jumps. Two composed frames put that work before the clock
                 // starts. Bounded like the settle loop above, and it runs for an unrevealed wave too,
-                // whose recorded track would otherwise carry the same jump.
+                // whose recorded track would otherwise carry the same jump. The slide-in's motion
+                // cache is realized in the same frames.
+                if (_activeDwmComposed)
+                {
+                    // Past the frames DWM may compose before the cloak holds, the card can draw.
+                    await WaitForComposedFramesAsync(CloakSettleFrames, WarmFrameTimeoutMs).ConfigureAwait(true);
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    // The entrance is put into its held start before the card first draws, so the
+                    // card is never drawn at rest before the reveal and the warm-up renders it where
+                    // the motion begins. In Playnite, DWM was recorded showing a warm-up frame of the
+                    // card at rest at the uncloak, whatever the cloaked frames after it held.
+                    BeginEntrance(window, holdAtStart: true);
+                    slideHost.Visibility = Visibility.Visible;
+                }
+
+                if (_activePresenter == null)
+                {
+                    EngageMotionCache(_activeSlideHost, window);
+                }
+
+                // The hold's layers are built here, ahead of the entrance, so they have loaded
+                // and presented by the time the cards rest; at the settle instead when the
+                // background's image has not arrived yet. Building them took 70 to 140 ms of the
+                // UI thread (TemplateBench --early-layers), which the card spends still cloaked.
+                // Built while the card slid in, the slide stood still on screen for 150 ms,
+                // though the presenter was stepped every composition.
+                // Per-card clip need (fork behavior): a track is only recorded when a card actually
+                // has a clip being cut, which already implies recordings are enabled.
+                var recordsTrack = _activeIsGame && _activeReferenceHwnd != IntPtr.Zero && !wave[0].IsProgressUpdate &&
+                    cardItems.Any(vm => vm.NeedsOverlayTrack);
+                if (visible)
+                {
+                    holdLayers = PrepareHoldLayers(
+                        window, items, cardItems, template, needsPerMonitorWindow, ahead: true);
+                }
+
                 var warmFrames = await WaitForComposedFramesAsync(WarmFrameCount, WarmFrameTimeoutMs)
                     .ConfigureAwait(true);
                 if (_disposed)
@@ -2791,13 +3443,13 @@ namespace PlayniteAchievements.Services.UI
                 // presented before the next begins and the slide starts against a drained
                 // composition queue, at the price of two composed frames of extra latency. Game
                 // anchor only — a test fire out of game has no video — and only with recordings
-                // enabled, since nothing else consumes a track.
-                if (_activeIsGame && _activeReferenceHwnd != IntPtr.Zero &&
-                    cardItems.Any(vm => vm.NeedsOverlayTrack))
+                // enabled, since nothing else consumes a track. Progress waves never own a clip,
+                // so they skip the track entirely.
+                if (recordsTrack)
                 {
                     trackRecorder = new ToastOverlayTrackRecorder(
                         _logger, TrackSampleIntervalMs(),
-                        AlignRight(), AlignCenterHorizontally(), AlignBottom(), EffectiveGapDipX(), EffectiveGapDipY(),
+                        Horizontal(), AlignBottom(), EffectiveGapDipX(), EffectiveGapDipY(),
                         _activeMonitorScale);
                     _trackRenderScratch = new Dictionary<AchievementToastViewModel, CardRenderScratch>();
                     trackSampleCount = 0;
@@ -2818,7 +3470,7 @@ namespace PlayniteAchievements.Services.UI
                     }
                 }
 
-                SlideInPhysical(window, reveal: visible);
+                var slideInStarted = SlideInPhysical(window, reveal: visible);
 
                 // Start sampling each card's overlay track now, at the slide-in — revealed or not
                 // — so the slide-in animation lands in the tracks (not just the settled toast).
@@ -2883,7 +3535,7 @@ namespace PlayniteAchievements.Services.UI
                         }
                     };
                     trackRenderWatch = renderWatch;
-                    CompositionTarget.Rendering += onTrackSample;
+                    HookFrame(onTrackSample);
 
                     // The ray-burst glow invalidates at its own fixed default rate; sampling above it
                     // stores duplicate ray frames with beat-dependent phase, which plays back as
@@ -2900,6 +3552,8 @@ namespace PlayniteAchievements.Services.UI
                 // mid-flight — on screen and in the recorded track alike.
                 var captureDelayMs = Math.Max(
                     300, (int)Math.Round(_activeSlideInMs) + (2 * SlideSettleBufferMs));
+                // Timed from when the slide-in's clock starts, which a reveal holds for a few frames.
+                await slideInStarted.ConfigureAwait(true);
                 await Task.Delay(captureDelayMs).ConfigureAwait(true);
                 if (_disposed)
                 {
@@ -2921,8 +3575,8 @@ namespace PlayniteAchievements.Services.UI
                 // rather than an observation, so the recorder never waits on the capture to plan a
                 // window.
                 RaiseWaveDisplayed(
-                    cardItems, soundPlayedUtc, surfaceCaptureUtc, soundFilePath, soundFileGain,
-                    soundAlignmentMs, soundPlaybackId);
+                    cardItems, soundPlayedUtc, surfaceCaptureUtc, unlockCaptureUtc, soundFilePath,
+                    soundFileGain, soundAlignmentMs, soundPlaybackId);
 
                 // Layout and placement are final: verify a lone card actually settled on its corner.
                 ReportSettledCornerDrift(window, cardItems);
@@ -2931,21 +3585,32 @@ namespace PlayniteAchievements.Services.UI
                 // so each item's card renders at its final laid-out size. Cards render on the UI
                 // thread (live visuals); the clones and blits run on the thread pool.
                 Task<Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>> toastCompositeTask = null;
+                Task<Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>> delayedCompositeTask = null;
                 if (plan != null && plan.NeedsToastComposite)
                 {
-                    // Deliberately not awaited. The call rasterizes every card synchronously before
-                    // its first await — which is why it has to run here, with the wave settled and
-                    // the window alive — and defers only the blit onto the base frame. Awaiting it
-                    // would park the hold, countdown and slide-out behind a delayed capture and
-                    // leave the toast on screen for the length of the delay.
-                    toastCompositeTask = ComposeWaveWithToastAsync(
-                        plan, window, waveIsTestFire, baseCaptureTask, anchorFramesTask);
+                    // The cards are rasterized synchronously here, with the wave settled and the
+                    // window alive. The blits are deliberately not awaited: awaiting them would
+                    // park the hold, countdown and slide-out behind a delayed capture and leave
+                    // the toast on screen for the length of the delay.
+                    var rendered = RenderWaveToastOverlays(plan, window, waveIsTestFire);
+                    toastCompositeTask = BlitWaveToastOverlaysAsync(
+                        rendered, baseCaptureTask, anchorFramesTask, null,
+                        disposeOverlays: delayedCaptureTask == null);
+                    if (delayedCaptureTask != null)
+                    {
+                        delayedCompositeTask = BlitWaveToastOverlaysAsync(
+                            rendered, delayedCaptureTask, null, toastCompositeTask,
+                            disposeOverlays: true);
+                    }
                 }
 
                 if (plan != null)
                 {
-                    _ = SaveWaveScreenshotsAsync(plan, baseCaptureTask, anchorFramesTask, toastCompositeTask);
+                    _ = SaveWaveScreenshotSetsAsync(
+                        plan, baseCaptureTask, anchorFramesTask, toastCompositeTask,
+                        delayedCaptureTask, delayedCompositeTask);
                     baseCaptureTask = null;
+                    delayedCaptureTask = null;
                     anchorFramesTask = null;
                 }
 
@@ -2956,6 +3621,16 @@ namespace PlayniteAchievements.Services.UI
                 if (!visible && trackRecorder == null)
                 {
                     return;
+                }
+
+                // While the card rests, only its own bounds take clicks; the travel room passes them
+                // to the game. Re-applied if the cards resize during the hold.
+                if (_activeDwmComposed && _activePresenter == null && _activeCardSurface != null)
+                {
+                    ToastWindowSurface.SetHitRegion(window, _activeCardSurface, HitRegionAllowanceDip);
+                    onHoldSurfaceSized = (s, e) =>
+                        ToastWindowSurface.SetHitRegion(window, _activeCardSurface, HitRegionAllowanceDip);
+                    _activeCardSurface.SizeChanged += onHoldSurfaceSized;
                 }
 
                 // Follow the anchor window every rendered frame (smooth while dragging). The anchor
@@ -2981,10 +3656,19 @@ namespace PlayniteAchievements.Services.UI
                             // Ignore transient placement failures (e.g. window closing).
                         }
                     };
-                    CompositionTarget.Rendering += onRendering;
+                    HookFrame(onRendering);
                 }
 
                 var durationMs = EffectiveDurationSeconds() * 1000;
+                // A SAN card plays for its own display time; never cut it short of that.
+                foreach (var sanItem in cardItems)
+                {
+                    if (sanItem.CustomCaptureContent is SanCaptureHost sanDuration)
+                    {
+                        durationMs = Math.Max(durationMs, sanDuration.TotalDurationMs);
+                    }
+                }
+
                 var remainingMs = Math.Max(0, durationMs - captureDelayMs);
                 try
                 {
@@ -3002,7 +3686,38 @@ namespace PlayniteAchievements.Services.UI
                     _logger?.Debug(ex, "Toast countdown animation failed.");
                 }
 
+                // While the cards rest, an animated background plays from a layer of its own and
+                // the wave's own window stands still. A track recorder then samples the cards
+                // from the layers (SampleWaveTracks).
+                var holdWatch = Stopwatch.StartNew();
+                holdLayers = await BeginHoldLayersAsync(
+                    window, items, cardItems, template, needsPerMonitorWindow, holdLayers)
+                    .ConfigureAwait(true);
+                if (_disposed)
+                {
+                    return;
+                }
+
+                if (holdLayers != null)
+                {
+                    // The content layer's bar is the one seen, and picks up where the bar under
+                    // it has got to; a held window's own bar stops there.
+                    AnimateCountdownBars(holdLayers.Content, remainingMs, holdWatch.Elapsed.TotalMilliseconds);
+                    StopCountdownBars(window);
+                }
+
+                // What is left of the hold after building the layers and before handing back.
+                var handBackMs = holdLayers != null ? HoldLayerHandBackMs : 0;
+                remainingMs = Math.Max(0, remainingMs - (int)holdWatch.ElapsedMilliseconds - handBackMs);
                 var endedHidden = await HoldWaveAsync(remainingMs).ConfigureAwait(true);
+                if (holdLayers != null)
+                {
+                    await EndHoldLayersAsync(window, holdLayers, handBackMs).ConfigureAwait(true);
+                    if (_disposed)
+                    {
+                        return;
+                    }
+                }
 
                 // The hold is over, so the bar has reached (or is a skewed frame from) empty;
                 // detach its clock so nothing but the slide animates through the slide-out.
@@ -3010,8 +3725,20 @@ namespace PlayniteAchievements.Services.UI
 
                 if (onRendering != null)
                 {
-                    CompositionTarget.Rendering -= onRendering;
+                    UnhookFrame(onRendering);
                     onRendering = null;
+                }
+
+                // The slide-out moves the card through the travel room, which the region would clip.
+                if (onHoldSurfaceSized != null)
+                {
+                    if (_activeCardSurface != null)
+                    {
+                        _activeCardSurface.SizeChanged -= onHoldSurfaceSized;
+                    }
+
+                    onHoldSurfaceSized = null;
+                    ToastWindowSurface.SetHitRegion(window, null, 0d);
                 }
 
                 // Track sampling keeps running through the slide-out so the exit motion (and any
@@ -3019,13 +3746,26 @@ namespace PlayniteAchievements.Services.UI
                 // played no slide-out on screen, so its tracks simply end at the last sample.
                 if (!endedHidden)
                 {
+                    // Realize the slide-out's motion cache at rest, where it matches the live card,
+                    // a frame before the slide-out starts timing itself.
+                    if (_activePresenter == null)
+                    {
+                        EngageMotionCache(_activeSlideHost, window);
+                    }
+
+                    await WaitForComposedFramesAsync(1, WarmFrameTimeoutMs).ConfigureAwait(true);
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
                     var slideOutMs = SlideOutPhysical(window);
                     await Task.Delay((int)Math.Round(slideOutMs) + SlideSettleBufferMs).ConfigureAwait(true);
                 }
 
                 if (onTrackSample != null)
                 {
-                    CompositionTarget.Rendering -= onTrackSample;
+                    UnhookFrame(onTrackSample);
                     onTrackSample = null;
                     RayAnimationDriver.ClearSamplingFps();
                 }
@@ -3064,20 +3804,33 @@ namespace PlayniteAchievements.Services.UI
                 // Null after the save pipeline takes ownership; disposes the pending captures when
                 // the wave aborts (dispose, exception) before the hand-off.
                 DisposeCaptureTask(baseCaptureTask);
+                DisposeCaptureTask(delayedCaptureTask);
                 DisposeAnchorFramesTask(anchorFramesTask);
 
                 if (onRendering != null)
                 {
-                    CompositionTarget.Rendering -= onRendering;
+                    UnhookFrame(onRendering);
                 }
 
                 if (onTrackSample != null)
                 {
-                    CompositionTarget.Rendering -= onTrackSample;
+                    UnhookFrame(onTrackSample);
+                }
+
+                if (onHoldSurfaceSized != null && _activeCardSurface != null)
+                {
+                    _activeCardSurface.SizeChanged -= onHoldSurfaceSized;
+                }
+
+                if (liveBackdrop != null)
+                {
+                    liveBackdrop.Dispose();
+                    _logger?.Info($"[Toast] Blur: {liveBackdrop.Describe()}");
                 }
 
                 // Unconditional: waves are sequential, so this only ever clears this wave's rate.
                 RayAnimationDriver.ClearSamplingFps();
+                RayAnimationDriver.ClearHeldFps();
 
                 // Finalize and hand the recorded card tracks to the recording service. The raw
                 // pixels are already captured, so this safely outlives window.Close() below.
@@ -3086,13 +3839,23 @@ namespace PlayniteAchievements.Services.UI
                     trackRecorder != null ? cardItems.Where(vm => vm.NeedsFramedClip).ToList() : null);
 
                 StopActiveSlide();
+                StopPresenter();
+                _activeSampleLayers = null;
+                _activeHoldPulse = null;
+                _preHeldPulses = null;
+                _mainRaysHiddenAhead = null;
+                holdLayers?.Dispose();
+                DisposeCaptureContent(cardItems);
                 _activeCardSurface = null;
                 _trackRenderScratch = null;
                 _activeSlideHost = null;
+                _activeMotionHost = null;
                 _activeSlideTransform = null;
                 _activeReferenceHwnd = IntPtr.Zero;
                 _activeIsGame = false;
                 _activeSuppressZOrder = false;
+                _activeDwmComposed = false;
+                _activeEntranceBegun = false;
                 _activeMonitorScale = 1.0;
 
                 try
@@ -3177,21 +3940,24 @@ namespace PlayniteAchievements.Services.UI
         /// </summary>
         private Services.Sound.UnlockSoundPlayback PlayWaveSound(IReadOnlyList<AchievementToastViewModel> wave)
         {
-            var tier = wave?
+            // The card that sets the tier also sets the scope, so its game's or platform's own
+            // pack plays when it has one.
+            var top = wave?
+                .Where(vm => vm.SoundTier != null)
                 .OrderByDescending(vm => vm.SoundTierRank)
-                .Select(vm => vm.SoundTier)
-                .FirstOrDefault(t => t != null);
+                .FirstOrDefault();
+            var tier = top?.SoundTier;
             if (tier == null || _unlockSounds == null)
             {
                 return null;
             }
 
-            var playback = _unlockSounds.Play(tier.Value);
+            var playback = _unlockSounds.Play(tier.Value, top.ProviderKey, top.PlayniteGameId);
 
             // One line per wave, so a field log can tell "sounds off" from "resolution failed"
             // from "file path flowed but export dropped it".
             _logger?.Info(
-                $"[Toast] Wave sound (tier={tier.Value.ToFileBaseName()}): " +
+                $"[Toast] Wave sound (tier={tier.Value.ToFileBaseName()} provider={top.ProviderKey ?? "<none>"} game={top.PlayniteGameId}): " +
                 (playback == null
                     ? "nothing played"
                     : $"source={playback.Sound.Source} file='{playback.FilePath}' volume={playback.Gain:0.00}"));
@@ -3204,6 +3970,9 @@ namespace PlayniteAchievements.Services.UI
                 new List<(AchievementToastViewModel, ScreenshotVariants)>();
 
             public string BaseDirectory { get; set; }
+
+            // The wave's game's own capture folder, saved into as is; null uses BaseDirectory\Game.
+            public string GameDirectory { get; set; }
 
             // Filename suffixes snapshotted from settings at plan-build time so the
             // fire-and-forget save uses the values as of capture. Null means no suffix.
@@ -3242,9 +4011,14 @@ namespace PlayniteAchievements.Services.UI
                 return null;
             }
 
+            // The screenshots master switch is ANDed into each variant by the policy below (the
+            // game's own when it has capture settings).
+            // A game with its own capture folder saves straight into it and needs no global folder.
             var persisted = ResolveEffectiveScreenshotSettings();
+            var gameData = LoadGameData(first.PlayniteGameId);
+            var gameDir = gameData?.CaptureOverride?.CaptureDirectory;
             var baseDir = persisted?.UnlockScreenshotDirectory;
-            if (persisted?.EnableUnlockScreenshots != true || string.IsNullOrWhiteSpace(baseDir))
+            if (persisted == null || (string.IsNullOrWhiteSpace(baseDir) && string.IsNullOrWhiteSpace(gameDir)))
             {
                 return null;
             }
@@ -3253,14 +4027,18 @@ namespace PlayniteAchievements.Services.UI
             // unlock — re-capturing a moment is the point of the shortcut. Opting into the test
             // folder diverts it to a shared "Test" subfolder the capture library hides, which is
             // what makes the shortcut usable for throwaway testing instead.
-            if (first.IsTestFire && (_settings?.Persisted?.EnableCaptureTestFolder ?? false))
+            if (first.IsTestFire && persisted.EnableCaptureTestFolder)
             {
-                baseDir = System.IO.Path.Combine(baseDir, UnlockScreenshotService.TestFolderName);
+                baseDir = System.IO.Path.Combine(
+                    string.IsNullOrWhiteSpace(baseDir) ? gameDir : baseDir,
+                    UnlockScreenshotService.TestFolderName);
+                gameDir = null;
             }
 
             var plan = new WaveScreenshotPlan
             {
                 BaseDirectory = baseDir,
+                GameDirectory = gameDir,
                 CleanSuffix = NormalizeSuffix(persisted.UnlockScreenshotSuffixClean),
                 WithToastSuffix = NormalizeSuffix(persisted.UnlockScreenshotSuffixWithToast),
                 FramedSuffix = NormalizeSuffix(persisted.UnlockScreenshotSuffixFramed),
@@ -3268,13 +4046,16 @@ namespace PlayniteAchievements.Services.UI
             foreach (var vm in wave)
             {
                 // Each variant is gated independently by its own per-variant rarity threshold and
-                // completion bypass. The policy ANDs the EnableUnlockScreenshots master switch into
-                // each variant flag.
+                // completion bypass; a retrigger skips the thresholds. The policy ANDs the
+                // screenshots master switch into each variant flag. A wave never mixes games, so
+                // the first item's game data serves all.
                 var variants = UnlockScreenshotVariantPolicy.Resolve(
                     vm.Rarity,
                     vm.IsGameCompleted || vm.IsCompletionAchievement || vm.IsCapstone,
                     vm.ProviderKey,
-                    persisted);
+                    persisted,
+                    gameData,
+                    bypassRarity: vm.IsTestFire);
 
                 if (variants != ScreenshotVariants.None)
                 {
@@ -3372,7 +4153,27 @@ namespace PlayniteAchievements.Services.UI
 
                     var size = ResolutionCapMath.Apply(client.ClientW, client.ClientH, capHeight, evenDimensions: true);
                     var timer = System.Diagnostics.Stopwatch.StartNew();
-                    track.FrameChrome = _frameCompositor.RenderChrome(template, vm, size.Width, size.Height);
+
+                    // Animated frame images play in the clip from their first frame (the keyframe
+                    // is for screenshots), so the chrome is drawn over time during the export and
+                    // its first moment is the still it falls back to.
+                    var timelines = vm.FrameAnimationTimelines();
+                    if (timelines.Count > 0)
+                    {
+                        track.FrameChrome = RenderFrameChromeAt(template, vm, size.Width, size.Height, 0);
+                        track.FrameChromeAnimation = new FrameChromeAnimation(
+                            timelines,
+                            timeMs => dispatcher.Invoke(
+                                () => RenderFrameChromeAt(template, vm, size.Width, size.Height, timeMs),
+                                DispatcherPriority.Background,
+                                System.Threading.CancellationToken.None,
+                                TimeSpan.FromSeconds(30)));
+                    }
+                    else
+                    {
+                        track.FrameChrome = _frameCompositor.RenderChrome(template, vm, size.Width, size.Height);
+                    }
+
                     _logger?.Debug(
                         $"[Recording] Frame chrome for '{track.AchievementName}' at {size.Width}x{size.Height}: " +
                         $"{(track.FrameChrome != null ? "rendered" : "failed")} in {timer.ElapsedMilliseconds}ms.");
@@ -3382,11 +4183,51 @@ namespace PlayniteAchievements.Services.UI
         }
 
         /// <summary>
-        /// Saves all requested screenshot variants for a wave. Starts on the UI thread
-        /// (fire-and-forget from the toast pipeline): framed composites render on the dispatcher
-        /// at Background priority so the toast animation stays smooth, and all PNG/file I/O is
-        /// offloaded to the thread pool. Owns disposal of the base capture and every per-item
-        /// with-notification composite.
+        /// Draws the frame's chrome <paramref name="timeMs"/> into a framed clip, with its
+        /// animated images at that point of their loops. UI thread.
+        /// </summary>
+        private FrameChromeImage RenderFrameChromeAt(
+            DataTemplate template, AchievementToastViewModel vm, int width, int height, long timeMs)
+        {
+            vm.FrameAnimationTimeMs = timeMs;
+            try
+            {
+                return _frameCompositor.RenderChrome(template, vm, width, height);
+            }
+            finally
+            {
+                vm.FrameAnimationTimeMs = null;
+            }
+        }
+
+        /// <summary>
+        /// Saves a wave's capture sets in order: the only or unlock set, then the delayed set when
+        /// the wave has one. The second save starts after the first has written its files, so the
+        /// first set takes the normal file names and the second the duplicate names.
+        /// </summary>
+        private async Task SaveWaveScreenshotSetsAsync(
+            WaveScreenshotPlan plan,
+            Task<System.Drawing.Bitmap> baseCaptureTask,
+            Task<Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>> anchorFramesTask,
+            Task<Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>> toastCompositeTask,
+            Task<System.Drawing.Bitmap> delayedCaptureTask,
+            Task<Dictionary<AchievementToastViewModel, System.Drawing.Bitmap>> delayedCompositeTask)
+        {
+            await SaveWaveScreenshotsAsync(plan, baseCaptureTask, anchorFramesTask, toastCompositeTask)
+                .ConfigureAwait(true);
+            if (delayedCaptureTask != null)
+            {
+                await SaveWaveScreenshotsAsync(plan, delayedCaptureTask, null, delayedCompositeTask)
+                    .ConfigureAwait(true);
+            }
+        }
+
+        /// <summary>
+        /// Saves all requested screenshot variants for one capture set of a wave. Starts on the UI
+        /// thread: framed composites render on the dispatcher at Background priority so the toast
+        /// animation stays smooth, and all PNG/file I/O is offloaded to the thread pool. Owns
+        /// disposal of the base capture and every per-item with-notification composite. Completes
+        /// once the files are written.
         /// </summary>
         private async Task SaveWaveScreenshotsAsync(
             WaveScreenshotPlan plan,
@@ -3488,7 +4329,7 @@ namespace PlayniteAchievements.Services.UI
                 baseBitmap = null;
                 toastByVm = null;
                 anchorFrames = null;
-                _ = Task.Run(() =>
+                await Task.Run(() =>
                 {
                     try
                     {
@@ -3503,7 +4344,8 @@ namespace PlayniteAchievements.Services.UI
                                 _screenshotService.Save(
                                     itemClean, baseDir, vm.ProviderKey, vm.GameName, vm.AchievementName,
                                     vm.AchievementNumber, vm.TotalCount,
-                                    plan.CleanSuffix);
+                                    plan.CleanSuffix,
+                                    plan.GameDirectory);
                             }
 
                             if ((item.Variants & ScreenshotVariants.WithToast) != 0 &&
@@ -3512,7 +4354,8 @@ namespace PlayniteAchievements.Services.UI
                                 _screenshotService.Save(
                                     toastShot, baseDir, vm.ProviderKey, vm.GameName, vm.AchievementName,
                                     vm.AchievementNumber, vm.TotalCount,
-                                    plan.WithToastSuffix);
+                                    plan.WithToastSuffix,
+                                    plan.GameDirectory);
                             }
 
                             if (framedByVm.TryGetValue(vm, out var framed))
@@ -3520,7 +4363,8 @@ namespace PlayniteAchievements.Services.UI
                                 _screenshotService.Save(
                                     framed, baseDir, vm.ProviderKey, vm.GameName, vm.AchievementName,
                                     vm.AchievementNumber, vm.TotalCount,
-                                    plan.FramedSuffix);
+                                    plan.FramedSuffix,
+                                    plan.GameDirectory);
                             }
                         }
 
@@ -3544,7 +4388,7 @@ namespace PlayniteAchievements.Services.UI
                         DisposeAll(toasts);
                         DisposeAll(frames);
                     }
-                });
+                }).ConfigureAwait(true);
             }
             catch (Exception ex)
             {
@@ -3742,9 +4586,9 @@ namespace PlayniteAchievements.Services.UI
             TryPlacePhysical(window, false, out _);
         }
 
-        private bool AlignRight()
+        private ToastHorizontalAlignment Horizontal()
         {
-            return _activePosition == ToastScreenCorner.TopRight || _activePosition == ToastScreenCorner.BottomRight;
+            return _activePosition.Horizontal();
         }
 
         private bool AlignCenterHorizontally()
@@ -3755,21 +4599,42 @@ namespace PlayniteAchievements.Services.UI
 
         private bool AlignBottom()
         {
-            return _activePosition == ToastScreenCorner.BottomLeft ||
-                _activePosition == ToastScreenCorner.BottomRight ||
-                _activePosition == ToastScreenCorner.BottomCenter;
+            return _activePosition.IsBottom();
         }
 
         // The window-edge gap in DIPs on each axis: the visible-body gap (CornerGapDip) less the
         // room the stack reserves on the edge the active corner sits against, so the body sits a
-        // constant distance from the corner whatever the template reserves there.
+        // constant distance from the corner whatever the template reserves there. A centered
+        // position sits against neither horizontal edge, so it has no horizontal gap.
         private double EffectiveGapDipX()
         {
-            return CornerGapDip - (AlignRight() ? _activeCardInset.Right : _activeCardInset.Left);
+            if (_activeUsesCustomCapture && _activeLiveCorner.HasValue)
+            {
+                // The live window sat flush against the work area, so the gap is only what the work
+                // area gave up on that side (the taskbar), in this wave's DIPs.
+                return Horizontal() == ToastHorizontalAlignment.Center
+                    ? 0
+                    : _activeLiveGapPhysX / Math.Max(1.0, _activeMonitorScale);
+            }
+
+            switch (Horizontal())
+            {
+                case ToastHorizontalAlignment.Right:
+                    return CornerGapDip - _activeCardInset.Right;
+                case ToastHorizontalAlignment.Center:
+                    return 0;
+                default:
+                    return CornerGapDip - _activeCardInset.Left;
+            }
         }
 
         private double EffectiveGapDipY()
         {
+            if (_activeUsesCustomCapture && _activeLiveCorner.HasValue)
+            {
+                return _activeLiveGapPhysY / Math.Max(1.0, _activeMonitorScale);
+            }
+
             return CornerGapDip - (AlignBottom() ? _activeCardInset.Bottom : _activeCardInset.Top);
         }
 
@@ -3817,9 +4682,9 @@ namespace PlayniteAchievements.Services.UI
             var renderScale = ToastWindowPlacer.RenderScale(window);
             var placed = ToastWindowPlacer.PositionPhysical(
                 window, _activeCardSurface, SlideOffsetDipX(), SlideOffsetDipY(),
-                anchorPhys, renderScale, _activeMonitorScale, AlignRight(), AlignBottom(),
+                anchorPhys, renderScale, _activeMonitorScale, Horizontal(), AlignBottom(),
                 EffectiveGapDipX(), EffectiveGapDipY(),
-                measure, ref _placementCorrection, out outcome);
+                measure, ref _placementCorrection, out outcome, _activeSlideHost);
             LogPlacementAnomaly(window, anchorPhys, renderScale, outcome);
 
             // Keep the toast directly above the game window in the z-order (not owned, so the game is
@@ -3831,6 +4696,8 @@ namespace PlayniteAchievements.Services.UI
                 ToastWindowPlacer.SetZOrderAbove(window, _activeReferenceHwnd);
             }
 
+            // A presented wave's thumbnail window takes the new rectangle and z-order in the same pass.
+            UpdatePresenter();
             return placed;
         }
 
@@ -4019,15 +4886,49 @@ namespace PlayniteAchievements.Services.UI
             }
         }
 
-        // Physical-pixel slide for the in-game path: the window is positioned by SetWindowPos, so the
-        // WPF Window.Top animation can't be used. The physical Y is interpolated using the easing and
-        // duration authored in the themeable slide storyboards (SlideIn/SlideOutStoryboardKey); these
-        // are only the fallbacks used when a theme defines no slide storyboard.
-        private const double SlideOvershootAmplitude = 0.35;
-        private const int SlideInDurationMs = 240;
-        private const int SlideOutDurationMs = 200;
+        // Fallback slide timing, used when no slide storyboard resolves and as the base a style motion
+        // scales. The bundled storyboards in NotificationResources.xaml carry the same values. A sine
+        // ease without overshoot spreads the travel across the slide, so a frame DWM presents late
+        // shows a small step rather than a jump (tools/capture-harness/README.md, "Under load, the
+        // curve is the lever").
+        private const int SlideInDurationMs = 300;
+        private const int SlideOutDurationMs = 250;
         // Extra travel beyond the card height so the card fully clears the screen edge in and out.
         private const double SlideTravelPaddingDip = 40d;
+        // How far past the card surface's bounds the hold's hit region reaches, for theme effects
+        // drawn outside them. The bundled template keeps its glow inside the surface.
+        private const double HitRegionAllowanceDip = 16d;
+        // The bundled toast template's card CornerRadius, which the saved outputs' blur follows.
+        private const double ToastCardCornerRadiusDip = 8d;
+
+        /// <summary>
+        /// Where a blurred card sits inside its item container (the element the screenshot and the
+        /// clip render) and how far its blur reaches, for the blur those outputs draw under it; null
+        /// when the container has no size.
+        /// </summary>
+        private static ToastBlurPatch CreateBlurPatch(FrameworkElement container, AchievementToastViewModel vm)
+        {
+            if (container == null || container.RenderSize.Width <= 0 || container.RenderSize.Height <= 0)
+            {
+                return null;
+            }
+
+            var size = container.RenderSize;
+            var inset = ToastSurfaceFactory.MeasureCardInset(container);
+            var width = size.Width - inset.Left - inset.Right;
+            var height = size.Height - inset.Top - inset.Bottom;
+            if (width <= 0 || height <= 0)
+            {
+                return null;
+            }
+
+            return new ToastBlurPatch(
+                new System.Drawing.RectangleF(
+                    (float)(inset.Left / size.Width), (float)(inset.Top / size.Height),
+                    (float)(width / size.Width), (float)(height / size.Height)),
+                (float)(ToastCardCornerRadiusDip / size.Width),
+                vm.BlurReachPhys);
+        }
 
         /// <summary>
         /// What the slide animates: the translate in the slide host's transform group. Everything is
@@ -4112,6 +5013,13 @@ namespace PlayniteAchievements.Services.UI
         // an expensive first paint short and hand the remainder back to the slide's first frame, which is
         // the whole defect. It only costs latency in a pathological case where frames stop entirely.
         private const int WarmFrameCount = 2;
+        // Composed frames a held motion start is given to reach DWM before a DWM-composed window is
+        // uncloaked: the UI thread runs at most a frame ahead of the render thread, so three is past
+        // the frame that presents the start.
+        private const int RevealHoldFrames = 3;
+        // Composed frames after Show before a cloaked DWM window's card may draw: the recorded flash
+        // spanned the first two frames after Show, before the cloak took hold.
+        private const int CloakSettleFrames = 3;
         private const int WarmFrameTimeoutMs = 150;
         // Frame period assumed when the anchor monitor's refresh rate can't be read (60 Hz).
         private const double FallbackFramePeriodMs = 1000d / 60d;
@@ -4140,9 +5048,9 @@ namespace PlayniteAchievements.Services.UI
         }
 
         private static readonly IEasingFunction DefaultSlideInEase =
-            new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = SlideOvershootAmplitude };
+            ToastMotionStoryboardFactory.MotionEase(entering: true, feel: null);
         private static readonly IEasingFunction DefaultSlideOutEase =
-            new CubicEase { EasingMode = EasingMode.EaseIn };
+            ToastMotionStoryboardFactory.MotionEase(entering: false, feel: null);
 
         /// <summary>
         /// Per-frame bookkeeping for one <c>CompositionTarget.Rendering</c> subscription: hands the
@@ -4235,27 +5143,112 @@ namespace PlayniteAchievements.Services.UI
         /// A unrevealed wave slides without revealing: the motion is what the overlay track records,
         /// so the composited clip shows the same slide-in a visible notification would.
         /// </summary>
-        private void SlideInPhysical(Window window, bool reveal)
+        private Task SlideInPhysical(Window window, bool reveal)
         {
             if (window == null)
             {
-                return;
+                return Task.CompletedTask;
             }
 
-            if (reveal)
+            if (reveal && !_activeDwmComposed)
             {
                 window.Opacity = 1;
             }
 
+            // A DWM-composed window is revealed by uncloaking, which DWM applies at once to whatever
+            // the window last presented, while WPF presents on its own render thread. So its
+            // entrance began held at its start before the warm-up (BeginEntrance), and its clock
+            // only runs once the window is uncloaked. Opacity on a layered window changes in the
+            // same render as the motion and needs no hold.
+            if (reveal && _activeDwmComposed)
+            {
+                if (!_activeEntranceBegun)
+                {
+                    BeginEntrance(window, holdAtStart: true);
+                }
+
+                _activeEntranceBegun = false;
+                return RevealAtMotionStart(window);
+            }
+
+            BeginEntrance(window, holdAtStart: false);
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Places the window and starts the entrance, optionally held at its start until
+        /// <see cref="_releaseHeldSlide"/> runs.
+        /// </summary>
+        private void BeginEntrance(Window window, bool holdAtStart)
+        {
             // The window is already at the resting corner and stays there for the whole slide; only the
             // card moves. Place once here so the slide starts from a settled position.
             PlaceWindow(window);
+            _activeEntranceBegun = holdAtStart;
 
-            var distance = SlideDistanceDip(window);
-            var from = SlideFromBottom() ? distance : -distance;
-            RunSlideStoryboard(
-                _activeSlideInStoryboard, from, 0d, DefaultSlideInEase, _activeSlideInMs,
-                _activeSlideInTravels, "in");
+            if (_activeMotionPlan != null)
+            {
+                RunStyleMotion(window, _activeMotionPlan.Entrance, entering: true, _activeSlideInMs, "in", holdAtStart);
+            }
+            else
+            {
+                var distance = SlideDistanceDip(window);
+                var from = SlideFromBottom() ? distance : -distance;
+                RunSlideStoryboard(
+                    _activeSlideInStoryboard, from, 0d, DefaultSlideInEase, _activeSlideInMs,
+                    _activeSlideInTravels, "in", holdAtStart);
+            }
+        }
+
+        /// <summary>
+        /// Uncloaks a DWM-composed window once its held motion start has been presented, then starts
+        /// the motion's clock. WPF's UI thread runs at most a frame ahead of its render thread, so by
+        /// the third composed frame after the motion began, the start pose is what DWM holds for the
+        /// window. A motion that ran instantly has nothing held and simply reveals the card at rest.
+        /// </summary>
+        private Task RevealAtMotionStart(Window window)
+        {
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var ticks = new RenderTickCounter();
+            EventHandler tick = null;
+            tick = (s, e) =>
+            {
+                if (!ticks.TryAdvance(e, out _) || ticks.Frames < RevealHoldFrames)
+                {
+                    return;
+                }
+
+                UnhookFrame(tick);
+                try
+                {
+                    if (ReferenceEquals(_activeWindow, window))
+                    {
+                        if (_activePresenter != null)
+                        {
+                            // The window stays cloaked; its thumbnail is what appears, at the
+                            // motion's held start.
+                            _activePresenter.Reveal();
+                            UpdatePresenter();
+                        }
+                        else
+                        {
+                            ToastWindowSurface.SetCloaked(window, false);
+                        }
+
+                        var release = _releaseHeldSlide;
+                        _releaseHeldSlide = null;
+                        release?.Invoke();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Debug(ex, "Toast reveal at motion start failed.");
+                }
+
+                started.TrySetResult(true);
+            };
+            HookFrame(tick);
+            return started.Task;
         }
 
         // Returns the slide-out duration (ms) so the caller waits exactly that long; 0 if it didn't run.
@@ -4266,12 +5259,159 @@ namespace PlayniteAchievements.Services.UI
                 return 0;
             }
 
+            if (_activeMotionPlan != null)
+            {
+                RunStyleMotion(window, _activeMotionPlan.Exit, entering: false, _activeSlideOutMs, "out");
+                return _activeSlideOutMs;
+            }
+
             var distance = SlideDistanceDip(window);
             var to = SlideFromBottom() ? distance : -distance;
             RunSlideStoryboard(
                 _activeSlideOutStoryboard, 0d, to, DefaultSlideOutEase, _activeSlideOutMs,
                 _activeSlideOutTravels, "out");
             return _activeSlideOutMs;
+        }
+
+        /// <summary>
+        /// Runs one entrance or exit chosen on the style, through the same storyboard path a theme
+        /// slide takes. The properties the motion animates are first given, as local values, where
+        /// the card belongs once it is over, for the same reason <see cref="RunSlideStoryboard"/>
+        /// seeds the translate's Y: stopping the storyboard reverts to the local value, and an exit
+        /// must leave the card off screen or transparent rather than back at rest.
+        /// </summary>
+        private void RunStyleMotion(
+            Window window, ToastMotion motion, bool entering, double durationMs, string label, bool holdAtStart = false)
+        {
+            var offset = ToastMotionStoryboardFactory.TravelOffset(
+                motion, _activePosition, SlideDistanceDip(window), SlideDistanceDipX(window));
+            var storyboard = ToastMotionStoryboardFactory.Build(
+                motion, entering, _activeMotionPlan.Feel, durationMs, offset);
+
+            var host = MotionHost();
+            var transform = _activeSlideTransform;
+            var scale = SlideHostScale();
+            var fades = motion == ToastMotion.Fade || motion == ToastMotion.Zoom;
+
+            // Base values where the card rests once the motion is over: an exit leaves it off
+            // screen or transparent rather than back at rest.
+            Action seedRest = () =>
+            {
+                transform.X = entering ? 0d : offset.X;
+                host.Opacity = !entering && fades ? 0d : 1d;
+                if (scale != null)
+                {
+                    var restScale = !entering && motion == ToastMotion.Zoom
+                        ? ToastMotionStoryboardFactory.ZoomFromScale
+                        : 1d;
+                    scale.ScaleX = restScale;
+                    scale.ScaleY = restScale;
+                }
+            };
+
+            // A held entrance seeds its start instead, for the reason RunSlideStoryboard does.
+            var seedStart = entering && holdAtStart;
+            if (host != null && transform != null)
+            {
+                if (seedStart)
+                {
+                    transform.X = offset.X;
+                    host.Opacity = fades ? 0d : 1d;
+                    if (scale != null)
+                    {
+                        var startScale = motion == ToastMotion.Zoom ? ToastMotionStoryboardFactory.ZoomFromScale : 1d;
+                        scale.ScaleX = startScale;
+                        scale.ScaleY = startScale;
+                    }
+                }
+                else
+                {
+                    seedRest();
+                }
+
+                if (motion == ToastMotion.Zoom)
+                {
+                    PivotScaleOnCard(host);
+                }
+            }
+
+            var travels = ToastMotionStoryboardFactory.Travels(motion);
+            RunSlideStoryboard(
+                storyboard, entering ? offset.Y : 0d, entering ? 0d : offset.Y, DefaultSlideInEase,
+                storyboard == null ? 0d : durationMs, travels, label, holdAtStart);
+
+            if (seedStart && host != null && transform != null)
+            {
+                if (_runningSlideStoryboard == null)
+                {
+                    // Nothing is animating (an instant or failed motion): the card goes straight to rest.
+                    seedRest();
+                }
+                else
+                {
+                    var restoreY = _restoreRestBase;
+                    _restoreRestBase = () =>
+                    {
+                        restoreY?.Invoke();
+                        seedRest();
+                    };
+                }
+            }
+        }
+
+        /// <summary>
+        /// The element the entrance and exit animate: the presenter's stand-in when the wave has
+        /// one, otherwise the card's own host.
+        /// </summary>
+        private FrameworkElement MotionHost()
+        {
+            return _activeMotionHost ?? _activeSlideHost;
+        }
+
+        /// <summary>The scale at index 0 of the slide host's transform group, or null.</summary>
+        private ScaleTransform SlideHostScale()
+        {
+            var host = MotionHost();
+            return (host?.RenderTransform as TransformGroup)?.Children.Count > 0
+                ? ((TransformGroup)host.RenderTransform).Children[0] as ScaleTransform
+                : null;
+        }
+
+        /// <summary>
+        /// Puts the host's scale pivot on the card's center. The host is centered on by default,
+        /// which is the card itself unless travel room was reserved for a slide on the other end
+        /// of the wave; then the room would pull the pivot off the card. Clip export scales about
+        /// the card's center, so this also keeps the clip and the screen in agreement.
+        /// </summary>
+        private void PivotScaleOnCard(FrameworkElement host)
+        {
+            var card = _activeCardSurface;
+            if (card == null || host.ActualWidth <= 0 || host.ActualHeight <= 0)
+            {
+                return;
+            }
+
+            try
+            {
+                // A stand-in host does not contain the card and may already hold the motion's
+                // start; the card's own host has the same layout slot and no transform.
+                var reference = ReferenceEquals(host, _activeMotionHost) && _activeSlideHost != null
+                    ? _activeSlideHost
+                    : host;
+                if (reference.ActualWidth <= 0 || reference.ActualHeight <= 0)
+                {
+                    return;
+                }
+
+                var center = card.TranslatePoint(
+                    new Point(card.ActualWidth / 2d, card.ActualHeight / 2d), reference);
+                host.RenderTransformOrigin = new Point(
+                    center.X / reference.ActualWidth, center.Y / reference.ActualHeight);
+            }
+            catch (InvalidOperationException)
+            {
+                // The card is not under the host (teardown); the default center pivot stays.
+            }
         }
 
         /// <summary>
@@ -4332,6 +5472,22 @@ namespace PlayniteAchievements.Services.UI
         /// </summary>
         private void ResolveWaveSlideTiming()
         {
+            // A style motion replaces the theme storyboards. Its storyboards are built at the slide
+            // itself, because their travel depends on the laid-out card.
+            var plan = _activeMotionPlan;
+            if (plan != null)
+            {
+                _activeSlideInStoryboard = null;
+                _activeSlideOutStoryboard = null;
+                _activeSlideInMs = ToastMotionStoryboardFactory.DurationMs(
+                    plan.Entrance, SlideInDurationMs, plan.SpeedScale);
+                _activeSlideOutMs = ToastMotionStoryboardFactory.DurationMs(
+                    plan.Exit, SlideOutDurationMs, plan.SpeedScale);
+                _activeSlideInTravels = ToastMotionStoryboardFactory.Travels(plan.Entrance);
+                _activeSlideOutTravels = ToastMotionStoryboardFactory.Travels(plan.Exit);
+                return;
+            }
+
             _activeSlideInStoryboard = ResolveSlideStoryboard(
                 AchievementToastTemplateResolver.SlideInStoryboardKey, SlideInDurationMs,
                 out _activeSlideInMs, out _activeSlideInTravels);
@@ -4424,14 +5580,15 @@ namespace PlayniteAchievements.Services.UI
         /// This is a real WPF animation rather than a per-frame interpolation. It advances at whatever
         /// rate WPF composes at and at sub-pixel precision, where the previous per-frame
         /// <c>SetWindowPos</c> both cost a window move every frame and quantised to whole physical
-        /// pixels. <see cref="_activeSlideTick"/> is attached purely to count frames for the diagnostic.
+        /// pixels. <see cref="_activeSlideTick"/> seeks it to the real clock each frame (see
+        /// <see cref="DriveSlideByClock"/>) and counts frames for the diagnostic.
         /// </summary>
         private void RunSlideStoryboard(
             Storyboard authored, double fromDip, double toDip, IEasingFunction fallbackEase,
-            double durationMs, bool travels, string label)
+            double durationMs, bool travels, string label, bool holdAtStart = false)
         {
             StopActiveSlide();
-            var host = _activeSlideHost;
+            var host = MotionHost();
             var transform = _activeSlideTransform;
             if (host == null || transform == null)
             {
@@ -4457,21 +5614,23 @@ namespace PlayniteAchievements.Services.UI
                 // Reported too: a theme authoring a zero duration gets a snap rather than a slide,
                 // which is worth seeing in the log instead of an absent line.
                 _activeSlideTicks = new RenderTickCounter();
+                ReleaseMotionCache(host);
                 ReportActiveSlide("instant");
                 return;
             }
 
-            var storyboard = BuildSlideStoryboard(authored, host, fromDip, toDip, fallbackEase, durationMs);
+            var storyboard = AnimationFrameRate.Apply(
+                BuildSlideStoryboard(authored, host, fromDip, toDip, fallbackEase, durationMs));
             if (storyboard == null)
             {
                 transform.Y = restDip;
                 _activeSlideTicks = new RenderTickCounter();
+                ReleaseMotionCache(host);
                 ReportActiveSlide("instant");
                 return;
             }
 
-            // Counting only. The slide no longer needs a per-frame callback to move anything, but the
-            // cadence it achieved is the number this change is judged on, so it is still measured.
+            // The cadence the slide achieved is measured per frame alongside the clock drive below.
             // How far the card actually moved, watched per frame. A storyboard that resolves to no
             // property animates nothing and does NOT throw, so without this a slide that never moved is
             // indistinguishable in the log from one that ran perfectly — which is exactly how a target
@@ -4480,11 +5639,69 @@ namespace PlayniteAchievements.Services.UI
             var minY = double.MaxValue;
             var maxY = double.MinValue;
             _activeSlideMovedDip = 0d;
+
+            // The storyboard is paused once begun and seeked here every frame to the real time since
+            // Begin, rather than advancing on WPF's predicted frame time. On a monitor with headroom
+            // the two disagree by a few milliseconds frame to frame, which at the slide's peak speed
+            // is several pixels of uneven step; SlideCadenceProbe --truth measured the on-screen
+            // residual falling from 7.4 to 1.9 DIP idle, and equal under GPU load. Once the real
+            // time passes the slide's duration the storyboard resumes from there, so it finishes and
+            // raises Completed exactly as a free-running one does.
+            var clock = new Stopwatch();
+            var driving = false;
+            // Held at its start (paused at zero by Begin and Pause below) until released; the
+            // frames before that are not the slide's, so they are neither driven nor counted.
+            var held = holdAtStart;
+            var tickFailed = false;
+            // What the presenter shows of this slide between UI frames (SampleMotionTrack).
+            ToastThumbnailPresenter.MotionTrack track = null;
+            var trackMisses = 0;
             EventHandler tick = (s, e) =>
             {
-                if (!ticks.TryAdvance(e, out _))
+                if (held || !ticks.TryAdvance(e, out _))
                 {
                     return;
+                }
+
+                if (driving)
+                {
+                    try
+                    {
+                        // At its end the card shows its rest, so the base values can return there too.
+                        var elapsed = clock.Elapsed;
+                        if (elapsed.TotalMilliseconds >= durationMs)
+                        {
+                            RestoreRestBase();
+                        }
+
+                        driving = DriveSlideByClock(storyboard, host, elapsed, durationMs);
+
+                        // The track must be where the storyboard is. Twice in a row, since WPF can
+                        // show the base value in place of the animated one for a single frame.
+                        if (track != null && driving)
+                        {
+                            if (track.Agrees(elapsed.TotalMilliseconds, PresentedMotion(), host.Opacity))
+                            {
+                                trackMisses = 0;
+                            }
+                            else if (++trackMisses >= 2)
+                            {
+                                track = null;
+                                EndMotionTrack();
+                                _logger?.Info(
+                                    $"[Toast] Presenter: the {label} motion's track left the storyboard " +
+                                    $"at {elapsed.TotalMilliseconds:0} ms; the UI thread steps it.");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!tickFailed)
+                        {
+                            tickFailed = true;
+                            _logger?.Debug(ex, "Toast slide tick failed.");
+                        }
+                    }
                 }
 
                 var y = transform.Y;
@@ -4508,14 +5725,64 @@ namespace PlayniteAchievements.Services.UI
             // or invalidates stands down so the slide gets the whole frame budget. Completed
             // releases it at the slide's natural end (attached before Begin — later subscribers
             // never reach the running clock); StopActiveSlide backstops every cut-short path.
-            _activeSlideQuiet = new SlideQuietScope(host);
-            storyboard.Completed += (s, e) => DisposeSlideQuiet();
+            _activeSlideQuiet = new SlideQuietScope(host, _activeWindow, _activeSlideHost, _activePresenter == null);
+            storyboard.Completed += (s, e) =>
+            {
+                // Sampling the motion track seeks the storyboard close to its end, and WPF then
+                // raises Completed on a later tick. A driven storyboard reaches its real end only
+                // once the clock has run the duration.
+                if (driving && clock.Elapsed.TotalMilliseconds < durationMs)
+                {
+                    return;
+                }
 
-            transform.Y = restDip;
-            CompositionTarget.Rendering += tick;
+                DisposeSlideQuiet();
+                if (ReferenceEquals(_runningSlideStoryboard, storyboard))
+                {
+                    EndMotionTrack();
+                }
+            };
+
+            // A held entrance seeds its START instead, until it reaches its end. Recorded in Playnite:
+            // for a frame after Begin/Pause and again at the first seek, WPF can drop the animated
+            // value and show the base value, which at rest flashed the whole card at its corner
+            // before the slide (the reveal trace read y=0 on exactly those frames). With the start
+            // as the base, such a frame shows the pose already on screen.
+            transform.Y = holdAtStart ? fromDip : restDip;
+            if (holdAtStart)
+            {
+                _restoreRestBase = () => transform.Y = restDip;
+            }
+
+            HookFrame(tick);
             try
             {
                 storyboard.Begin(host, isControllable: true);
+                try
+                {
+                    storyboard.Pause(host);
+                    driving = true;
+                    track = SampleMotionTrack(storyboard, host, durationMs, clock);
+                    _activePresenter?.PlayTrack(track);
+                    if (held)
+                    {
+                        _releaseHeldSlide = () =>
+                        {
+                            held = false;
+                            clock.Start();
+                        };
+                    }
+                    else
+                    {
+                        clock.Start();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Free-running on WPF's own clock is the slide as it always ran, and cannot be held.
+                    held = false;
+                    _logger?.Debug(ex, "Toast slide could not be clock-driven; running free.");
+                }
             }
             catch (Exception ex)
             {
@@ -4523,11 +5790,48 @@ namespace PlayniteAchievements.Services.UI
                 // tree. Land the card where the slide would have left it rather than mid-travel.
                 _logger?.Debug(ex, "Toast slide storyboard failed to start; snapping to the slide's end.");
                 DisposeSlideQuiet();
-                CompositionTarget.Rendering -= tick;
+                UnhookFrame(tick);
                 _activeSlideTick = null;
                 _runningSlideStoryboard = null;
+                RestoreRestBase();
                 transform.Y = restDip;
                 ReportActiveSlide("failed");
+            }
+        }
+
+        /// <summary>
+        /// One frame of a clock-driven slide: seeks the paused storyboard to <paramref name="elapsed"/>,
+        /// or, once that reaches <paramref name="durationMs"/>, seeks to the duration and resumes it so
+        /// the storyboard completes on its own. Returns whether the slide is still being driven. Any
+        /// failure resumes the storyboard, which then simply runs free.
+        /// </summary>
+        private bool DriveSlideByClock(Storyboard storyboard, FrameworkElement host, TimeSpan elapsed, double durationMs)
+        {
+            try
+            {
+                var duration = TimeSpan.FromMilliseconds(durationMs);
+                var done = elapsed >= duration;
+                storyboard.SeekAlignedToLastTick(host, done ? duration : elapsed, TimeSeekOrigin.BeginTime);
+                if (done)
+                {
+                    storyboard.Resume(host);
+                }
+
+                return !done;
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, "Toast slide clock drive failed; running free.");
+                try
+                {
+                    storyboard.Resume(host);
+                }
+                catch
+                {
+                    // The slide's own stop and quiet-scope backstops still settle the card.
+                }
+
+                return false;
             }
         }
 
@@ -4613,7 +5917,7 @@ namespace PlayniteAchievements.Services.UI
                 var renderScale = ToastWindowPlacer.RenderScale(window);
                 var measured = ToastWindowPlacer.TryMeasureCardPhysical(
                     window, _activeCardSurface, renderScale, SlideOffsetDipX(), SlideOffsetDipY(),
-                    out var insetX, out var insetY, out var cardW, out var cardH);
+                    out var insetX, out var insetY, out var cardW, out var cardH, _activeSlideHost);
                 ToastWindowPlacer.TryGetPhysicalRect(window, out var windowPhys);
                 _logger?.Info(string.Format(
                     System.Globalization.CultureInfo.InvariantCulture,
@@ -4726,6 +6030,10 @@ namespace PlayniteAchievements.Services.UI
                 // string it is given, and the icon the templates bind is resolved from the
                 // decorated one. Priming the plain path would warm an entry nobody asks for.
                 AddPrimeRequest(requests, seenRequests, vm.IconDisplaySource, PrimeIconDecodePixel);
+
+                // The with-notification screenshot draws animated slot images at the keyframe;
+                // decoding those stills now keeps that work off the capture.
+                vm.PrefetchToastCaptureStills();
                 if (vm.ShowRightBadge)
                 {
                     AddPrimeRequest(
@@ -4850,20 +6158,86 @@ namespace PlayniteAchievements.Services.UI
         /// <summary>
         /// Everything that stands down for one slide's span: the process-wide quiet gate (ray
         /// invalidations, deferred periodic work) plus the card's own animation clocks (glow
-        /// pulse, GIF decoders), which freeze so the slide owns the frame budget. Each step is
-        /// independently guarded so a failure in one can never leave another unreleased, and
-        /// disposal is idempotent because three paths race to release it.
+        /// pulse, GIF decoders), which freeze so the slide owns the frame budget, and the host's
+        /// motion cache. Each step is independently guarded so a failure in one can never leave
+        /// another unreleased, and disposal is idempotent because three paths race to release it.
         /// </summary>
+        /// <summary>
+        /// Caches the slide host for a motion. The card is still inside itself for the motion (the
+        /// quiet scope's stand-downs), yet WPF redraws the moving card, and re-runs every shadow and
+        /// glow effect in it, each frame; on the DWM-composited window that is what drops a motion's
+        /// frames under load. Cached, it is drawn once and moved, faded or scaled as a bitmap: under
+        /// GPU load a slide, fade and zoom held 97-99% of refresh instead of 42-61%. Rendered at the
+        /// window's device scale (WPF does not fold the display scale into a cache's resolution)
+        /// and snapped to device pixels, the cache is pixel-identical to the live card at rest and
+        /// through a slide (which lands on whole pixels), within one level through a fade, and
+        /// resampled through a zoom (tools/capture-harness/README.md, "Motion"). Anything still
+        /// animating inside re-renders the cache, which costs that frame's saving and nothing else.
+        ///
+        /// Being identical at rest, it is engaged a composed frame before a motion starts, so the
+        /// one full render that realizes it does not land on the motion's first frame, which the
+        /// clock-driven slide would show as a skipped step. <see cref="SlideQuietScope"/> releases it.
+        /// </summary>
+        private static void EngageMotionCache(FrameworkElement host, Window window)
+        {
+            try
+            {
+                if (host != null && host.CacheMode == null)
+                {
+                    var scale = ToastWindowPlacer.RenderScale(window);
+                    host.CacheMode = new BitmapCache
+                    {
+                        RenderAtScale = scale > 0 ? scale : 1d,
+                        SnapsToDevicePixels = true,
+                    };
+                }
+            }
+            catch
+            {
+                // Uncached, the motion simply renders live as it always did.
+            }
+        }
+
+        /// <summary>Returns the slide host to live rendering, as the card has when it rests.</summary>
+        private static void ReleaseMotionCache(FrameworkElement host)
+        {
+            try
+            {
+                if (host?.CacheMode is BitmapCache)
+                {
+                    host.CacheMode = null;
+                }
+            }
+            catch
+            {
+                // The window may be tearing down.
+            }
+        }
+
         private sealed class SlideQuietScope : IDisposable
         {
             private readonly FrameworkElement _host;
             private IDisposable _gate;
             private bool _disposed;
 
-            public SlideQuietScope(FrameworkElement host)
+            /// <param name="host">The element the motion animates.</param>
+            /// <param name="cardHost">
+            /// The element holding the card, when that is not <paramref name="host"/> (a presented
+            /// wave): the stand-downs apply to the card.
+            /// </param>
+            public SlideQuietScope(FrameworkElement host, Window window, FrameworkElement cardHost = null, bool cacheHost = true)
             {
+                host = cardHost ?? host;
                 _host = host;
                 _gate = RenderQuietGate.Engage();
+
+                // Normally engaged a frame earlier; this covers a motion started without that. A
+                // card shown through a presenter does not move inside its window, so it has
+                // nothing to cache.
+                if (cacheHost)
+                {
+                    EngageMotionCache(host, window);
+                }
 
                 try
                 {
@@ -4883,10 +6257,6 @@ namespace PlayniteAchievements.Services.UI
                     // Same: the slide runs, merely without this stand-down.
                 }
 
-                // Deliberately no BitmapCache on the host: SlideCadenceProbe measured it changing
-                // nothing at the refresh ceiling AND under GPU saturation (both configurations
-                // drop identically) — the contended cost is the layered window's composition, not
-                // card re-rasterization, which the retained tree already avoids for a static card.
             }
 
             public void Dispose()
@@ -4897,6 +6267,10 @@ namespace PlayniteAchievements.Services.UI
                 }
 
                 _disposed = true;
+
+                // At rest the card renders live again, so a resumed GIF or pulse does not
+                // re-render a cache every frame.
+                ReleaseMotionCache(_host);
 
                 try
                 {
@@ -4925,30 +6299,50 @@ namespace PlayniteAchievements.Services.UI
         {
             var quiet = _activeSlideQuiet;
             _activeSlideQuiet = null;
-            quiet?.Dispose();
+            // Also raised from storyboard Completed, a dispatcher callback outside any wave.
+            try
+            {
+                quiet?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, "Toast slide quiet-scope release failed.");
+            }
+        }
+
+        private void RestoreRestBase()
+        {
+            var restore = _restoreRestBase;
+            _restoreRestBase = null;
+            restore?.Invoke();
         }
 
         private void StopActiveSlide()
         {
             DisposeSlideQuiet();
+            _releaseHeldSlide = null;
 
             if (_activeSlideTick != null)
             {
-                CompositionTarget.Rendering -= _activeSlideTick;
+                UnhookFrame(_activeSlideTick);
                 _activeSlideTick = null;
             }
+
+            // Removing the storyboard reverts to the base values, which must then be the rest.
+            RestoreRestBase();
 
             // Stop the storyboard AND clear the animation off the property. Stop alone leaves the
             // animation holding the property at its base value, so a later direct write to Y would be
             // ignored and the card could never be nudged back to rest.
             var storyboard = _runningSlideStoryboard;
             _runningSlideStoryboard = null;
-            if (storyboard != null && _activeSlideHost != null)
+            var motionHost = MotionHost();
+            if (storyboard != null && motionHost != null)
             {
                 try
                 {
-                    storyboard.Stop(_activeSlideHost);
-                    storyboard.Remove(_activeSlideHost);
+                    storyboard.Stop(motionHost);
+                    storyboard.Remove(motionHost);
                 }
                 catch (Exception ex)
                 {
@@ -4959,6 +6353,66 @@ namespace PlayniteAchievements.Services.UI
             // Outside the guard: a slide that reached its final frame already unhooked itself and
             // reported, so this is a no-op for it and only a genuinely cut-short slide reports here.
             ReportActiveSlide("stopped");
+            EndMotionTrack();
+        }
+
+        // The spacing of a motion track's samples. The presenter reads between two samples in a
+        // straight line.
+        private const double MotionTrackStepMs = 2d;
+
+        /// <summary>
+        /// Samples a begun, paused storyboard into a track for the presenter: the motion host's
+        /// transform and opacity every <see cref="MotionTrackStepMs"/> of the storyboard's run,
+        /// read by seeking it, and timed by <paramref name="clock"/>, the clock the storyboard
+        /// itself is seeked to each frame. The presenter then shows the motion from the frame
+        /// pump's thread at every DWM composition, so a UI thread that is late for a frame does
+        /// not hold the card where it was. Leaves the storyboard at its start. Null when the wave
+        /// has no presenter or the storyboard cannot be seeked.
+        /// </summary>
+        private ToastThumbnailPresenter.MotionTrack SampleMotionTrack(
+            Storyboard storyboard, FrameworkElement host, double durationMs, Stopwatch clock)
+        {
+            if (_activePresenter == null || !ReferenceEquals(host, _activeMotionHost) || durationMs <= 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                var count = Math.Max(2, (int)Math.Ceiling(durationMs / MotionTrackStepMs) + 1);
+                var stepMs = durationMs / (count - 1);
+                var motions = new Matrix[count];
+                var opacities = new double[count];
+                // Short of the end itself, where a seek would complete the storyboard.
+                var lastMs = durationMs - 0.05;
+                for (var i = 0; i < count; i++)
+                {
+                    storyboard.SeekAlignedToLastTick(
+                        host, TimeSpan.FromMilliseconds(Math.Min(i * stepMs, lastMs)), TimeSeekOrigin.BeginTime);
+                    motions[i] = PresentedMotion();
+                    opacities[i] = host.Opacity;
+                }
+
+                storyboard.SeekAlignedToLastTick(host, TimeSpan.Zero, TimeSeekOrigin.BeginTime);
+                return new ToastThumbnailPresenter.MotionTrack(motions, opacities, stepMs, clock);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, "Toast motion track could not be sampled; the UI thread steps the motion.");
+                return null;
+            }
+        }
+
+        /// <summary>Returns the presenter to the motion host's own transform and opacity.</summary>
+        private void EndMotionTrack()
+        {
+            var presenter = _activePresenter;
+            var stepped = presenter?.EndTrack();
+            if (stepped != null)
+            {
+                _logger?.Info($"[Toast] Presenter track: {stepped}");
+                UpdatePresenter();
+            }
         }
 
         /// <summary>
@@ -4980,6 +6434,44 @@ namespace PlayniteAchievements.Services.UI
             }
 
             return height + SlideTravelPaddingDip;
+        }
+
+        /// <summary>
+        /// The horizontal counterpart of <see cref="SlideDistanceDip"/>, for a side slide: the card's
+        /// laid-out width plus the same padding.
+        /// </summary>
+        private double SlideDistanceDipX(Window window)
+        {
+            var width = _activeCardSurface?.ActualWidth ?? 0d;
+            if (double.IsNaN(width) || width <= 0)
+            {
+                width = window != null && window.ActualWidth > 0
+                    ? window.ActualWidth
+                    : ToastWindowPlacer.DefaultCardWidthDip;
+            }
+
+            return width + SlideTravelPaddingDip;
+        }
+
+        /// <summary>
+        /// The travel room a style motion needs: on each side, the farthest the entrance or the exit
+        /// takes the card past it.
+        /// </summary>
+        private Thickness StyleMotionTravel(Window window, ToastMotionPlan plan)
+        {
+            var vertical = SlideDistanceDip(window);
+            var horizontal = SlideDistanceDipX(window);
+            var room = new Thickness();
+            foreach (var motion in new[] { plan.Entrance, plan.Exit })
+            {
+                var offset = ToastMotionStoryboardFactory.TravelOffset(motion, _activePosition, vertical, horizontal);
+                room.Left = Math.Max(room.Left, -offset.X);
+                room.Right = Math.Max(room.Right, offset.X);
+                room.Top = Math.Max(room.Top, -offset.Y);
+                room.Bottom = Math.Max(room.Bottom, offset.Y);
+            }
+
+            return room;
         }
 
         /// <summary>
@@ -5008,7 +6500,15 @@ namespace PlayniteAchievements.Services.UI
 
             try
             {
-                ToastSurfaceFactory.ApplySlideTravel(surface, SlideDistanceDip(window), SlideFromBottom());
+                if (_activeMotionPlan != null)
+                {
+                    ToastSurfaceFactory.ApplySlideTravel(surface, StyleMotionTravel(window, _activeMotionPlan));
+                }
+                else
+                {
+                    ToastSurfaceFactory.ApplySlideTravel(surface, SlideDistanceDip(window), SlideFromBottom());
+                }
+
                 window.UpdateLayout();
             }
             catch (Exception ex)
@@ -5022,38 +6522,32 @@ namespace PlayniteAchievements.Services.UI
             }
         }
 
-        private bool SlideFromBottom()
-        {
-            switch (_activePosition)
-            {
-                case ToastScreenCorner.TopLeft:
-                case ToastScreenCorner.TopRight:
-                    return false;
-                default:
-                    return true;
-            }
-        }
+        private bool SlideFromBottom() => _activePosition.IsBottom();
 
         /// <summary>
-        /// The corner the toast uses: a theme override (string resource
-        /// <see cref="AchievementToastTemplateResolver.PositionResourceKey"/>, e.g. "TopRight") when
-        /// present and valid, otherwise the plugin's ToastPosition setting.
+        /// The corner the toast uses: the scope style's position when set, then a theme override
+        /// (string resource <see cref="AchievementToastTemplateResolver.PositionResourceKey"/>, e.g.
+        /// "TopRight") when present and valid, otherwise the plugin's ToastPosition setting.
         /// </summary>
-        private ToastScreenCorner EffectivePosition()
+        private ToastScreenCorner EffectivePosition(NotificationSurfaceStyle scopeToast)
         {
             if (_activeUsesCustomCapture)
             {
-                var localPosition = Providers.ProviderRegistry.Settings<Providers.Local.LocalSettings>()?
-                    .UnlockOverlayPosition ?? Providers.Local.LocalUnlockOverlayPosition.TopRight;
-                switch (localPosition)
+                // A custom (SAN) notification is what the player sees; this toast only exists so the
+                // screenshot and clip pipelines have a card to capture. Its corner is where the live
+                // card was drawn when that is known, otherwise the official capture-position setting.
+                if (_activeLiveCorner.HasValue)
                 {
-                    case Providers.Local.LocalUnlockOverlayPosition.TopLeft: return ToastScreenCorner.TopLeft;
-                    case Providers.Local.LocalUnlockOverlayPosition.TopCenter: return ToastScreenCorner.TopCenter;
-                    case Providers.Local.LocalUnlockOverlayPosition.BottomLeft: return ToastScreenCorner.BottomLeft;
-                    case Providers.Local.LocalUnlockOverlayPosition.BottomCenter: return ToastScreenCorner.BottomCenter;
-                    case Providers.Local.LocalUnlockOverlayPosition.BottomRight: return ToastScreenCorner.BottomRight;
-                    default: return ToastScreenCorner.TopRight;
+                    return _activeLiveCorner.Value;
                 }
+
+                return _settings?.Persisted?.CaptureNotificationPosition ?? ToastScreenCorner.BottomRight;
+            }
+
+            var styled = scopeToast?.Position;
+            if (styled.HasValue && Enum.IsDefined(typeof(ToastScreenCorner), styled.Value))
+            {
+                return styled.Value;
             }
 
             var setting = _settings?.Persisted?.ToastPosition ?? ToastScreenCorner.BottomRight;
@@ -5085,48 +6579,14 @@ namespace PlayniteAchievements.Services.UI
                 return;
             }
 
-            var local = Providers.ProviderRegistry.Settings<Providers.Local.LocalSettings>();
-            if (local == null)
-            {
-                return;
-            }
-
-            if (local.UnlockOverlayTransitionStyle >= Providers.Local.LocalUnlockOverlayTransitionStyle.SanDefault)
-            {
-                // SAN animates inside WebView2. Keep the outer WPF capture host stationary and
-                // transparent to animation so it does not add the upstream slide on top.
-                _activeSlideInStoryboard = null;
-                _activeSlideOutStoryboard = null;
-                _activeSlideInMs = 0;
-                _activeSlideOutMs = 0;
-                _activeSlideInTravels = false;
-                _activeSlideOutTravels = false;
-                return;
-            }
-
-            if (local.UnlockOverlayTransitionStyle != Providers.Local.LocalUnlockOverlayTransitionStyle.Fade)
-            {
-                return;
-            }
-
-            _activeSlideInStoryboard = CreateOpacityStoryboard(0d, 1d, local.UnlockOverlayFadeInMilliseconds);
-            _activeSlideOutStoryboard = CreateOpacityStoryboard(1d, 0d, local.UnlockOverlayFadeOutMilliseconds);
-            _activeSlideInMs = local.UnlockOverlayFadeInMilliseconds;
-            _activeSlideOutMs = local.UnlockOverlayFadeOutMilliseconds;
+            // SAN animates inside WebView2. Keep the outer WPF capture host stationary and
+            // transparent to animation so it does not add the upstream slide on top.
+            _activeSlideInStoryboard = null;
+            _activeSlideOutStoryboard = null;
+            _activeSlideInMs = 0;
+            _activeSlideOutMs = 0;
             _activeSlideInTravels = false;
             _activeSlideOutTravels = false;
-        }
-
-        private static Storyboard CreateOpacityStoryboard(double from, double to, int durationMs)
-        {
-            var animation = new DoubleAnimation(
-                from,
-                to,
-                new Duration(TimeSpan.FromMilliseconds(Math.Max(0, durationMs))));
-            Storyboard.SetTargetProperty(animation, new PropertyPath(UIElement.OpacityProperty));
-            var storyboard = new Storyboard();
-            storyboard.Children.Add(animation);
-            return storyboard;
         }
 
         /// <summary>
@@ -5137,16 +6597,6 @@ namespace PlayniteAchievements.Services.UI
         /// </summary>
         private int EffectiveDurationSeconds()
         {
-            if (_activeUsesCustomCapture)
-            {
-                var local = Providers.ProviderRegistry.Settings<Providers.Local.LocalSettings>();
-                if (local?.UnlockOverlayTransitionStyle >= Providers.Local.LocalUnlockOverlayTransitionStyle.SanDefault)
-                {
-                    return Math.Max(2, (int)Math.Ceiling(
-                        (local.OverlayCustomSanView1DurationMilliseconds + local.OverlayCustomSanView2DurationMilliseconds) / 1000d));
-                }
-            }
-
             var setting = Math.Max(2, _settings?.Persisted?.ToastDurationSeconds ?? 6);
             try
             {
@@ -5188,7 +6638,7 @@ namespace PlayniteAchievements.Services.UI
         /// easing) comes from the themeable PlayAch.Storyboard.ToastCountdown storyboard; its duration
         /// is always the toast's runtime display time so the bar depletes exactly as it dismisses.
         /// </summary>
-        private void AnimateCountdownBars(DependencyObject root, int milliseconds)
+        private void AnimateCountdownBars(DependencyObject root, int milliseconds, double elapsedMs = 0d)
         {
             var duration = TimeSpan.FromMilliseconds(Math.Max(1, milliseconds));
             foreach (var bar in FindCountdownBars(root))
@@ -5203,12 +6653,20 @@ namespace PlayniteAchievements.Services.UI
                 // The countdown must track the actual display time, so the runtime duration always
                 // wins over whatever placeholder the storyboard authored.
                 animation.Duration = duration;
-                // No Timeline.DesiredFrameRate here: a WPF timeline already advances once per composed
-                // frame, so requesting the monitor's rate buys nothing, and requesting a rate below the
-                // real composition rate (a 59.94 Hz panel reporting 60, adaptive sync, plain rounding)
-                // throttles the whole render loop — measured dropping a 163 Hz tick to 90 Hz, which would
-                // coarsen the slide as well as the bar.
-                scale.BeginAnimation(ScaleTransform.ScaleXProperty, animation);
+                // At the display's rate rather than an inherited process-wide default
+                // (AnimationFrameRate), which another extension can lower.
+                AnimationFrameRate.Apply(animation);
+                if (elapsedMs > 0)
+                {
+                    // A bar that joins a countdown already under way starts where that has got to.
+                    var clock = animation.CreateClock();
+                    scale.ApplyAnimationClock(ScaleTransform.ScaleXProperty, clock);
+                    clock.Controller?.Seek(TimeSpan.FromMilliseconds(elapsedMs), TimeSeekOrigin.BeginTime);
+                }
+                else
+                {
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, animation);
+                }
             }
         }
 

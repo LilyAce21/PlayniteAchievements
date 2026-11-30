@@ -1,4 +1,4 @@
-<UserControl x:Class="PlayniteAchievements.Views.Controls.FriendSummariesGridControl"
+<controls:SummaryGridControlBase x:Class="PlayniteAchievements.Views.Controls.FriendSummariesGridControl"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:PlayniteAchievements.Views.Controls"
@@ -10,7 +10,7 @@
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/OverviewStyles.xaml"/>
+                <helpers:SharedResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/OverviewStyles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
             <Style x:Key="FriendSummariesGridRowStyle"
@@ -118,23 +118,28 @@
               helpers:DataGridAlignmentBehavior.IsEnabled="True"
               PreviewMouseRightButtonUp="DataGrid_PreviewMouseRightButtonUp">
         <DataGrid.CellStyle>
+            <!-- The game grids inset each cell through OverviewCellFrameStyle; these cells hold
+                 bare text, so the same inset goes on the cell to line it up with the header. -->
             <Style TargetType="DataGridCell"
-                   BasedOn="{StaticResource GameSummariesGridCellStyle}"/>
+                   BasedOn="{StaticResource GameSummariesGridCellStyle}">
+                <Setter Property="Padding" Value="10,6"/>
+            </Style>
         </DataGrid.CellStyle>
         <DataGrid.RowStyle>
             <Style TargetType="DataGridRow"
-                   BasedOn="{StaticResource FriendSummariesGridRowStyle}"/>
+                   BasedOn="{StaticResource FriendSummariesGridRowStyle}">
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsSelf}" Value="True">
+                        <Setter Property="FontWeight" Value="Bold"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
         </DataGrid.RowStyle>
         <DataGrid.Columns>
             <DataGridTemplateColumn Width="44" MinWidth="32" MaxWidth="96" CanUserResize="True"
                                     Header="{DynamicResource LOCPlayAch_Column_Avatar}"
                                     CanUserSort="False"
-                                    helpers:ColumnVisibilityHelper.ColumnKey="Avatar">
-                <DataGridTemplateColumn.HeaderTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding}" Opacity="0"/>
-                    </DataTemplate>
-                </DataGridTemplateColumn.HeaderTemplate>
+                                    helpers:ColumnVisibilityHelper.ColumnKey="Avatar" helpers:DataGridColumnLayoutService.IsHeaderTextHidden="True">
                 <DataGridTemplateColumn.CellStyle>
                     <Style TargetType="DataGridCell" BasedOn="{StaticResource GameSummariesImageCellStyle}">
                         <Setter Property="ToolTip" Value="{Binding DisplayName}"/>
@@ -142,7 +147,7 @@
                 </DataGridTemplateColumn.CellStyle>
                 <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate>
-                        <Border CornerRadius="{StaticResource PlayAch.Radius.Small}"
+                        <Border CornerRadius="{DynamicResource PlayAch.Radius.Layout}"
                                 ClipToBounds="True"
                                 Margin="6,2"
                                 HorizontalAlignment="Center"
@@ -174,7 +179,7 @@
                                        TextAlignment="Center"
                                        VerticalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellVerticalAlignment)}"
                                        Foreground="{DynamicResource PlayAch.Brush.Text}"
-                                       ToolTip="{DynamicResource LOCPlayAch_Column_Favorite}">
+                                       ToolTip="{DynamicResource LOCPlayAch_Common_Favorite}">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock" BasedOn="{StaticResource PlayAch.TextBlock.BaseStyle}">
                                         <Setter Property="Opacity" Value="0"/>
@@ -198,7 +203,7 @@
             </DataGridTemplateColumn>
 
             <DataGridTextColumn Width="*" MinWidth="56" CanUserResize="True"
-                                Header="{DynamicResource LOCPlayAch_Column_SharedGames}"
+                                Header="{DynamicResource LOCPlayAch_Overview_GameSummaries}"
                                 Binding="{Binding SharedGamesCount, Converter={StaticResource BlankZeroNumber}}"
                                 SortMemberPath="SharedGamesCount"
                                 ElementStyle="{StaticResource FriendSummaryTextStyle}"
@@ -209,6 +214,12 @@
                                 SortMemberPath="UnlockedAchievementsCount"
                                 ElementStyle="{StaticResource FriendSummaryTextStyle}"
                                 helpers:ColumnVisibilityHelper.ColumnKey="FriendSummaryUnlocks"/>
+            <DataGridTextColumn Width="*" MinWidth="56" CanUserResize="True"
+                                Header="{DynamicResource LOCPlayAch_Completed}"
+                                Binding="{Binding CompletedGamesCount, Converter={StaticResource BlankZeroNumber}}"
+                                SortMemberPath="CompletedGamesCount"
+                                ElementStyle="{StaticResource FriendSummaryTextStyle}"
+                                helpers:ColumnVisibilityHelper.ColumnKey="FriendSummaryCompletedGames"/>
             <DataGridTextColumn Width="*" MinWidth="72" CanUserResize="True"
                                 Header="{DynamicResource LOCPlayAch_Score_Prestige}"
                                 Binding="{Binding PrestigeScore, Converter={StaticResource BlankZeroNumber}}"
@@ -260,4 +271,4 @@
         </DataGrid.Columns>
     </DataGrid>
     </Grid>
-</UserControl>
+</controls:SummaryGridControlBase>

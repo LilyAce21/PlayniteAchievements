@@ -39,10 +39,37 @@ namespace PlayniteAchievements.Models.Achievements
         public int? ScaledPoints { get; set; }
 
         /// <summary>
-        /// Optional structured category classification.
-        /// Canonical values are listed in AchievementCategoryTypeHelper.AllowedCategoryTypes.
+        /// Pipe-joined tag keys (see AchievementTagHelper). Null for no tags. Also carries the
+        /// provider-derived Softcore/Hardcore unlock mode, which is never shown as a tag.
         /// </summary>
-        public string CategoryType { get; set; }
+        public string Tags { get; set; }
+
+        /// <summary>
+        /// The kind of the category this achievement belongs to (see CategoryKindHelper): the
+        /// provider's value until hydration, then the effective one. Null for no kind.
+        /// </summary>
+        public string CategoryKind { get; set; }
+
+        /// <summary>
+        /// Theme compatibility: the kind and tag keys joined, the single type value themes bound
+        /// before kinds and tags split.
+        /// </summary>
+        [IgnoreDataMember]
+        public string CategoryType => string.Join("|",
+            System.Linq.Enumerable.Concat(
+                Services.Achievements.CategoryKindHelper.GetComponents(CategoryKind),
+                Services.Achievements.AchievementTagHelper.GetComponents(Tags)));
+
+        /// <summary>Names of the visible tags, in the tag list's order.</summary>
+        [IgnoreDataMember]
+        public string TagsDisplay => Services.Achievements.AchievementTagHelper.ToDisplayText(Tags, Game?.Id);
+
+        /// <summary>Theme compatibility: kind and tag names joined.</summary>
+        [IgnoreDataMember]
+        public string CategoryTypeDisplay => string.Join(", ",
+            System.Linq.Enumerable.Where(
+                new[] { Services.Achievements.CategoryKindHelper.ToDisplayText(CategoryKind), TagsDisplay },
+                text => !string.IsNullOrEmpty(text)));
 
         public string Category { get; set; }
 
@@ -57,6 +84,13 @@ namespace PlayniteAchievements.Models.Achievements
         /// Auto-set to true for platinum trophies; can be manually configured via Capstone control.
         /// </summary>
         public bool IsCapstone { get; set; }
+
+        /// <summary>
+        /// Runtime-only: true for capstones the plugin generated (auto / PSN). Used for display
+        /// only (the capstone Platinum icon option); it never changes the rarity tier.
+        /// </summary>
+        [IgnoreDataMember]
+        public bool IsAutoCapstone { get; set; }
 
         /// <summary>
         /// Runtime-only user filter flag. Filtered achievements are hidden from
@@ -122,6 +156,54 @@ namespace PlayniteAchievements.Models.Achievements
         public string ProviderCategory { get; set; }
 
         /// <summary>
+        /// Runtime-only provider tags and kind, captured by the hydrator before user overrides
+        /// replace <see cref="Tags"/> and <see cref="CategoryKind"/>, so re-hydrating an instance
+        /// and comparing an edit against the provider value both see what the provider gave.
+        /// </summary>
+        [IgnoreDataMember]
+        public string ProviderTags { get; set; }
+
+        [IgnoreDataMember]
+        public string ProviderCategoryKind { get; set; }
+
+        /// <summary>
+        /// Runtime-only: the platform's own values for this achievement, which the cache stores
+        /// in its definition row. Null on a row no store or refresh has layered yet.
+        /// </summary>
+        [IgnoreDataMember]
+        public AchievementLayerValues PlatformLayer { get; set; }
+
+        /// <summary>
+        /// Runtime-only: the values metadata sources supplied, stored apart from the platform's.
+        /// Null or empty when no source supplied any.
+        /// </summary>
+        [IgnoreDataMember]
+        public AchievementLayerValues MetadataLayer { get; set; }
+
+        /// <summary>
+        /// Runtime-only: the values the user's override supplies, set on each hydration. Never
+        /// stored in the cache; custom data is its own store.
+        /// </summary>
+        [IgnoreDataMember]
+        public AchievementLayerValues CustomLayer { get; set; }
+
+        /// <summary>
+        /// Runtime-only: the estimated layer, the lowest of all. It can carry only Points (an
+        /// estimated Gamerscore) and TrophyType (an estimated PSN grade), and fills a field only
+        /// when no other layer supplies it, set or cleared. Native values always win.
+        /// </summary>
+        [IgnoreDataMember]
+        public AchievementLayerValues EstimatedLayer { get; set; }
+
+        /// <summary>Runtime-only: <see cref="Points"/> is the estimated layer's, not a native value.</summary>
+        [IgnoreDataMember]
+        public bool IsPointsEstimated { get; set; }
+
+        /// <summary>Runtime-only: <see cref="TrophyType"/> is the estimated layer's, not a native value.</summary>
+        [IgnoreDataMember]
+        public bool IsTrophyTypeEstimated { get; set; }
+
+        /// <summary>
         /// Runtime-only category art path for theme/display bindings: custom override when
         /// set, otherwise the provider default. Null when neither exists; consumers choose
         /// the game icon/cover fallback.
@@ -145,6 +227,14 @@ namespace PlayniteAchievements.Models.Achievements
         /// </summary>
         [IgnoreDataMember]
         public int DefaultOrderIndex { get; set; } = int.MaxValue;
+
+        /// <summary>
+        /// This achievement's position in the list of the metadata source chosen for order, or null
+        /// when no source ordered it. Written by the metadata overlay and stored with the
+        /// achievement's definition, whose reads sort by it ahead of the platform's own order.
+        /// </summary>
+        [IgnoreDataMember]
+        public int? MetadataOrderIndex { get; set; }
 
         /// <summary>
         /// Runtime-only full path to this achievement's saved clean unlock screenshot (no toast,

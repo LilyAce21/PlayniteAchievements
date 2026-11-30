@@ -29,7 +29,7 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
         private readonly Dictionary<GameSummaryItem, GameTileViewModel> _tiles =
             new Dictionary<GameSummaryItem, GameTileViewModel>();
         private readonly HashSet<GameTileViewModel> _probing = new HashSet<GameTileViewModel>();
-        private TileLayout _layout;
+        private GameMosaicTileLayout _layout;
 
         // The rarity index is one pass over the snapshot's achievements, rebuilt only when the
         // snapshot is replaced.
@@ -55,8 +55,8 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
             // Icon tiles are square. Cover tiles share the portrait box-art height, and each takes
             // its own cover's width at that height (see GameTileViewModel).
             var coverHeight = useCovers ? Math.Round(coverWidth * 1.4) : coverWidth;
-            var layout = new TileLayout(
-                ShowcaseWidgetOptions.GetGameMosaicSource(Projection?.Instance) == ShowcaseGameMosaicSource.Pinned,
+            var layout = new GameMosaicTileLayout(
+                Projection?.ResolvedPinCollectionId != null,
                 Projection?.ResolvedPinCollectionId,
                 coverWidth,
                 coverHeight,
@@ -64,7 +64,8 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
                 useCovers,
                 ShowcaseWidgetOptions.GetGameMosaicShowCompletionGlow(Projection?.Instance),
                 ShowcaseWidgetOptions.GetMosaicSpacing(Projection?.Instance),
-                ShowcaseWidgetOptions.GetMosaicShowRarityBar(Projection?.Instance));
+                ShowcaseWidgetOptions.GetMosaicShowRarityBar(Projection?.Instance),
+                ShowcaseWidgetOptions.GetGameMosaicShowCompletionFrame(Projection?.Instance));
 
             if (!layout.Equals(_layout))
             {
@@ -83,10 +84,14 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
 
         protected override void RefreshTiles()
         {
-            if (_controlBarSlot.Bind(Projection?.Instance?.InstanceId))
-            {
-                ControlBar = _controlBarSlot.Adapter.ControlBar;
-            }
+            _controlBarSlot.Bind(Projection?.Instance?.InstanceId);
+            MosaicSortChoices.BindGameSelector(
+                _controlBarSlot.Adapter.EnableSort(),
+                ShowcaseWidgetOptions.GetGameMosaicSort(Projection?.Instance),
+                ShowcaseWidgetOptions.GetMosaicSortDescending(Projection?.Instance),
+                RefreshTiles);
+            _controlBarSlot.UpdateShownBar(Projection?.Instance);
+            ControlBar = _controlBarSlot.ShownBar;
 
             // The filter stays in effect while the bar is hidden. The dropdown lists the whole
             // library's platforms and rebuilds only when the library's games change.
@@ -95,10 +100,16 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
                 .Where(game => game != null)
                 .ToList();
             adapter.UpdateOptions(Projection?.Snapshot?.GameSummaries);
+            adapter.GameFilter.SetScope(Projection?.Collection?.GameIds);
 
-            var capped = adapter.Apply(list)
-                .Take(ShowcaseWidgetOptions.GetGameMosaicCount(Projection?.Instance));
-            var tiles = OrderGames(capped).Select(GetTile).ToList();
+            // Sorted before the Count cap, so a sort picks which tiles show, as the grids do. Finish
+            // Next ranks which games make the cut, so its sort only orders the ones it picked.
+            var count = ShowcaseWidgetOptions.GetGameMosaicCount(Projection?.Instance);
+            var filtered = adapter.Apply(list);
+            var shown = ShowcaseWidgetOptions.GetGameMosaicSource(Projection?.Instance) == ShowcaseGameMosaicSource.FinishNext
+                ? OrderGames(filtered.Take(count))
+                : OrderGames(filtered).Take(count);
+            var tiles = shown.Select(GetTile).ToList();
             CollectionHelper.Replace(Tiles, tiles);
             ProbeCoverAspects(tiles);
         }
@@ -117,7 +128,8 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
                     _layout.UseCovers,
                     _layout.ShowCompletionGlow,
                     _layout.Spacing,
-                    _layout.ShowRarityBar);
+                    _layout.ShowRarityBar,
+                    _layout.ShowCompletionFrame);
                 _tiles[game] = tile;
             }
 
@@ -141,7 +153,7 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
             if (_rarityIndex == null || !ReferenceEquals(snapshot, _rarityIndexSnapshot))
             {
                 _rarityIndexSnapshot = snapshot;
-                _rarityIndex = GameCapstoneRarityResolver.Index(snapshot?.Achievements);
+                _rarityIndex = GameCapstoneRarityResolver.Index(snapshot?.Unlocks);
             }
 
             return _rarityIndex.TryGetValue(game.PlayniteGameId.Value, out var candidates)
@@ -179,71 +191,21 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
         }
 
         /// <summary>
-        /// Applies the widget's configured sort over the projected tiles. PinOrder carries no
-        /// sort member path, so it leaves the order the mosaic's Source produced in place.
+        /// Applies the control bar's Sort By, which starts at the widget's configured sort, over
+        /// the projected tiles. Unsorted keeps the order the mosaic's Source produced.
         /// </summary>
         private IEnumerable<GameSummaryItem> OrderGames(IEnumerable<GameSummaryItem> games)
         {
             var list = games.Where(game => game != null).ToList();
-            GameSummariesSortHelper.Sort(
-                list,
-                ShowcaseWidgetOptions.GetGameMosaicSort(Projection?.Instance),
-                ShowcaseWidgetOptions.GetMosaicSortDescending(Projection?.Instance)
-                    ? ListSortDirection.Descending
-                    : ListSortDirection.Ascending);
-            return list;
-        }
-
-        /// <summary>The inputs every tile is built from; a change to any of them rebuilds the tiles.</summary>
-        private sealed class TileLayout : IEquatable<TileLayout>
-        {
-            public TileLayout(
-                bool pinnable,
-                string pinCollectionId,
-                double coverWidth,
-                double coverHeight,
-                int decodePixel,
-                bool useCovers,
-                bool showCompletionGlow,
-                int spacing,
-                bool showRarityBar)
+            if (MosaicSortChoices.TryGetBarSort(
+                    _controlBarSlot.Adapter?.SortSelector,
+                    out GameSummariesSortMode mode,
+                    out var direction))
             {
-                Pinnable = pinnable;
-                PinCollectionId = pinCollectionId;
-                CoverWidth = coverWidth;
-                CoverHeight = coverHeight;
-                DecodePixel = decodePixel;
-                UseCovers = useCovers;
-                ShowCompletionGlow = showCompletionGlow;
-                Spacing = spacing;
-                ShowRarityBar = showRarityBar;
+                GameSummariesSortHelper.Sort(list, mode, direction);
             }
 
-            public bool Pinnable { get; }
-            public string PinCollectionId { get; }
-            public double CoverWidth { get; }
-            public double CoverHeight { get; }
-            public int DecodePixel { get; }
-            public bool UseCovers { get; }
-            public bool ShowCompletionGlow { get; }
-            public int Spacing { get; }
-            public bool ShowRarityBar { get; }
-
-            public bool Equals(TileLayout other) =>
-                other != null &&
-                Pinnable == other.Pinnable &&
-                string.Equals(PinCollectionId, other.PinCollectionId, StringComparison.Ordinal) &&
-                CoverWidth.Equals(other.CoverWidth) &&
-                CoverHeight.Equals(other.CoverHeight) &&
-                DecodePixel == other.DecodePixel &&
-                UseCovers == other.UseCovers &&
-                ShowCompletionGlow == other.ShowCompletionGlow &&
-                Spacing == other.Spacing &&
-                ShowRarityBar == other.ShowRarityBar;
-
-            public override bool Equals(object obj) => Equals(obj as TileLayout);
-
-            public override int GetHashCode() => DecodePixel ^ Spacing ^ CoverWidth.GetHashCode();
+            return list;
         }
     }
 }

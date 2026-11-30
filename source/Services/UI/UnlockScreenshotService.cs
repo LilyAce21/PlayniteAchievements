@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -12,7 +13,6 @@ using PlayniteAchievements.Common;
 using PlayniteAchievements.Services.Capture;
 using PlayniteAchievements.Services.Images;
 using PlayniteAchievements.Providers.Local;
-using PlayniteAchievements.Services.Local;
 using Playnite.SDK.Models;
 
 namespace PlayniteAchievements.Services.UI
@@ -159,122 +159,9 @@ namespace PlayniteAchievements.Services.UI
             }
             catch (Exception ex)
             {
-                _logger?.Debug(ex, "Custom unlock screenshot capture failed.");
+                ForkLog.Wrap(_logger)?.Debug(ex, "Custom unlock screenshot capture failed.");
                 return null;
             }
-        }
-
-        public void SaveUsingCustomSettings(
-            Bitmap bitmap,
-            LocalSettings settings,
-            Game game,
-            string providerKey,
-            string achievementName,
-            int number,
-            int total,
-            string variantSuffix = null,
-            bool isTestFire = false)
-        {
-            if (bitmap == null || settings == null)
-            {
-                return;
-            }
-
-            try
-            {
-                var path = BuildCustomScreenshotPath(
-                    settings, game, providerKey, achievementName, number, total,
-                    variantSuffix, isTestFire);
-                bitmap.Save(path, ImageFormat.Png);
-                _logger?.Info($"[Screenshot] Saved custom unlock screenshot: {path}");
-            }
-            catch (Exception ex)
-            {
-                _logger?.Debug(ex, "Custom unlock screenshot save failed.");
-            }
-        }
-
-        public void SaveUsingCustomSettings(
-            System.Windows.Media.Imaging.BitmapSource source,
-            LocalSettings settings,
-            Game game,
-            string providerKey,
-            string achievementName,
-            int number,
-            int total,
-            string variantSuffix = null,
-            bool isTestFire = false)
-        {
-            if (source == null || settings == null)
-            {
-                return;
-            }
-
-            try
-            {
-                var path = BuildCustomScreenshotPath(
-                    settings, game, providerKey, achievementName, number, total,
-                    variantSuffix, isTestFire);
-                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(source));
-                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    encoder.Save(stream);
-                }
-                _logger?.Info($"[Screenshot] Saved custom unlock screenshot: {path}");
-            }
-            catch (Exception ex)
-            {
-                _logger?.Debug(ex, "Custom unlock screenshot save failed.");
-            }
-        }
-
-        private static string BuildCustomScreenshotPath(
-            LocalSettings settings,
-            Game game,
-            string providerKey,
-            string achievementName,
-            int number,
-            int total,
-            string variantSuffix,
-            bool isTestFire)
-        {
-            var timestamp = DateTime.Now;
-            var directory = LocalAchievementScreenshotService.ReplaceTokens(
-                settings.EffectiveScreenshotSaveFolder,
-                game,
-                achievementName,
-                timestamp,
-                Math.Max(1, number),
-                Math.Max(1, total),
-                sanitizeValues: true,
-                providerName: providerKey);
-            if (isTestFire)
-            {
-                directory = Path.Combine(directory, TestFolderName);
-            }
-
-            var filename = LocalAchievementScreenshotService.ReplaceTokens(
-                settings.ScreenshotFilenameTemplate,
-                game,
-                achievementName,
-                timestamp,
-                Math.Max(1, number),
-                Math.Max(1, total),
-                sanitizeValues: false,
-                providerName: providerKey);
-            filename = LocalAchievementScreenshotService.SanitizeFileName(filename);
-            if (!string.IsNullOrWhiteSpace(variantSuffix))
-            {
-                var suffix = LocalAchievementScreenshotService.SanitizeFileName(variantSuffix);
-                if (!string.IsNullOrWhiteSpace(suffix))
-                {
-                    filename += "_" + suffix;
-                }
-            }
-
-            Directory.CreateDirectory(directory);
-            return LocalAchievementScreenshotService.BuildUniquePath(directory, filename, ".png");
         }
 
         /// <summary>
@@ -406,7 +293,8 @@ namespace PlayniteAchievements.Services.UI
             string achievementName,
             int number,
             int total,
-            string variantSuffix = null)
+            string variantSuffix = null,
+            string gameDirectory = null)
         {
             if (bitmap == null)
             {
@@ -415,7 +303,7 @@ namespace PlayniteAchievements.Services.UI
 
             SaveCore(
                 path => bitmap.Save(path, ImageFormat.Png),
-                baseDir, providerKey, gameName, achievementName, number, total, variantSuffix);
+                baseDir, providerKey, gameName, achievementName, number, total, variantSuffix, gameDirectory);
         }
 
         /// <summary>
@@ -430,7 +318,8 @@ namespace PlayniteAchievements.Services.UI
             string achievementName,
             int number,
             int total,
-            string variantSuffix = null)
+            string variantSuffix = null,
+            string gameDirectory = null)
         {
             if (source == null)
             {
@@ -447,7 +336,7 @@ namespace PlayniteAchievements.Services.UI
                         encoder.Save(stream);
                     }
                 },
-                baseDir, providerKey, gameName, achievementName, number, total, variantSuffix);
+                baseDir, providerKey, gameName, achievementName, number, total, variantSuffix, gameDirectory);
         }
 
         private void SaveCore(
@@ -458,9 +347,10 @@ namespace PlayniteAchievements.Services.UI
             string achievementName,
             int number,
             int total,
-            string variantSuffix)
+            string variantSuffix,
+            string gameDirectory)
         {
-            if (string.IsNullOrWhiteSpace(baseDir))
+            if (string.IsNullOrWhiteSpace(baseDir) && string.IsNullOrWhiteSpace(gameDirectory))
             {
                 return;
             }
@@ -468,11 +358,11 @@ namespace PlayniteAchievements.Services.UI
             try
             {
                 var relative = BuildRelativePath(providerKey, gameName, achievementName, number, total, variantSuffix);
-                var folder = Path.Combine(baseDir, relative.Folder);
+                var folder = ResolveTargetFolder(baseDir, gameDirectory, relative.Folder);
                 Directory.CreateDirectory(folder);
                 var path = EnsureUniquePath(Path.Combine(folder, relative.FileName));
                 writeToPath(path);
-                _logger?.Info($"[Screenshot] Saved unlock screenshot: {path}");
+                ForkLog.Wrap(_logger)?.Info($"[Screenshot] Saved unlock screenshot: {path}");
             }
             catch (Exception ex)
             {
@@ -507,6 +397,17 @@ namespace PlayniteAchievements.Services.UI
                 ? string.Empty
                 : $"_{AchievementIconCachePathBuilder.SanitizeSegment(variantSuffix)}";
             return (game, $"{prefix}_{name}{suffix}{extension}");
+        }
+
+        /// <summary>
+        /// The folder a capture is written to: the game's own capture folder as is when it has
+        /// one, else the game subfolder under the base directory.
+        /// </summary>
+        public static string ResolveTargetFolder(string baseDir, string gameDirectory, string relativeFolder)
+        {
+            return string.IsNullOrWhiteSpace(gameDirectory)
+                ? Path.Combine(baseDir, relativeFolder)
+                : gameDirectory.Trim();
         }
 
         internal static string SanitizeCaptureGameName(string gameName)

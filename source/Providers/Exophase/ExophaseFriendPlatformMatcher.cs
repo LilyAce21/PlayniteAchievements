@@ -134,6 +134,7 @@ namespace PlayniteAchievements.Providers.Exophase
                 // Emulators fold into the console family they emulate.
                 case "rpcs3":
                 case "shadps4":
+                case "vita3k":
                     return "PSN";
                 case "xenia":
                     return "Xbox";
@@ -228,6 +229,10 @@ namespace PlayniteAchievements.Providers.Exophase
                 case "ubisoft-connect":
                 case "ubisoft connect":
                     return "ubisoft";
+                // Exophase's Vita slug is "ps-vita"; "psvita" and "vita" are older spellings.
+                case "psvita":
+                case "ps-vita":
+                    return "vita";
                 default:
                     return token;
             }
@@ -356,6 +361,8 @@ namespace PlayniteAchievements.Providers.Exophase
             "ps4",
             "ps5",
             "psp",
+            "ps-vita",
+            "psvita",
             "vita",
             "retro",
             "android",

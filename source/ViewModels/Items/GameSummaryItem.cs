@@ -5,6 +5,7 @@ using System.Windows.Input;
 using Playnite.SDK.Data;
 using PlayniteAchievements.Common;
 using PlayniteAchievements.Models.Achievements;
+using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Services;
 using ObservableObject = PlayniteAchievements.Common.ObservableObject;
 
@@ -30,6 +31,11 @@ namespace PlayniteAchievements.ViewModels.Items
 
         private string _gameName;
         public string GameName { get => _gameName; set => SetValue(ref _gameName, value); }
+
+        /// <summary>Stands in for a row before the grid's first read lands (see <see cref="PlaceholderRows"/>).</summary>
+        [DontSerialize]
+        [IgnoreDataMember]
+        public bool IsPlaceholder { get; set; }
 
         // Session-only: true when this game has any saved unlock captures on disk. Set by the
         // capture presence marker after the summaries are built; gates the Captures column button.
@@ -104,6 +110,16 @@ namespace PlayniteAchievements.ViewModels.Items
         /// </summary>
         public IReadOnlyList<string> Platforms { get; set; } = Array.Empty<string>();
 
+        /// <summary>
+        /// When the game was added to the Playnite library, and its release date. Set once at
+        /// build time.
+        /// </summary>
+        public DateTime? Added { get; set; }
+
+        public DateTime? AddedLocal => Added?.ToLocalTime();
+
+        public DateTime? ReleaseDate { get; set; }
+
         private ulong _playtimeSeconds;
         public ulong PlaytimeSeconds
         {
@@ -142,6 +158,7 @@ namespace PlayniteAchievements.ViewModels.Items
                 if (_totalAchievements != value)
                 {
                     SetValue(ref _totalAchievements, value);
+                    OnPropertyChanged(nameof(RemainingAchievements));
                     OnPropertyChanged(nameof(Progression));
                     OnPropertyChanged(nameof(ProgressionText));
                     OnPropertyChanged(nameof(ProgressionCountText));
@@ -158,6 +175,7 @@ namespace PlayniteAchievements.ViewModels.Items
                 if (_unlockedAchievements != value)
                 {
                     SetValue(ref _unlockedAchievements, value);
+                    OnPropertyChanged(nameof(RemainingAchievements));
                     OnPropertyChanged(nameof(Progression));
                     OnPropertyChanged(nameof(ProgressionText));
                     OnPropertyChanged(nameof(ProgressionCountText));
@@ -176,6 +194,14 @@ namespace PlayniteAchievements.ViewModels.Items
 
         private int _ultraRareCount;
         public int UltraRareCount { get => _ultraRareCount; set => SetValue(ref _ultraRareCount, value); }
+
+        private bool _showsRarity = true;
+
+        /// <summary>
+        /// False when the game's provider supplied no rarity, so its Common counts are defaults
+        /// and the rarity badges stay hidden.
+        /// </summary>
+        public bool ShowsRarity { get => _showsRarity; set => SetValue(ref _showsRarity, value); }
 
         private int _capstoneTotal;
 
@@ -225,19 +251,77 @@ namespace PlayniteAchievements.ViewModels.Items
             {
                 if (SetValueAndReturn(ref _capstonesMatchPlatinums, value))
                 {
-                    OnPropertyChanged(nameof(ShowPlatinumInCompletionSpot));
+                    OnPropertyChanged(nameof(IsPlatinumFinish));
                     OnPropertyChanged(nameof(HasTrophyTypes));
                 }
             }
         }
 
         /// <summary>
-        /// Whether the finish badge renders as the platinum trophy, which also takes the platinum
-        /// out of the trophy row so it appears once rather than twice. Whether trophy badges are
-        /// preferred at all is the host grid's business, so the templates pair this with that.
+        /// Whether this row's finish is its platinum trophy: its capstones are its platinums and
+        /// it has one. The finish badge shows the platinum when trophies are the leading detail
+        /// (<see cref="CompletionBadgeFor"/>).
         /// </summary>
-        public bool ShowPlatinumInCompletionSpot =>
+        public bool IsPlatinumFinish =>
             CapstonesMatchPlatinums && TrophyPlatinumTotal > 0;
+
+        /// <summary>
+        /// Whether every point of this row's points family is earned. The finish badge shows the
+        /// mythic badge when points are the leading detail (<see cref="CompletionBadgeFor"/>).
+        /// </summary>
+        public bool IsMythicFinish =>
+            HasProgressDetail(ProgressDetailStyle.Points) && PlatformScorePoints >= PlatformScorePointsTotal;
+
+        /// <summary>
+        /// Whether this row has data for a progress detail style. Totals, not earned counts, so a
+        /// row does not switch styles at its first unlock.
+        /// </summary>
+        public bool HasProgressDetail(ProgressDetailStyle style)
+        {
+            switch (style)
+            {
+                case ProgressDetailStyle.Rarity:
+                    return ShowsRarity && HasRarityPieChartData;
+                case ProgressDetailStyle.Trophy:
+                    return HasTrophyTypes;
+                case ProgressDetailStyle.Points:
+                    return PlatformScorePointsTotal > 0 && !string.IsNullOrWhiteSpace(PointsFamily);
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Whether the row has any trophy or points data to show: trophy totals, a platinum that is
+        /// the game's capstone (a PlayStation metadata platinum), or a points family. A row without
+        /// any falls back to rarity icons when those are assigned to the row above the bar.
+        /// </summary>
+        public bool HasTrophyOrPointsData =>
+            HasProgressDetail(ProgressDetailStyle.Trophy) ||
+            HasProgressDetail(ProgressDetailStyle.Points) ||
+            (IsPlatinumFinish && TrophyPlatinumTotal > 0);
+
+        /// <summary>
+        /// What the finish badge shows under the enabled progress detail styles, in priority
+        /// order: the leading detail is the first style this row has data for, the same one its
+        /// detail strip shows first. A platinum finish counts as trophy data here even when it is
+        /// the row's only trophy, since the badge is where that platinum goes.
+        /// </summary>
+        public CompletionBadgeKind CompletionBadgeFor(IEnumerable<ProgressDetailStyle> detailOrder)
+        {
+            bool leads(ProgressDetailStyle style) =>
+                HasProgressDetail(style) || (style == ProgressDetailStyle.Trophy && IsPlatinumFinish);
+
+            switch (ProgressDetailOrder.PickInline(detailOrder, leads))
+            {
+                case ProgressDetailStyle.Trophy when IsPlatinumFinish:
+                    return CompletionBadgeKind.Platinum;
+                case ProgressDetailStyle.Points when IsMythicFinish:
+                    return CompletionBadgeKind.Mythic;
+                default:
+                    return CompletionBadgeKind.Completed;
+            }
+        }
 
         /// <summary>
         /// Whether the completion badge carries a number. One finish needs none, the badge itself
@@ -320,6 +404,39 @@ namespace PlayniteAchievements.ViewModels.Items
         private int _points;
         public int Points { get => _points; set => SetValue(ref _points, value); }
 
+        // Points that count toward the game's points card: the same unlocked sum without
+        // RetroAchievements softcore unlocks.
+        private int _platformScorePoints;
+        public int PlatformScorePoints
+        {
+            get => _platformScorePoints;
+            set
+            {
+                if (SetValueAndReturn(ref _platformScorePoints, value))
+                {
+                    OnPropertyChanged(nameof(IsMythicFinish));
+                }
+            }
+        }
+
+        // Points of every achievement, unlocked or not: the most PlatformScorePoints can reach.
+        // Also shown as the points segment of the Game column's metadata line.
+        private int _platformScorePointsTotal;
+        public int PlatformScorePointsTotal
+        {
+            get => _platformScorePointsTotal;
+            set
+            {
+                if (SetValueAndReturn(ref _platformScorePointsTotal, value))
+                {
+                    OnPropertyChanged(nameof(IsMythicFinish));
+                }
+            }
+        }
+
+        // The points family PlatformScorePoints count toward (see PointsFamilies.FromProviderKey); null for none.
+        public string PointsFamily { get; set; }
+
         // Total rarity counts (including locked achievements)
         public int TotalCommonPossible { get; set; }
         public int TotalUncommonPossible { get; set; }
@@ -367,7 +484,7 @@ namespace PlayniteAchievements.ViewModels.Items
                 if (SetValueAndReturn(ref _trophyPlatinumTotal, value))
                 {
                     OnPropertyChanged(nameof(HasTrophyTypes));
-                    OnPropertyChanged(nameof(ShowPlatinumInCompletionSpot));
+                    OnPropertyChanged(nameof(IsPlatinumFinish));
                 }
             }
         }
@@ -424,7 +541,7 @@ namespace PlayniteAchievements.ViewModels.Items
         /// capstone is such a platinum, on games that have no other trophies at all.
         /// </remarks>
         public bool HasTrophyTypes =>
-            (TrophyPlatinumTotal > 0 && !ShowPlatinumInCompletionSpot) ||
+            (TrophyPlatinumTotal > 0 && !IsPlatinumFinish) ||
             TrophyGoldTotal > 0 || TrophySilverTotal > 0 || TrophyBronzeTotal > 0;
 
         public bool HasRarityPieChartData =>
@@ -438,6 +555,14 @@ namespace PlayniteAchievements.ViewModels.Items
             TrophyGoldTotal > 0 ||
             TrophySilverTotal > 0 ||
             TrophyBronzeTotal > 0;
+
+        /// <summary>
+        /// Achievements per tag, unlocked and total, with the user's tag edits applied; null when
+        /// none are tagged. A tag edit replaces the array, never its contents.
+        /// </summary>
+        [DontSerialize]
+        [IgnoreDataMember]
+        public AchievementTally[] Tallies { get; set; }
 
         private DateTime? _lastPlayed;
         public DateTime? LastPlayed 
@@ -468,6 +593,11 @@ namespace PlayniteAchievements.ViewModels.Items
         }
 
         public DateTime? LastUnlockLocal => LastUnlockUtc?.ToLocalTime();
+
+        /// <summary>When the last capstone and the first platinum unlocked, which finish the game.</summary>
+        public DateTime? LastCapstoneUnlockUtc { get; set; }
+
+        public DateTime? FirstPlatinumUnlockUtc { get; set; }
 
         private bool _isCompleted;
         public bool IsCompleted
@@ -567,6 +697,8 @@ namespace PlayniteAchievements.ViewModels.Items
 
 
         public int Progression => AchievementCompletionPercentCalculator.ComputeRoundedPercent(UnlockedAchievements, TotalAchievements);
+
+        public int RemainingAchievements => Math.Max(0, TotalAchievements - UnlockedAchievements);
 
         public string ProgressionText => PercentFormatter.FormatWhole(Progression);
 

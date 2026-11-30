@@ -36,10 +36,25 @@ namespace PlayniteAchievements.Views.Showcase
         // statically merged DesignTokens defaults shadow them for DynamicResource lookups inside
         // this tree, so they are mirrored locally the way GameSummariesGridControl does.
         private static readonly string[] MirroredAppearanceResourceKeys =
-        {
-            "PlayAch.Brush.CompletedGlowBloom",
-            "PlayAch.Effect.CompletedGlowEdge"
-        };
+            new[]
+            {
+                "PlayAch.Brush.CompletedGlowBloom",
+                "PlayAch.Effect.CompletedGlowEdge",
+                // The Game Mosaic's completion frame band.
+                "PlayAch.Brush.CompletedGame",
+                "PlayAch.Brush.Rarity.UltraRare",
+                "PlayAch.Brush.Rarity.Rare",
+                "PlayAch.Brush.Rarity.Uncommon",
+                "PlayAch.Brush.Rarity.Common",
+                "PlayAch.Brush.Trophy.Platinum",
+                "PlayAch.Brush.Trophy.Gold",
+                "PlayAch.Brush.Trophy.Silver",
+                "PlayAch.Brush.Trophy.Bronze"
+            }
+            // Every rarity / completed / trophy icon, so custom icon overrides reach the showcase.
+            .Concat(PlayniteAchievements.Models.Achievements.RarityAppearanceHelper.CustomIconResourceKeys)
+            .Distinct()
+            .ToArray();
 
         // The glow-gating settings the game summaries grid exposes as ancestor DPs; the mosaic
         // tile template gates its completion glow layers on these the same way the grid's cover
@@ -83,14 +98,15 @@ namespace PlayniteAchievements.Views.Showcase
             set => SetValue(RayGlowTiersProperty, value);
         }
 
-        // False drops the card's surface fill and outline so the host's background shows
-        // through (start page widgets sit directly on the start page).
+        // The host's default for the card's surface fill and outline: false lets the host's
+        // background show through (start page widgets sit directly on the start page). A
+        // widget's own Show Background option overrides it; see DrawsBackground.
         public static readonly DependencyProperty ShowCardChromeProperty =
             DependencyProperty.Register(
                 nameof(ShowCardChrome),
                 typeof(bool),
                 typeof(ShowcaseWidgetControl),
-                new PropertyMetadata(true));
+                new PropertyMetadata(true, (sender, _) => (sender as ShowcaseWidgetControl)?.UpdateBackground()));
 
         public bool ShowCardChrome
         {
@@ -98,9 +114,42 @@ namespace PlayniteAchievements.Views.Showcase
             set => SetValue(ShowCardChromeProperty, value);
         }
 
+        // Whether the card draws its surface and outline: the widget's option, else the host's
+        // ShowCardChrome. The root border's style reads this.
+        public static readonly DependencyProperty DrawsBackgroundProperty =
+            DependencyProperty.Register(
+                nameof(DrawsBackground),
+                typeof(bool),
+                typeof(ShowcaseWidgetControl),
+                new PropertyMetadata(true));
+
+        public bool DrawsBackground
+        {
+            get => (bool)GetValue(DrawsBackgroundProperty);
+            private set => SetValue(DrawsBackgroundProperty, value);
+        }
+
+        private void UpdateBackground()
+        {
+            DrawsBackground = ShowcaseWidgetOptions.GetShowBackground(_projection?.Instance, ShowCardChrome);
+        }
+
+        /// <summary>A click on a linked widget's chart, in the terms the overview filters by.</summary>
+        public static readonly RoutedEvent LinkedClickEvent = EventManager.RegisterRoutedEvent(
+            "LinkedClick",
+            RoutingStrategy.Bubble,
+            typeof(ShowcaseLinkedClickEventHandler),
+            typeof(ShowcaseWidgetControl));
+
         public ShowcaseWidgetControl()
         {
             InitializeComponent();
+            SetResourceReference(LayoutRadiusProperty, PlayniteAchievements.Services.UI.PlayAchResourceService.LayoutCornerRadiusValueResourceKey);
+            ShowLoadingPlaceholder();
+            var chartClick = new ChartClickEventHandler(OnChartClicked);
+            AddHandler(PieChartWithRadialIcons.SliceClickedEvent, chartClick);
+            AddHandler(UnlockTimelineChart.ColumnClickedEvent, chartClick);
+            AddHandler(ActivityCalendarHeatmap.DayClickedEvent, chartClick);
             // Edit mode makes the widget body inert through IsHitTestVisible (see
             // ShowcaseControl); a hosted slideshow also holds its current image while inert so
             // layout edits do not flip pictures mid-drag.
@@ -111,6 +160,9 @@ namespace PlayniteAchievements.Views.Showcase
                 .BindSoftGlowTiers(this, SoftGlowTiersProperty);
             PlayniteAchievements.Models.Achievements.RarityAppearanceHelper
                 .BindRayGlowTiers(this, RayGlowTiersProperty);
+            // Inherited by the Game Mosaic's completion badges, which follow each game's leading
+            // progress detail the same way the game summaries grid does.
+            PlayniteAchievements.Views.Helpers.CompletionBadge.BindDetailOrderToSettings(this);
             // Widget hosts are re-parented across dashboard rebuilds and page switches, which
             // re-fires Loaded without a guaranteed intervening Unloaded. Without the hooked
             // guard each such Loaded would stack another handler on the static event and root
@@ -193,19 +245,82 @@ namespace PlayniteAchievements.Views.Showcase
             }
 
             control._projection = e.NewValue as ShowcaseWidgetProjection;
+            control.UpdateBackground();
             control.UpdateTitle();
             control.RebuildBody();
         }
 
-        // PlayAch.Radius.Section (8) less PlayAch.Thickness.Border (1): the border's inner curve.
-        private const double InnerCornerRadius = 7;
+        /// <summary>The ID of the widget instance this control shows, or null before a projection arrives.</summary>
+        public string InstanceId => _projection?.Instance?.InstanceId;
+
+        /// <summary>
+        /// A right-click nothing inside the widget handled (a chart, a card, empty space) offers
+        /// the widget's settings; grids and tiles build their own menus, which carry the same item.
+        /// </summary>
+        protected override void OnMouseRightButtonUp(System.Windows.Input.MouseButtonEventArgs e)
+        {
+            base.OnMouseRightButtonUp(e);
+            if (e.Handled || HasHostContextMenu())
+            {
+                return;
+            }
+
+            var item = ShowcaseWidgetSettingsMenu.TryCreateItem(this, this);
+            if (item == null)
+            {
+                return;
+            }
+
+            var menu = new ContextMenu();
+            menu.Items.Add(item);
+            ContextMenuStyleHelper.ApplyAchievementContextMenuStyle(this, menu);
+            menu.PlacementTarget = this;
+            menu.Placement = PlacementMode.MousePoint;
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
+
+        // A host with a menu of its own (the Showcase strip's Edit/View) adds this widget's item
+        // to that menu instead, so one right-click never opens two menus.
+        private bool HasHostContextMenu()
+        {
+            for (var parent = VisualTreeHelper.GetParent(this); parent != null; parent = VisualTreeHelper.GetParent(parent))
+            {
+                if (parent is FrameworkElement element && element.ContextMenu != null)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // The layout corner radius, held as a resource reference so a settings change reclips the content.
+        private static readonly DependencyProperty LayoutRadiusProperty =
+            DependencyProperty.Register(
+                "LayoutRadius",
+                typeof(double),
+                typeof(ShowcaseWidgetControl),
+                new PropertyMetadata(0d, (d, e) => ((ShowcaseWidgetControl)d).ApplyRootContentClip()));
 
         private void OnRootContentSizeChanged(object sender, SizeChangedEventArgs e)
         {
+            ApplyRootContentClip();
+        }
+
+        // Clips the content to the border's inner curve: the layout radius less PlayAch.Thickness.Border (1).
+        private void ApplyRootContentClip()
+        {
+            if (RootContent == null)
+            {
+                return;
+            }
+
+            var inner = Math.Max(0, (double)GetValue(LayoutRadiusProperty) - 1);
             RootContent.Clip = new System.Windows.Media.RectangleGeometry(
-                new Rect(e.NewSize),
-                InnerCornerRadius,
-                InnerCornerRadius);
+                new Rect(RootContent.RenderSize),
+                inner,
+                inner);
         }
 
         private void OnSizeChanged(object sender, SizeChangedEventArgs e)
@@ -221,33 +336,148 @@ namespace PlayniteAchievements.Views.Showcase
             RebuildBody();
         }
 
+        // Only a linked widget's chart clicks mean anything outside the widget; the rest keep
+        // their own behavior (a calendar day opens its popup) and nothing listens for them.
+        private void OnChartClicked(object sender, ChartClickEventArgs e)
+        {
+            if (_projection?.IsLinked != true)
+            {
+                return;
+            }
+
+            e.Handled = true;
+            var linked = new ShowcaseLinkedClickEventArgs(LinkedClickEvent, this)
+            {
+                Widget = _projection.Instance
+            };
+            if (e.RoutedEvent == PieChartWithRadialIcons.SliceClickedEvent &&
+                _bodyViewModel is PieWidgetViewModel pie)
+            {
+                linked.PieMode = pie.Mode;
+                linked.SliceKey = pie.SliceKeyForLabel(e.Label);
+                if (linked.SliceKey == null)
+                {
+                    return;
+                }
+            }
+            else if (e.RoutedEvent == UnlockTimelineChart.ColumnClickedEvent &&
+                     _bodyViewModel is TimelineWidgetViewModel timeline)
+            {
+                linked.Span = timeline.Timeline.SpanAt(e.Index);
+                if (linked.Span == null)
+                {
+                    return;
+                }
+            }
+            else if (e.RoutedEvent == ActivityCalendarHeatmap.DayClickedEvent)
+            {
+                linked.Span = new PlayniteAchievements.Services.Overview.UnlockDaySpan(e.Day, e.Day);
+            }
+            else
+            {
+                return;
+            }
+
+            RaiseEvent(linked);
+        }
+
         private void UpdateTitle()
         {
-            // The header only appears when the user gave the widget a custom title;
-            // widgets are otherwise chrome-free at every density (large StartPage-hosted
-            // widgets used to auto-show the kind name at expanded density).
-            var custom = _projection?.Instance?.CustomTitle?.Trim();
-            if (string.IsNullOrWhiteSpace(custom))
+            // The header only appears when the user gave the widget a custom title; widgets are
+            // otherwise chrome-free at every density (large StartPage-hosted widgets used to
+            // auto-show the kind name at expanded density). A linked widget is titled by what
+            // the overview narrowed it to instead, laid over the body so a short row keeps its
+            // full height for the chart.
+            var linked = _projection?.IsLinked == true;
+            var title = linked
+                ? _projection.ContextLabel?.Trim()
+                : _projection?.Instance?.CustomTitle?.Trim();
+            ApplyHeaderPlacement(overlay: linked);
+            // A linked widget's caption stays in its corner; a custom title takes its option.
+            TitleText.HorizontalAlignment = linked
+                ? HorizontalAlignment.Left
+                : ToHorizontalAlignment(ShowcaseWidgetOptions.GetTitleAlignment(_projection?.Instance));
+            if (string.IsNullOrWhiteSpace(title))
             {
                 TitleText.Text = string.Empty;
                 HeaderBorder.Visibility = Visibility.Collapsed;
                 return;
             }
 
-            TitleText.Text = custom;
+            TitleText.Text = title;
             HeaderBorder.Visibility = Visibility.Visible;
+        }
+
+        private static HorizontalAlignment ToHorizontalAlignment(ShowcaseHorizontalAlignment value)
+        {
+            switch (value)
+            {
+                case ShowcaseHorizontalAlignment.Center:
+                    return HorizontalAlignment.Center;
+                case ShowcaseHorizontalAlignment.Right:
+                    return HorizontalAlignment.Right;
+                default:
+                    return HorizontalAlignment.Left;
+            }
+        }
+
+        /// <summary>The height a linked timeline gives up so its title clears the bars.</summary>
+        private const double LinkedTitleRoom = 16;
+
+        // A linked widget's title is a quiet caption in the body's top-left corner: no band, no
+        // weight, so the chart keeps the row's height and reads first.
+        private void ApplyHeaderPlacement(bool overlay)
+        {
+            Grid.SetRow(HeaderBorder, overlay ? 1 : 0);
+            Panel.SetZIndex(HeaderBorder, overlay ? 1 : 0);
+            HeaderBorder.HorizontalAlignment = overlay ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+            HeaderBorder.VerticalAlignment = overlay ? VerticalAlignment.Top : VerticalAlignment.Stretch;
+            HeaderBorder.Padding = overlay ? new Thickness(8, 4, 8, 0) : new Thickness(9, 5, 9, 5);
+            if (overlay)
+            {
+                HeaderBorder.Background = Brushes.Transparent;
+                TitleText.FontWeight = FontWeights.Normal;
+                TitleText.SetResourceReference(OpacityProperty, "PlayAch.Opacity.Subtle");
+            }
+            else
+            {
+                HeaderBorder.SetResourceReference(Border.BackgroundProperty, "PlayAch.Brush.Overlay.Tint.08");
+                TitleText.FontWeight = FontWeights.SemiBold;
+                TitleText.ClearValue(OpacityProperty);
+            }
+
+            // Clicks pass through to the chart beneath.
+            HeaderBorder.IsHitTestVisible = !overlay;
         }
 
         private void RebuildBody()
         {
             // A full-bleed profile takes the whole card; its view model reapplies the same inset
-            // to the foreground so only the background reaches the edge.
-            var fullBleed = _projection?.Instance?.Kind == ShowcaseWidgetKind.Profile &&
-                            ShowcaseWidgetOptions.GetProfileFullBleed(_projection.Instance);
+            // to the foreground so only the background reaches the edge. An Image widget always
+            // reaches the edge.
+            var kind = _projection?.Instance?.Kind;
+            var fullBleed = kind == ShowcaseWidgetKind.Image ||
+                            (kind == ShowcaseWidgetKind.Profile &&
+                             ShowcaseWidgetOptions.GetProfileFullBleed(_projection.Instance));
+            var inset = ShowcaseWidgetViewModelBase.GetBodyInset(_viewport.Density);
+            // A linked timeline's title would sit on its tallest bars, so the chart starts below
+            // it, with or without a title: a title coming or going then never resizes the chart,
+            // which would re-bucket and redraw the bars. A pie keeps the row's full height and
+            // lets the title share its corner.
+            var titleRoom = _projection?.IsLinked == true &&
+                            _projection.Instance?.Kind == ShowcaseWidgetKind.Timeline
+                ? LinkedTitleRoom
+                : 0;
             BodyHost.Margin = fullBleed
                 ? new Thickness(0)
-                : new Thickness(ShowcaseWidgetViewModelBase.GetBodyInset(_viewport.Density));
-            if (_projection?.Instance == null)
+                : new Thickness(inset, inset + titleRoom, inset, inset);
+            if (_projection == null)
+            {
+                ShowLoadingPlaceholder();
+                return;
+            }
+
+            if (_projection.Instance == null)
             {
                 SetBodyContent(CreateEmptyText());
                 return;
@@ -288,7 +518,7 @@ namespace PlayniteAchievements.Views.Showcase
                     }
                     else
                     {
-                        SetBodyContent(_projection.MosaicAchievements?.Count > 0
+                        SetBodyContent(_projection.HasRows
                             ? (object)UpdateBodyViewModel<IconMosaicWidgetViewModel>()
                             : CreateEmptyText());
                     }
@@ -311,32 +541,42 @@ namespace PlayniteAchievements.Views.Showcase
 
                     // Both branches, so a refresh reaches a reused control too: these rows are what
                     // the info panel resolves captures against.
-                    slideshow.SetAchievementRows(_projection.Snapshot?.Achievements, _projection.Snapshot);
+                    slideshow.SetSnapshot(_projection.Snapshot);
                     slideshow.SetEditHold(!IsHitTestVisible);
                     break;
                 case ShowcaseWidgetKind.RecentAchievements:
-                    // The collapsed Achievements Grid: the pinned source rides the pinned
-                    // view model for reorder support and placeholder rows.
-                    if (ShowcaseWidgetOptions.GetAchievementGridSource(_projection.Instance) ==
-                        ShowcaseAchievementGridSource.Pinned)
+                    // The collapsed Achievements Grid: a collection shown in pin order rides the
+                    // pinned view model for reorder support and placeholder rows.
+                    if (_projection.ResolvedPinCollectionId != null)
                     {
-                        SetBodyContent(_projection.AchievementRows?.Count > 0
+                        SetBodyContent(_projection.HasRows
                             ? (object)UpdateBodyViewModel<PinnedAchievementsWidgetViewModel>()
                             : CreateEmptyText(Localize("LOCPlayAch_Showcase_NoPinnedAchievements")));
                     }
                     else
                     {
-                        SetBodyContent(_projection.AchievementRows?.Count > 0
+                        SetBodyContent(_projection.HasRows
                             ? (object)UpdateBodyViewModel<RecentAchievementsWidgetViewModel>()
                             : CreateEmptyText());
                     }
 
                     break;
+                case ShowcaseWidgetKind.FriendUnlocks:
+                    SetBodyContent(UpdateBodyViewModel<FriendUnlocksWidgetViewModel>());
+                    break;
+                case ShowcaseWidgetKind.FriendLeaderboard:
+                    SetBodyContent(UpdateBodyViewModel<FriendLeaderboardWidgetViewModel>());
+                    break;
+                case ShowcaseWidgetKind.FriendGames:
+                    SetBodyContent(UpdateBodyViewModel<FriendGamesWidgetViewModel>());
+                    break;
                 case ShowcaseWidgetKind.GameSummaries:
-                    // The collapsed Game Summaries Grid: pinned/favorites sources ride the
-                    // favorites view model for pin reorder support.
+                    // The collapsed Game Summaries Grid: a collection shown in pin order and the
+                    // other sources ride the favorites view model, for pin reorder support and
+                    // its pin-order default sort.
                     if (ShowcaseWidgetOptions.GetGameGridSource(_projection.Instance) ==
-                        ShowcaseGameGridSource.Library)
+                        ShowcaseGameGridSource.Library &&
+                        _projection.ResolvedPinCollectionId == null)
                     {
                         SetBodyContent(_projection.Games?.Count > 0
                             ? (object)UpdateBodyViewModel<GameSummariesWidgetViewModel>()
@@ -352,6 +592,16 @@ namespace PlayniteAchievements.Views.Showcase
                     break;
                 case ShowcaseWidgetKind.ActivityCalendar:
                     SetBodyContent(UpdateBodyViewModel<ActivityCalendarWidgetViewModel>());
+                    break;
+                case ShowcaseWidgetKind.Image:
+                    SetBodyContent(ShowcaseWidgetOptions.GetImagePath(_projection.Instance) != null
+                        ? (object)UpdateBodyViewModel<ImageWidgetViewModel>()
+                        : CreateEmptyText(Localize("LOCPlayAch_Showcase_NoImage")));
+                    break;
+                case ShowcaseWidgetKind.Text:
+                    SetBodyContent(ShowcaseWidgetOptions.GetText(_projection.Instance) != null
+                        ? (object)UpdateBodyViewModel<TextWidgetViewModel>()
+                        : CreateEmptyText(Localize("LOCPlayAch_Showcase_NoText")));
                     break;
                 default:
                     SetBodyContent(CreateEmptyText());
@@ -411,17 +661,27 @@ namespace PlayniteAchievements.Views.Showcase
         }
 
         /// <summary>
-        /// Shown by the host while the overview has no snapshot yet, so a fresh dashboard reads
-        /// as loading rather than as empty. Only a never-projected host takes it; the first
-        /// projection apply replaces it through RebuildBody.
+        /// A skeleton block in place of the body until the first projection lands, so a widget
+        /// with no data yet reads as loading rather than as empty. Only a never-projected host
+        /// takes it; the first projection apply replaces it through RebuildBody.
         /// </summary>
         public void ShowLoadingPlaceholder()
         {
-            if (BodyHost.Content == null && _projection == null)
+            if (_projection != null)
             {
-                SetBodyContent(CreateEmptyText(Localize("LOCPlayAch_Status_LoadingAchievements")));
+                return;
             }
+
+            if (_skeleton == null)
+            {
+                _skeleton = new Border();
+                _skeleton.SetResourceReference(StyleProperty, "PlayAch.Skeleton.Block");
+            }
+
+            SetBodyContent(_skeleton);
         }
+
+        private Border _skeleton;
 
         // Reuses (or lazily creates) the body view model for this control and feeds it the
         // current projection and viewport. Implicit templates in ShowcaseWidgetTemplates.xaml render

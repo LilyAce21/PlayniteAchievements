@@ -17,7 +17,6 @@ using PlayniteAchievements.Services.Achievements;
 using PlayniteAchievements.Services.Cache;
 using PlayniteAchievements.Services.Friends;
 using PlayniteAchievements.Services.GameCustomData;
-using PlayniteAchievements.Services.Library;
 using PlayniteAchievements.Services.Refresh;
 using PlayniteAchievements.Services.Settings;
 using PlayniteAchievements.Services.UI;
@@ -25,6 +24,7 @@ using PlayniteAchievements.ViewModels;
 using PlayniteAchievements.ViewModels.Items;
 using PlayniteAchievements.Views.Helpers;
 using PlayniteAchievements.Views.Showcase;
+using PlayniteAchievements.Services.UI.Controller;
 
 namespace PlayniteAchievements.Views
 {
@@ -71,10 +71,8 @@ namespace PlayniteAchievements.Views
         private readonly Action _persistSettingsForUi;
         private readonly AchievementOverridesService _achievementOverridesService;
         private readonly AchievementDataService _achievementDataService;
-        private readonly LibraryProjectionService _libraryProjectionService;
         private readonly IPlayniteAPI _playniteApi;
         private readonly RefreshEntryPoint _refreshEntryPoint;
-        private readonly FriendsOverviewDataCoordinator _friendsOverviewDataCoordinator;
         private readonly OverviewLaunchContext _launchContext;
         private const double OverviewColumnRatioChangeThreshold = 0.001d;
         private bool _isActive;
@@ -83,6 +81,7 @@ namespace PlayniteAchievements.Views
         private bool _committingOverviewSelection;
         private FriendsOverviewControl _friendsOverview;
         private ShowcaseControl _showcase;
+        private ShowcaseControl _miniShowcase;
         private readonly DispatcherTimer _showcaseDatabaseRefreshTimer;
         private bool _showcaseDatabaseRefreshPending;
         private volatile bool _isDisposed;
@@ -91,6 +90,47 @@ namespace PlayniteAchievements.Views
         public OverviewControl()
         {
             InitializeComponent();
+        }
+
+        private readonly Common.KeySequenceMatcher _keySequence = new Common.KeySequenceMatcher("jeshibu");
+        private Window _keySequenceWindow;
+
+        /// <summary>
+        /// Listens on the hosting window rather than the control, so keys count while the overview
+        /// is shown even when nothing inside it has focus.
+        /// </summary>
+        private void AttachKeySequenceWindow(object sender, RoutedEventArgs e)
+        {
+            DetachKeySequenceWindow(sender, e);
+            _keySequenceWindow = Window.GetWindow(this);
+            if (_keySequenceWindow != null)
+            {
+                _keySequenceWindow.PreviewKeyDown += OverviewControl_PreviewKeySequence;
+            }
+        }
+
+        private void DetachKeySequenceWindow(object sender, RoutedEventArgs e)
+        {
+            if (_keySequenceWindow != null)
+            {
+                _keySequenceWindow.PreviewKeyDown -= OverviewControl_PreviewKeySequence;
+                _keySequenceWindow = null;
+            }
+        }
+
+        private void OverviewControl_PreviewKeySequence(object sender, KeyEventArgs e)
+        {
+            if (!_keySequence.Push(e.Key))
+            {
+                return;
+            }
+
+            var plugin = PlayniteAchievementsPlugin.Instance;
+            var directory = UnlockSoundResolver.GetBundledSoundsDirectory(plugin?.GetPluginInstallDirectory());
+            if (directory != null)
+            {
+                plugin.UnlockSounds?.PlayFile(System.IO.Path.Combine(directory, "jb.mp3"), 5.0);
+            }
         }
 
         /// <summary>True when the header is too narrow for full score cards.</summary>
@@ -108,12 +148,10 @@ namespace PlayniteAchievements.Views
             Action persistSettingsForUi,
             AchievementOverridesService achievementOverridesService,
             AchievementDataService achievementDataService,
-            LibraryProjectionService libraryProjectionService,
             GameCustomDataStore gameCustomDataStore,
             RefreshEntryPoint refreshEntryPoint,
             PlayniteAchievementsSettings settings,
             OverviewLaunchContext launchContext = OverviewLaunchContext.Sidebar,
-            FriendsOverviewDataCoordinator friendsOverviewDataCoordinator = null,
             Func<Services.Widgets.WidgetDataCoordinator> widgetCoordinatorAccessor = null)
         {
             using (Common.PerfScope.Start(logger, "OverviewControl.InitializeComponent", thresholdMs: 30))
@@ -133,11 +171,11 @@ namespace PlayniteAchievements.Views
             _persistSettingsForUi = persistSettingsForUi ?? throw new ArgumentNullException(nameof(persistSettingsForUi));
             _achievementOverridesService = achievementOverridesService ?? throw new ArgumentNullException(nameof(achievementOverridesService));
             _achievementDataService = achievementDataService ?? throw new ArgumentNullException(nameof(achievementDataService));
-            _libraryProjectionService = libraryProjectionService;
             _playniteApi = api ?? throw new ArgumentNullException(nameof(api));
             _refreshEntryPoint = refreshEntryPoint ?? throw new ArgumentNullException(nameof(refreshEntryPoint));
-            _friendsOverviewDataCoordinator = friendsOverviewDataCoordinator;
             _launchContext = launchContext;
+            Loaded += AttachKeySequenceWindow;
+            Unloaded += DetachKeySequenceWindow;
             if (launchContext == OverviewLaunchContext.Popout)
             {
                 HeaderCaptionSpacerRow.Height = new GridLength(0);
@@ -158,7 +196,6 @@ namespace PlayniteAchievements.Views
                     refreshRuntime,
                     _persistSettingsForUi,
                     _achievementDataService,
-                    _libraryProjectionService,
                     gameCustomDataStore,
                     _refreshEntryPoint,
                     api,
@@ -170,8 +207,20 @@ namespace PlayniteAchievements.Views
             }
 
             DataContext = _viewModel;
+            // The sidebar overview outlives Unloaded (Playnite unloads it whenever another view
+            // is shown) and Dispose releases every grid in it.
+            if (launchContext == OverviewLaunchContext.Sidebar)
+            {
+                GridLifetime.SetOwnerDisposes(this, true);
+            }
+
+            // The overview content leaves the tree while another subview is shown, and keeps its
+            // bindings meanwhile rather than inheriting nothing.
+            OverviewContent.DataContext = _viewModel;
             _viewModel.PropertyChanged += ViewModel_PropertyChanged;
-            _viewModel.SetActive(false);
+            // Active from construction, so the summary read starts before the sub-view and the
+            // mini-showcase are built and runs alongside them; the host's Activate is then a no-op.
+            Activate();
             ActiveRefreshHeader = _viewModel;
             // Never restore the Friends subview when the feature is disabled; the subview
             // switch is hidden in that state, which would trap the user in the friends view.
@@ -185,6 +234,12 @@ namespace PlayniteAchievements.Views
             using (Common.PerfScope.Start(logger, "OverviewControl.ApplyActiveSubView", thresholdMs: 30, context: ActiveSubView.ToString()))
             {
                 ApplyActiveSubView();
+                DetachHiddenSubViews();
+            }
+
+            using (Common.PerfScope.Start(logger, "OverviewControl.CreateMiniShowcase", thresholdMs: 30))
+            {
+                CreateMiniShowcase();
             }
             // Open/close is its own memory question, separate from refresh churn: if either of
             // these stays live after Dispose, the window's whole visual tree, view model, and
@@ -200,7 +255,11 @@ namespace PlayniteAchievements.Views
                 _persistedSubscription = new PersistedSettingsSubscription(
                     _settings,
                     Persisted_PropertyChanged,
-                    LeaveFriendsSubViewIfDisabled);
+                    () =>
+                    {
+                        LeaveFriendsSubViewIfDisabled();
+                        ApplyMiniShowcaseLayoutState();
+                    });
             }
 
             if (_playniteApi?.Database?.Games != null)
@@ -260,7 +319,49 @@ namespace PlayniteAchievements.Views
                 ActiveRefreshHeader = _viewModel;
             }
 
+            // A subview shown during a visit stays in the tree, collapsed while another one shows,
+            // so switching back to it only changes visibility. DetachHiddenSubViews takes the
+            // hidden ones out once the sidebar view is hidden.
+            if (ActiveSubView == OverviewSubView.Overview)
+            {
+                OverviewContentHost.Child = OverviewContent;
+            }
+            else if (ActiveSubView == OverviewSubView.Friends)
+            {
+                FriendsOverviewContentHost.Content = _friendsOverview;
+            }
+            else
+            {
+                ShowcaseContentHost.Content = _showcase;
+            }
+
+            OverviewContentHost.Visibility = VisibleWhenActive(OverviewSubView.Overview);
+            FriendsOverviewContentHost.Visibility = VisibleWhenActive(OverviewSubView.Friends);
+            ShowcaseContentHost.Visibility = VisibleWhenActive(OverviewSubView.Showcase);
+
             UpdateFriendsClearSelectionState();
+            UpdateFriendsActive();
+        }
+
+        // The friends reads follow data changes only while it is the shown subview of an active overview.
+        private void UpdateFriendsActive() =>
+            _friendsOverview?.ViewModel?.SetActive(_isActive && ActiveSubView == OverviewSubView.Friends);
+
+        /// <summary>
+        /// Switches to the Showcase on the given page. Before the Showcase exists the page is
+        /// chosen up front, so it is built once, on that page.
+        /// </summary>
+        internal void ShowShowcasePage(string pageId)
+        {
+            var showcase = _settings?.Persisted?.Showcase;
+            if (_showcase == null
+                && showcase?.Pages?.Any(page => string.Equals(page?.PageId, pageId, StringComparison.OrdinalIgnoreCase)) == true)
+            {
+                showcase.LastSelectedPageId = pageId;
+            }
+
+            ActiveSubView = OverviewSubView.Showcase;
+            _showcase?.SelectPageById(pageId);
         }
 
         private void EnsureShowcaseCreated()
@@ -276,7 +377,6 @@ namespace PlayniteAchievements.Views
                 _persistSettingsForUi,
                 _playniteApi);
             ShowcaseHeaderHost.Content = _showcase.DetachHeaderBar();
-            ShowcaseContentHost.Content = _showcase;
         }
 
         private void EnsureFriendsOverviewCreated()
@@ -296,8 +396,7 @@ namespace PlayniteAchievements.Views
                 _launchContext,
                 _playniteApi,
                 _cacheManager,
-                _achievementOverridesService,
-                _friendsOverviewDataCoordinator)
+                _achievementOverridesService)
             {
                 IsEmbedded = true
             };
@@ -307,7 +406,8 @@ namespace PlayniteAchievements.Views
                 _friendsOverview.ViewModel.PropertyChanged += FriendsViewModel_PropertyChanged;
             }
 
-            FriendsOverviewContentHost.Content = _friendsOverview;
+            // What opening the friends view costs, once its first reads have landed.
+            PlayniteAchievementsPlugin.Instance?.ScheduleRetentionDiagnostics("friends.opened", delaySeconds: 8);
         }
 
         private void FriendsViewModel_PropertyChanged(object sender, PropertyChangedEventArgs e)
@@ -332,6 +432,11 @@ namespace PlayniteAchievements.Views
             if (e?.PropertyName == nameof(PersistedSettings.EnableFriendsFeatures))
             {
                 LeaveFriendsSubViewIfDisabled();
+            }
+            else if (e?.PropertyName == nameof(PersistedSettings.ShowOverviewMiniShowcase) ||
+                     e?.PropertyName == nameof(PersistedSettings.OverviewMiniShowcaseHeight))
+            {
+                ApplyMiniShowcaseLayoutState();
             }
         }
 
@@ -362,6 +467,7 @@ namespace PlayniteAchievements.Views
             if (_isActive) return;
             _isActive = true;
             _viewModel?.SetActive(true);
+            UpdateFriendsActive();
             FocusInitialFullscreenControllerTarget();
         }
 
@@ -429,16 +535,51 @@ namespace PlayniteAchievements.Views
             FocusActiveSubViewControllerTarget();
         }
 
+        private Visibility VisibleWhenActive(OverviewSubView subView) =>
+            ActiveSubView == subView ? Visibility.Visible : Visibility.Collapsed;
+
+        // Every subview in the tree is walked, restyled and re-read on each tree change, and
+        // Playnite makes one each time the sidebar view is left or shown. Out of the window, the
+        // hidden ones leave the tree until they are shown again, so the next visit carries only
+        // the shown one.
+        private void DetachHiddenSubViews()
+        {
+            if (ActiveSubView != OverviewSubView.Overview)
+            {
+                OverviewContentHost.Child = null;
+            }
+
+            if (ActiveSubView != OverviewSubView.Friends)
+            {
+                FriendsOverviewContentHost.Content = null;
+            }
+
+            if (ActiveSubView != OverviewSubView.Showcase)
+            {
+                ShowcaseContentHost.Content = null;
+            }
+        }
+
         public void Deactivate()
         {
             if (!_isActive) return;
             _isActive = false;
             _viewModel?.SetActive(false);
+            UpdateFriendsActive();
+            // Once the frame showing the other view is drawn, so it does not wait for this; a
+            // return before then keeps them for that visit.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_isActive && !_isDisposed)
+                {
+                    DetachHiddenSubViews();
+                }
+            }), DispatcherPriority.ContextIdle);
         }
 
         public void RefreshView()
         {
-            _ = _viewModel?.RefreshViewAsync();
+            _ = _viewModel?.RefreshAfterSettingsSavedAsync();
         }
 
         public void Dispose()
@@ -453,8 +594,8 @@ namespace PlayniteAchievements.Views
                     _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
                 }
                 PlayniteAchievementsPlugin.SettingsSaved -= Plugin_SettingsSaved;
-                // The host disposes this control before its Unloaded fires, and Dispose alone
-                // drops a pending save, so flush the last control bar toggle here.
+                // Dispose alone drops a pending save, and a host may dispose this control before
+                // its Unloaded fires, so flush the last control bar toggle here.
                 _controlBarPersist?.Flush();
                 _controlBarPersist?.Dispose();
                 _controlBarPersist = null;
@@ -470,6 +611,7 @@ namespace PlayniteAchievements.Views
                 GameAchievementsGrid?.Dispose();
                 _friendsOverview?.Dispose();
                 _showcase?.Dispose();
+                _miniShowcase?.Dispose();
                 _showcaseDatabaseRefreshTimer?.Stop();
                 if (_playniteApi?.Database?.Games != null)
                 {
@@ -502,7 +644,8 @@ namespace PlayniteAchievements.Views
             ResetAchievementsSortDirection();
             ResetRecentAchievementsSortDirection();
             ResetSidebarAllAchievementsSortDirection();
-            UpdatePieChartLayout();
+            // What opening the overview costs, once its first reads have landed.
+            PlayniteAchievementsPlugin.Instance?.ScheduleRetentionDiagnostics("overview.opened", delaySeconds: 8);
         }
 
         private void Plugin_SettingsSaved(object sender, EventArgs e)
@@ -536,8 +679,8 @@ namespace PlayniteAchievements.Views
                 return;
             }
 
-            var count = (_viewModel.ShowOverviewCollectionScoreCard ? 1 : 0) +
-                        (_viewModel.ShowOverviewPrestigeScoreCard ? 1 : 0);
+            var count = (_viewModel.ShowOverviewScoreCard1 ? 1 : 0) +
+                        (_viewModel.ShowOverviewScoreCard2 ? 1 : 0);
             if (count == 0)
             {
                 return;
@@ -577,19 +720,9 @@ namespace PlayniteAchievements.Views
                 return;
             }
 
-            if (e.PropertyName == nameof(OverviewViewModel.ShowOverviewGamesPieChart)
-                || e.PropertyName == nameof(OverviewViewModel.ShowOverviewProviderPieChart)
-                || e.PropertyName == nameof(OverviewViewModel.ShowOverviewRarityPieChart)
-                || e.PropertyName == nameof(OverviewViewModel.ShowOverviewTrophyPieChart)
-                || e.PropertyName == nameof(OverviewViewModel.ShowOverviewPieCharts)
-                || e.PropertyName == nameof(OverviewViewModel.ShowOverviewBarCharts))
-            {
-                UpdatePieChartLayout();
-            }
-
             if (string.IsNullOrEmpty(e.PropertyName)
-                || e.PropertyName == nameof(OverviewViewModel.ShowOverviewCollectionScoreCard)
-                || e.PropertyName == nameof(OverviewViewModel.ShowOverviewPrestigeScoreCard))
+                || e.PropertyName == nameof(OverviewViewModel.ShowOverviewScoreCard1)
+                || e.PropertyName == nameof(OverviewViewModel.ShowOverviewScoreCard2))
             {
                 UpdateScoreCardsBadgeOnly();
             }
@@ -628,6 +761,11 @@ namespace PlayniteAchievements.Views
         private void ShowcaseSubViewButton_Click(object sender, RoutedEventArgs e)
         {
             ActiveSubView = OverviewSubView.Showcase;
+        }
+
+        private void YearReviewButton_Click(object sender, RoutedEventArgs e)
+        {
+            PlayniteAchievementsPlugin.Instance?.OpenYearReviewWindow();
         }
 
         private void ShowcaseGames_ItemUpdated(
@@ -1711,33 +1849,11 @@ namespace PlayniteAchievements.Views
             }
         }
 
-        private void DataGridRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            if (TryResolveContextMenuRow(sender, e, out var row))
-            {
-                e.Handled = true;
-                _pendingRightClickRow = row;
-            }
-        }
+        private void DataGridRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e) =>
+            DataGridRowInteraction.BeginRowRightClick(DataGridRowInteraction.ResolveRow(sender, e), e, ref _pendingRightClickRow);
 
-        private void DataGridRow_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
-        {
-            if (TryResolveContextMenuRow(sender, e, out var row))
-            {
-                e.Handled = true;
-                var targetRow = _pendingRightClickRow ?? row;
-                _pendingRightClickRow = null;
-                OpenContextMenuForRow(targetRow);
-            }
-        }
-
-        private static bool TryResolveContextMenuRow(object sender, MouseButtonEventArgs e, out DataGridRow row)
-        {
-            row = sender as DataGridRow
-                  ?? e?.Source as DataGridRow
-                  ?? VisualTreeHelpers.FindVisualParent<DataGridRow>(e?.OriginalSource as DependencyObject);
-            return row != null;
-        }
+        private void DataGridRow_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e) =>
+            DataGridRowInteraction.CompleteRowRightClick(DataGridRowInteraction.ResolveRow(sender, e), e, ref _pendingRightClickRow, row => OpenContextMenuForRow(row));
 
         private void DataGrid_Sorting(object sender, DataGridSortingEventArgs e)
         {
@@ -1756,7 +1872,9 @@ namespace PlayniteAchievements.Views
                 e.Column?.SortMemberPath,
                 _viewModel.OverviewSortPath,
                 _viewModel.OverviewSortDirection,
-                _settings?.Persisted);
+                _settings?.Persisted,
+                GameSummariesSortSurface.Overview,
+                e);
             if (sortAction.Kind == GameSummariesGridSortActionKind.None)
             {
                 return;
@@ -1793,7 +1911,8 @@ namespace PlayniteAchievements.Views
                 _viewModel.SelectedGameSortDirection,
                 _settings?.Persisted,
                 AchievementSortSurface.OverviewSelectedGame,
-                e.Column?.SortDirection);
+                e.Column?.SortDirection,
+                e);
             if (sortAction.Kind == AchievementGridSortActionKind.None)
             {
                 return;
@@ -1833,7 +1952,8 @@ namespace PlayniteAchievements.Views
                 _viewModel.RecentSortDirection,
                 _settings?.Persisted,
                 AchievementSortSurface.OverviewRecentAchievements,
-                e.Column?.SortDirection);
+                e.Column?.SortDirection,
+                e);
             if (sortAction.Kind == AchievementGridSortActionKind.None)
             {
                 return;
@@ -1914,70 +2034,58 @@ namespace PlayniteAchievements.Views
             return true;
         }
 
-        private void OnProviderPieChartSliceClick(object sender, string providerName)
+        // The mini-showcase is part of the Overview sub-view, so it is built with the control
+        // and lives as long as it does.
+        private void CreateMiniShowcase()
         {
-            _viewModel?.ToggleProviderFilterFromPieChart(providerName);
+            _miniShowcase = new ShowcaseControl(
+                _viewModel,
+                _settings,
+                new OverviewMiniShowcaseHost(_viewModel, _settings, _persistSettingsForUi),
+                _playniteApi,
+                ownsHost: true);
+            MiniShowcaseHost.Content = _miniShowcase;
+            MiniShowcaseHost.AddHandler(
+                ShowcaseWidgetControl.LinkedClickEvent,
+                new ShowcaseLinkedClickEventHandler(MiniShowcase_LinkedClick));
+            ApplyMiniShowcaseLayoutState();
         }
 
-        private void OnGamesPieChartSliceClick(object sender, string completenessLabel)
+        // Visibility is the main settings toggle alone: an empty strip stays, so its right-click
+        // menu can still open the editor.
+        private void ApplyMiniShowcaseLayoutState()
         {
-            _viewModel?.ToggleCompletenessFilterFromPieChart(completenessLabel);
+            var persisted = _settings?.Persisted;
+            if (persisted == null || MiniShowcaseStrip == null)
+            {
+                return;
+            }
+
+            MiniShowcaseStrip.Visibility = persisted.ShowOverviewMiniShowcase ? Visibility.Visible : Visibility.Collapsed;
+            MiniShowcaseHost.Height = persisted.OverviewMiniShowcaseHeight;
+            if (!persisted.ShowOverviewMiniShowcase && _miniShowcase != null)
+            {
+                _miniShowcase.IsEditing = false;
+            }
         }
 
-        private void UpdatePieChartLayout()
+        private void MiniShowcase_LinkedClick(object sender, ShowcaseLinkedClickEventArgs e)
         {
-            if (_viewModel == null || OverviewPieChartsGrid == null) return;
-
-            var panels = new List<(FrameworkElement Element, bool IsVisible)>
+            e.Handled = true;
+            // Tracing only: the grids and widgets this click re-filters lay out and plot in later
+            // dispatcher passes, which no scope around the handler would cover.
+            if (Common.PerfScope.PerfTracingEnabled)
             {
-                (GamesPieChartPanel, _viewModel.ShowOverviewGamesPieChart),
-                (ProviderPieChartPanel, _viewModel.ShowOverviewProviderPieChart),
-                (RarityPieChartPanel, _viewModel.ShowOverviewRarityPieChart),
-                (TrophyPieChartPanel, _viewModel.ShowOverviewTrophyPieChart)
-            };
-
-            var visibleIndex = 0;
-            foreach (var (element, isVisible) in panels)
-            {
-                if (element == null) continue;
-
-                if (isVisible)
-                {
-                    element.Visibility = Visibility.Visible;
-                    Grid.SetColumn(element, visibleIndex);
-                    // Add spacing to all but last visible panel
-                    element.Margin = new Thickness(0, 0, 8, 0);
-                    visibleIndex++;
-                }
-                else
-                {
-                    element.Visibility = Visibility.Collapsed;
-                }
+                Common.DispatcherOperationProbe.Arm(_logger, "overview-linked-click", TimeSpan.FromSeconds(2));
             }
 
-            // Remove margin from last visible panel
-            if (visibleIndex > 0)
+            if (e.Span.HasValue)
             {
-                var lastVisible = panels.Where(p => p.IsVisible).Last().Element;
-                lastVisible.Margin = new Thickness(0);
+                _viewModel?.ToggleUnlockSpanFilter(e.Span.Value);
             }
-
-            // Update column definitions: visible get star, hidden get 0
-            for (var i = 0; i < OverviewPieChartsGrid.ColumnDefinitions.Count; i++)
+            else if (e.PieMode.HasValue)
             {
-                OverviewPieChartsGrid.ColumnDefinitions[i].Width = i < visibleIndex
-                    ? new GridLength(1, GridUnitType.Star)
-                    : new GridLength(0);
-            }
-
-            // Update parent grid column widths based on visible pie count
-            // Formula: pie_width = visible_pies * 0.5, bar_width = 1
-            // This gives: 1 pie = 33%/67%, 2 pies = 50%/50%, 3 pies = 60%/40%, 4 pies = 67%/33%
-            if (ChartsRowGrid != null && visibleIndex > 0)
-            {
-                var pieWidth = visibleIndex * 0.5;
-                ChartsRowGrid.ColumnDefinitions[0].Width = new GridLength(pieWidth, GridUnitType.Star);
-                ChartsRowGrid.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
+                _viewModel?.ApplyLinkedSliceClick(e.PieMode.Value, e.SliceKey);
             }
         }
 
@@ -2069,6 +2177,59 @@ namespace PlayniteAchievements.Views
 
         #endregion
 
+        #region Score Card Context Menu
+
+        private void ScoreCard_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!(sender is FrameworkElement card))
+            {
+                return;
+            }
+
+            var second = ReferenceEquals(card, ScoreCard2Control);
+            var menu = new ContextMenu();
+            menu.Items.Add(GameRowContextMenuBuilder.CreateMenuItem(
+                this,
+                "LOCPlayAch_Showcase_WidgetSettings",
+                () => OpenScoreCardSettings(second)));
+            ContextMenuStyleHelper.ApplyAchievementContextMenuStyle(this, menu);
+            menu.PlacementTarget = card;
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// Edits one header card's options in the showcase widget settings dialog, without the
+        /// title and history rows the header has no use for. The dialog gets the stored card itself,
+        /// as the Showcase page's dialog gets its widget, so a type change shows on the header at
+        /// once and its filters list the new type's games; cancelling puts the type back. Saving
+        /// replaces the stored card with a copy, which raises the change the view model reapplies
+        /// the cards from.
+        /// </summary>
+        private void OpenScoreCardSettings(bool second)
+        {
+            var persisted = _settings?.Persisted;
+            var card = second ? persisted?.OverviewScoreCard2 : persisted?.OverviewScoreCard1;
+            if (card == null ||
+                !ShowcaseWidgetSettingsDialog.Show(card, linked: true, overviewHeaderCard: true))
+            {
+                return;
+            }
+
+            if (second)
+            {
+                persisted.OverviewScoreCard2 = card.Clone();
+            }
+            else
+            {
+                persisted.OverviewScoreCard1 = card.Clone();
+            }
+
+            _persistSettingsForUi();
+        }
+
+        #endregion
+
         #region Row Context Menu
 
         private bool OpenContextMenuForRow(DataGridRow row, bool useControllerPlacement = false)
@@ -2107,7 +2268,6 @@ namespace PlayniteAchievements.Views
                 gameId => PlayniteAchievementsPlugin.Instance?.OpenManageAchievementsView(gameId),
                 _playniteApi,
                 _achievementOverridesService,
-                _cacheManager,
                 _logger,
                 includeViewCaptures: true,
                 menuSource: menuSource);
@@ -2116,23 +2276,23 @@ namespace PlayniteAchievements.Views
         private ContextMenu BuildAchievementMenu(object data, DependencyObject menuSource = null)
         {
             var menu = new ContextMenu();
-            if (data is RecentAchievementItem)
-            {
-                menu.Items.Add(GameRowContextMenuBuilder.CreateMenuItem(this, "LOCPlayAch_Menu_ViewAchievements",
-                    () => GameRowContextMenuBuilder.ExecuteCommand(_viewModel?.OpenGameInOverviewCommand, data)));
-            }
-            else if (!IsCurrentGame(data))
-            {
-                menu.Items.Add(GameRowContextMenuBuilder.CreateMenuItem(this, "LOCPlayAch_Menu_OpenGameInOverview",
-                    () => GameRowContextMenuBuilder.ExecuteCommand(_viewModel?.OpenGameInOverviewCommand, data)));
-            }
             GameRowContextMenuBuilder.TryGetGameId(data, out var achievementGameId);
+            // Open > Overview selects the row's game here, so it is left out on that game's own rows.
+            Action openInOverview = data is RecentAchievementItem || !IsCurrentGame(data)
+                ? () => GameRowContextMenuBuilder.ExecuteCommand(_viewModel?.OpenGameInOverviewCommand, data)
+                : (Action)null;
             menu.Items.Add(GameRowContextMenuBuilder.CreateOpenMenu(
                 this,
                 achievementGameId,
                 () => GameRowContextMenuBuilder.ExecuteCommand(_viewModel?.OpenGameInLibraryCommand, data),
                 _playniteApi,
-                _logger));
+                _logger,
+                openInOverview));
+            if (achievementGameId != Guid.Empty)
+            {
+                menu.Items.Add(GameRowContextMenuBuilder.CreateMenuItem(this, "LOCPlayAch_Common_View",
+                    () => PlayniteAchievementsPlugin.Instance?.OpenViewAchievementsWindow(achievementGameId)));
+            }
             AchievementRowOptionsMenuBuilder.AppendAchievementOptions(
                 menu,
                 data,

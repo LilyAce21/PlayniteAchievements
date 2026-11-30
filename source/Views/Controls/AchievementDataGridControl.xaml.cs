@@ -15,6 +15,7 @@ using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Services;
 using PlayniteAchievements.Services.Achievements;
+using PlayniteAchievements.Services.Database;
 using PlayniteAchievements.Services.Logging;
 using PlayniteAchievements.Services.Summaries;
 using PlayniteAchievements.ViewModels;
@@ -22,6 +23,7 @@ using PlayniteAchievements.ViewModels.Items;
 using PlayniteAchievements.ViewModels.ManageAchievements;
 using PlayniteAchievements.Views.Helpers;
 using PlayniteAchievements.Views.ThemeIntegration.Base;
+using PlayniteAchievements.Services.UI.Controller;
 
 namespace PlayniteAchievements.Views.Controls
 {
@@ -32,10 +34,19 @@ namespace PlayniteAchievements.Views.Controls
     public partial class AchievementDataGridControl : UserControl, IDisposable
     {
         private static readonly ILogger Logger = LogManager.GetLogger();
+
+        // Tracing only: how many rows each layout pass prepares, per grid.
+        private RowPrepareCounter _rowPrepareCounter;
         private DataGridColumnLayoutService _columnPersistence;
         private bool _isAttached;
+
+        // Read at Loaded: by Unloaded the inherited value has left with the tree.
+        private bool _ownerDisposes;
         private bool _wheelDiagnosticsAttached;
         private PersistedSettingsSubscription _persistedSubscription;
+        private AchievementGridOptions _appearanceRecord;
+        private GridOptionsCatalog _appearanceCatalog;
+        private bool _appearanceSubscribed;
         private List<AchievementDisplayItem> _preSortItems;
         private const double DefaultStatusColumnWidth = 40;
         private const double DefaultIconColumnWidth = 72;
@@ -44,7 +55,7 @@ namespace PlayniteAchievements.Views.Controls
         private const double DefaultFriendColumnWidth = 140;
         private const double DefaultTrophyIconColumnWidth = 72;
         private const double DefaultCapturesColumnWidth = 56;
-        private const double MinimumStatusColumnWidth = 28;
+        private const double MinimumStatusColumnWidth = 16;
         private const double MinimumGameImageColumnWidth = 32;
         private const double MinimumFriendAvatarColumnWidth = 32;
         private const double MinimumFriendColumnWidth = 64;
@@ -148,7 +159,14 @@ namespace PlayniteAchievements.Views.Controls
                     friend: true,
                     unlockDate: true),
                 ["ShowcasePinnedAchievements"] = CreateAchievementVisibility(status: false, game: true),
-                ["ShowcaseRecentAchievements"] = CreateAchievementVisibility(status: false, game: true)
+                ["ShowcaseRecentAchievements"] = CreateAchievementVisibility(status: false, game: true),
+                // The unlock date cell carries the user's own state of each friend unlock.
+                [ShowcaseGridSurfaces.FriendAchievements] = CreateAchievementVisibility(
+                    status: false,
+                    game: true,
+                    friendAvatar: true,
+                    friend: true,
+                    unlockDate: true)
             };
 
         private static IReadOnlyDictionary<string, bool> CreateAchievementVisibility(
@@ -161,6 +179,7 @@ namespace PlayniteAchievements.Views.Controls
             bool friendAvatar = false,
             bool friend = false,
             bool unlockDate = true,
+            bool categoryKind = false,
             bool categoryType = false,
             bool categoryLabel = false,
             bool categoryIcon = false,
@@ -184,6 +203,7 @@ namespace PlayniteAchievements.Views.Controls
                 ["Avatar"] = friendAvatar,
                 ["Friend"] = friend,
                 ["UnlockDate"] = unlockDate,
+                ["CategoryKind"] = categoryKind,
                 ["CategoryType"] = categoryType,
                 ["CategoryLabel"] = categoryLabel,
                 ["CategoryIcon"] = categoryIcon,
@@ -228,6 +248,11 @@ namespace PlayniteAchievements.Views.Controls
                 {
                     ["Avatar"] = 0,
                     ["Friend"] = 1
+                },
+                [ShowcaseGridSurfaces.FriendAchievements] = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Avatar"] = 0,
+                    ["Friend"] = 1
                 }
             };
 
@@ -259,9 +284,19 @@ namespace PlayniteAchievements.Views.Controls
 
         public bool HasAnyFavorites => (bool)GetValue(HasAnyFavoritesProperty);
 
+        /// <summary>
+        /// The rows a scan for a property of the source reads: all of them, or for a source that
+        /// holds only some rows (<see cref="IPartiallyLoadedRows"/>) the loaded ones, so a scan
+        /// never walks or loads rows nobody looks at.
+        /// </summary>
+        private static IEnumerable<AchievementDisplayItem> Scannable(IEnumerable<AchievementDisplayItem> source) =>
+            source is IPartiallyLoadedRows partial
+                ? partial.LoadedItems.OfType<AchievementDisplayItem>()
+                : source;
+
         private void RecomputeHasAnyFavorites()
         {
-            var hasAny = ItemsSource?.Any(item => item?.FriendIsFavorite == true) ?? false;
+            var hasAny = Scannable(ItemsSource)?.Any(item => item?.FriendIsFavorite == true) ?? false;
             SetValue(HasAnyFavoritesPropertyKey, hasAny);
         }
 
@@ -396,6 +431,38 @@ namespace PlayniteAchievements.Views.Controls
         }
 
         /// <summary>
+        /// Column keys the surface hides whatever the saved layout says, such as columns no row
+        /// has a value for; the column menu does not offer them and the layout does not save them.
+        /// </summary>
+        public static readonly DependencyProperty HiddenColumnKeysProperty =
+            DependencyProperty.Register(nameof(HiddenColumnKeys), typeof(IReadOnlyCollection<string>),
+                typeof(AchievementDataGridControl), new PropertyMetadata(null, OnColumnVisibilityChanged));
+
+        public IReadOnlyCollection<string> HiddenColumnKeys
+        {
+            get => (IReadOnlyCollection<string>)GetValue(HiddenColumnKeysProperty);
+            set => SetValue(HiddenColumnKeysProperty, value);
+        }
+
+        private List<string> _appliedHiddenColumnKeys = new List<string>();
+
+        private static readonly string[] RarityColumnKeys = { "Rarity", "RarityTier", "RarityPercent" };
+
+        /// <summary>
+        /// False when the game's provider supplied no rarity, so its Common tiers are defaults:
+        /// the rarity columns are hidden whatever the saved layout says.
+        /// </summary>
+        public static readonly DependencyProperty ShowsRarityProperty =
+            DependencyProperty.Register(nameof(ShowsRarity), typeof(bool),
+                typeof(AchievementDataGridControl), new PropertyMetadata(true, OnColumnVisibilityChanged));
+
+        public bool ShowsRarity
+        {
+            get => (bool)GetValue(ShowsRarityProperty);
+            set => SetValue(ShowsRarityProperty, value);
+        }
+
+        /// <summary>
         /// Identifies the HideStatusColumn dependency property.
         /// When true, hides the Status column (checkmark/padlock).
         /// </summary>
@@ -514,22 +581,76 @@ namespace PlayniteAchievements.Views.Controls
         }
 
         /// <summary>
-        /// Identifies the ColorNamesByRarity dependency property.
-        /// When true, achievement name text in this grid is colored by rarity tier (capstone
-        /// achievements use the completed color) instead of the default text color.
+        /// Identifies the AppearanceOptions dependency property: the grid options record the name
+        /// color, tag display and status color come from. When null, the grid reads the record of
+        /// its own surface (<see cref="ColumnSettingsKey"/>) from the settings catalog, so every
+        /// window follows its Display Settings without plumbing. Hosts whose record lives outside
+        /// the settings catalog (showcase widgets, the Workshop preview) set it.
         /// </summary>
-        public static readonly DependencyProperty ColorNamesByRarityProperty =
-            DependencyProperty.Register(nameof(ColorNamesByRarity), typeof(bool),
-                typeof(AchievementDataGridControl), new PropertyMetadata(false));
+        public static readonly DependencyProperty AppearanceOptionsProperty =
+            DependencyProperty.Register(nameof(AppearanceOptions), typeof(AchievementGridOptions),
+                typeof(AchievementDataGridControl), new PropertyMetadata(null, OnAppearanceOptionsChanged));
+
+        public AchievementGridOptions AppearanceOptions
+        {
+            get => (AchievementGridOptions)GetValue(AppearanceOptionsProperty);
+            set => SetValue(AppearanceOptionsProperty, value);
+        }
+
+        private static readonly DependencyPropertyKey NameColorPropertyKey =
+            DependencyProperty.RegisterReadOnly(nameof(NameColor), typeof(AchievementNameColorSource),
+                typeof(AchievementDataGridControl), new PropertyMetadata(AchievementNameColorSource.None));
+
+        /// <summary>Identifies the NameColor dependency property: where achievement names take their color from.</summary>
+        public static readonly DependencyProperty NameColorProperty = NameColorPropertyKey.DependencyProperty;
+
+        public AchievementNameColorSource NameColor => (AchievementNameColorSource)GetValue(NameColorProperty);
+
+        private static readonly DependencyPropertyKey TagDisplayPropertyKey =
+            DependencyProperty.RegisterReadOnly(nameof(TagDisplay), typeof(AchievementTagDisplay),
+                typeof(AchievementDataGridControl), new PropertyMetadata(AchievementTagDisplay.Icons));
+
+        /// <summary>Identifies the TagDisplay dependency property: how the Tags column draws each tag.</summary>
+        public static readonly DependencyProperty TagDisplayProperty = TagDisplayPropertyKey.DependencyProperty;
+
+        public AchievementTagDisplay TagDisplay => (AchievementTagDisplay)GetValue(TagDisplayProperty);
+
+        private static readonly DependencyPropertyKey StatusColorPropertyKey =
+            DependencyProperty.RegisterReadOnly(nameof(StatusColor), typeof(AchievementStatusColorMode),
+                typeof(AchievementDataGridControl), new PropertyMetadata(AchievementStatusColorMode.MissableUnobtainable));
+
+        /// <summary>Identifies the StatusColor dependency property: how the Status column glyph is colored.</summary>
+        public static readonly DependencyProperty StatusColorProperty = StatusColorPropertyKey.DependencyProperty;
+
+        public AchievementStatusColorMode StatusColor => (AchievementStatusColorMode)GetValue(StatusColorProperty);
+
+        private static readonly IReadOnlyList<ProgressDetailStyle> NoInlineDetails = new ProgressDetailStyle[0];
+
+        private static readonly DependencyPropertyKey InlineNameDetailStylesPropertyKey =
+            DependencyProperty.RegisterReadOnly(nameof(InlineNameDetailStyles), typeof(IReadOnlyList<ProgressDetailStyle>),
+                typeof(AchievementDataGridControl), new PropertyMetadata(NoInlineDetails));
 
         /// <summary>
-        /// Gets or sets whether achievement name text in this grid is colored by rarity.
+        /// Identifies the InlineNameDetailStyles dependency property: the global detail priority
+        /// when this grid shows a detail before achievement names, otherwise empty.
         /// </summary>
-        public bool ColorNamesByRarity
-        {
-            get => (bool)GetValue(ColorNamesByRarityProperty);
-            set => SetValue(ColorNamesByRarityProperty, value);
-        }
+        public static readonly DependencyProperty InlineNameDetailStylesProperty = InlineNameDetailStylesPropertyKey.DependencyProperty;
+
+        public IReadOnlyList<ProgressDetailStyle> InlineNameDetailStyles =>
+            (IReadOnlyList<ProgressDetailStyle>)GetValue(InlineNameDetailStylesProperty);
+
+        private static readonly DependencyPropertyKey InlineDescriptionDetailStylesPropertyKey =
+            DependencyProperty.RegisterReadOnly(nameof(InlineDescriptionDetailStyles), typeof(IReadOnlyList<ProgressDetailStyle>),
+                typeof(AchievementDataGridControl), new PropertyMetadata(NoInlineDetails));
+
+        /// <summary>
+        /// Identifies the InlineDescriptionDetailStyles dependency property: the global detail
+        /// priority when this grid shows a detail before descriptions, otherwise empty.
+        /// </summary>
+        public static readonly DependencyProperty InlineDescriptionDetailStylesProperty = InlineDescriptionDetailStylesPropertyKey.DependencyProperty;
+
+        public IReadOnlyList<ProgressDetailStyle> InlineDescriptionDetailStyles =>
+            (IReadOnlyList<ProgressDetailStyle>)GetValue(InlineDescriptionDetailStylesProperty);
 
         /// <summary>
         /// Identifies the ColorRarityColumnsByRarity dependency property.
@@ -569,19 +690,37 @@ namespace PlayniteAchievements.Views.Controls
 
         /// <summary>
         /// Identifies the FixedRowHeight dependency property.
-        /// Null or NaN keeps the existing automatic row sizing.
+        /// Null or NaN keeps the automatic row height (see AchievementDataGridControl.RowHeight.cs).
         /// </summary>
         public static readonly DependencyProperty FixedRowHeightProperty =
             DependencyProperty.Register(nameof(FixedRowHeight), typeof(double?),
                 typeof(AchievementDataGridControl), new PropertyMetadata(null, OnRowSizingChanged));
 
         /// <summary>
-        /// Gets or sets a fixed DataGrid row height. Null keeps automatic sizing.
+        /// Gets or sets a fixed DataGrid row height. Null keeps the automatic row height.
         /// </summary>
         public double? FixedRowHeight
         {
             get => (double?)GetValue(FixedRowHeightProperty);
             set => SetValue(FixedRowHeightProperty, value);
+        }
+
+        /// <summary>
+        /// Identifies the HighlightedItems dependency property.
+        /// </summary>
+        public static readonly DependencyProperty HighlightedItemsProperty =
+            DependencyProperty.Register(nameof(HighlightedItems), typeof(ICollection<AchievementDisplayItem>),
+                typeof(AchievementDataGridControl), new PropertyMetadata(null, (d, e) => ((AchievementDataGridControl)d).UpdateRealizedRowHeights()));
+
+        /// <summary>
+        /// Rows drawn with the highlight background, or null for none. The row background is set
+        /// on the row itself as each row loads: a style trigger cannot set it, because the
+        /// DataGrid's own RowBackground outranks a row style.
+        /// </summary>
+        public ICollection<AchievementDisplayItem> HighlightedItems
+        {
+            get => (ICollection<AchievementDisplayItem>)GetValue(HighlightedItemsProperty);
+            set => SetValue(HighlightedItemsProperty, value);
         }
 
         /// <summary>
@@ -632,6 +771,21 @@ namespace PlayniteAchievements.Views.Controls
             set => SetValue(AllowDisplaySettingsMenuProperty, value);
         }
 
+        /// <summary>
+        /// When false, a category row's menu offers no edit actions (rename, subcategory, merge,
+        /// duplicate, delete), only Manage Categories. Off in the friend grids: they show another
+        /// user's unlocks, and the user's own category layout is not edited from there.
+        /// </summary>
+        public static readonly DependencyProperty AllowCategoryEditingProperty =
+            DependencyProperty.Register(nameof(AllowCategoryEditing), typeof(bool),
+                typeof(AchievementDataGridControl), new PropertyMetadata(true));
+
+        public bool AllowCategoryEditing
+        {
+            get => (bool)GetValue(AllowCategoryEditingProperty);
+            set => SetValue(AllowCategoryEditingProperty, value);
+        }
+
         public static readonly DependencyProperty DelayInitialRenderUntilNormalizedProperty =
             DependencyProperty.Register(nameof(DelayInitialRenderUntilNormalized), typeof(bool),
                 typeof(AchievementDataGridControl), new PropertyMetadata(false, OnDelayInitialRenderUntilNormalizedChanged));
@@ -661,6 +815,7 @@ namespace PlayniteAchievements.Views.Controls
             if (d is AchievementDataGridControl control)
             {
                 control.SyncModeToggle();
+                control._sortBinder?.SetBar(control.ControlBar);
             }
         }
 
@@ -668,6 +823,21 @@ namespace PlayniteAchievements.Views.Controls
         {
             get => (GridControlBarViewModel)GetValue(ControlBarProperty);
             set => SetValue(ControlBarProperty, value);
+        }
+
+        /// <summary>
+        /// Whether a control bar without a Sort By item gets one. A showcase widget turns this off:
+        /// its item belongs to the widget's adapter, and the widget's settings show or hide it.
+        /// </summary>
+        public static readonly DependencyProperty ProvidesSortSelectorProperty =
+            DependencyProperty.Register(nameof(ProvidesSortSelector), typeof(bool),
+                typeof(AchievementDataGridControl), new PropertyMetadata(true,
+                    (d, e) => ((AchievementDataGridControl)d)._sortBinder?.Ensure()));
+
+        public bool ProvidesSortSelector
+        {
+            get => (bool)GetValue(ProvidesSortSelectorProperty);
+            set => SetValue(ProvidesSortSelectorProperty, value);
         }
 
         public static readonly DependencyProperty ShowControlBarProperty =
@@ -739,6 +909,7 @@ namespace PlayniteAchievements.Views.Controls
         private GridMultiSelectFilter _connectedCategoryFilter;
         private GridControlBarViewModel _controlBarWithToggle;
         private INotifyCollectionChanged _observedItemsSource;
+        private INotifyPropertyChanged _observedPartialRows;
         private INotifyCollectionChanged _observedCategorySummarySource;
         private BulkObservableCollection<AchievementDisplayItem> _drillItems;
         private List<GameSummaryItem> _allCategorySummaries;
@@ -748,13 +919,14 @@ namespace PlayniteAchievements.Views.Controls
         private string _categorySortPath;
         private ListSortDirection? _categorySortDirection;
         private bool _startInCategoryModeApplied;
+        private Guid? _startInCategoryModeGameId;
         private DataGridRow _pendingCategoryRightClickRow;
 
         // Collapsed subtrees, keyed by CategoryPath. View-local for the control's lifetime and
         // never cleared on drill, mode, or data changes: a key whose path is gone is inert, and
         // keeping the rest means a drill round-trip or data delta preserves the user's collapses.
         private readonly HashSet<string> _collapsedCategoryPaths =
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            new HashSet<string>(CategoryPathHelper.LabelComparer);
 
         // Whether the full (unfiltered) tree has any nesting; gates the Expand/Collapse All buttons.
         private bool _categoryTreeHasNesting;
@@ -808,7 +980,8 @@ namespace PlayniteAchievements.Views.Controls
 
         public static readonly DependencyProperty CategoryColumnSettingsKeyProperty =
             DependencyProperty.Register(nameof(CategoryColumnSettingsKey), typeof(string),
-                typeof(AchievementDataGridControl), new PropertyMetadata(null));
+                typeof(AchievementDataGridControl),
+                new PropertyMetadata(null, (d, _) => ((AchievementDataGridControl)d).UpdateResolvedCategoryColumnSettingsKey()));
 
         // Per-surface column-settings key for the embedded category grids (list + drill header),
         // kept distinct from the achievement grid's ColumnSettingsKey so category columns persist
@@ -909,6 +1082,35 @@ namespace PlayniteAchievements.Views.Controls
             set => SetValue(CategorySummarySourceProperty, value);
         }
 
+        public static readonly DependencyProperty CategoryModeWithoutControlBarProperty =
+            DependencyProperty.Register(nameof(CategoryModeWithoutControlBar), typeof(bool),
+                typeof(AchievementDataGridControl), new PropertyMetadata(false, OnEnableCategoryModeChanged));
+
+        /// <summary>
+        /// When set, a grid shown without a control bar still enters category mode when Start in
+        /// Category Mode asks for it, and stays in it, since there is no toggle to leave by.
+        /// </summary>
+        public bool CategoryModeWithoutControlBar
+        {
+            get => (bool)GetValue(CategoryModeWithoutControlBarProperty);
+            set => SetValue(CategoryModeWithoutControlBarProperty, value);
+        }
+
+        public static readonly DependencyProperty DrillIntoCategorySummarySourceProperty =
+            DependencyProperty.Register(nameof(DrillIntoCategorySummarySource), typeof(bool),
+                typeof(AchievementDataGridControl), new PropertyMetadata(false));
+
+        /// <summary>
+        /// When set, a drilled category lists its rows from <see cref="CategorySummarySource"/>
+        /// instead of ItemsSource, for a host whose rows are only a slice of the game (the showcase
+        /// grid's unlocks) while its summary source is the whole game.
+        /// </summary>
+        public bool DrillIntoCategorySummarySource
+        {
+            get => (bool)GetValue(DrillIntoCategorySummarySourceProperty);
+            set => SetValue(DrillIntoCategorySummarySourceProperty, value);
+        }
+
         private static void OnCategorySummarySourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if (d is AchievementDataGridControl control)
@@ -989,18 +1191,42 @@ namespace PlayniteAchievements.Views.Controls
             set => SetValue(DrillHeaderVisibleProperty, value);
         }
 
-        public string ResolvedCategoryColumnSettingsKey
-        {
-            get
-            {
-                if (!string.IsNullOrWhiteSpace(CategoryColumnSettingsKey))
-                {
-                    return CategoryColumnSettingsKey;
-                }
+        // A dependency property rather than a computed getter: the category grids bind it when the
+        // template is built, before a host has set either key, and must follow the later values.
+        private static readonly DependencyPropertyKey ResolvedCategoryColumnSettingsKeyPropertyKey =
+            DependencyProperty.RegisterReadOnly(
+                nameof(ResolvedCategoryColumnSettingsKey),
+                typeof(string),
+                typeof(AchievementDataGridControl),
+                new PropertyMetadata("DefaultCategorySummaries"));
 
-                var baseKey = string.IsNullOrWhiteSpace(ColumnSettingsKey) ? "Default" : ColumnSettingsKey;
-                return baseKey + "CategorySummaries";
+        public static readonly DependencyProperty ResolvedCategoryColumnSettingsKeyProperty =
+            ResolvedCategoryColumnSettingsKeyPropertyKey.DependencyProperty;
+
+        public string ResolvedCategoryColumnSettingsKey =>
+            (string)GetValue(ResolvedCategoryColumnSettingsKeyProperty);
+
+        private void UpdateResolvedCategoryColumnSettingsKey()
+        {
+            SetValue(ResolvedCategoryColumnSettingsKeyPropertyKey, ResolveCategoryColumnSettingsKey());
+        }
+
+        private string ResolveCategoryColumnSettingsKey()
+        {
+            if (!string.IsNullOrWhiteSpace(CategoryColumnSettingsKey))
+            {
+                return CategoryColumnSettingsKey;
             }
+
+            // An achievement grid widget's category list keeps a per-instance surface.
+            var widgetCategories = ShowcaseGridSurfaces.ResolveCategorySurface(ColumnSettingsKey);
+            if (widgetCategories != null)
+            {
+                return widgetCategories;
+            }
+
+            var baseKey = string.IsNullOrWhiteSpace(ColumnSettingsKey) ? "Default" : ColumnSettingsKey;
+            return baseKey + "CategorySummaries";
         }
 
         // Category grouping is a per-game concept, so the toggle is only offered when the current
@@ -1009,7 +1235,7 @@ namespace PlayniteAchievements.Views.Controls
         // hidden mid-load before data arrives.
         private bool IsCategorySourceSingleGame()
         {
-            var items = ItemsSource;
+            var items = Scannable(ItemsSource);
             if (items == null)
             {
                 return true;
@@ -1045,13 +1271,13 @@ namespace PlayniteAchievements.Views.Controls
         // exactly the case nesting exists for.
         private bool HasMultipleCategories()
         {
-            var items = CategorySummarySource ?? ItemsSource;
+            var items = Scannable(CategorySummarySource ?? ItemsSource);
             if (items == null)
             {
                 return false;
             }
 
-            var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var roots = new HashSet<string>(CategoryPathHelper.LabelComparer);
             foreach (var item in items)
             {
                 if (item == null)
@@ -1131,6 +1357,23 @@ namespace PlayniteAchievements.Views.Controls
                 _controlBarWithToggle = null;
             }
 
+            if (EnableCategoryMode &&
+                ControlBar == null &&
+                CategoryModeWithoutControlBar &&
+                IsCategorySourceSingleGame())
+            {
+                // No bar to hold a toggle: Start in Category Mode alone decides, and the mode
+                // stays as it starts.
+                if (_controlBarWithToggle != null)
+                {
+                    RestoreControlBar(_controlBarWithToggle);
+                    _controlBarWithToggle = null;
+                }
+
+                ApplyStartInCategoryModeIfNeeded();
+                return;
+            }
+
             if (!EnableCategoryMode || ControlBar == null || !IsCategorySourceSingleGame())
             {
                 // Disabled, detached, or a multi-game source: leave category mode and strip the
@@ -1165,7 +1408,11 @@ namespace PlayniteAchievements.Views.Controls
                     {
                         _categorySearchText = string.Empty;
                         ApplyCategoryNameFilter();
-                    });
+                    })
+                {
+                    // Shown and hidden with the search box it stands in for.
+                    Id = PlayniteAchievements.Models.ShowcaseControlBarItems.Search
+                };
             }
 
             if (_modeToggle == null)
@@ -1178,19 +1425,31 @@ namespace PlayniteAchievements.Views.Controls
                     SetCategoryMode,
                     CategoryModeText("LOCPlayAch_CategorySummaries_ToggleToolTip", "Group by category"),
                     CanEnterCategoryMode,
-                    HasMultipleCategories);
+                    HasMultipleCategories)
+                {
+                    Id = PlayniteAchievements.Models.ShowcaseControlBarItems.CategoryMode,
+                    LabelKey = "LOCPlayAch_ManageAchievements_Tab_Category"
+                };
             }
 
             if (_expandAllButton == null)
             {
                 _expandAllButton = new GridActionButton(
-                    CategoryModeText("LOCPlayAch_CategorySummaries_ExpandAll", "Expand All"),
+                    CategoryModeText("LOCPlayAch_Common_ExpandAll", "Expand All"),
                     ExpandAllCategories,
-                    CategoryModeText("LOCPlayAch_CategorySummaries_ExpandAllToolTip", "Expand all categories"));
+                    CategoryModeText("LOCPlayAch_Common_ExpandAll", "Expand All"))
+                {
+                    Id = PlayniteAchievements.Models.ShowcaseControlBarItems.ExpandAll,
+                    LabelKey = "LOCPlayAch_Common_ExpandAll"
+                };
                 _collapseAllButton = new GridActionButton(
-                    CategoryModeText("LOCPlayAch_CategorySummaries_CollapseAll", "Collapse All"),
+                    CategoryModeText("LOCPlayAch_Common_CollapseAll", "Collapse All"),
                     CollapseAllCategories,
-                    CategoryModeText("LOCPlayAch_CategorySummaries_CollapseAllToolTip", "Collapse all categories"));
+                    CategoryModeText("LOCPlayAch_Common_CollapseAll", "Collapse All"))
+                {
+                    Id = PlayniteAchievements.Models.ShowcaseControlBarItems.CollapseAll,
+                    LabelKey = "LOCPlayAch_Common_CollapseAll"
+                };
             }
 
             if (!ReferenceEquals(_controlBarWithToggle, ControlBar))
@@ -1204,12 +1463,12 @@ namespace PlayniteAchievements.Views.Controls
                 _controlBarWithToggle = ControlBar;
             }
 
-            // The leading zone is empty in the category list, so the pair reads beside the search
-            // box there; visibility is managed by UpdateCollapseControlBarButtons.
-            if (!_controlBarWithToggle.LeadingItems.Contains(_expandAllButton))
+            // The pair leads the bar's items by default, so it reads just after the search box in
+            // the category list; visibility is managed by UpdateCollapseControlBarButtons.
+            if (!_controlBarWithToggle.Items.Contains(_expandAllButton))
             {
-                _controlBarWithToggle.LeadingItems.Add(_expandAllButton);
-                _controlBarWithToggle.LeadingItems.Add(_collapseAllButton);
+                _controlBarWithToggle.Items.Insert(0, _expandAllButton);
+                _controlBarWithToggle.Items.Insert(1, _collapseAllButton);
             }
 
             // Recompute the toggle's auto-hide; ApplyControlBarModeState positions Back/toggle.
@@ -1222,8 +1481,10 @@ namespace PlayniteAchievements.Views.Controls
         {
             if (_startInCategoryModeApplied ||
                 !EnableCategoryMode ||
-                ControlBar == null ||
-                !IsCategorySourceSingleGame())
+                (ControlBar == null && !CategoryModeWithoutControlBar) ||
+                !IsCategorySourceSingleGame() ||
+                // Wait for a host's whole-game list, which arrives after its rows.
+                (DrillIntoCategorySummarySource && CategorySummarySource?.Any() != true))
             {
                 return;
             }
@@ -1233,6 +1494,26 @@ namespace PlayniteAchievements.Views.Controls
             {
                 SetCategoryMode(true);
             }
+        }
+
+        /// <summary>
+        /// True while a host's whole-game list (which arrives after its rows) is still loading
+        /// and the grid will show categories once it lands: it is already in category mode (a
+        /// game switch), or Start in Category Mode is about to apply.
+        /// </summary>
+        private bool IsAwaitingStartInCategoryMode()
+        {
+            if (!EnableCategoryMode ||
+                !DrillIntoCategorySummarySource ||
+                (ControlBar == null && !CategoryModeWithoutControlBar) ||
+                CategorySummarySource?.Any() == true ||
+                ItemsSource?.Any() != true ||
+                !IsCategorySourceSingleGame())
+            {
+                return false;
+            }
+
+            return _isCategoryMode || (!_startInCategoryModeApplied && GetStartInCategoryMode());
         }
 
         private bool GetStartInCategoryMode()
@@ -1263,12 +1544,11 @@ namespace PlayniteAchievements.Views.Controls
             }
         }
 
-        // Positions the category-mode Back and toggle controls. The toggle stays in the trailing
-        // (right-side) items but changes slot with the mode: directly after the category dropdown
-        // while the flat grid shows it, forming the segmented unit, and directly ahead of the
-        // unlock-state toggles once grouping hides the category dropdowns, so the visible row reads
-        // [Compare] [Mode] [Unlocked] [Locked] [Hidden]. Only the Back button moves to the leading
-        // zone, left of the search box, while in category mode.
+        // Sets the category-mode toggle's default slot among the bar's items; a saved item order
+        // overrides it. The toggle sits directly after the category dropdown while the flat grid
+        // shows that dropdown on the bar, forming the segmented unit. Otherwise (grouping hides the
+        // category dropdowns, or they sit in the Filters panel) it sits directly ahead of the
+        // unlock-state toggles, so the row reads [Compare] [Mode] [Unlocked] [Locked] [Hidden].
         private void UpdateModeControlPlacement(bool grouping)
         {
             var bar = _controlBarWithToggle;
@@ -1288,18 +1568,22 @@ namespace PlayniteAchievements.Views.Controls
             // ObservableCollection.Move's target index and a fresh Insert expect.
             var others = bar.Items.Where(item => !ReferenceEquals(item, _modeToggle)).ToList();
 
+            // Sort By stays the bar's last item, so the toggle's fallback slot is just ahead of it.
+            var sortIndex = others.FindIndex(item => item is GridSortSelector);
+            var end = sortIndex >= 0 ? sortIndex : others.Count;
+
             int target;
-            if (grouping)
+            if (grouping || ControlBarHost.IsInFilterPanel(_connectedCategoryFilter))
             {
-                // The category dropdowns are hidden, so the toggle sits just ahead of the
-                // unlock-state toggles, leaving Compare on its left.
+                // The category dropdowns are hidden or in the Filters panel, so the toggle sits
+                // just ahead of the unlock-state toggles, leaving Compare on its left.
                 var firstToggleFilter = others.FindIndex(item => item is GridToggleFilter);
-                target = firstToggleFilter >= 0 ? firstToggleFilter : others.Count;
+                target = firstToggleFilter >= 0 ? firstToggleFilter : end;
             }
             else
             {
                 var anchor = _connectedCategoryFilter == null ? -1 : others.IndexOf(_connectedCategoryFilter);
-                target = anchor >= 0 ? anchor + 1 : others.Count;
+                target = anchor >= 0 ? anchor + 1 : end;
             }
 
             var current = bar.Items.IndexOf(_modeToggle);
@@ -1318,9 +1602,14 @@ namespace PlayniteAchievements.Views.Controls
         // empty space. Runs after the per-item visibility pass, which is what it keys off.
         private void SyncSegmentedUnit()
         {
+            // Joined only while both show side by side: a Display Settings choice can hide either
+            // one, and the category dropdown usually sits in the Filters panel, away from the toggle.
             var connected =
                 _modeToggle?.EffectiveIsVisible == true &&
-                _connectedCategoryFilter?.EffectiveIsVisible == true;
+                _connectedCategoryFilter?.EffectiveIsVisible == true &&
+                !ControlBarHost.IsItemHidden(_modeToggle) &&
+                !ControlBarHost.IsItemHidden(_connectedCategoryFilter) &&
+                !ControlBarHost.IsInFilterPanel(_connectedCategoryFilter);
 
             if (_connectedCategoryFilter != null)
             {
@@ -1343,8 +1632,8 @@ namespace PlayniteAchievements.Views.Controls
 
             bar.Items.Remove(_modeToggle);
             bar.LeadingItems.Remove(_modeToggle);
-            bar.LeadingItems.Remove(_expandAllButton);
-            bar.LeadingItems.Remove(_collapseAllButton);
+            bar.Items.Remove(_expandAllButton);
+            bar.Items.Remove(_collapseAllButton);
             foreach (var item in bar.Items)
             {
                 if (item is GridMultiSelectFilter filter)
@@ -1352,9 +1641,9 @@ namespace PlayniteAchievements.Views.Controls
                     filter.IsVisible = true;
                     filter.ConnectedRight = false;
                 }
-                else if (item is GridToggleFilter toggle)
+                else if (item is GridToggleFilter || item is GridSortSelector)
                 {
-                    toggle.IsVisible = true;
+                    item.IsVisible = true;
                 }
             }
 
@@ -1368,6 +1657,8 @@ namespace PlayniteAchievements.Views.Controls
             {
                 bar.Search = _originalSearch;
             }
+
+            ControlBarHost.BaseSearch = null;
         }
 
         // Shows/hides the injected items and swaps the search box to match the active nested grid:
@@ -1396,6 +1687,11 @@ namespace PlayniteAchievements.Views.Controls
                     // category list (rows are categories) but restore them flat and when drilled in.
                     item.IsVisible = !list;
                 }
+                else if (item is GridSortSelector)
+                {
+                    // Sort By orders achievements; the category list sorts by its own headers.
+                    item.IsVisible = !list;
+                }
                 else if (item is GridMultiSelectFilter filter)
                 {
                     // The category dropdowns are redundant while grouping is in effect;
@@ -1414,6 +1710,7 @@ namespace PlayniteAchievements.Views.Controls
                 if (!ReferenceEquals(bar.Search, _categorySearch))
                 {
                     _originalSearch = bar.Search;
+                    ControlBarHost.BaseSearch = _originalSearch;
                     bar.Search = _categorySearch;
                 }
             }
@@ -1471,7 +1768,7 @@ namespace PlayniteAchievements.Views.Controls
         {
             // Build from the unfiltered source (when provided) so achievement filters applied while
             // drilled never change the category rollups; fall back to ItemsSource otherwise.
-            var items = (CategorySummarySource ?? ItemsSource)?.ToList();
+            var items = Scannable(CategorySummarySource ?? ItemsSource)?.ToList();
             // Every node of the tree at once rather than one level per click: the list is the whole
             // map, so any category is one click away and one click back.
             //
@@ -1497,7 +1794,43 @@ namespace PlayniteAchievements.Views.Controls
                     .OfType<CategorySummaryItem>()
                     .Any(c => c.HasChildCategories);
 
+            SeedCollapsedCategories();
             ApplyCategoryNameFilter();
+        }
+
+        // Parent categories already met, so a rebuild never re-collapses one the user expanded.
+        private readonly HashSet<string> _seededCategoryPaths =
+            new HashSet<string>(CategoryPathHelper.LabelComparer);
+
+        private string CategoriesCollapsedStateKey => ResolveStartInCategoryModeOptionsId() + ".CategoriesCollapsed";
+
+        // Whether this surface's last Expand All / Collapse All was Collapse All.
+        private bool CategoriesStartCollapsed() =>
+            !string.IsNullOrEmpty(
+                PlayniteAchievements.Services.Showcase.ShowcaseControlBarStateStore.Instance.LoadSurface(
+                    CategoriesCollapsedStateKey));
+
+        private void SaveCategoriesStartCollapsed(bool collapsed) =>
+            PlayniteAchievements.Services.Showcase.ShowcaseControlBarStateStore.Instance.SaveSurface(
+                CategoriesCollapsedStateKey,
+                collapsed ? "1" : null);
+
+        // A parent category met for the first time starts collapsed when the surface last chose
+        // Collapse All. Rows the user toggles afterwards keep their own state.
+        private void SeedCollapsedCategories()
+        {
+            var collapse = CategoriesStartCollapsed();
+            foreach (var category in
+                (_allCategorySummaries ?? Enumerable.Empty<GameSummaryItem>()).OfType<CategorySummaryItem>())
+            {
+                if (category.HasChildCategories &&
+                    !string.IsNullOrEmpty(category.CategoryPath) &&
+                    _seededCategoryPaths.Add(category.CategoryPath) &&
+                    collapse)
+                {
+                    _collapsedCategoryPaths.Add(category.CategoryPath);
+                }
+            }
         }
 
         /// <summary>
@@ -1745,12 +2078,14 @@ namespace PlayniteAchievements.Views.Controls
                 }
             }
 
+            SaveCategoriesStartCollapsed(true);
             ApplyCategoryNameFilter();
         }
 
         private void ExpandAllCategories()
         {
             _collapsedCategoryPaths.Clear();
+            SaveCategoriesStartCollapsed(false);
             ApplyCategoryNameFilter();
         }
 
@@ -1836,16 +2171,6 @@ namespace PlayniteAchievements.Views.Controls
                 System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
-        /// <summary>
-        /// Path navigation: returns to the category list rather than drilling into the hop. The
-        /// list is the map and holds every node, so it is one click from there to anywhere - and
-        /// coming back lands on the same scroll position the user drilled in from.
-        /// </summary>
-        private void NavigateToAncestorInList(int depth)
-        {
-            DrillToPath(null);
-        }
-
         /// <summary>Navigates to an ancestor of the current path, or to the root when null.</summary>
         public void DrillToPath(string path)
         {
@@ -1877,14 +2202,16 @@ namespace PlayniteAchievements.Views.Controls
             var hasCategoryRows = grouping && CategorySummaries != null && CategorySummaries.Any();
 
             CategoryListVisible = hasCategoryRows && !drill;
-            AchievementGridVisible = !hasCategoryRows || drill;
+            // While a host's whole-game list is still on its way and Start in Category Mode will
+            // apply once it lands, the flat rows stay hidden rather than flash up first.
+            AchievementGridVisible = (!hasCategoryRows || drill) && !IsAwaitingStartInCategoryMode();
             DrillHeaderVisible = drill && !HideCategorySummaryRow;
             // Display form: hosts bind this straight into a header TextBlock, and the storage
             // separator is internal - never shown to a user.
             DrilledCategory = drill ? CategoryPathHelper.ToDisplayPath(DrilledPath) : null;
             DrilledCategoryPath = drill ? DrilledPath : null;
             DrilledCategorySegments = drill
-                ? CategoryPathSegment.Build(_drillPath, NavigateToAncestorInList)
+                ? CategoryPathSegment.Build(_drillPath)
                 : null;
 
             ApplyCategoryPaneLayout();
@@ -1930,7 +2257,10 @@ namespace PlayniteAchievements.Views.Controls
                 // opens it; an expanded row's numbers were its own and the drill opens those.
                 var drilled = DrilledPath;
                 var selfOnly = _drillScope == DrillScope.Own;
-                var filtered = (ItemsSource ?? Enumerable.Empty<AchievementDisplayItem>())
+                var drillSource = DrillIntoCategorySummarySource && CategorySummarySource != null
+                    ? CategorySummarySource
+                    : ItemsSource;
+                var filtered = (Scannable(drillSource) ?? Enumerable.Empty<AchievementDisplayItem>())
                     .Where(i => i != null && (selfOnly
                         ? CategoryPathHelper.IsSame(i.CategoryLabel, drilled)
                         : CategoryPathHelper.IsSelfOrDescendantOf(i.CategoryLabel, drilled)))
@@ -1957,17 +2287,39 @@ namespace PlayniteAchievements.Views.Controls
 
         private void ObserveItemsSourceCollection()
         {
+            StopObservingItemsSource();
+            if (ItemsSource is INotifyCollectionChanged incc)
+            {
+                _observedItemsSource = incc;
+                incc.CollectionChanged += OnItemsSourceCollectionChanged;
+            }
+
+            // A paged list fills its placeholders in place as rows load, announced as an Item[] change.
+            if (ItemsSource is IPartiallyLoadedRows && ItemsSource is INotifyPropertyChanged inpc)
+            {
+                _observedPartialRows = inpc;
+                inpc.PropertyChanged += OnPartialRowsChanged;
+            }
+        }
+
+        private void StopObservingItemsSource()
+        {
             if (_observedItemsSource != null)
             {
                 _observedItemsSource.CollectionChanged -= OnItemsSourceCollectionChanged;
                 _observedItemsSource = null;
             }
 
-            if (ItemsSource is INotifyCollectionChanged incc)
+            if (_observedPartialRows != null)
             {
-                _observedItemsSource = incc;
-                incc.CollectionChanged += OnItemsSourceCollectionChanged;
+                _observedPartialRows.PropertyChanged -= OnPartialRowsChanged;
+                _observedPartialRows = null;
             }
+        }
+
+        private void OnPartialRowsChanged(object sender, PropertyChangedEventArgs e)
+        {
+            RequestItemsSourceContentRefresh();
         }
 
         private void OnItemsSourceCollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
@@ -1996,7 +2348,21 @@ namespace PlayniteAchievements.Views.Controls
 
         private void OnCategorySummarySourceCollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
         {
-            if (_isCategoryMode)
+            // A host that loads its summary source after its rows (the showcase grid) needs the
+            // mode toggle re-offered once the categories arrive, not only while grouped.
+            if (DrillIntoCategorySummarySource)
+            {
+                // Such a host's summary source is one game's whole list, swapped as its rows move
+                // to another game; Start in Category Mode applies afresh to each game.
+                var gameId = CategorySummarySource?.FirstOrDefault()?.PlayniteGameId;
+                if (gameId.HasValue && gameId != _startInCategoryModeGameId)
+                {
+                    _startInCategoryModeGameId = gameId;
+                    _startInCategoryModeApplied = false;
+                }
+            }
+
+            if (_isCategoryMode || DrillIntoCategorySummarySource)
             {
                 RequestItemsSourceContentRefresh();
             }
@@ -2072,7 +2438,7 @@ namespace PlayniteAchievements.Views.Controls
         /// </summary>
         private void ReconcileDrillPath()
         {
-            var labels = (CategorySummarySource ?? ItemsSource ?? Enumerable.Empty<AchievementDisplayItem>())
+            var labels = (Scannable(CategorySummarySource ?? ItemsSource) ?? Enumerable.Empty<AchievementDisplayItem>())
                 .Where(i => i != null)
                 .Select(i => i.CategoryLabel)
                 .ToList();
@@ -2159,7 +2525,7 @@ namespace PlayniteAchievements.Views.Controls
             // drilled subtree's achievements rather than the whole source - the header row's
             // counts, art, and type all resolve from its own subtree, so the scoped build
             // produces the same row without a second whole-tree pass.
-            var items = (CategorySummarySource ?? ItemsSource)?
+            var items = Scannable(CategorySummarySource ?? ItemsSource)?
                 .Where(i => i != null && CategoryPathHelper.IsSelfOrDescendantOf(i.CategoryLabel, drilled))
                 .ToList();
             CategorySummaryItem match = null;
@@ -2287,6 +2653,11 @@ namespace PlayniteAchievements.Views.Controls
             }
 
             var menu = new ContextMenu();
+            if (AllowCategoryEditing && AppendCategoryEditActions(menu, gameId, summary.CategoryPath ?? summary.CategoryLabel))
+            {
+                menu.Items.Add(new Separator());
+            }
+
             menu.Items.Add(GameRowContextMenuBuilder.CreateMenuItem(
                 this,
                 "LOCPlayAch_ManageAchievements_Category_Context_ManageCategories",
@@ -2303,6 +2674,52 @@ namespace PlayniteAchievements.Views.Controls
             return true;
         }
 
+        /// <summary>
+        /// The same actions the Manage Categories row menu offers, run headless over a snapshot of
+        /// the game's categories taken as the menu opens. The tab defers its library catch-up to
+        /// teardown; here each applied edit pays it at once, since there is no teardown to wait
+        /// for, and tells an open Manage window on this game to reload.
+        /// </summary>
+        private bool AppendCategoryEditActions(ContextMenu menu, Guid gameId, string categoryLabel)
+        {
+            var plugin = PlayniteAchievementsPlugin.Instance;
+            var overrides = plugin?.AchievementOverridesService;
+            var dataService = plugin?.AchievementDataService;
+            if (overrides == null || dataService == null)
+            {
+                return false;
+            }
+
+            var logger = PluginLogger.GetLogger(nameof(AchievementDataGridControl));
+            CategoryEditSnapshot snapshot;
+            try
+            {
+                snapshot = CategoryEditSnapshotLoader.Load(
+                    gameId,
+                    dataService,
+                    () => plugin.Settings?.Persisted,
+                    plugin.GameCustomDataStore);
+            }
+            catch (Exception ex)
+            {
+                logger?.Error(ex, $"Failed loading the category snapshot for gameId={gameId}.");
+                return false;
+            }
+
+            var editor = new CategoryEditor(overrides, () => plugin.Settings?.Persisted, logger, plugin.GameCustomDataStore);
+            return CategoryRowActionsMenuBuilder.Append(
+                menu,
+                this,
+                editor,
+                snapshot,
+                categoryLabel,
+                outcome =>
+                {
+                    AchievementRowOptionsMenuBuilder.NotifySummaryRowsChanged(gameId);
+                    OpenEditorRegistry.NotifyBackgroundWrite(gameId);
+                });
+        }
+
         private bool TryResolveCategoryGameId(CategorySummaryItem summary, out Guid gameId)
         {
             if (summary?.PlayniteGameId.HasValue == true &&
@@ -2312,7 +2729,7 @@ namespace PlayniteAchievements.Views.Controls
                 return true;
             }
 
-            var fallback = (ItemsSource ?? Enumerable.Empty<AchievementDisplayItem>())
+            var fallback = (Scannable(ItemsSource) ?? Enumerable.Empty<AchievementDisplayItem>())
                 .Select(item => item?.PlayniteGameId)
                 .Where(id => id.HasValue && id.Value != Guid.Empty)
                 .Select(id => id.Value)
@@ -2343,7 +2760,9 @@ namespace PlayniteAchievements.Views.Controls
 
         private void SortDrilledAchievements(DataGridSortingEventArgs e)
         {
-            if (e?.Column == null || string.IsNullOrWhiteSpace(e.Column.SortMemberPath))
+            // A Sort By reset has no column; it clears the sort like the third header click.
+            var isReset = GridSortRequestEventArgs.Of(e)?.IsReset == true;
+            if (!isReset && (e?.Column == null || string.IsNullOrWhiteSpace(e.Column.SortMemberPath)))
             {
                 return;
             }
@@ -2512,9 +2931,29 @@ namespace PlayniteAchievements.Views.Controls
             remove => RemoveHandler(RowPreviewMouseLeftButtonDownEvent, value);
         }
 
+        private readonly GridSortSelectorBinder _sortBinder;
+
         public AchievementDataGridControl()
         {
             InitializeComponent();
+            TrackArtColumns();
+            // The category grids' key binds to this control directly: an ancestor binding in
+            // XAML only resolves once they join the visual tree, after they have prepared their
+            // columns under their own default key, writing into the Overview game list's record.
+            foreach (var categoryGrid in new[] { CategoryListGrid, CategoryDrillHeaderGrid })
+            {
+                categoryGrid.SetBinding(
+                    GameSummariesGridControl.ColumnSettingsKeyProperty,
+                    new System.Windows.Data.Binding(nameof(ResolvedCategoryColumnSettingsKey)) { Source = this });
+            }
+
+            _sortBinder = new GridSortSelectorBinder(
+                AchievementsDataGrid,
+                e => DataGrid_Sorting(AchievementsDataGrid, e),
+                () => ProvidesSortSelector,
+                column => _columnPersistence?.IsListedInColumnMenu(column) ?? true,
+                GridSortColumns.Achievement);
+            _sortBinder.SetBar(ControlBar);
             RarityAppearanceHelper.BindAnimateRarityGlows(this, AnimateRarityGlowsProperty);
             RarityAppearanceHelper.BindSoftGlowTiers(this, SoftGlowTiersProperty);
             RarityAppearanceHelper.BindRayGlowTiers(this, RayGlowTiersProperty);
@@ -2545,10 +2984,29 @@ namespace PlayniteAchievements.Views.Controls
                 // feed to a selected friend+game pair), so re-arm the one-shot start-in-category
                 // application for the incoming surface.
                 control._startInCategoryModeApplied = false;
+                control.UpdateResolvedCategoryColumnSettingsKey();
                 control.UpdateUnlockDateMode();
+                control.RefreshAppearance();
                 control.ReattachColumnPersistence();
                 control.SyncModeToggle();
+                control.UpdateControlBarOptions();
             }
+        }
+
+        // Showing or hiding the Filters button moves the category dropdown between the panel and
+        // the bar, which moves the toggle's default slot with it.
+        private void ControlBarHost_ShownItemsChanged(object sender, EventArgs e)
+        {
+            UpdateModeControlPlacement(IsCategoryGroupingEffective());
+            SyncSegmentedUnit();
+        }
+
+        // The bar leaves out the items this grid's Display Settings hide.
+        private void UpdateControlBarOptions()
+        {
+            ControlBarHost.GridOptions = Helpers.GridSurfaceOptions.Resolve(
+                Settings.Controls.GridOptionKind.Achievement,
+                ColumnSettingsKey);
         }
 
         private void ReattachColumnPersistence()
@@ -2605,6 +3063,13 @@ namespace PlayniteAchievements.Views.Controls
                     DefaultGameImageColumnWidth,
                     MinimumGameImageColumnWidth,
                     MaximumGameImageColumnWidth);
+
+                // One game's achievements all share the game, so its header and Sort By offer no
+                // sort there, matching the surface's default sort choices.
+                gameColumn.CanUserSort = !GridOptionsCatalog.TryResolveAchievementId(ColumnSettingsKey, out var surfaceId) ||
+                    Views.Settings.Controls.GridDisplaySurfaces
+                        .Resolve(Views.Settings.Controls.GridOptionKind.Achievement, surfaceId)
+                        .ShowGameColumnSortChoice;
             }
 
             var friendAvatarColumn = AchievementsDataGrid.Columns.FirstOrDefault(c => c.GetValue(FrameworkElement.NameProperty) as string == "FriendAvatarColumn") as DataGridTemplateColumn;
@@ -2694,20 +3159,48 @@ namespace PlayniteAchievements.Views.Controls
                 return;
             }
 
+            // Released first, so a key the surface stops hiding falls back to the rules below.
+            foreach (var key in _appliedHiddenColumnKeys)
+            {
+                SetForcedColumnCollapsed(_columnPersistence, key, false);
+            }
+
             SetForcedColumnCollapsed(_columnPersistence, StatusColumnKey, HideStatusColumn);
             SetForcedColumnCollapsed(_columnPersistence, GameColumnKey, !ShowGameColumn);
             SetForcedColumnCollapsed(_columnPersistence, FriendAvatarColumnKey, !ShowFriendColumn);
             SetForcedColumnCollapsed(_columnPersistence, FriendColumnKey, !ShowFriendColumn);
             // Captures are the user's own screenshots and clips of their own unlocks; a friend's
-            // row has none to open, so the column is dropped from every friend surface.
-            SetForcedColumnCollapsed(_columnPersistence, CapturesColumnKey, IsFriendSurface(ColumnSettingsKey));
+            // row has none to open, and neither has a Workshop preview of a package, so the
+            // column is dropped from those surfaces.
+            SetForcedColumnCollapsed(
+                _columnPersistence,
+                CapturesColumnKey,
+                IsFriendSurface(ColumnSettingsKey) || IsWorkshopPreviewSurface(ColumnSettingsKey));
+
+            _appliedHiddenColumnKeys = HiddenColumnKeys?.Where(key => !string.IsNullOrWhiteSpace(key)).ToList() ?? new List<string>();
+            if (!ShowsRarity)
+            {
+                _appliedHiddenColumnKeys.AddRange(RarityColumnKeys);
+            }
+
+            foreach (var key in _appliedHiddenColumnKeys)
+            {
+                SetForcedColumnCollapsed(_columnPersistence, key, true);
+            }
+        }
+
+        private static bool IsWorkshopPreviewSurface(string columnSettingsKey)
+        {
+            return columnSettingsKey != null &&
+                   columnSettingsKey.StartsWith("WorkshopPreview", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsFriendSurface(string columnSettingsKey)
         {
             return columnSettingsKey != null &&
                    (columnSettingsKey.StartsWith("FriendsOverview", StringComparison.OrdinalIgnoreCase) ||
-                    columnSettingsKey.StartsWith("ViewFriendsAchievements", StringComparison.OrdinalIgnoreCase));
+                    columnSettingsKey.StartsWith("ViewFriendsAchievements", StringComparison.OrdinalIgnoreCase) ||
+                    ShowcaseGridSurfaces.IsFriendSurface(columnSettingsKey));
         }
 
         private static void SetForcedColumnCollapsed(
@@ -2736,6 +3229,7 @@ namespace PlayniteAchievements.Views.Controls
             if (d is AchievementDataGridControl control)
             {
                 control.UpdateRealizedRowHeights();
+                control.UpdateTagAreaHeight();
             }
         }
 
@@ -2813,10 +3307,18 @@ namespace PlayniteAchievements.Views.Controls
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
+            _ownerDisposes = GridLifetime.GetOwnerDisposes(this);
+            UpdateControlBarOptions();
+            ControlBarHost.ShownItemsChanged -= ControlBarHost_ShownItemsChanged;
+            ControlBarHost.ShownItemsChanged += ControlBarHost_ShownItemsChanged;
+            AchievementTagRegistry.Changed -= OnTagsChanged;
+            AchievementTagRegistry.Changed += OnTagsChanged;
             UpdateColumnVisibility();
             UpdateColumnHeadersVisibility();
             UpdateRealizedRowHeights();
             UpdateUnlockDateMode();
+            RefreshAppearance();
+            SubscribeAppearance();
             SyncModeToggle();
             ApplyCategoryViewState();
             AttachWheelDiagnostics();
@@ -2851,6 +3353,18 @@ namespace PlayniteAchievements.Views.Controls
                 UpdateUnlockDateMode();
             }
 
+            if (string.IsNullOrEmpty(e.PropertyName) ||
+                e.PropertyName == nameof(PersistedSettings.GridOptions) ||
+                e.PropertyName == nameof(PersistedSettings.ProgressDetails))
+            {
+                RefreshAppearance();
+            }
+
+            if (e.PropertyName == nameof(PersistedSettings.CategoryColumnDisplay))
+            {
+                RefreshCategoryLabelDisplays();
+            }
+
             // Category rows repaint without reopening the window. Grids not currently in category
             // mode pick new modes up from the rebuild that entering category mode already does.
             if (_isCategoryMode)
@@ -2870,6 +3384,14 @@ namespace PlayniteAchievements.Views.Controls
             }
         }
 
+        private void RefreshCategoryLabelDisplays()
+        {
+            foreach (var item in Scannable(ItemsSource) ?? Enumerable.Empty<AchievementDisplayItem>())
+            {
+                item?.RefreshCategoryLabelDisplay();
+            }
+        }
+
         private void UpdateUnlockDateMode()
         {
             var persisted = PlayniteAchievementsPlugin.Instance?.Settings?.Persisted;
@@ -2881,6 +3403,141 @@ namespace PlayniteAchievements.Views.Controls
             UnlockDateMode = persisted.UnlockDateDisplayMode;
         }
 
+        private static void OnAppearanceOptionsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            ((AchievementDataGridControl)d).RefreshAppearance();
+        }
+
+        /// <summary>
+        /// Resolves the record the name color, tag display and status color come from, and copies
+        /// those values onto this grid. The record is <see cref="AppearanceOptions"/> when a host
+        /// set one, otherwise this surface's record in the settings catalog; an unrecognised
+        /// surface gets the defaults.
+        /// </summary>
+        private void RefreshAppearance()
+        {
+            var catalog = AppearanceOptions == null
+                ? PlayniteAchievementsPlugin.Instance?.Settings?.Persisted?.GridOptions
+                : null;
+            var record = AppearanceOptions ?? ResolveSurfaceAppearance(catalog);
+
+            if (!ReferenceEquals(record, _appearanceRecord) || !ReferenceEquals(catalog, _appearanceCatalog))
+            {
+                var resubscribe = _appearanceSubscribed;
+                UnsubscribeAppearance();
+                _appearanceRecord = record;
+                _appearanceCatalog = catalog;
+                if (resubscribe)
+                {
+                    SubscribeAppearance();
+                }
+            }
+
+            SetValue(NameColorPropertyKey, record?.NameColor ?? AchievementNameColorSource.None);
+            SetValue(TagDisplayPropertyKey, record?.TagDisplay ?? AchievementTagDisplay.Icons);
+            SetValue(StatusColorPropertyKey, record?.StatusColor ?? AchievementStatusColorMode.MissableUnobtainable);
+            RefreshInlineDetails(record);
+        }
+
+        // The order is the global detail priority; the grid's record only says which spots show it.
+        private void RefreshInlineDetails(AchievementGridOptions record)
+        {
+            var beforeName = record?.InlineDetailsBeforeName == true;
+            var beforeDescription = record?.InlineDetailsBeforeDescription == true;
+            var styles = beforeName || beforeDescription
+                ? ProgressDetailOrder.EnabledStyles(
+                    PlayniteAchievementsPlugin.Instance?.Settings?.Persisted?.ProgressDetails ?? ProgressDetailOrder.Default())
+                : NoInlineDetails;
+
+            SetValue(InlineNameDetailStylesPropertyKey, beforeName ? styles : NoInlineDetails);
+            SetValue(InlineDescriptionDetailStylesPropertyKey, beforeDescription ? styles : NoInlineDetails);
+
+            // Without a spot the cells take the template that has no detail elements.
+            var template = (DataTemplate)FindResource(beforeName || beforeDescription
+                ? "AchievementInfoTemplate"
+                : "AchievementInfoPlainTemplate");
+            if (!ReferenceEquals(AchievementInfoColumn.CellTemplate, template))
+            {
+                AchievementInfoColumn.CellTemplate = template;
+            }
+        }
+
+        // Reads without creating: GetAchievement would add a record for every unknown key.
+        private AchievementGridOptions ResolveSurfaceAppearance(GridOptionsCatalog catalog)
+        {
+            if (catalog == null || !GridOptionsCatalog.TryResolveAchievementId(ColumnSettingsKey, out var id))
+            {
+                return null;
+            }
+
+            return catalog.Achievement.TryGetValue(id, out var record) ? record : null;
+        }
+
+        // Only while loaded, so a settings record that outlives this grid never holds it.
+        private void SubscribeAppearance()
+        {
+            if (_appearanceSubscribed)
+            {
+                return;
+            }
+
+            if (_appearanceRecord != null)
+            {
+                _appearanceRecord.PropertyChanged += OnAppearanceRecordChanged;
+            }
+
+            if (_appearanceCatalog != null)
+            {
+                _appearanceCatalog.PropertyChanged += OnAppearanceCatalogChanged;
+            }
+
+            _appearanceSubscribed = true;
+        }
+
+        private void UnsubscribeAppearance()
+        {
+            if (!_appearanceSubscribed)
+            {
+                return;
+            }
+
+            if (_appearanceRecord != null)
+            {
+                _appearanceRecord.PropertyChanged -= OnAppearanceRecordChanged;
+            }
+
+            if (_appearanceCatalog != null)
+            {
+                _appearanceCatalog.PropertyChanged -= OnAppearanceCatalogChanged;
+            }
+
+            _appearanceSubscribed = false;
+        }
+
+        private void OnAppearanceRecordChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(e.PropertyName) ||
+                e.PropertyName == nameof(AchievementGridOptions.NameColor) ||
+                e.PropertyName == nameof(AchievementGridOptions.TagDisplay) ||
+                e.PropertyName == nameof(AchievementGridOptions.StatusColor) ||
+                e.PropertyName == nameof(AchievementGridOptions.InlineDetailsBeforeName) ||
+                e.PropertyName == nameof(AchievementGridOptions.InlineDetailsBeforeDescription))
+            {
+                RefreshAppearance();
+            }
+        }
+
+        // The catalog's achievement dictionary is replaced wholesale on settings load, which swaps
+        // every record.
+        private void OnAppearanceCatalogChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(e.PropertyName) ||
+                e.PropertyName == nameof(GridOptionsCatalog.Achievement))
+            {
+                RefreshAppearance();
+            }
+        }
+
         private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
             UpdateRealizedRowHeights();
@@ -2888,6 +3545,17 @@ namespace PlayniteAchievements.Views.Controls
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
+            if (!_ownerDisposes)
+            {
+                ReleaseLoadedState();
+            }
+        }
+
+        private void ReleaseLoadedState()
+        {
+            AchievementTagRegistry.Changed -= OnTagsChanged;
+            UnsubscribeAppearance();
+
             // Restore the control bar so a bar reused across navigations does not keep our injected
             // items or hidden dropdowns; everything is re-applied on the next load.
             if (_controlBarWithToggle != null)
@@ -2897,9 +3565,35 @@ namespace PlayniteAchievements.Views.Controls
             }
         }
 
+        // A renamed or deleted tag re-reads its name on the rows that show it. Raised off the UI
+        // thread by store writes, so it is marshalled here.
+        private void OnTagsChanged(object sender, AchievementTagsChangedEventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                foreach (var item in Scannable(ItemsSource) ?? Enumerable.Empty<AchievementDisplayItem>())
+                {
+                    if (item != null && (e?.GameId == null || item.PlayniteGameId == e.GameId))
+                    {
+                        item.RefreshTagPresentation();
+                    }
+                }
+            }));
+        }
+
         private void AchievementsDataGrid_LoadingRow(object sender, DataGridRowEventArgs e)
         {
-            ApplyFixedRowHeight(e.Row);
+            (_rowPrepareCounter ?? (_rowPrepareCounter = new RowPrepareCounter(
+                Services.Logging.PluginLogger.GetLogger(nameof(AchievementDataGridControl)),
+                ColumnSettingsKey))).RowPrepared(Dispatcher, e.Row);
+            // A paged source loads where the grid realizes rows, not where its reads land.
+            if (ReferenceEquals(EffectiveAchievements, ItemsSource) && ItemsSource is IRealizedRows rows)
+            {
+                rows.Realized(e.Row.GetIndex());
+            }
+
+            ApplyRowHeight(e.Row);
+            ApplyRowHighlight(e.Row);
         }
 
         private void UpdateRealizedRowHeights()
@@ -2909,46 +3603,35 @@ namespace PlayniteAchievements.Views.Controls
                 return;
             }
 
-            foreach (var item in AchievementsDataGrid.Items)
+            // The realized rows only: walking Items would visit every row of the source.
+            var presenter = VisualTreeHelpers.FindVisualChild<System.Windows.Controls.Primitives.DataGridRowsPresenter>(AchievementsDataGrid);
+            if (presenter == null)
             {
-                if (AchievementsDataGrid.ItemContainerGenerator.ContainerFromItem(item) is DataGridRow row)
-                {
-                    ApplyFixedRowHeight(row);
-                }
+                return;
+            }
+
+            foreach (var row in presenter.Children.OfType<DataGridRow>())
+            {
+                ApplyRowHeight(row);
+                ApplyRowHighlight(row);
             }
         }
 
-        private void ApplyFixedRowHeight(DataGridRow row)
+        private void ApplyRowHighlight(DataGridRow row)
         {
             if (row == null)
             {
                 return;
             }
 
-            var fixedHeight = ResolveFixedRowHeight();
-            if (fixedHeight.HasValue)
+            if (HighlightedItems?.Contains(row.Item as AchievementDisplayItem) == true)
             {
-                row.Height = fixedHeight.Value;
-                row.MinHeight = fixedHeight.Value;
-                return;
+                row.SetResourceReference(Control.BackgroundProperty, "PlayAch.Brush.Grid.RowHoverBackground");
             }
-
-            row.ClearValue(FrameworkElement.HeightProperty);
-            row.ClearValue(FrameworkElement.MinHeightProperty);
-        }
-
-        private double? ResolveFixedRowHeight()
-        {
-            var height = FixedRowHeight;
-            if (!height.HasValue ||
-                double.IsNaN(height.Value) ||
-                double.IsInfinity(height.Value) ||
-                height.Value <= 0)
+            else if (row.ReadLocalValue(Control.BackgroundProperty) != DependencyProperty.UnsetValue)
             {
-                return null;
+                row.ClearValue(Control.BackgroundProperty);
             }
-
-            return Math.Max(PersistedSettings.MinimumGridRowHeight, height.Value);
         }
 
         private void AttachColumnPersistence()
@@ -2982,7 +3665,10 @@ namespace PlayniteAchievements.Views.Controls
         // MinWidth, then rebuilt once Attach collapses the hidden ones. Idempotent and cheap.
         private void PrepareColumnsForFirstMeasure()
         {
-            if (_isAttached || AchievementsDataGrid == null)
+            // Not before the template: until then a host may still be handing this grid its
+            // default key, and reading a record fills its missing column defaults, which would
+            // write into the Default surface's record.
+            if (_isAttached || !_templateApplied || AchievementsDataGrid == null)
             {
                 return;
             }
@@ -3001,8 +3687,11 @@ namespace PlayniteAchievements.Views.Controls
         public override void OnApplyTemplate()
         {
             base.OnApplyTemplate();
+            _templateApplied = true;
             PrepareColumnsForFirstMeasure();
         }
+
+        private bool _templateApplied;
 
         private void EnsureColumnPersistence(PlayniteAchievementsSettings settings)
         {
@@ -3082,6 +3771,14 @@ namespace PlayniteAchievements.Views.Controls
                     {
                         SetLocksByKey(settings, map);
                     }
+                },
+                getHiddenHeaders: () => GetColumnLayoutOptions(settings)?.HiddenHeaders,
+                setHiddenHeaders: map =>
+                {
+                    if (AllowLayoutPersistence)
+                    {
+                        SetHiddenHeadersByKey(settings, map);
+                    }
                 });
             _columnPersistence.DelayInitialRenderUntilNormalized = DelayInitialRenderUntilNormalized;
         }
@@ -3140,7 +3837,7 @@ namespace PlayniteAchievements.Views.Controls
                 case "StartPageFriendAchievements":
                     return false;
                 default:
-                    return true;
+                    return !ShowcaseGridSurfaces.IsFriendSurface(ColumnSettingsKey);
             }
         }
 
@@ -3234,7 +3931,9 @@ namespace PlayniteAchievements.Views.Controls
             PlayniteAchievementsSettings settings,
             Dictionary<string, int> map)
         {
-            if (!DefaultOrderByColumnSettingsKey.TryGetValue(ColumnSettingsKey ?? string.Empty, out var defaults) ||
+            // Per-instance showcase keys ("<BaseKey>:<instanceId>") share their base key's order.
+            if ((!DefaultOrderByColumnSettingsKey.TryGetValue(ColumnSettingsKey ?? string.Empty, out var defaults) &&
+                 !DefaultOrderByColumnSettingsKey.TryGetValue(ShowcaseGridSurfaces.GetBaseKey(ColumnSettingsKey) ?? string.Empty, out defaults)) ||
                 defaults == null ||
                 defaults.Count == 0)
             {
@@ -3368,6 +4067,15 @@ namespace PlayniteAchievements.Views.Controls
             }
         }
 
+        private void SetHiddenHeadersByKey(PlayniteAchievementsSettings settings, Dictionary<string, bool> map)
+        {
+            var options = GetColumnLayoutOptions(settings);
+            if (options != null)
+            {
+                options.HiddenHeaders = map;
+            }
+        }
+
         private void SetWidthsByKey(PlayniteAchievementsSettings settings, Dictionary<string, double> map)
         {
             var options = GetColumnLayoutOptions(settings);
@@ -3445,6 +4153,20 @@ namespace PlayniteAchievements.Views.Controls
 
             if (e.Handled || UseExternalSorting)
             {
+                return;
+            }
+
+            // A list holding only some rows is sorted by its query, never reordered here.
+            if (ItemsSource is IPartiallyLoadedRows)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            if (GridSortRequestEventArgs.Of(e)?.IsReset == true)
+            {
+                DataGridSortingHelper.HandleSorting(sender, e, AchievementsDataGrid);
+                RestorePreSortOrder();
                 return;
             }
 
@@ -3531,7 +4253,7 @@ namespace PlayniteAchievements.Views.Controls
 
         private void ReplaceItemsInSource(List<AchievementDisplayItem> items)
         {
-            if (items == null)
+            if (items == null || ItemsSource is IPartiallyLoadedRows)
             {
                 return;
             }
@@ -3695,7 +4417,7 @@ namespace PlayniteAchievements.Views.Controls
 
         public bool OpenColumnVisibilityMenuForController()
         {
-            var header = Services.UI.FullscreenControllerNavigationService.GetFocusedDataGridColumnHeader(AchievementsDataGrid);
+            var header = FullscreenControllerNavigationService.GetFocusedDataGridColumnHeader(AchievementsDataGrid);
             if (header == null)
             {
                 return false;
@@ -3710,12 +4432,12 @@ namespace PlayniteAchievements.Views.Controls
 
         public bool IsColumnHeaderFocusedForController()
         {
-            return Services.UI.FullscreenControllerNavigationService.IsFocusWithinDataGridColumnHeader(AchievementsDataGrid);
+            return FullscreenControllerNavigationService.IsFocusWithinDataGridColumnHeader(AchievementsDataGrid);
         }
 
         public bool ActivateFocusedColumnHeaderForController()
         {
-            return Services.UI.FullscreenControllerNavigationService.ActivateFocusedDataGridColumnHeader(AchievementsDataGrid);
+            return FullscreenControllerNavigationService.ActivateFocusedDataGridColumnHeader(AchievementsDataGrid);
         }
 
         public bool OpenFocusedControlBarMenuForController()
@@ -3750,13 +4472,10 @@ namespace PlayniteAchievements.Views.Controls
             Views.Helpers.ContextMenuStyleHelper.ApplyAchievementContextMenuStyle(owner, menu);
             if (useControllerPlacement)
             {
-                return Services.UI.FullscreenControllerNavigationService.OpenContextMenu(owner, menu);
+                return FullscreenControllerNavigationService.OpenContextMenu(owner, menu);
             }
 
-            menu.Placement = PlacementMode.Bottom;
-            menu.PlacementTarget = owner;
-            menu.HorizontalOffset = 0;
-            menu.VerticalOffset = 0;
+            _columnPersistence.PlaceColumnVisibilityMenu(menu, owner);
             menu.IsOpen = true;
             return true;
         }
@@ -3806,11 +4525,7 @@ namespace PlayniteAchievements.Views.Controls
             _persistedSubscription?.Dispose();
             _persistedSubscription = null;
 
-            if (_observedItemsSource != null)
-            {
-                _observedItemsSource.CollectionChanged -= OnItemsSourceCollectionChanged;
-                _observedItemsSource = null;
-            }
+            StopObservingItemsSource();
 
             if (_observedCategorySummarySource != null)
             {
@@ -3821,6 +4536,14 @@ namespace PlayniteAchievements.Views.Controls
             DataGridAlignmentBehavior.SetColumnCellVerticalAlignmentOverridesProvider(AchievementsDataGrid, null);
             DataGridAlignmentBehavior.SetColumnHeaderHorizontalAlignmentOverridesProvider(AchievementsDataGrid, null);
             _isAttached = false;
+
+            // An owner that disposes this grid kept it loaded through Unloaded.
+            if (_ownerDisposes)
+            {
+                ReleaseLoadedState();
+                CategoryDrillHeaderGrid?.Dispose();
+                CategoryListGrid?.Dispose();
+            }
         }
     }
 }

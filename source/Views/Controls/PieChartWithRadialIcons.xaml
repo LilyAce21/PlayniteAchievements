@@ -15,7 +15,11 @@
         </ResourceDictionary>
     </UserControl.Resources>
 
-    <Grid>
+    <controls:PieLegendLayoutPanel x:Name="LayoutPanel"
+                                   LegendPosition="{Binding LegendPosition, ElementName=Root}">
+    <!-- The pie and its overlays share one square host; icon and percentage geometry is
+         measured against it, not against the whole control. -->
+    <Grid x:Name="PieHost">
         <lvc:PieChart x:Name="Chart"
                       SnapsToDevicePixels="True"
                       UseLayoutRounding="True"
@@ -28,12 +32,24 @@
                       TooltipTimeout="0:0:0.1"
                       Series="{Binding PieSeries, ElementName=Root}"
                       DataHover="OnPieChartDataHover"
+                      MouseMove="OnPieChartMouseMove"
                       MouseLeave="OnPieChartMouseLeave"
                       DataClick="OnPieChartDataClick">
             <lvc:PieChart.DataTooltip>
                 <controls:PieChartTooltip/>
             </lvc:PieChart.DataTooltip>
         </lvc:PieChart>
+
+        <!-- A lone slice draws no separator, which would leave a seam at its start angle; its
+             outer and inner edges are outlined here instead, placed from code-behind. -->
+        <Canvas IsHitTestVisible="False">
+            <Ellipse x:Name="SingleSliceOuterOutline"
+                     Stroke="{DynamicResource PlayAch.Brush.Chart.Separator}"
+                     Visibility="Collapsed"/>
+            <Ellipse x:Name="SingleSliceInnerOutline"
+                     Stroke="{DynamicResource PlayAch.Brush.Chart.Separator}"
+                     Visibility="Collapsed"/>
+        </Canvas>
 
         <TextBlock Text="{Binding CenterPercentageText, ElementName=Root}"
                    FontSize="{Binding CenterPercentageFontSize, ElementName=Root}"
@@ -79,6 +95,8 @@
                             <!-- Badge icons -->
                             <Image Effect="{StaticResource BadgeShadow}"
                                    SnapsToDevicePixels="True"
+                                   RenderTransformOrigin="0.5,1"
+                                   RenderTransform="{Binding IconKey, Converter={StaticResource PlatinumIconTransform}}"
                                    RenderOptions.BitmapScalingMode="NearestNeighbor">
                                 <Image.Source>
                                     <MultiBinding Converter="{StaticResource ResourceKeyToImage}">
@@ -102,4 +120,55 @@
             </ItemsControl>
         </Canvas>
     </Grid>
+
+    <!-- Legend rows stand in for their slices: hovering one pushes the slice out and clicking
+         one raises SliceClick, exactly as the slice itself would. Rows beyond the pie's height
+         scroll. -->
+    <ScrollViewer x:Name="LegendScroller"
+                  VerticalAlignment="Center"
+                  Margin="0,0,0,8"
+                  VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  PreviewMouseWheel="OnLegendPreviewMouseWheel"
+                  Loaded="OnLegendScrollerLoaded"
+                  Visibility="{Binding ShowLegend, ElementName=Root, Converter={StaticResource BoolToVis}}">
+    <ItemsControl ItemsSource="{Binding LegendRows, ElementName=Root}">
+        <ItemsControl.ItemTemplate>
+            <DataTemplate>
+                <Grid Margin="0,3"
+                      Background="Transparent"
+                      MouseEnter="OnLegendRowMouseEnter"
+                      MouseLeave="OnLegendRowMouseLeave"
+                      MouseLeftButtonUp="OnLegendRowMouseLeftButtonUp">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Width="8"
+                            Height="8"
+                            CornerRadius="4"
+                            Margin="0,0,7,0"
+                            VerticalAlignment="Center"
+                            Background="{Binding Swatch}"/>
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding Label}"
+                               Foreground="{DynamicResource PlayAch.Brush.Text}"
+                               Opacity="{StaticResource PlayAch.Opacity.Hint}"
+                               FontSize="{DynamicResource PlayAch.FontSize.Caption}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="2"
+                               Text="{Binding CountText}"
+                               Foreground="{DynamicResource PlayAch.Brush.Text}"
+                               FontWeight="SemiBold"
+                               FontSize="{DynamicResource PlayAch.FontSize.Caption}"
+                               Margin="8,0,0,0"
+                               VerticalAlignment="Center"/>
+                </Grid>
+            </DataTemplate>
+        </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    </ScrollViewer>
+    </controls:PieLegendLayoutPanel>
 </UserControl>

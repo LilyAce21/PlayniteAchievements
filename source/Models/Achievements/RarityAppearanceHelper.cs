@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Services.UI;
 
 namespace PlayniteAchievements.Models.Achievements
 {
@@ -74,6 +75,15 @@ namespace PlayniteAchievements.Models.Achievements
 
         private static PersistedSettings _activeSettings;
 
+        private static readonly Lazy<PersistedSettings> ShippedAppearanceSettings =
+            new Lazy<PersistedSettings>(() => new PersistedSettings());
+
+        /// <summary>
+        /// Settings at the shipped rarity colors, for surfaces that can opt out of the configured
+        /// colors. Pass as the settings argument of the color getters; never mutate it.
+        /// </summary>
+        public static PersistedSettings ShippedAppearance => ShippedAppearanceSettings.Value;
+
         public static Color GetBaseColor(RarityTier tier, PersistedSettings settings = null)
         {
             var persisted = settings ?? _activeSettings;
@@ -138,6 +148,18 @@ namespace PlayniteAchievements.Models.Achievements
             return GetCompletedStartColor(persisted);
         }
 
+        /// <summary>
+        /// The mythic slice's color: the end of the completed gradient that the completed slice
+        /// does not use, so the two finishes stay apart in a pie.
+        /// </summary>
+        public static Color GetMythicColor(PersistedSettings settings = null)
+        {
+            var persisted = settings ?? _activeSettings;
+            return UsesDefaultCompletedColors(persisted)
+                ? GetCompletedStartColor(persisted)
+                : GetCompletedEndColor(persisted);
+        }
+
         public static SolidColorBrush GetCompletedBrush(PersistedSettings settings = null)
         {
             return CreateSolidBrush(GetCompletedColor(settings));
@@ -188,16 +210,35 @@ namespace PlayniteAchievements.Models.Achievements
             resources["PlayAch.Effect.CompletedGlowStart"] = GetCompletedGlow(useEndColor: false, settings);
             resources["PlayAch.Effect.CompletedGlowEnd"] = GetCompletedGlow(useEndColor: true, settings);
             resources["PlayAch.Effect.CompletedGlowEdge"] = GetCompletedEdge(settings);
-            resources["PlayAch.Brush.CompletedGlowBloom"] = CreateCompletedGlowBloomBrush(settings);
+            resources["PlayAch.Brush.CompletedGlowBloom"] = GetCompletedGradientBrush(settings);
         }
 
         /// <summary>
-        /// Diagonal CompletedStart -> CompletedEnd sweep for surfaces whose art is too small for
-        /// the two glow shadows to read and that draw the bloom as a blurred underlay instead.
-        /// The direction mirrors those shadows' offsets (start toward 135, end toward 315), so
-        /// the underlay carries the same up-left start / down-right end color bias.
+        /// Diagonal CompletedStart -> CompletedEnd sweep with no highlight band: the capstone and
+        /// completion color for text, strips and fills, and the blurred bloom underlay for art too
+        /// small for the two glow shadows. The direction mirrors those shadows' offsets (start
+        /// toward 135, end toward 315). Mapped to each element's own bounds, it runs left to right
+        /// across a line of text and top to bottom down a thin strip.
         /// </summary>
-        private static Brush CreateCompletedGlowBloomBrush(PersistedSettings settings)
+        public static Brush GetCompletedGradientBrush(PersistedSettings settings = null)
+        {
+            return CreateDiagonalBrush(GetCompletedStartColor(settings), GetCompletedEndColor(settings));
+        }
+
+        /// <summary>
+        /// <see cref="GetCompletedGradientBrush"/> with both colors pulled partway toward gray, for
+        /// the locked capstone padlock.
+        /// </summary>
+        public static Brush GetMutedCompletedGradientBrush(PersistedSettings settings = null)
+        {
+            return CreateDiagonalBrush(
+                Desaturate(GetCompletedStartColor(settings), MutedCompletedAmount),
+                Desaturate(GetCompletedEndColor(settings), MutedCompletedAmount));
+        }
+
+        private const double MutedCompletedAmount = 0.35;
+
+        private static Brush CreateDiagonalBrush(Color start, Color end)
         {
             var brush = new LinearGradientBrush
             {
@@ -205,8 +246,8 @@ namespace PlayniteAchievements.Models.Achievements
                 EndPoint = new Point(1, 1)
             };
 
-            brush.GradientStops.Add(new GradientStop(GetCompletedStartColor(settings), 0.0));
-            brush.GradientStops.Add(new GradientStop(GetCompletedEndColor(settings), 1.0));
+            brush.GradientStops.Add(new GradientStop(start, 0.0));
+            brush.GradientStops.Add(new GradientStop(end, 1.0));
             if (brush.CanFreeze)
             {
                 brush.Freeze();
@@ -265,32 +306,6 @@ namespace PlayniteAchievements.Models.Achievements
             }
 
             resources["PlayAch.Brush.Progress.CompletedFill"] = CreateCompletedProgressFillBrush(settings);
-        }
-
-        /// <summary>
-        /// Publishes the lock fill for locked Missable achievements in the status column: the
-        /// fixed missable red when the tint is on, otherwise the glyph brush the other locks use.
-        /// Runtime-only key with no static definition, so a control-level merge of DesignTokens
-        /// cannot shadow the application-scope value.
-        /// </summary>
-        public static void ApplyMissableLockResource(ResourceDictionary resources, PersistedSettings settings = null)
-        {
-            if (resources == null)
-            {
-                return;
-            }
-
-            var persisted = settings ?? _activeSettings;
-            var sourceKey = persisted?.TintMissableLocks == false
-                ? "PlayAch.Brush.Glyph"
-                : "PlayAch.Brush.MissableLock";
-            var brush = resources.Contains(sourceKey)
-                ? resources[sourceKey]
-                : Application.Current?.TryFindResource(sourceKey);
-            if (brush != null)
-            {
-                resources["PlayAch.Brush.Status.MissableLock"] = brush;
-            }
         }
 
         public static Color GetCompletedStartColor(PersistedSettings settings = null)
@@ -433,9 +448,14 @@ namespace PlayniteAchievements.Models.Achievements
                 return;
             }
 
+            // Staged into the runtime dictionary so the pass lands as one resource change; the
+            // event fires after the swap so its handlers resolve the new values.
             void apply()
             {
-                ApplyBadgeApplicationResources(app.Resources, settings);
+                _activeSettings = settings;
+                ClearRayGlowPalettes();
+                PlayAchRuntimeResources.Update(resources => ApplyBadgeResources(resources, settings));
+                AppearanceChanged?.Invoke(null, EventArgs.Empty);
             }
 
             var dispatcher = app.Dispatcher;
@@ -477,30 +497,382 @@ namespace PlayniteAchievements.Models.Achievements
             ApplyBadgeAlias(resources, RarityTier.Uncommon, settings?.UseUniformRarityBadges ?? false);
             ApplyBadgeAlias(resources, RarityTier.Rare, settings?.UseUniformRarityBadges ?? false);
             ApplyBadgeAlias(resources, RarityTier.UltraRare, settings?.UseUniformRarityBadges ?? false);
+            ApplyCustomIconOverrides(resources, settings);
+            ApplyCapstonePlatinumResource(resources, settings);
         }
 
-        public static ImageSource CreateBadgePreview(RarityTier tier, PersistedSettings settings)
+        /// <summary>
+        /// Always defines "CapstonePlatinum": the user's capstone image if set, otherwise whatever
+        /// "TrophyPlatinum" now resolves to (custom Platinum image or the built-in trophy), so a
+        /// DynamicResource reference never comes up empty.
+        /// </summary>
+        private static void ApplyCapstonePlatinumResource(ResourceDictionary resources, PersistedSettings settings)
         {
+            var image = LoadCustomIcon(settings?.RarityIconOverrides?.CapstonePlatinum)
+                        ?? resources["TrophyPlatinum"] as ImageSource;
+            if (image != null)
+            {
+                resources["CapstonePlatinum"] = image;
+            }
+        }
+
+        /// <summary>
+        /// Every resource key a custom icon can replace. Controls that merge RarityBadges.xaml or
+        /// TrophyBadges.xaml locally shadow the application-level (overridden) values, so they mirror
+        /// these keys from the application scope; see <see cref="KeepCustomIconResourcesMirrored"/>.
+        /// </summary>
+        public static readonly string[] CustomIconResourceKeys =
+        {
+            "BadgeRarityCommon", "BadgeBronzeTriangle", "BadgeBronzeHexagon", "ScoreBadgeBronzeTriangle", "ScoreBadgeBronzeHexagon",
+            "BadgeRarityUncommon", "BadgeSilverSquare", "BadgeSilverHexagon", "ScoreBadgeSilverSquare", "ScoreBadgeSilverHexagon",
+            "BadgeRarityRare", "BadgeGoldPentagon", "BadgeGoldHexagon", "ScoreBadgeGoldPentagon", "ScoreBadgeGoldHexagon",
+            "BadgeRarityUltraRare", "BadgePlatinumHexagon", "ScoreBadgePlatinumHexagon",
+            "BadgeRarityCompleted", "BadgeCompletedGame", "ScoreBadgeCompletedGame", "BadgeRarityMythic",
+            "TrophyBronze", "TrophySilver", "TrophyGold", "TrophyPlatinum", "CapstonePlatinum"
+        };
+
+        /// <summary>
+        /// Copies the live (possibly user-overridden) icon resources from the application scope into
+        /// the element's own resources so a locally merged default dictionary cannot shadow them.
+        /// </summary>
+        public static void MirrorCustomIconResources(FrameworkElement element)
+        {
+            if (element == null)
+            {
+                return;
+            }
+
+            foreach (var key in CustomIconResourceKeys)
+            {
+                try
+                {
+                    var resource = Application.Current?.TryFindResource(key);
+                    if (resource != null)
+                    {
+                        element.Resources[key] = resource;
+                    }
+                }
+                catch
+                {
+                    // Keep the statically merged defaults when application resources are unavailable.
+                }
+            }
+        }
+
+        /// <summary>
+        /// Mirrors the custom icon resources into the element while it is loaded and refreshes them
+        /// whenever the appearance settings change.
+        /// </summary>
+        public static void KeepCustomIconResourcesMirrored(FrameworkElement element)
+        {
+            if (element == null)
+            {
+                return;
+            }
+
+            EventHandler onChanged = (s, e) =>
+                element.Dispatcher?.BeginInvoke(new Action(() => MirrorCustomIconResources(element)));
+
+            element.Loaded += (s, e) =>
+            {
+                AppearanceChanged -= onChanged;
+                AppearanceChanged += onChanged;
+                MirrorCustomIconResources(element);
+            };
+            element.Unloaded += (s, e) => AppearanceChanged -= onChanged;
+        }
+
+        /// <summary>
+        /// Replaces the drawn rarity / completed / trophy icons with the user's image files, one slot
+        /// at a time. Every surface reads these through the same resource keys, so setting them here
+        /// reaches the grids, rarity views, PlayStation trophy views and score cards at once. A slot
+        /// with no path (or an unreadable file) is left on the built-in icon.
+        /// </summary>
+        private static void ApplyCustomIconOverrides(ResourceDictionary resources, PersistedSettings settings)
+        {
+            var overrides = settings?.RarityIconOverrides;
+            if (resources == null || overrides == null)
+            {
+                return;
+            }
+
+            Apply(overrides.Common, "BadgeRarityCommon", "BadgeBronzeTriangle", "BadgeBronzeHexagon", "ScoreBadgeBronzeTriangle", "ScoreBadgeBronzeHexagon");
+            Apply(overrides.Uncommon, "BadgeRarityUncommon", "BadgeSilverSquare", "BadgeSilverHexagon", "ScoreBadgeSilverSquare", "ScoreBadgeSilverHexagon");
+            Apply(overrides.Rare, "BadgeRarityRare", "BadgeGoldPentagon", "BadgeGoldHexagon", "ScoreBadgeGoldPentagon", "ScoreBadgeGoldHexagon");
+            Apply(overrides.UltraRare, "BadgeRarityUltraRare", "BadgePlatinumHexagon", "ScoreBadgePlatinumHexagon");
+            Apply(overrides.Completed, "BadgeRarityCompleted", "BadgeCompletedGame", "ScoreBadgeCompletedGame");
+            Apply(overrides.Mythic, "BadgeRarityMythic");
+            Apply(overrides.TrophyBronze, "TrophyBronze");
+            Apply(overrides.TrophySilver, "TrophySilver");
+            Apply(overrides.TrophyGold, "TrophyGold");
+            Apply(overrides.TrophyPlatinum, "TrophyPlatinum");
+
+            void Apply(string path, params string[] keys)
+            {
+                var image = LoadCustomIcon(path);
+                if (image == null)
+                {
+                    return;
+                }
+
+                foreach (var key in keys)
+                {
+                    resources[key] = image;
+                }
+            }
+        }
+
+        private static ImageSource LoadCustomIcon(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return null;
+            }
+
+            try
+            {
+                if (!System.IO.File.Exists(path))
+                {
+                    return null;
+                }
+
+                var image = new System.Windows.Media.Imaging.BitmapImage();
+                image.BeginInit();
+                image.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                image.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreImageCache;
+                image.UriSource = new Uri(path, UriKind.Absolute);
+                image.EndInit();
+                if (image.CanFreeze)
+                {
+                    image.Freeze();
+                }
+
+                return TrimTransparentPadding(image);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Crops fully transparent borders so a custom icon fills its box and sits centered the way
+        /// the built-in glyphs do; a PNG with generous padding would otherwise render small and
+        /// off-center at 14-18px. Falls back to the untouched image on any problem.
+        /// </summary>
+        private static ImageSource TrimTransparentPadding(System.Windows.Media.Imaging.BitmapSource source)
+        {
+            try
+            {
+                var converted = source.Format == PixelFormats.Bgra32
+                    ? source
+                    : new System.Windows.Media.Imaging.FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+                int width = converted.PixelWidth, height = converted.PixelHeight;
+                if (width <= 0 || height <= 0 || (long)width * height > 16000000L)
+                {
+                    return source;
+                }
+
+                var stride = width * 4;
+                var pixels = new byte[stride * height];
+                converted.CopyPixels(pixels, stride, 0);
+
+                int minX = width, minY = height, maxX = -1, maxY = -1;
+                for (var y = 0; y < height; y++)
+                {
+                    var row = y * stride;
+                    for (var x = 0; x < width; x++)
+                    {
+                        if (pixels[row + x * 4 + 3] > 8)
+                        {
+                            if (x < minX) minX = x;
+                            if (x > maxX) maxX = x;
+                            if (y < minY) minY = y;
+                            if (y > maxY) maxY = y;
+                        }
+                    }
+                }
+
+                if (maxX < minX || maxY < minY ||
+                    (minX == 0 && minY == 0 && maxX == width - 1 && maxY == height - 1))
+                {
+                    return source;
+                }
+
+                var cropped = new System.Windows.Media.Imaging.CroppedBitmap(
+                    converted, new Int32Rect(minX, minY, maxX - minX + 1, maxY - minY + 1));
+                if (cropped.CanFreeze)
+                {
+                    cropped.Freeze();
+                }
+
+                return cropped;
+            }
+            catch
+            {
+                return source;
+            }
+        }
+
+        public static ImageSource CreateBadgePreview(RarityTier tier, PersistedSettings settings, bool useCustomIcons = false)
+        {
+            // A user-supplied rarity image (Display settings) wins over the drawn badge so the
+            // notification toast and frame match the grids and rarity views.
+            var custom = useCustomIcons ? LoadCustomIcon(GetRarityOverridePath(tier, settings)) : null;
+            if (custom != null)
+            {
+                return custom;
+            }
+
             var sourceKey = GetIconKey(tier, settings?.UseUniformRarityBadges ?? false);
             return CreateBadgeImage(tier, GetGeometryKeyForBadge(sourceKey), settings);
         }
 
-        public static ImageSource CreateCompletedBadgePreview(PersistedSettings settings)
+        public static ImageSource CreateCompletedBadgePreview(PersistedSettings settings, bool useCustomIcons = false)
         {
-            return CreateCompletedBadgeImage(settings);
+            return (useCustomIcons ? LoadCustomIcon(settings?.RarityIconOverrides?.Completed) : null)
+                   ?? CreateCompletedBadgeImage(settings);
         }
 
-        public static ImageSource CreateTrophyPreview(string trophyKey, PersistedSettings settings)
+        public static ImageSource CreateTrophyPreview(string trophyKey, PersistedSettings settings, bool useCustomIcons = false)
         {
-            return CreateTrophyImage(trophyKey, settings);
+            return (useCustomIcons ? LoadCustomIcon(GetTrophyOverridePath(trophyKey, settings)) : null)
+                   ?? CreateTrophyImage(trophyKey, settings);
+        }
+
+        /// <summary>
+        /// The Platinum trophy a capstone shows: the Capstone Platinum image, else the Platinum
+        /// trophy image, else the built-in trophy.
+        /// </summary>
+        public static ImageSource CreateCapstonePlatinumPreview(PersistedSettings settings)
+        {
+            return LoadCustomIcon(settings?.RarityIconOverrides?.CapstonePlatinum)
+                   ?? CreateTrophyPreview("TrophyPlatinum", settings, true);
+        }
+
+        private static string GetRarityOverridePath(RarityTier tier, PersistedSettings settings)
+        {
+            var overrides = settings?.RarityIconOverrides;
+            if (overrides == null)
+            {
+                return null;
+            }
+
+            switch (tier)
+            {
+                case RarityTier.UltraRare: return overrides.UltraRare;
+                case RarityTier.Rare: return overrides.Rare;
+                case RarityTier.Uncommon: return overrides.Uncommon;
+                default: return overrides.Common;
+            }
+        }
+
+        private static string GetTrophyOverridePath(string trophyKey, PersistedSettings settings)
+        {
+            var overrides = settings?.RarityIconOverrides;
+            if (overrides == null || string.IsNullOrWhiteSpace(trophyKey))
+            {
+                return null;
+            }
+
+            switch (trophyKey.Trim())
+            {
+                case "TrophyBronze": return overrides.TrophyBronze;
+                case "TrophySilver": return overrides.TrophySilver;
+                case "TrophyGold": return overrides.TrophyGold;
+                case "TrophyPlatinum": return overrides.TrophyPlatinum;
+                default: return null;
+            }
         }
 
         public static bool IsAppearanceSettingPropertyName(string propertyName)
         {
             return string.Equals(propertyName, nameof(PersistedSettings.RarityColors), StringComparison.Ordinal) ||
                    string.Equals(propertyName, nameof(PersistedSettings.UseUniformRarityBadges), StringComparison.Ordinal) ||
-                   string.Equals(propertyName, nameof(PersistedSettings.UseTrophiesForRarity), StringComparison.Ordinal);
+                   string.Equals(propertyName, nameof(PersistedSettings.UseTrophiesForRarity), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.RarityIconOverrides), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.PlatinumIconScalePercent), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.GoldIconScalePercent), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.SilverIconScalePercent), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.BronzeIconScalePercent), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.UltraRareIconScalePercent), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.CommonIconScalePercent), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.UncommonIconScalePercent), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.RareIconScalePercent), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.CompletedIconScalePercent), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.MythicIconScalePercent), StringComparison.Ordinal) ||
+                   string.Equals(propertyName, nameof(PersistedSettings.CapstonePlatinumIconScalePercent), StringComparison.Ordinal);
         }
+
+        /// <summary>
+        /// Multiplier for a trophy icon in small views (1.0 = default size), from the per-trophy
+        /// "icon size" settings. Any other key returns 1.0.
+        /// </summary>
+        public static double GetIconScale(string iconKey)
+        {
+            var settings = _activeSettings;
+            if (settings == null || string.IsNullOrEmpty(iconKey))
+            {
+                return 1.0;
+            }
+
+            int percent;
+            switch (iconKey)
+            {
+                case "TrophyPlatinum":
+                    percent = settings.PlatinumIconScalePercent;
+                    break;
+                // Each icon has its own size setting: the capstone platinum, the plain completed
+                // badge and the mythic badge no longer share the Platinum trophy's.
+                case "CapstonePlatinum":
+                    percent = settings.CapstonePlatinumIconScalePercent;
+                    break;
+                case "BadgeCompletedGame":
+                case "BadgeRarityCompleted":
+                case "ScoreBadgeCompletedGame":
+                    percent = settings.CompletedIconScalePercent;
+                    break;
+                case "BadgeRarityMythic":
+                    percent = settings.MythicIconScalePercent;
+                    break;
+                case "BadgeRarityUltraRare":
+                case "BadgePlatinumHexagon":
+                case "ScoreBadgePlatinumHexagon":
+                    percent = settings.UltraRareIconScalePercent;
+                    break;
+                case "TrophyGold":
+                    percent = settings.GoldIconScalePercent;
+                    break;
+                case "TrophySilver":
+                    percent = settings.SilverIconScalePercent;
+                    break;
+                case "TrophyBronze":
+                    percent = settings.BronzeIconScalePercent;
+                    break;
+                case "BadgeRarityRare":
+                case "BadgeGoldPentagon":
+                case "BadgeGoldHexagon":
+                    percent = settings.RareIconScalePercent;
+                    break;
+                case "BadgeRarityUncommon":
+                case "BadgeSilverSquare":
+                case "BadgeSilverHexagon":
+                    percent = settings.UncommonIconScalePercent;
+                    break;
+                case "BadgeRarityCommon":
+                case "BadgeBronzeTriangle":
+                case "BadgeBronzeHexagon":
+                    percent = settings.CommonIconScalePercent;
+                    break;
+                default:
+                    return 1.0;
+            }
+
+            return Math.Max(50, Math.Min(200, percent)) / 100.0;
+        }
+
+        /// <summary>Multiplier for the Platinum trophy in small views (1.0 = default size).</summary>
+        public static double PlatinumIconScale => GetIconScale("TrophyPlatinum");
 
         private static void ApplyGeneratedBadgeResources(ResourceDictionary resources, PersistedSettings settings)
         {
@@ -513,7 +885,6 @@ namespace PlayniteAchievements.Models.Achievements
             SetGeneratedBadge(resources, RarityTier.UltraRare, "BadgePlatinumHexagon");
             ApplyCompletedGameBrushResource(resources, settings);
             ApplyCompletedProgressFillResource(resources, settings);
-            ApplyMissableLockResource(resources, settings);
             var completedBadge = CreateCompletedBadgeImage(settings);
             resources["BadgeCompletedGame"] = completedBadge;
             // Runtime-only alias with no static definition in RarityBadges.xaml, mirroring the
@@ -521,6 +892,18 @@ namespace PlayniteAchievements.Models.Achievements
             // shadow "BadgeCompletedGame" with its static default; consuming this alias via
             // DynamicResource instead resolves the user-customized image at the application scope.
             resources["BadgeRarityCompleted"] = completedBadge;
+            // Runtime-only, like BadgeRarityCompleted: the mythic badge has no static image.
+            resources["BadgeRarityMythic"] = CreateMythicBadgeImage(settings);
+            // Runtime-only alias for a masked rarity, for the same shadowing reason. It follows the
+            // trophy shape when rarity draws as trophies, so a masked row matches its neighbours.
+            var unknownBadge = settings?.UseTrophiesForRarity == true
+                ? TryGetDefaultTrophyImage("TrophyUnknown")
+                : null;
+            unknownBadge = unknownBadge ?? TryGetDefaultImage("BadgeUnknownHexagon");
+            if (unknownBadge != null)
+            {
+                resources["BadgeRarityUnknown"] = unknownBadge;
+            }
             resources["TrophyBronze"] = CreateTrophyImage("TrophyBronze", settings);
             resources["TrophySilver"] = CreateTrophyImage("TrophySilver", settings);
             resources["TrophyGold"] = CreateTrophyImage("TrophyGold", settings);
@@ -535,24 +918,26 @@ namespace PlayniteAchievements.Models.Achievements
             resources["PlayAch.Brush.Trophy.Gold"] = CreateSolidBrush(GetTrophyColor("TrophyGold", settings));
             resources["PlayAch.Brush.Trophy.Silver"] = CreateSolidBrush(GetTrophyColor("TrophySilver", settings));
             resources["PlayAch.Brush.Trophy.Bronze"] = CreateSolidBrush(GetTrophyColor("TrophyBronze", settings));
-            SetStaticScoreBadge(resources, "ScoreBadgeBronzeTriangle", "BadgeBronzeTriangle");
-            SetStaticScoreBadge(resources, "ScoreBadgeBronzeHexagon", "BadgeBronzeHexagon");
-            SetStaticScoreBadge(resources, "ScoreBadgeSilverSquare", "BadgeSilverSquare");
-            SetStaticScoreBadge(resources, "ScoreBadgeSilverHexagon", "BadgeSilverHexagon");
-            SetStaticScoreBadge(resources, "ScoreBadgeGoldPentagon", "BadgeGoldPentagon");
-            SetStaticScoreBadge(resources, "ScoreBadgeGoldHexagon", "BadgeGoldHexagon");
-            SetStaticScoreBadge(resources, "ScoreBadgePlatinumHexagon", "BadgePlatinumHexagon");
-            SetStaticScoreBadge(resources, "ScoreBadgeCompletedGame", "BadgeCompletedGame");
+            // Score card badges are the generated rarity badges under their own keys, so they take
+            // the configured colors, uniform shapes and trophy mode the same way.
+            SetScoreBadge(resources, "ScoreBadgeBronzeTriangle", "BadgeBronzeTriangle");
+            SetScoreBadge(resources, "ScoreBadgeBronzeHexagon", "BadgeBronzeHexagon");
+            SetScoreBadge(resources, "ScoreBadgeSilverSquare", "BadgeSilverSquare");
+            SetScoreBadge(resources, "ScoreBadgeSilverHexagon", "BadgeSilverHexagon");
+            SetScoreBadge(resources, "ScoreBadgeGoldPentagon", "BadgeGoldPentagon");
+            SetScoreBadge(resources, "ScoreBadgeGoldHexagon", "BadgeGoldHexagon");
+            SetScoreBadge(resources, "ScoreBadgePlatinumHexagon", "BadgePlatinumHexagon");
+            SetScoreBadge(resources, "ScoreBadgeCompletedGame", "BadgeCompletedGame");
+            ApplyShippedScoreBadgeResources(resources);
 
             void SetGeneratedBadge(ResourceDictionary target, RarityTier tier, string badgeKey)
             {
                 target[badgeKey] = CreateBadgeImage(tier, GetGeometryKeyForBadge(badgeKey), settings);
             }
 
-            void SetStaticScoreBadge(ResourceDictionary target, string scoreBadgeKey, string defaultBadgeKey)
+            void SetScoreBadge(ResourceDictionary target, string scoreBadgeKey, string badgeKey)
             {
-                var image = TryGetDefaultImage(defaultBadgeKey);
-                if (image != null)
+                if (TryGetResource(target, badgeKey) is ImageSource image)
                 {
                     target[scoreBadgeKey] = image;
                 }
@@ -589,11 +974,39 @@ namespace PlayniteAchievements.Models.Achievements
                     ? key.Substring("Score".Length)
                     : key;
                 var image = defaultKey.StartsWith("Trophy", StringComparison.Ordinal)
-                    ? TryGetDefaultTrophyImage(key)
+                    ? TryGetDefaultTrophyImage(GetDefaultTrophyKey(key))
                     : TryGetDefaultImage(defaultKey);
                 if (image != null)
                 {
                     resources[key] = image;
+                }
+            }
+
+            ApplyShippedScoreBadgeResources(resources);
+        }
+
+        /// <summary>
+        /// Score card badges at the shipped colors and shapes, under "ScoreDefault" keys, for score
+        /// cards set not to use the configured rarity colors.
+        /// </summary>
+        private static void ApplyShippedScoreBadgeResources(ResourceDictionary resources)
+        {
+            foreach (var badgeKey in new[]
+            {
+                "BadgeBronzeTriangle",
+                "BadgeBronzeHexagon",
+                "BadgeSilverSquare",
+                "BadgeSilverHexagon",
+                "BadgeGoldPentagon",
+                "BadgeGoldHexagon",
+                "BadgePlatinumHexagon",
+                "BadgeCompletedGame"
+            })
+            {
+                var image = TryGetDefaultImage(badgeKey);
+                if (image != null)
+                {
+                    resources["ScoreDefault" + badgeKey] = image;
                 }
             }
         }
@@ -689,12 +1102,61 @@ namespace PlayniteAchievements.Models.Achievements
             return image;
         }
 
+        /// <summary>
+        /// The mythic badge, shown for a game with every point earned: a four-point star over the
+        /// outline of a second star, in the completed colors with the completed badge's rim and shine.
+        /// It keeps its star shape when rarity draws as trophies, so it stays distinct from the
+        /// completed trophy.
+        /// </summary>
+        private static DrawingImage CreateMythicBadgeImage(PersistedSettings settings)
+        {
+            var star = TryGetDefaultGeometry("GeoMythicStar");
+            var back = TryGetDefaultGeometry("GeoMythicStarBack");
+            if (star == null || back == null)
+            {
+                return CreateCompletedBadgeImage(settings);
+            }
+
+            var fill = CreateCompletedGradientBrush(settings);
+            var drawingGroup = new DrawingGroup();
+            drawingGroup.Children.Add(new GeometryDrawing
+            {
+                Geometry = back,
+                Pen = new Pen(fill, 6)
+                {
+                    LineJoin = PenLineJoin.Round
+                }
+            });
+            drawingGroup.Children.Add(new GeometryDrawing
+            {
+                Geometry = star,
+                Brush = fill,
+                Pen = new Pen(CreateCompletedRimBrush(settings), 3)
+                {
+                    LineJoin = PenLineJoin.Round
+                }
+            });
+            drawingGroup.Children.Add(new GeometryDrawing
+            {
+                Geometry = star,
+                Brush = TryGetDefaultBrush("ShineOverlay") ?? CreateShineOverlay()
+            });
+
+            var image = new DrawingImage(drawingGroup);
+            if (image.CanFreeze)
+            {
+                image.Freeze();
+            }
+
+            return image;
+        }
+
         private static DrawingImage CreateTrophyImage(string trophyKey, PersistedSettings settings)
         {
             var geometry = TryGetDefaultTrophyGeometry("GeoTrophy");
             if (geometry == null)
             {
-                return TryGetDefaultTrophyImage(trophyKey) as DrawingImage;
+                return TryGetDefaultTrophyImage(GetDefaultTrophyKey(trophyKey)) as DrawingImage;
             }
 
             var baseColor = GetTrophyColor(trophyKey, settings);
@@ -976,6 +1438,13 @@ namespace PlayniteAchievements.Models.Achievements
                 (byte)Math.Round(from.B + ((to.B - from.B) * amount)));
         }
 
+        // Blends toward the color's own Rec. 601 luma gray, which lowers saturation and keeps brightness.
+        private static Color Desaturate(Color color, double amount)
+        {
+            var luma = (byte)Math.Round((0.299 * color.R) + (0.587 * color.G) + (0.114 * color.B));
+            return Blend(color, Color.FromArgb(color.A, luma, luma, luma), amount);
+        }
+
         private static string NormalizeColorText(string value)
         {
             return string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim();
@@ -1053,6 +1522,15 @@ namespace PlayniteAchievements.Models.Achievements
         private static Geometry TryGetDefaultTrophyGeometry(string resourceKey)
         {
             return TryGetDefaultTrophyResource(resourceKey) as Geometry;
+        }
+
+        // The graded trophy images in TrophyBadges.xaml carry a Default suffix so they never shadow
+        // the user-colored application-scope keys; TrophyUnknown has no generated version.
+        private static string GetDefaultTrophyKey(string trophyKey)
+        {
+            return string.Equals(trophyKey, "TrophyUnknown", StringComparison.Ordinal)
+                ? trophyKey
+                : trophyKey + "Default";
         }
 
         private static ImageSource TryGetDefaultTrophyImage(string resourceKey)

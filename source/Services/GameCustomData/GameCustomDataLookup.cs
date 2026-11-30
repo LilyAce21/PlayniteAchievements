@@ -1,4 +1,6 @@
+using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Models.Tagging;
 using PlayniteAchievements.Providers;
 using PlayniteAchievements.Providers.Exophase;
 using PlayniteAchievements.Providers.Manual;
@@ -39,16 +41,31 @@ namespace PlayniteAchievements.Services.GameCustomData
 
         public List<string> AchievementOrder { get; set; } = new List<string>();
 
-        public Dictionary<string, string> AchievementCategoryOverrides { get; set; } =
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        public Dictionary<string, string> AchievementCategoryTypeOverrides { get; set; } =
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
         public List<string> AchievementCategoryOrder { get; set; } = new List<string>();
 
         public Dictionary<string, CategoryImageOverrideData> AchievementCategoryImageOverrides { get; set; } =
-            new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase);
+            new Dictionary<string, CategoryImageOverrideData>(CategoryPathHelper.LabelComparer);
+
+        /// <inheritdoc cref="Models.Settings.GameCustomDataFile.AchievementCategoryKinds"/>
+        public Dictionary<string, string> AchievementCategoryKinds { get; set; } =
+            new Dictionary<string, string>(CategoryPathHelper.LabelComparer);
+
+        /// <inheritdoc cref="Models.Settings.GameCustomDataFile.AchievementTags"/>
+        public List<AchievementTagDefinition> AchievementTags { get; set; } = new List<AchievementTagDefinition>();
+
+        /// <summary>
+        /// The kind stored for <paramref name="categoryPath"/>: a kind, <see cref="CategoryKindHelper.None"/>
+        /// for a category set to have none, or null when the provider decides.
+        /// </summary>
+        public string GetStoredCategoryKind(string categoryPath)
+        {
+            var key = CategoryPathHelper.NormalizePath(categoryPath);
+            return key != null && AchievementCategoryKinds != null &&
+                   AchievementCategoryKinds.TryGetValue(key, out var kind) &&
+                   !string.IsNullOrWhiteSpace(kind)
+                ? kind
+                : null;
+        }
 
         public GameSummaryCategoryData GameSummaryCategory { get; set; }
 
@@ -64,77 +81,16 @@ namespace PlayniteAchievements.Services.GameCustomData
         /// </summary>
         public List<string> GoalAchievementApiNames { get; set; } = new List<string>();
 
-        public Dictionary<string, string> AchievementNotes { get; set; } =
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>
-        /// Per-achievement customization, keyed by ApiName. This is the authoritative shape; the
-        /// category, category type and note maps above are legacy mirrors of the same values.
-        /// </summary>
+        /// <summary>Per-achievement customization, keyed by ApiName.</summary>
         public Dictionary<string, AchievementOverride> AchievementOverrides { get; set; } =
             new Dictionary<string, AchievementOverride>(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>One override field of each customized achievement, keyed by ApiName.</summary>
+        public Dictionary<string, string> Project(Func<AchievementOverride, string> field) =>
+            AchievementOverride.Project(AchievementOverrides, field);
+
         public List<CustomAchievementDefinition> CustomAchievements { get; set; } =
             new List<CustomAchievementDefinition>();
-
-        /// <summary>
-        /// Returns the per-achievement records to read from. When the record map is empty but the
-        /// legacy mirrors are not, it is synthesized from them, so a caller that populated only the
-        /// legacy maps still resolves its customization.
-        /// </summary>
-        public Dictionary<string, AchievementOverride> ResolveAchievementOverrides()
-        {
-            if (AchievementOverrides != null && AchievementOverrides.Count > 0)
-            {
-                return AchievementOverrides;
-            }
-
-            // Memoized: callers resolve per achievement while walking a game's rows, so rebuilding
-            // the synthesized map on each call made summary loads cost achievements x customized
-            // entries per game.
-            if (_synthesizedOverrides != null)
-            {
-                return _synthesizedOverrides;
-            }
-
-            var map = new Dictionary<string, AchievementOverride>(StringComparer.OrdinalIgnoreCase);
-            AddLegacyValues(map, AchievementCategoryOverrides, (entry, value) => entry.Category = value);
-            AddLegacyValues(map, AchievementCategoryTypeOverrides, (entry, value) => entry.CategoryType = value);
-            AddLegacyValues(map, AchievementNotes, (entry, value) => entry.Note = value);
-            _synthesizedOverrides = map;
-            return map;
-        }
-
-        private Dictionary<string, AchievementOverride> _synthesizedOverrides;
-
-        private static void AddLegacyValues(
-            Dictionary<string, AchievementOverride> target,
-            IReadOnlyDictionary<string, string> source,
-            Action<AchievementOverride, string> apply)
-        {
-            if (source == null)
-            {
-                return;
-            }
-
-            foreach (var pair in source)
-            {
-                var key = (pair.Key ?? string.Empty).Trim();
-                var value = (pair.Value ?? string.Empty).Trim();
-                if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(value))
-                {
-                    continue;
-                }
-
-                if (!target.TryGetValue(key, out var entry) || entry == null)
-                {
-                    entry = new AchievementOverride();
-                    target[key] = entry;
-                }
-
-                apply(entry, value);
-            }
-        }
     }
 
     internal static class GameCustomDataLookup
@@ -167,10 +123,18 @@ namespace PlayniteAchievements.Services.GameCustomData
                 gameId,
                 customData => customData == null ? null : BuildResolvedFromRecord(customData, fallbackSettings));
 
-            return resolved ?? BuildResolvedFromSettings(gameId, fallbackSettings);
+            return resolved ?? new ResolvedGameCustomData
+            {
+                UseSeparateLockedIcons = fallbackSettings?.UseSeparateLockedIconsWhenAvailable == true
+            };
         }
 
-        private static ResolvedGameCustomData BuildResolvedFromRecord(
+        /// <summary>
+        /// Resolves one custom data record against the global settings fallbacks, without reading
+        /// the store. Callers that hold a record not stored for any game (a package preview) use it
+        /// directly.
+        /// </summary>
+        internal static ResolvedGameCustomData BuildResolvedFromRecord(
             GameCustomDataFile customData,
             PersistedSettings fallbackSettings)
         {
@@ -192,84 +156,25 @@ namespace PlayniteAchievements.Services.GameCustomData
                 AchievementOrder = customData.AchievementOrder != null
                     ? new List<string>(customData.AchievementOrder)
                     : new List<string>(),
-                // A plain copy, not CloneStringMap: these used to ride out as references on the
-                // discarded clone, so they carried exactly what the stored record held. The
-                // record is normalized on load, so re-normalizing here would only cost a pass
-                // -- and could drop an entry the old path kept.
-                AchievementCategoryOverrides = customData.AchievementCategoryOverrides != null
-                    ? new Dictionary<string, string>(
-                        customData.AchievementCategoryOverrides,
-                        StringComparer.OrdinalIgnoreCase)
-                    : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                AchievementCategoryTypeOverrides = customData.AchievementCategoryTypeOverrides != null
-                    ? new Dictionary<string, string>(
-                        customData.AchievementCategoryTypeOverrides,
-                        StringComparer.OrdinalIgnoreCase)
-                    : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-
                 AchievementCategoryOrder = CloneCategoryOrder(customData.AchievementCategoryOrder),
                 AchievementCategoryImageOverrides =
                     CloneCategoryImageOverrideMap(customData.AchievementCategoryImageOverrides),
+                AchievementCategoryKinds = Models.Settings.GameCustomDataFile.CloneCategoryKindMap(customData.AchievementCategoryKinds) ??
+                    new Dictionary<string, string>(CategoryPathHelper.LabelComparer),
+                AchievementTags = Models.Settings.GameCustomDataFile.CloneTagList(customData.AchievementTags) ??
+                    new List<AchievementTagDefinition>(),
                 GameSummaryCategory =
                     GameCustomDataNormalizer.NormalizeGameSummaryCategory(customData.GameSummaryCategory),
                 FilteredAchievementApiNames = CloneApiNameSet(customData.FilteredAchievementApiNames),
                 SummaryFilteredAchievementApiNames = CloneApiNameSet(customData.SummaryFilteredAchievementApiNames),
                 GoalAchievementApiNames = AchievementOrderHelper.NormalizeApiNames(customData.GoalAchievementApiNames),
-                AchievementNotes = CloneNoteMap(customData.AchievementNotes),
                 CustomAchievements = CloneCustomAchievements(customData.CustomAchievements)
             };
 
             resolved.AchievementOverrides = customData.AchievementOverrides != null
                 ? CloneOverrideMap(customData.AchievementOverrides)
-                : resolved.ResolveAchievementOverrides();
+                : new Dictionary<string, AchievementOverride>(StringComparer.OrdinalIgnoreCase);
 
-            return resolved;
-        }
-
-        /// <summary>
-        /// A game with no stored record resolves its customization from the legacy settings
-        /// maps, which are all this plugin had before the per-game store.
-        /// </summary>
-        private static ResolvedGameCustomData BuildResolvedFromSettings(
-            Guid gameId,
-            PersistedSettings fallbackSettings)
-        {
-            var resolved = new ResolvedGameCustomData
-            {
-                ExcludedFromRefreshes = fallbackSettings?.ExcludedGameIds?.Contains(gameId) == true,
-                ExcludedFromSummaries = fallbackSettings?.ExcludedFromSummariesGameIds?.Contains(gameId) == true,
-                UseSeparateLockedIcons = fallbackSettings?.UseSeparateLockedIconsWhenAvailable == true ||
-                    fallbackSettings?.SeparateLockedIconEnabledGameIds?.Contains(gameId) == true,
-                HasManualLink = false,
-                CapstonesMaterialized = fallbackSettings?.ManualCapstones != null &&
-                    fallbackSettings.ManualCapstones.ContainsKey(gameId),
-                Capstones = BuildLegacyCapstones(gameId, fallbackSettings),
-                AchievementOrder = fallbackSettings?.AchievementOrderOverrides != null &&
-                    fallbackSettings.AchievementOrderOverrides.TryGetValue(gameId, out var configuredOrder)
-                        ? AchievementOrderHelper.NormalizeApiNames(configuredOrder)
-                        : new List<string>(),
-                AchievementCategoryOverrides = fallbackSettings?.AchievementCategoryOverrides != null &&
-                    fallbackSettings.AchievementCategoryOverrides.TryGetValue(gameId, out var configuredCategoryOverrides)
-                        ? CloneStringMap(configuredCategoryOverrides)
-                        : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                AchievementCategoryTypeOverrides = fallbackSettings?.AchievementCategoryTypeOverrides != null &&
-                    fallbackSettings.AchievementCategoryTypeOverrides.TryGetValue(gameId, out var configuredCategoryTypeOverrides)
-                        ? CloneStringMap(configuredCategoryTypeOverrides)
-                        : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                AchievementCategoryOrder = new List<string>(),
-                AchievementCategoryImageOverrides =
-                    new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase),
-                GameSummaryCategory = null,
-                FilteredAchievementApiNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-                SummaryFilteredAchievementApiNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-                GoalAchievementApiNames = new List<string>(),
-                AchievementNotes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                CustomAchievements = new List<CustomAchievementDefinition>()
-            };
-
-            // Synthesized from the legacy maps resolved above, which is the only place a
-            // pre-store game's per-achievement customization lived.
-            resolved.AchievementOverrides = resolved.ResolveAchievementOverrides();
             return resolved;
         }
 
@@ -284,8 +189,7 @@ namespace PlayniteAchievements.Services.GameCustomData
             return ReadGameFlag(
                 gameId,
                 store,
-                customData => customData.ExcludedFromRefreshes == true,
-                () => fallbackSettings?.ExcludedGameIds?.Contains(gameId) == true);
+                customData => customData.ExcludedFromRefreshes == true);
         }
 
         public static bool IsExcludedFromSummaries(
@@ -296,19 +200,22 @@ namespace PlayniteAchievements.Services.GameCustomData
             return ReadGameFlag(
                 gameId,
                 store,
-                customData => customData.ExcludedFromSummaries == true,
-                () => fallbackSettings?.ExcludedFromSummariesGameIds?.Contains(gameId) == true);
+                customData => customData.ExcludedFromSummaries == true);
+        }
+
+        /// <summary>Whether the game reads its unlocks from a linked file.</summary>
+        public static bool HasLinkedFile(Guid gameId, GameCustomDataStore store = null)
+        {
+            return ReadGameFlag(gameId, store, customData => customData.LinkedFile != null);
         }
 
         /// <summary>
-        /// Reads one flag off a game's stored record, falling back to the legacy settings
-        /// projection when the game has no record.
+        /// Reads one flag off a game's stored record; false when the game has none.
         /// </summary>
         private static bool ReadGameFlag(
             Guid gameId,
             GameCustomDataStore store,
-            Func<GameCustomDataFile, bool> fromRecord,
-            Func<bool> fromSettings)
+            Func<GameCustomDataFile, bool> fromRecord)
         {
             if (gameId != Guid.Empty)
             {
@@ -322,7 +229,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                 }
             }
 
-            return fromSettings();
+            return false;
         }
 
         public static bool HasVisibleCustomization(
@@ -352,27 +259,54 @@ namespace PlayniteAchievements.Services.GameCustomData
                 }
             }
 
+            return GameCustomDataNormalizer.HasVisibleCustomization(
+                BuildLegacyRecord(gameId, fallbackSettings, store));
+        }
+
+        /// <summary>
+        /// The <see cref="CustomizationArea"/>s a game's stored customization falls into, read
+        /// the same way as <see cref="HasVisibleCustomization"/>: from the store without copying
+        /// the record, else from the legacy settings.
+        /// </summary>
+        public static CustomizationArea GetCustomizationAreas(
+            Guid gameId,
+            PersistedSettings fallbackSettings = null,
+            GameCustomDataStore store = null)
+        {
+            if (gameId == Guid.Empty)
+            {
+                return CustomizationArea.None;
+            }
+
+            var resolvedStore = ResolveStore(store);
+            if (resolvedStore != null)
+            {
+                var stored = resolvedStore.QueryGame(
+                    gameId,
+                    customData => customData == null
+                        ? (CustomizationArea?)null
+                        : CustomizationAreaClassifier.Classify(customData));
+                if (stored.HasValue)
+                {
+                    return stored.Value;
+                }
+            }
+
+            return CustomizationAreaClassifier.Classify(BuildLegacyRecord(gameId, fallbackSettings, store));
+        }
+
+        /// <summary>
+        /// A record assembled from the provider settings that still hold per-game values (a
+        /// transient manual link, provider id overrides), for games the store has no record for.
+        /// </summary>
+        private static GameCustomDataFile BuildLegacyRecord(
+            Guid gameId,
+            PersistedSettings fallbackSettings,
+            GameCustomDataStore store)
+        {
             var legacyData = new GameCustomDataFile
             {
-                PlayniteGameId = gameId,
-                UseSeparateLockedIconsOverride = fallbackSettings?.SeparateLockedIconEnabledGameIds?.Contains(gameId) == true
-                    ? true
-                    : (bool?)null,
-                CapstonesMaterialized = fallbackSettings?.ManualCapstones != null &&
-                                        fallbackSettings.ManualCapstones.ContainsKey(gameId),
-                Capstones = BuildLegacyCapstones(gameId, fallbackSettings),
-                AchievementOrder = fallbackSettings?.AchievementOrderOverrides != null &&
-                                   fallbackSettings.AchievementOrderOverrides.TryGetValue(gameId, out var configuredOrder)
-                    ? AchievementOrderHelper.NormalizeApiNames(configuredOrder)
-                    : null,
-                AchievementCategoryOverrides = fallbackSettings?.AchievementCategoryOverrides != null &&
-                                               fallbackSettings.AchievementCategoryOverrides.TryGetValue(gameId, out var categoryOverrides)
-                    ? CloneStringMap(categoryOverrides)
-                    : null,
-                AchievementCategoryTypeOverrides = fallbackSettings?.AchievementCategoryTypeOverrides != null &&
-                                                   fallbackSettings.AchievementCategoryTypeOverrides.TryGetValue(gameId, out var categoryTypeOverrides)
-                    ? CloneStringMap(categoryTypeOverrides)
-                    : null
+                PlayniteGameId = gameId
             };
 
             if (TryGetManualLink(
@@ -414,8 +348,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                 legacyData.ExophaseSlugOverride = exophaseSlugOverride;
             }
 
-            return GameCustomDataNormalizer.HasVisibleCustomization(
-                GameCustomDataNormalizer.NormalizeInternal(legacyData, gameId));
+            return GameCustomDataNormalizer.NormalizeInternal(legacyData, gameId);
         }
 
         public static HashSet<Guid> GetExcludedRefreshGameIds(
@@ -423,29 +356,7 @@ namespace PlayniteAchievements.Services.GameCustomData
             GameCustomDataStore store = null)
         {
             var resolvedStore = ResolveStore(store);
-            if (resolvedStore == null)
-            {
-                return fallbackSettings?.ExcludedGameIds != null
-                    ? new HashSet<Guid>(fallbackSettings.ExcludedGameIds)
-                    : new HashSet<Guid>();
-            }
-
-            return resolvedStore.GetExcludedRefreshGameIds(fallbackSettings?.ExcludedGameIds);
-        }
-
-        public static HashSet<Guid> GetExcludedSummaryGameIds(
-            PersistedSettings fallbackSettings = null,
-            GameCustomDataStore store = null)
-        {
-            var resolvedStore = ResolveStore(store);
-            if (resolvedStore == null)
-            {
-                return fallbackSettings?.ExcludedFromSummariesGameIds != null
-                    ? new HashSet<Guid>(fallbackSettings.ExcludedFromSummariesGameIds)
-                    : new HashSet<Guid>();
-            }
-
-            return resolvedStore.GetExcludedSummaryGameIds(fallbackSettings?.ExcludedFromSummariesGameIds);
+            return resolvedStore?.GetExcludedRefreshGameIds() ?? new HashSet<Guid>();
         }
 
         /// <remarks>
@@ -469,8 +380,7 @@ namespace PlayniteAchievements.Services.GameCustomData
             return ReadGameFlag(
                 resolvedGameId,
                 store,
-                customData => customData.UseSeparateLockedIconsOverride == true,
-                () => settings?.SeparateLockedIconEnabledGameIds?.Contains(resolvedGameId) == true);
+                customData => customData.UseSeparateLockedIconsOverride == true);
         }
 
         /// <summary>
@@ -506,48 +416,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                 }
             }
 
-            return new CapstoneSet(
-                fallbackSettings?.ManualCapstones != null &&
-                    fallbackSettings.ManualCapstones.ContainsKey(gameId),
-                BuildLegacyCapstones(gameId, fallbackSettings));
-        }
-
-        /// <summary>
-        /// The pre-per-game-file capstone, lifted into a materialized single game-wide set so it
-        /// keeps suppressing provider capstones exactly as it always did.
-        /// </summary>
-        private static List<CapstoneAssignment> BuildLegacyCapstones(
-            Guid gameId,
-            PersistedSettings fallbackSettings)
-        {
-            var capstones = new List<CapstoneAssignment>();
-            if (fallbackSettings?.ManualCapstones != null &&
-                fallbackSettings.ManualCapstones.TryGetValue(gameId, out var legacy))
-            {
-                var apiName = NormalizeValue(legacy);
-                if (!string.IsNullOrWhiteSpace(apiName))
-                {
-                    capstones.Add(new CapstoneAssignment { ApiName = apiName });
-                }
-            }
-
-            return capstones;
-        }
-
-        public static List<string> GetAchievementOrder(
-            Guid gameId,
-            PersistedSettings fallbackSettings = null,
-            GameCustomDataStore store = null)
-        {
-            return ResolveGameCustomData(gameId, fallbackSettings, store).AchievementOrder;
-        }
-
-        public static List<string> GetGoalAchievements(
-            Guid gameId,
-            PersistedSettings fallbackSettings = null,
-            GameCustomDataStore store = null)
-        {
-            return ResolveGameCustomData(gameId, fallbackSettings, store).GoalAchievementApiNames;
+            return new CapstoneSet(false, new List<CapstoneAssignment>());
         }
 
         public static Dictionary<string, string> GetAchievementCategoryOverrides(
@@ -555,15 +424,58 @@ namespace PlayniteAchievements.Services.GameCustomData
             PersistedSettings fallbackSettings = null,
             GameCustomDataStore store = null)
         {
-            return ResolveGameCustomData(gameId, fallbackSettings, store).AchievementCategoryOverrides;
+            return ResolveGameCustomData(gameId, fallbackSettings, store).Project(o => o.Category);
         }
 
-        public static Dictionary<string, string> GetAchievementCategoryTypeOverrides(
+        /// <summary>
+        /// The tag override of each customized achievement, keyed by ApiName: its tags, or "" when
+        /// the user removed every tag.
+        /// </summary>
+        public static Dictionary<string, string> GetAchievementTagOverrides(
             Guid gameId,
             PersistedSettings fallbackSettings = null,
             GameCustomDataStore store = null)
         {
-            return ResolveGameCustomData(gameId, fallbackSettings, store).AchievementCategoryTypeOverrides;
+            return BuildTagOverrideMap(ResolveGameCustomData(gameId, fallbackSettings, store));
+        }
+
+        /// <inheritdoc cref="GetAchievementTagOverrides"/>
+        public static Dictionary<string, string> BuildTagOverrideMap(ResolvedGameCustomData resolved)
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var overrides = resolved?.AchievementOverrides;
+            if (overrides == null)
+            {
+                return map;
+            }
+
+            foreach (var pair in overrides)
+            {
+                var apiName = (pair.Key ?? string.Empty).Trim();
+                if (apiName.Length == 0 || pair.Value == null)
+                {
+                    continue;
+                }
+
+                if (pair.Value.ClearTags)
+                {
+                    map[apiName] = string.Empty;
+                }
+                else if (pair.Value.Tags != null)
+                {
+                    map[apiName] = pair.Value.Tags;
+                }
+            }
+
+            return map;
+        }
+
+        public static Dictionary<string, string> GetAchievementCategoryKinds(
+            Guid gameId,
+            PersistedSettings fallbackSettings = null,
+            GameCustomDataStore store = null)
+        {
+            return ResolveGameCustomData(gameId, fallbackSettings, store).AchievementCategoryKinds;
         }
 
         public static List<string> GetAchievementCategoryOrder(
@@ -705,14 +617,6 @@ namespace PlayniteAchievements.Services.GameCustomData
             return ResolveGameCustomData(gameId, fallbackSettings, store).SummaryFilteredAchievementApiNames;
         }
 
-        public static Dictionary<string, string> GetAchievementNotes(
-            Guid gameId,
-            PersistedSettings fallbackSettings = null,
-            GameCustomDataStore store = null)
-        {
-            return ResolveGameCustomData(gameId, fallbackSettings, store).AchievementNotes;
-        }
-
         public static List<CustomAchievementDefinition> GetCustomAchievements(
             Guid gameId,
             PersistedSettings fallbackSettings = null,
@@ -747,7 +651,7 @@ namespace PlayniteAchievements.Services.GameCustomData
                 return null;
             }
 
-            var notes = GetAchievementNotes(gameId, fallbackSettings, store);
+            var notes = ResolveGameCustomData(gameId, fallbackSettings, store).Project(o => o.Note);
             return notes != null && notes.TryGetValue(normalizedApiName, out var note)
                 ? note
                 : null;
@@ -761,27 +665,27 @@ namespace PlayniteAchievements.Services.GameCustomData
             Guid gameId,
             GameCustomDataStore store = null)
         {
-            return ReadIconOverrideMap(gameId, store, data => data.AchievementUnlockedIconOverrides);
+            return ReadIconOverrideMap(gameId, store, o => o.UnlockedIconPath);
         }
 
         public static Dictionary<string, string> GetAchievementLockedIconOverrides(
             Guid gameId,
             GameCustomDataStore store = null)
         {
-            return ReadIconOverrideMap(gameId, store, data => data.AchievementLockedIconOverrides);
+            return ReadIconOverrideMap(gameId, store, o => o.LockedIconPath);
         }
 
         private static Dictionary<string, string> ReadIconOverrideMap(
             Guid gameId,
             GameCustomDataStore store,
-            Func<GameCustomDataFile, Dictionary<string, string>> select)
+            Func<AchievementOverride, string> field)
         {
             if (gameId != Guid.Empty)
             {
                 var resolvedStore = ResolveStore(store);
                 var map = resolvedStore?.QueryGame(
                     gameId,
-                    customData => customData == null ? null : CloneStringMap(select(customData)));
+                    customData => customData == null ? null : AchievementOverride.Project(customData.AchievementOverrides, field));
                 if (map != null)
                 {
                     return map;
@@ -1023,38 +927,6 @@ namespace PlayniteAchievements.Services.GameCustomData
             return false;
         }
 
-        /// <summary>
-        /// Slug forced for Exophase rarity/metadata enrichment when another provider services the
-        /// game. Independent of the provider override path read by
-        /// <see cref="TryGetExophaseSlugOverride"/>, which selects the servicing provider.
-        /// </summary>
-        public static bool TryGetExophaseEnrichmentSlugOverride(
-            Guid gameId,
-            out string slugOverride,
-            GameCustomDataStore store = null)
-        {
-            slugOverride = null;
-            if (gameId == Guid.Empty)
-            {
-                return false;
-            }
-
-            if (!TryLoad(gameId, out var customData, store))
-            {
-                return false;
-            }
-
-            slugOverride = NormalizeValue(customData?.ExophaseEnrichmentSlugOverride);
-            if (slugOverride != null &&
-                slugOverride.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            {
-                // The UI stores bare slugs; tolerate hand-edited files holding a full URL.
-                slugOverride = NormalizeValue(ExophaseApiClient.ExtractSlugFromUrl(slugOverride));
-            }
-
-            return !string.IsNullOrWhiteSpace(slugOverride);
-        }
-
         public static bool TryGetShadPS4MatchIdOverride(
             Guid gameId,
             out string matchIdOverride,
@@ -1115,33 +987,10 @@ namespace PlayniteAchievements.Services.GameCustomData
             return store ?? PlayniteAchievementsPlugin.Instance?.GameCustomDataStore;
         }
 
-        private static Dictionary<string, string> CloneStringMap(IReadOnlyDictionary<string, string> source)
-        {
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (source == null)
-            {
-                return map;
-            }
-
-            foreach (var pair in source)
-            {
-                var key = NormalizeValue(pair.Key);
-                var value = NormalizeValue(pair.Value);
-                if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(value))
-                {
-                    continue;
-                }
-
-                map[key] = value;
-            }
-
-            return map;
-        }
-
         private static List<string> CloneCategoryOrder(IEnumerable<string> source)
         {
             var result = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(CategoryPathHelper.LabelComparer);
             if (source == null)
             {
                 return result;
@@ -1149,7 +998,7 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             foreach (var value in source)
             {
-                var normalized = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(value);
+                var normalized = AchievementCategoryHelper.NormalizeCategoryOrDefault(value);
                 if (!string.IsNullOrWhiteSpace(normalized) && seen.Add(normalized))
                 {
                     result.Add(normalized);
@@ -1162,7 +1011,7 @@ namespace PlayniteAchievements.Services.GameCustomData
         private static Dictionary<string, CategoryImageOverrideData> CloneCategoryImageOverrideMap(
             IReadOnlyDictionary<string, CategoryImageOverrideData> source)
         {
-            var map = new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase);
+            var map = new Dictionary<string, CategoryImageOverrideData>(CategoryPathHelper.LabelComparer);
             if (source == null)
             {
                 return map;
@@ -1170,7 +1019,7 @@ namespace PlayniteAchievements.Services.GameCustomData
 
             foreach (var pair in source)
             {
-                var key = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(pair.Key);
+                var key = AchievementCategoryHelper.NormalizeCategoryOrDefault(pair.Key);
                 var art = NormalizeValue(pair.Value?.Art);
                 if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(art))
                 {
@@ -1224,29 +1073,6 @@ namespace PlayniteAchievements.Services.GameCustomData
                 }
 
                 map[key] = pair.Value.Clone();
-            }
-
-            return map;
-        }
-
-        private static Dictionary<string, string> CloneNoteMap(IReadOnlyDictionary<string, string> source)
-        {
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (source == null)
-            {
-                return map;
-            }
-
-            foreach (var pair in source)
-            {
-                var key = NormalizeValue(pair.Key);
-                var value = AchievementNoteHelper.NormalizeNote(pair.Value);
-                if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(value))
-                {
-                    continue;
-                }
-
-                map[key] = value;
             }
 
             return map;

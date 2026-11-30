@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using Playnite.SDK;
 using Playnite.SDK.Models;
 using System;
@@ -33,7 +34,7 @@ using PlayniteAchievements.Providers.Overrides;
 
 namespace PlayniteAchievements.Providers.Local
 {
-    public class LocalSavesProvider : IDataProvider, IProviderOverride
+    public partial class LocalSavesProvider : IDataProvider, IProviderOverride, IInGameProgressSource
     {
         private static readonly HashSet<Guid> ReportedAmbiguousFolderGames = new HashSet<Guid>();
         private static readonly Regex GenericAchievementNamePattern = new Regex(
@@ -63,7 +64,16 @@ namespace PlayniteAchievements.Providers.Local
             "tenoke.ini",
             "SOVEREIGN.ini",
             "achievements.ini",
-            "user_stats.ini"
+            "user_stats.ini",
+            // Achievement Watcher Next formats (see Santodan/AWN_SYNC.md).
+            "achiev.ini",
+            "Achievements.Bin",
+            "achieve.dat",
+            "CreamAPI.Achievements.cfg",
+            "stats.ini",
+            "stats.bin",
+            "achievement",
+            "achievement.dat"
         };
 
         private static readonly string[] SupportedAchievementRelativeDirectories =
@@ -73,7 +83,9 @@ namespace PlayniteAchievements.Providers.Local
             "steam_settings",
             @"steam_settings\settings",
             @"steam_settings\stats",
-            "achievement"
+            "achievement",
+            @"SteamEmu\UserStats",
+            "UniverseLANData"
         };
 
         public sealed class ExpectedAchievementsDownloadResult
@@ -202,7 +214,7 @@ namespace PlayniteAchievements.Providers.Local
                 }
             }
 
-            _logger?.Info($"[Local] {msg}");
+            ForkLog.Wrap(_logger)?.Info($"[Local] {msg}");
         }
 
         internal IDisposable BeginRealtimeLogThrottle()
@@ -245,12 +257,13 @@ namespace PlayniteAchievements.Providers.Local
 
         public bool IsCapable(Game game)
         {
+            if (HasNativeSource(game)) return true;
             if (TryResolveNemirtingasPaths(game, out _, out _))
             {
                 return true;
             }
 
-            if (TryGetInstallLocalAchievementFolder(game, out _))
+            if (TryGetInstallLocalAchievementFolder(game, out _) || HasAwnNameKeyedSave(game))
             {
                 return true;
             }
@@ -332,6 +345,11 @@ namespace PlayniteAchievements.Providers.Local
 
         public async Task<GameAchievementData> GetAchievementsAsync(Game game, RefreshRequest request)
         {
+            using var pollingStage = PlayniteAchievements.Services.Logging.PollingDebugLog.Stage("local.fetch-and-correlate");
+            var readClock = System.Diagnostics.Stopwatch.StartNew();
+            long tResolved = -1, tSchema = -1, tSteamCaches = -1, tLoaded = -1;
+            if (TryGetNativeConfiguration(game, out var nativeConfig, out var nativeInstall))
+                return await ReadNativeSourceAsync(game, nativeConfig, nativeInstall).ConfigureAwait(false);
             if (TryResolveNemirtingasPaths(game, out var epicSchemaPath, out var epicSavePath))
             {
                 var epicData = await LoadNemirtingasAchievementsAsync(game, epicSchemaPath, epicSavePath).ConfigureAwait(false);
@@ -346,14 +364,14 @@ namespace PlayniteAchievements.Providers.Local
             var hasEnabledCustomSchemaOverride = game != null &&
                 TryGetCustomSchemaEnabledOverride(game.Id, out var isCustomSchemaEnabled) &&
                 isCustomSchemaEnabled;
-            var hasInstallLocalAchievementFolder = TryGetInstallLocalAchievementFolder(game, out _);
+            var hasInstallLocalAchievementFolder = TryGetInstallLocalAchievementFolder(game, out _) || HasAwnNameKeyedSave(game);
             var shouldFetchIconsFromGame = hasEnabledCustomSchemaOverride && game != null &&
                 GameCustomDataLookup.IsViewAchievementsIconFetchEnabled(game.Id);
             // Schema-defined icons from the active schema should always remain usable.
             // Fetch toggle controls whether game/steam icon metadata gets injected upstream.
             var includeSchemaIconFallback = true;
             string configuredFolderOverridePath = null;
-            var hasFolderOverride = game != null && TryGetFolderOverride(game.Id, out configuredFolderOverridePath);
+            var hasFolderOverride = game != null && TryGetExpandedFolderOverride(game, out configuredFolderOverridePath);
             var hasDirectAchievementFileOverride = hasFolderOverride && File.Exists(configuredFolderOverridePath);
             if (hasFolderOverride &&
                 TryFindSovereignIniPathFromFolder(configuredFolderOverridePath, out var configuredSovereignIniPath) &&
@@ -386,7 +404,7 @@ namespace PlayniteAchievements.Providers.Local
 
                 if (string.IsNullOrEmpty(appId) &&
                     game != null &&
-                    TryGetFolderOverride(game.Id, out var tenokeOverrideFolderPath) &&
+                    TryGetExpandedFolderOverride(game, out var tenokeOverrideFolderPath) &&
                     TryFindTenokeIniPathFromFolder(tenokeOverrideFolderPath, out var discoveredTenokeIniPath) &&
                     TryExtractAppIdFromTenokeIni(discoveredTenokeIniPath, out var appIdFromTenokeIni))
                 {
@@ -427,6 +445,7 @@ namespace PlayniteAchievements.Providers.Local
 
             string localFolderPath = null;
             var hasResolvedLocalFolder = TryResolveLocalFolder(game, appId, out localFolderPath, out _, out _, out _);
+            tResolved = readClock.ElapsedMilliseconds;
 
             string jsonPath = null;
             if (hasResolvedLocalFolder && !string.IsNullOrWhiteSpace(localFolderPath))
@@ -459,9 +478,35 @@ namespace PlayniteAchievements.Providers.Local
                     configuredLumaPlayAppId.ToString(CultureInfo.InvariantCulture));
             }
 
+            var registrySourceName = "LumaPlay registry";
+            if (lumaRegistryEntries == null &&
+                string.IsNullOrWhiteSpace(jsonPath) &&
+                iniPaths.Count == 0)
+            {
+                lumaRegistryEntries = TryGetGreenLumaRegistryEntries(appId);
+                if (lumaRegistryEntries != null)
+                {
+                    registrySourceName = "GreenLuma registry";
+                }
+            }
+
             var hasAchievementsFile = !string.IsNullOrWhiteSpace(jsonPath) || iniPaths.Count > 0;
             var hasLumaRegistryEntries = lumaRegistryEntries != null && lumaRegistryEntries.Count > 0;
             var isLumaPlayContext = hasValidLumaPlayIniOverride;
+            // A Uplay id taken from the LumaPlay overrides names the registry save, not a Steam
+            // schema, so it must not block the Uplay-to-Steam schema lookup below. Only an explicit
+            // Steam App ID override (or another Steam-id source) forces the schema App ID.
+            var isSchemaAppIdForced = isAppIdOverridden &&
+                !(isLumaPlayContext &&
+                  !TryGetAppIdOverride(game.Id, out _) &&
+                  string.Equals(appId, configuredLumaPlayAppId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+            // A valid explicit schema is authoritative and needs no online enrichment.
+            List<SchemaAchievement> explicitCustomRows = null;
+            if (hasEnabledCustomSchemaOverride && TryGetCustomSchemaPathOverride(game.Id, out var explicitCustomPath))
+                explicitCustomRows = TryLoadCustomSchemaAchievements(explicitCustomPath, out _);
+            var hasUsableCustomSchema = explicitCustomRows?.Count > 0;
+            var allowSchemaNetwork = !hasUsableCustomSchema && await CanUseLocalSchemaNetworkAsync().ConfigureAwait(false);
+            var usedOfflineSchema = false;
             var preferLocalizedSchemaText = ShouldPreferLocalizedSteamText();
 
             SchemaAndPercentages steamSchema = null;
@@ -471,9 +516,9 @@ namespace PlayniteAchievements.Providers.Local
             var schemaLookupByTitle = new Dictionary<string, SchemaAchievement>(StringComparer.OrdinalIgnoreCase);
             int appIdInt = 0;
             int steamSchemaAppIdInt = 0;
-            if (!int.TryParse(appId, out appIdInt) && SupportsSchemaOnlyManualFallback(game) && !string.IsNullOrWhiteSpace(game?.Name))
+            if (!int.TryParse(appId, out appIdInt) && !hasUsableCustomSchema && (SupportsSchemaOnlyManualFallback(game) || HasAwnNameKeyedSave(game)) && !string.IsNullOrWhiteSpace(game?.Name))
             {
-                var resolvedManualSchemaAppId = await TryResolveSteamAppIdByGameNameAsync(game.Name).ConfigureAwait(false);
+                var resolvedManualSchemaAppId = await ResolveLocalSchemaAppIdAsync(game, 0, allowSchemaNetwork).ConfigureAwait(false);
                 if (resolvedManualSchemaAppId > 0)
                 {
                     appIdInt = resolvedManualSchemaAppId;
@@ -485,28 +530,49 @@ namespace PlayniteAchievements.Providers.Local
             if (appIdInt > 0)
             {
                 steamSchemaAppIdInt = appIdInt;
-                if (TryResolveSteamSchemaAppId(game, appIdInt, out var resolvedSteamSchemaAppId) && resolvedSteamSchemaAppId > 0)
+                // Respect user-forced App ID override: don't allow links/notes to override the schema App ID
+                if (!isSchemaAppIdForced && TryResolveSteamSchemaAppId(game, appIdInt, out var resolvedSteamSchemaAppId) && resolvedSteamSchemaAppId > 0)
                 {
                     steamSchemaAppIdInt = resolvedSteamSchemaAppId;
+                }
+
+                // A GOG/Ubisoft emulator save is named after the store's product id, not a Steam App ID.
+                if (!hasUsableCustomSchema && !isAppIdOverridden && steamSchemaAppIdInt == appIdInt && GetAwnPlatformOfFolder(localFolderPath) != null)
+                {
+                    var platformSteamAppId = await ResolveAwnPlatformSteamAppIdAsync(game, appIdInt, localFolderPath, allowSchemaNetwork).ConfigureAwait(false);
+                    if (platformSteamAppId > 0)
+                    {
+                        steamSchemaAppIdInt = platformSteamAppId;
+                    }
                 }
 
                 // For LumaPlay (Uplay/Ubisoft Connect) games: the registry key uses a Uplay game ID,
                 // which differs from the Steam App ID. If no explicit schema override was set via Links
                 // or Notes, auto-resolve the correct Steam App ID by searching Steam Store by game name.
-                if (isLumaPlayContext && steamSchemaAppIdInt == appIdInt && !string.IsNullOrWhiteSpace(game?.Name))
+                if (!hasUsableCustomSchema && isLumaPlayContext && !isSchemaAppIdForced && steamSchemaAppIdInt == appIdInt)
                 {
-                    var autoSteamAppId = await TryResolveSteamAppIdByGameNameAsync(game.Name).ConfigureAwait(false);
+                    // The shipped Uplay-to-Steam table first (works offline), then the store search by name.
+                    var autoSteamAppId = UplaySteamTable.Value.TryGetValue(appIdInt.ToString(CultureInfo.InvariantCulture), out var tableSteamAppId)
+                        ? tableSteamAppId
+                        : string.IsNullOrWhiteSpace(game?.Name)
+                            ? 0
+                            : await ResolveLocalSchemaAppIdAsync(game, appIdInt, allowSchemaNetwork).ConfigureAwait(false);
                     if (autoSteamAppId > 0 && autoSteamAppId != appIdInt)
                     {
                         steamSchemaAppIdInt = autoSteamAppId;
-                        Log($"LUMA AUTO-RESOLVE: game='{game.Name}' uplayAppId={appIdInt} steamAppId={autoSteamAppId}");
+                        Log($"LUMA AUTO-RESOLVE: game='{game?.Name}' uplayAppId={appIdInt} steamAppId={autoSteamAppId}");
                     }
                 }
 
-                steamSchema = await TryGetSteamSchemaAsync(steamSchemaAppIdInt).ConfigureAwait(false);
-                steamSchemaSource = _steamSchemaSourceCache.TryGetValue(steamSchemaAppIdInt, out var resolvedSource)
-                    ? resolvedSource
-                    : null;
+                if (!hasUsableCustomSchema)
+                {
+                    var schemaResult = await GetLocalSchemaWithOfflineFallbackAsync(game, steamSchemaAppIdInt, allowSchemaNetwork).ConfigureAwait(false);
+                    steamSchema = schemaResult.Schema;
+                    usedOfflineSchema = schemaResult.FromOfflineCache;
+                    steamSchemaSource = usedOfflineSchema ? "offline-cache" :
+                        (_steamSchemaSourceCache.TryGetValue(steamSchemaAppIdInt, out var resolvedSource) ? resolvedSource : null);
+                }
+                tSchema = readClock.ElapsedMilliseconds;
                 if (steamSchema?.Achievements != null)
                 {
                     apiNameMap = steamSchema.Achievements
@@ -526,7 +592,8 @@ namespace PlayniteAchievements.Providers.Local
                 hasEnabledCustomSchemaOverride &&
                 TryGetCustomSchemaPathOverride(game.Id, out var customSchemaPath))
             {
-                var customSchemaAchievements = TryLoadCustomSchemaAchievements(customSchemaPath, out var customSchemaError);
+                var customSchemaError = string.Empty;
+                var customSchemaAchievements = explicitCustomRows ?? TryLoadCustomSchemaAchievements(customSchemaPath, out customSchemaError);
                 if (customSchemaAchievements != null && customSchemaAchievements.Count > 0)
                 {
                     if (shouldFetchIconsFromGame)
@@ -543,8 +610,8 @@ namespace PlayniteAchievements.Providers.Local
                             includeIconMetadata: shouldFetchIconsFromGame);
                     }
 
-                    steamSchema ??= new SchemaAndPercentages();
-                    steamSchema.Achievements = customSchemaAchievements;
+                    steamSchema = (steamSchema ?? new SchemaAndPercentages())
+                        .WithAchievements(customSchemaAchievements);
                     steamSchemaSource = string.IsNullOrWhiteSpace(steamSchemaSource)
                         ? "custom-schema"
                         : $"custom-schema+{steamSchemaSource}";
@@ -563,6 +630,8 @@ namespace PlayniteAchievements.Providers.Local
                 }
             }
 
+            var allowMetadataNetwork = allowSchemaNetwork && !usedOfflineSchema;
+            var resolveOfflineIcons = usedOfflineSchema || (!allowSchemaNetwork && !hasUsableCustomSchema);
             SteamLocalProgressSummary steamLocalProgress = null;
             if (appIdInt > 0)
             {
@@ -579,6 +648,7 @@ namespace PlayniteAchievements.Providers.Local
             if (appIdInt > 0)
             {
                 steamLibraryCacheEntries = TryGetSteamLibraryCacheEntries(appIdInt, game);
+                tSteamCaches = readClock.ElapsedMilliseconds;
             }
 
             var hasSchemaAchievements = steamSchema?.Achievements != null && steamSchema.Achievements.Count > 0;
@@ -618,16 +688,23 @@ namespace PlayniteAchievements.Providers.Local
                     // This preserves custom local icon paths (for example img/*.png) even when
                     // achievements.ini exists.
                     raw = await LoadLocalEntriesAsync(jsonPath, iniPaths).ConfigureAwait(false);
+                    tLoaded = readClock.ElapsedMilliseconds;
+                    raw = ApplyAwnStatProgress(raw, iniPaths, steamSchemaAppIdInt, game);
                 }
 
                 if ((raw == null || raw.Count == 0) && hasLumaRegistryEntries)
                 {
                     raw = lumaRegistryEntries;
-                    rawSource = "LumaPlay registry";
+                    rawSource = registrySourceName;
                 }
 
                 if (raw != null && raw.Count > 0)
                 {
+                    if (readClock.ElapsedMilliseconds >= 150)
+                    {
+                        Log($"READ TIMING: game={game?.Name} folderResolved={tResolved}ms schema={tSchema}ms steamCaches={tSteamCaches}ms loaded={tLoaded}ms total={readClock.ElapsedMilliseconds}ms (cumulative)");
+                    }
+
                     Log($"LOCAL SOURCE: game={game?.Name} folder={localFolderPath ?? "none"} json={jsonPath ?? "none"} ini={(iniPaths.Count > 0 ? string.Join("|", iniPaths) : "none")} rawEntries={raw.Count} schemaEntries={(steamSchema?.Achievements?.Count ?? 0)} source={rawSource}");
 
                     if (steamSchema?.Achievements != null && steamSchema.Achievements.Count > 0)
@@ -659,9 +736,10 @@ namespace PlayniteAchievements.Providers.Local
                         PreserveCachedLocalMetadata(data);
                         Log($"SCHEMA CORRELATION: appId={appIdInt} source={steamSchemaSource ?? "unknown"} localEntries={raw.Count} matched={correlatedEntries.Count}");
                         Log($"SUCCESS: {game.Name} - Found {data.Achievements.Count} schema achievements with local progress from {rawSource}. schemaSource={steamSchemaSource ?? "none"}");
-                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt).ConfigureAwait(false);
+                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt, allowMetadataNetwork, resolveOfflineIcons).ConfigureAwait(false);
                     }
 
+                    raw = WithoutUnmappedSseEntries(raw);
                     foreach (var kv in raw)
                     {
                         var schemaAch = ResolveSchemaAchievement(kv.Key, kv.Value, apiNameMap, schemaLookupByText, schemaLookupByTitle);
@@ -677,7 +755,7 @@ namespace PlayniteAchievements.Providers.Local
                     {
                         PreserveCachedLocalMetadata(data);
                         Log($"SUCCESS: {game.Name} - Found {data.Achievements.Count} achievements from {rawSource}. schemaSource={steamSchemaSource ?? "none"}");
-                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt).ConfigureAwait(false);
+                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt, allowMetadataNetwork, resolveOfflineIcons).ConfigureAwait(false);
                     }
                 }
 
@@ -704,7 +782,7 @@ namespace PlayniteAchievements.Providers.Local
                     }
 
                     Log($"SUCCESS: {game.Name} - Direct Local achievement file override produced {data.Achievements.Count} locked achievements; Steam local cache fallbacks were skipped. file={configuredFolderOverridePath}");
-                    return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt).ConfigureAwait(false);
+                    return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt, allowMetadataNetwork, resolveOfflineIcons).ConfigureAwait(false);
                 }
 
                 if (steamAppCacheEntries != null && steamAppCacheEntries.Count > 0)
@@ -730,7 +808,7 @@ namespace PlayniteAchievements.Providers.Local
                         PreserveCachedLocalMetadata(data);
                         Log($"SCHEMA CORRELATION: appId={appIdInt} source={steamSchemaSource ?? "unknown"} localEntries={steamAppCacheEntries.Count} matched={correlatedEntries.Count}");
                         Log($"SUCCESS: {game.Name} - Found {data.Achievements.Count} schema achievements with local progress from Steam appcache stats. schemaSource={steamSchemaSource ?? "none"}");
-                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt).ConfigureAwait(false);
+                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt, allowMetadataNetwork, resolveOfflineIcons).ConfigureAwait(false);
                     }
 
                     var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -751,7 +829,7 @@ namespace PlayniteAchievements.Providers.Local
                     {
                         PreserveCachedLocalMetadata(data);
                         Log($"SUCCESS: {game.Name} - Found {data.Achievements.Count} achievements from Steam appcache stats.");
-                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt).ConfigureAwait(false);
+                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt, allowMetadataNetwork, resolveOfflineIcons).ConfigureAwait(false);
                     }
                 }
 
@@ -777,7 +855,7 @@ namespace PlayniteAchievements.Providers.Local
                         PreserveCachedLocalMetadata(data);
                         Log($"SCHEMA CORRELATION: appId={appIdInt} source={steamSchemaSource ?? "unknown"} localEntries={steamLibraryCacheEntries.Count} matched={correlatedEntries.Count}");
                         Log($"SUCCESS: {game.Name} - Found {data.Achievements.Count} schema achievements with local progress from Steam local library cache. schemaSource={steamSchemaSource ?? "none"}");
-                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt).ConfigureAwait(false);
+                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt, allowMetadataNetwork, resolveOfflineIcons).ConfigureAwait(false);
                     }
 
                     var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -798,7 +876,7 @@ namespace PlayniteAchievements.Providers.Local
                     {
                         PreserveCachedLocalMetadata(data);
                         Log($"SUCCESS: {game.Name} - Found {data.Achievements.Count} achievements from Steam local library cache.");
-                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt).ConfigureAwait(false);
+                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt, allowMetadataNetwork, resolveOfflineIcons).ConfigureAwait(false);
                     }
                 }
 
@@ -836,7 +914,7 @@ namespace PlayniteAchievements.Providers.Local
                     {
                         PreserveCachedLocalMetadata(data);
                         Log($"INFO: {game.Name} - Local folder found, loaded {data.Achievements.Count} achievement definitions from Steam schema.");
-                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt).ConfigureAwait(false);
+                        return await EnrichSteamHuntersCategoriesAsync(data, steamSchemaAppIdInt, allowMetadataNetwork, resolveOfflineIcons).ConfigureAwait(false);
                     }
                 }
 
@@ -852,9 +930,19 @@ namespace PlayniteAchievements.Providers.Local
 
         private async Task<GameAchievementData> EnrichSteamHuntersCategoriesAsync(
             GameAchievementData data,
-            int steamAppId)
+            int steamAppId,
+            bool allowNetwork = true,
+            bool resolveOfflineIcons = false)
         {
             var settings = ProviderRegistry.Settings<LocalSettings>();
+            if (!allowNetwork)
+            {
+                if (resolveOfflineIcons) UseCachedLocalResultIcons(data);
+                var previous = data?.PlayniteGameId.HasValue == true ? TryLoadCachedLocalGameData(data.PlayniteGameId.Value) : null;
+                if (settings?.UseSteamHuntersForCategories == true && previous != null && data != null && previous.AppId == data.AppId)
+                    PlayniteAchievements.Providers.Metadata.SteamHuntersCategoryEnricher.ApplyCachedCategories(data.Achievements, previous.Achievements);
+                return data;
+            }
             if (settings?.UseSteamHuntersForCategories != true ||
                 steamAppId <= 0 ||
                 data?.Achievements == null ||
@@ -862,6 +950,8 @@ namespace PlayniteAchievements.Providers.Local
             {
                 return data;
             }
+
+            if (TryReuseSantodanPollingCategories(data)) return data;
 
             var steamProvider = ProviderRegistry.Instance?.GetProvider("Steam") as SteamDataProvider;
             if (steamProvider == null)
@@ -885,11 +975,13 @@ namespace PlayniteAchievements.Providers.Local
             // If we are in 'None' library, the plugin usually sends 0 games.
             // We override this to check every game in your library.
             var targetGames = (games != null && games.Count > 0) ? games : _api.Database.Games.ToList();
+            var summary = new RebuildSummary();
             
             foreach (var game in targetGames)
             {
                     if (token.IsCancellationRequested) break;
 
+                var startupBaseline = CaptureSantodanStartupBaseline(game);
                 var data = await GetAchievementsAsync(game, null);
                 if (data != null)
                 {
@@ -900,27 +992,226 @@ namespace PlayniteAchievements.Providers.Local
                     ProviderRegistry.Write(localSettings);
                     
                     await onAchievementsUpdated(game, data);
+                    SaveSantodanStartupBaseline(game, data, startupBaseline);
+                    // Report only completed writes, so refresh completion can invalidate
+                    // these games rather than clearing every notification summary.
+                    RecordSantodanPollingRefresh(summary, game, data);
                     Log($"DATABASE: Submitted {game.Name} (Count: {data.Achievements.Count})");
                 }
                 
                 if (games?.Count > 0) onGameProcessed(game);
             }
-            return new RebuildPayload();
+            return new RebuildPayload { Summary = summary };
         }
 
-        internal bool TryGetActiveMonitorSourceFingerprint(Game game, out string fingerprint)
+        // ---- Live progress (file watching) ----------------------------------------------------
+
+        InGameProgressRegistration IInGameProgressSource.TryRegister(Game game, GameAchievementData cachedSchema)
         {
-            fingerprint = null;
-            if (game == null || game.Id == Guid.Empty)
+            if (HasNativeSource(game)) return null;
+            if (game == null ||
+                cachedSchema?.Achievements == null ||
+                cachedSchema.Achievements.Count == 0 ||
+                !string.Equals(cachedSchema.ProviderKey, ProviderKey, StringComparison.OrdinalIgnoreCase))
             {
-                return false;
+                return null;
             }
 
+            var paths = GetLiveProgressPaths(game);
+            if (paths.Count == 0)
+            {
+                return null;
+            }
+
+            // The first live read of a session otherwise pays for finding the game's save folder (about
+            // 600 ms against about 10 ms once it is known), which lands on the first unlock's
+            // notification. Do that search now, off the game's critical path.
+            WarmLiveReadCaches(game);
+
+            // Every file that can carry an unlock (Goldberg/emulator achievement files, Steam's local
+            // stats bins) is watched, so the in-game monitor reads the moment one changes instead of
+            // waiting for its next refresh.
+            return new InGameProgressRegistration
+            {
+                ProviderKey = ProviderKey,
+                WatchTargets = paths
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray(),
+                // The file watcher plus the monitor's stat probe detect a change within ~150 ms; this long
+                // backstop only exists to recover from a watcher that died silently.
+                PollInterval = TimeSpan.FromSeconds(30),
+                State = game.Id
+            };
+        }
+
+        private readonly Dictionary<Guid, DateTime> _liveReadWarmedUtc = new Dictionary<Guid, DateTime>();
+
+        /// <summary>
+        /// Resolves the game's save folder and the achievement files inside it on a background
+        /// thread, so the first unlock's read finds the folder cache populated. It is the same search
+        /// that read performs, run once per game launch ahead of time, and it leaves the same cache
+        /// entry behind; nothing is read, parsed or written.
+        /// </summary>
+        private void WarmLiveReadCaches(Game game)
+        {
+            if (game == null || game.Id == Guid.Empty)
+            {
+                return;
+            }
+
+            lock (_liveReadWarmedUtc)
+            {
+                // Registration can repeat for one launch; once every few minutes is plenty.
+                if (_liveReadWarmedUtc.TryGetValue(game.Id, out var warmedAt) &&
+                    DateTime.UtcNow - warmedAt < TimeSpan.FromMinutes(5))
+                {
+                    return;
+                }
+
+                _liveReadWarmedUtc[game.Id] = DateTime.UtcNow;
+            }
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    var appId = GetAppId(game, out _);
+                    if (!TryResolveLocalFolder(game, appId, out var folderPath, out _, out _, out _) ||
+                        string.IsNullOrWhiteSpace(folderPath))
+                    {
+                        return;
+                    }
+
+                    ResolveAchievementFilePath(folderPath, "achievements.json");
+                    foreach (var iniFileName in LocalAchievementIniFileNames)
+                    {
+                        ResolveAchievementFilePath(folderPath, iniFileName);
+                    }
+
+                    Log($"WARM: game={game.Name} save folder resolved in {clock.ElapsedMilliseconds}ms ahead of the first live read.");
+                }
+                catch (Exception ex)
+                {
+                    Log($"WARM FAILED: game='{game.Name}' msg={ex.Message}");
+                }
+            });
+        }
+
+        private readonly Dictionary<Guid, KeyValuePair<string, InGameProgressQueryResult>> _liveProgressCache =
+            new Dictionary<Guid, KeyValuePair<string, InGameProgressQueryResult>>();
+
+        /// <summary>The files that actually carry unlock state (not schemas or library caches).</summary>
+        private List<string> GetLiveProgressPaths(Game game)
+        {
+            return CollectActiveMonitorSourcePaths(game)
+                .Where(path =>
+                    !string.IsNullOrWhiteSpace(path) &&
+                    path.IndexOf("librarycache", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    path.IndexOf("UserGameStatsSchema", StringComparison.OrdinalIgnoreCase) < 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        private static string BuildLiveProgressFingerprint(IEnumerable<string> paths)
+        {
+            var builder = new StringBuilder();
+            foreach (var path in paths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var info = new FileInfo(path);
+                    if (info.Exists)
+                    {
+                        builder.Append(path).Append('|').Append(info.Length).Append('|')
+                            .Append(info.LastWriteTimeUtc.Ticks).Append(';');
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            return builder.ToString();
+        }
+
+        async Task<IReadOnlyList<InGameProgressQueryResult>> IInGameProgressSource.QueryAsync(
+            IReadOnlyList<InGameTrackingContext> games,
+            CancellationToken cancellationToken)
+        {
+            var results = new List<InGameProgressQueryResult>();
+            foreach (var context in games ?? Array.Empty<InGameTrackingContext>())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var gameId = context?.Game?.Id ?? Guid.Empty;
+                try
+                {
+                    // The monitor re-queries on a short safety cadence. Reading and correlating the whole
+                    // achievement set takes about a second, so only do it when a progress file changed.
+                    var registeredTargets = context.Registration?.WatchTargets;
+                    var fingerprint = BuildLiveProgressFingerprint(
+                        registeredTargets != null && registeredTargets.Count > 0
+                            ? (IEnumerable<string>)registeredTargets
+                            : GetLiveProgressPaths(context.Game));
+                    KeyValuePair<string, InGameProgressQueryResult> cached;
+                    bool haveCached;
+                    lock (_liveProgressCache)
+                    {
+                        haveCached = _liveProgressCache.TryGetValue(gameId, out cached);
+                    }
+
+                    if (haveCached && fingerprint.Length > 0 && string.Equals(cached.Key, fingerprint, StringComparison.Ordinal))
+                    {
+                        results.Add(cached.Value);
+                        continue;
+                    }
+
+                    var data = await GetAchievementsAsync(context.Game, new RefreshRequest()).ConfigureAwait(false);
+                    if (data?.Achievements == null)
+                    {
+                        results.Add(InGameProgressQueryResult.Failed(gameId, "no_data"));
+                        continue;
+                    }
+
+                    var observations = data.Achievements
+                        .Where(item => item != null && item.Unlocked && !string.IsNullOrWhiteSpace(item.ApiName))
+                        .Select(item => new AchievementProgressObservation
+                        {
+                            ApiName = item.ApiName,
+                            Unlocked = true,
+                            UnlockTimeUtc = item.UnlockTimeUtc
+                        })
+                        .ToList();
+                    var succeeded = InGameProgressQueryResult.Succeeded(gameId, observations);
+                    lock (_liveProgressCache)
+                    {
+                        _liveProgressCache[gameId] = new KeyValuePair<string, InGameProgressQueryResult>(fingerprint, succeeded);
+                    }
+
+                    results.Add(succeeded);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    Log($"IN-GAME PROGRESS READ FAILED: game='{context?.Game?.Name}' msg={ex.Message}");
+                    results.Add(InGameProgressQueryResult.Failed(gameId, "file_unstable"));
+                }
+            }
+
+            return results;
+        }
+
+        /// <summary>Every existing file that can change when this game unlocks something.</summary>
+        private List<string> CollectActiveMonitorSourcePaths(Game game)
+        {
             var paths = new List<string>();
             var appId = GetAppId(game, out _);
             int lumaAppId;
 
-            if (TryGetFolderOverride(game.Id, out var configuredFolderOverridePath) &&
+            if (TryGetExpandedFolderOverride(game, out var configuredFolderOverridePath) &&
                 TryFindSovereignIniPathFromFolder(configuredFolderOverridePath, out var sovereignIniPath) &&
                 TryExtractAppIdFromSovereignIni(sovereignIniPath, out var sovereignAppId))
             {
@@ -947,7 +1238,7 @@ namespace PlayniteAchievements.Providers.Local
                     appId = lumaAppId.ToString(CultureInfo.InvariantCulture);
                     AddExistingPath(paths, lumaOverridePath);
                 }
-                else if (TryGetFolderOverride(game.Id, out var overriddenFolderPath))
+                else if (TryGetExpandedFolderOverride(game, out var overriddenFolderPath))
                 {
                     if (TryFindTenokeIniPathFromFolder(overriddenFolderPath, out var tenokePath) &&
                              TryExtractAppIdFromTenokeIni(tenokePath, out var tenokeAppId))
@@ -996,6 +1287,18 @@ namespace PlayniteAchievements.Providers.Local
                 AddExistingPath(paths, steamLocalProgress?.SourcePath);
             }
 
+            return paths;
+        }
+
+        internal bool TryGetActiveMonitorSourceFingerprint(Game game, out string fingerprint)
+        {
+            fingerprint = null;
+            if (game == null || game.Id == Guid.Empty)
+            {
+                return false;
+            }
+
+            var paths = CollectActiveMonitorSourcePaths(game);
             if (paths.Count == 0)
             {
                 return false;
@@ -1095,6 +1398,19 @@ namespace PlayniteAchievements.Providers.Local
                    appId > 0;
         }
 
+        internal static IEnumerable<string> ExpandFolderPaths(IPlayniteAPI api, Game game, string path) =>
+            PathExpansion.ExpandCustomFolderPaths(api, game, path, candidate =>
+                TryResolveAppId(candidate, out var appId, out _) && appId > 0
+                    ? appId.ToString(CultureInfo.InvariantCulture) : null);
+
+        private bool TryGetExpandedFolderOverride(Game game, out string path)
+        {
+            path = null;
+            if (game == null || !TryGetFolderOverride(game.Id, out var configuredPath)) return false;
+            path = ExpandFolderPaths(_api, game, configuredPath).FirstOrDefault();
+            return !string.IsNullOrWhiteSpace(path);
+        }
+
         internal static bool TryGetFolderOverride(Guid gameId, out string folderPath)
         {
             folderPath = null;
@@ -1157,7 +1473,7 @@ namespace PlayniteAchievements.Providers.Local
             settings.CustomSchemaEnabledOverrides[gameId] = isEnabled;
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Set Local custom schema enabled override for '{gameName}' to '{isEnabled}'");
+            ForkLog.Wrap(logger)?.Info($"Set Local custom schema enabled override for '{gameName}' to '{isEnabled}'");
             return true;
         }
 
@@ -1176,7 +1492,7 @@ namespace PlayniteAchievements.Providers.Local
 
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared Local custom schema enabled override for '{gameName}'");
+            ForkLog.Wrap(logger)?.Info($"Cleared Local custom schema enabled override for '{gameName}'");
             return true;
         }
 
@@ -1274,6 +1590,7 @@ namespace PlayniteAchievements.Providers.Local
             var settings = ProviderRegistry.Settings<LocalSettings>();
             return settings != null &&
                    (settings.SteamAppIdOverrides?.ContainsKey(gameId) == true ||
+                    settings.NativeSourceOverrides?.ContainsKey(gameId) == true ||
                     settings.LocalFolderOverrides?.ContainsKey(gameId) == true ||
                     settings.CustomSchemaPathOverrides?.ContainsKey(gameId) == true ||
                     settings.CustomSchemaEnabledOverrides?.ContainsKey(gameId) == true ||
@@ -1305,6 +1622,7 @@ namespace PlayniteAchievements.Providers.Local
 
             var removed = false;
             removed |= settings.SteamAppIdOverrides?.Remove(gameId) == true;
+            removed |= settings.NativeSourceOverrides?.Remove(gameId) == true;
             removed |= settings.LocalFolderOverrides?.Remove(gameId) == true;
             removed |= settings.CustomSchemaPathOverrides?.Remove(gameId) == true;
             removed |= settings.CustomSchemaEnabledOverrides?.Remove(gameId) == true;
@@ -1322,7 +1640,7 @@ namespace PlayniteAchievements.Providers.Local
 
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared all Local overrides for '{gameName}'.");
+            ForkLog.Wrap(logger)?.Info($"Cleared all Local overrides for '{gameName}'.");
             return true;
         }
 
@@ -1355,7 +1673,7 @@ namespace PlayniteAchievements.Providers.Local
             settings.SteamAppIdOverrides[gameId] = appId;
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Set Local Steam App ID override for '{gameName}' to {appId}");
+            ForkLog.Wrap(logger)?.Info($"Set Local Steam App ID override for '{gameName}' to {appId}");
             return true;
         }
 
@@ -1374,7 +1692,7 @@ namespace PlayniteAchievements.Providers.Local
 
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared Local Steam App ID override for '{gameName}'");
+            ForkLog.Wrap(logger)?.Info($"Cleared Local Steam App ID override for '{gameName}'");
             return true;
         }
 
@@ -1390,7 +1708,7 @@ namespace PlayniteAchievements.Providers.Local
             settings.LocalFolderOverrides[gameId] = normalizedPath;
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Set Local folder override for '{gameName}' to '{normalizedPath}'");
+            ForkLog.Wrap(logger)?.Info($"Set Local folder override for '{gameName}' to '{normalizedPath}'");
             return true;
         }
 
@@ -1409,7 +1727,7 @@ namespace PlayniteAchievements.Providers.Local
             settings.CustomSchemaEnabledOverrides[gameId] = true;
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Set Local custom schema override for '{gameName}' to '{normalizedPath}'");
+            ForkLog.Wrap(logger)?.Info($"Set Local custom schema override for '{gameName}' to '{normalizedPath}'");
             return true;
         }
 
@@ -1438,7 +1756,7 @@ namespace PlayniteAchievements.Providers.Local
             selector(settings)[gameId] = path.Trim();
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Set Local {label} override for '{gameName}' to '{path.Trim()}'");
+            ForkLog.Wrap(logger)?.Info($"Set Local {label} override for '{gameName}' to '{path.Trim()}'");
             return true;
         }
 
@@ -1450,7 +1768,7 @@ namespace PlayniteAchievements.Providers.Local
             if (values == null || !values.Remove(gameId)) return false;
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared Local {label} override for '{gameName}'");
+            ForkLog.Wrap(logger)?.Info($"Cleared Local {label} override for '{gameName}'");
             return true;
         }
 
@@ -1465,7 +1783,7 @@ namespace PlayniteAchievements.Providers.Local
             settings.LumaPlayAppIdOverrides[gameId] = appId;
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Set Local LumaPlay Uplay App ID override for '{gameName}' to {appId}");
+            ForkLog.Wrap(logger)?.Info($"Set Local LumaPlay Uplay App ID override for '{gameName}' to {appId}");
             return true;
         }
 
@@ -1484,7 +1802,7 @@ namespace PlayniteAchievements.Providers.Local
 
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared Local LumaPlay Uplay App ID override for '{gameName}'");
+            ForkLog.Wrap(logger)?.Info($"Cleared Local LumaPlay Uplay App ID override for '{gameName}'");
             return true;
         }
 
@@ -1500,7 +1818,7 @@ namespace PlayniteAchievements.Providers.Local
             settings.LumaPlayIniPathOverrides[gameId] = normalizedPath;
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Set Local LumaPlay.ini override for '{gameName}' to '{normalizedPath}'");
+            ForkLog.Wrap(logger)?.Info($"Set Local LumaPlay.ini override for '{gameName}' to '{normalizedPath}'");
             return true;
         }
 
@@ -1519,7 +1837,7 @@ namespace PlayniteAchievements.Providers.Local
 
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared Local LumaPlay.ini override for '{gameName}'");
+            ForkLog.Wrap(logger)?.Info($"Cleared Local LumaPlay.ini override for '{gameName}'");
             return true;
         }
 
@@ -1538,7 +1856,7 @@ namespace PlayniteAchievements.Providers.Local
 
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared Local folder override for '{gameName}'");
+            ForkLog.Wrap(logger)?.Info($"Cleared Local folder override for '{gameName}'");
             return true;
         }
 
@@ -1559,7 +1877,7 @@ namespace PlayniteAchievements.Providers.Local
 
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared Local custom schema override for '{gameName}'");
+            ForkLog.Wrap(logger)?.Info($"Cleared Local custom schema override for '{gameName}'");
             return true;
         }
 
@@ -1576,7 +1894,7 @@ namespace PlayniteAchievements.Providers.Local
             settings.SteamAppCacheUserOverrides[gameId] = normalizedUserId;
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Set Local Steam appcache user override for '{gameName}' to '{normalizedUserId}'");
+            ForkLog.Wrap(logger)?.Info($"Set Local Steam appcache user override for '{gameName}' to '{normalizedUserId}'");
             return true;
         }
 
@@ -1592,7 +1910,7 @@ namespace PlayniteAchievements.Providers.Local
             settings.RefreshOnGameCloseOverrides[gameId] = shouldRefresh;
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Set Local refresh-on-game-close override for '{gameName}' to '{shouldRefresh}'.");
+            ForkLog.Wrap(logger)?.Info($"Set Local refresh-on-game-close override for '{gameName}' to '{shouldRefresh}'.");
             return true;
         }
 
@@ -1611,7 +1929,7 @@ namespace PlayniteAchievements.Providers.Local
 
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared Local Steam appcache user override for '{gameName}'");
+            ForkLog.Wrap(logger)?.Info($"Cleared Local Steam appcache user override for '{gameName}'");
             return true;
         }
 
@@ -1630,7 +1948,7 @@ namespace PlayniteAchievements.Providers.Local
 
             ProviderRegistry.Write(settings);
             persistSettingsForUi?.Invoke();
-            logger?.Info($"Cleared Local refresh-on-game-close override for '{gameName}'.");
+            ForkLog.Wrap(logger)?.Info($"Cleared Local refresh-on-game-close override for '{gameName}'.");
             return true;
         }
 
@@ -1651,10 +1969,11 @@ namespace PlayniteAchievements.Providers.Local
                 return true;
             }
 
-            if (TryGetLumaPlayIniPathOverride(game.Id, out var overriddenLumaPlayIniPath) &&
-                TryExtractUplayGameIdFromLumaPlayIni(overriddenLumaPlayIniPath, out var lumaPlayIniAppId))
+            // A LumaPlay Uplay id identifies the save; GetAchievementsAsync still resolves the
+            // Steam schema for it unless a Steam App ID override is set.
+            if (TryGetConfiguredLumaPlayAppId(game, out var lumaPlayAppId, out _))
             {
-                appId = lumaPlayIniAppId;
+                appId = lumaPlayAppId;
                 isOverridden = true;
                 return true;
             }
@@ -1751,12 +2070,24 @@ namespace PlayniteAchievements.Providers.Local
             return false;
         }
 
+        // The Uplay game id LumaPlay keys its registry unlocks by: the forced LumaPlay Uplay App ID
+        // first, then the UplayGameID of the LumaPlay.ini override.
         private static bool TryGetConfiguredLumaPlayAppId(Game game, out int appId, out string iniPath)
         {
             appId = 0;
             iniPath = null;
-            return game != null &&
-                TryGetLumaPlayIniPathOverride(game.Id, out iniPath) &&
+            if (game == null)
+            {
+                return false;
+            }
+
+            if (TryGetLumaPlayAppIdOverride(game.Id, out appId))
+            {
+                TryGetLumaPlayIniPathOverride(game.Id, out iniPath);
+                return true;
+            }
+
+            return TryGetLumaPlayIniPathOverride(game.Id, out iniPath) &&
                 TryExtractUplayGameIdFromLumaPlayIni(iniPath, out appId);
         }
 
@@ -1886,22 +2217,93 @@ namespace PlayniteAchievements.Providers.Local
 
         private bool TryGetInstallLocalAchievementFolder(Game game, out string folderPath)
         {
-            folderPath = null;
+            folderPath = GetInstallLocalAchievementFolders(game).FirstOrDefault();
+            return !string.IsNullOrWhiteSpace(folderPath);
+        }
+
+        private IEnumerable<string> GetInstallLocalAchievementFolders(Game game)
+        {
             if (game == null)
             {
-                return false;
+                yield break;
             }
 
             var installDirectory = PathExpansion.ExpandGamePath(_api, game, game.InstallDirectory)?.Trim();
-            if (string.IsNullOrWhiteSpace(installDirectory) ||
-                !Directory.Exists(installDirectory) ||
-                !HasLocalAchievementFiles(installDirectory))
+            var excludedPaths = GetExcludedLocalPathEntries(game).ToList();
+            if (string.IsNullOrWhiteSpace(installDirectory) || !Directory.Exists(installDirectory) ||
+                IsPathExcludedFromLocalScan(installDirectory, excludedPaths))
             {
-                return false;
+                yield break;
             }
 
-            folderPath = installDirectory;
-            return true;
+            if (HasLocalAchievementFiles(installDirectory))
+            {
+                yield return installDirectory;
+            }
+
+            foreach (var folder in EnumerateNestedSteamSettingsParents(installDirectory, excludedPaths))
+            {
+                if (HasLocalAchievementFiles(folder))
+                {
+                    yield return folder;
+                }
+            }
+
+            foreach (var folder in EnumerateAwnInstallConfigSaveFolders(installDirectory, excludedPaths))
+            {
+                if (!IsPathExcludedFromLocalScan(folder, excludedPaths) && HasLocalAchievementFiles(folder))
+                {
+                    yield return folder;
+                }
+            }
+        }
+
+        private static IEnumerable<string> EnumerateNestedSteamSettingsParents(string root, IReadOnlyList<string> excludedPaths)
+        {
+            var pending = new Stack<string>();
+            pending.Push(root);
+            while (pending.Count > 0)
+            {
+                var current = pending.Pop();
+                string[] children;
+                try
+                {
+                    children = Directory.GetDirectories(current);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                foreach (var child in children)
+                {
+                    try
+                    {
+                        if (IsPathExcludedFromLocalScan(child, excludedPaths) ||
+                            (File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            continue;
+                        }
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(Path.GetFileName(child), "steam_settings", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // The existing resolver understands steam_settings and its settings/stats
+                        // children relative to the containing folder. The root was checked above.
+                        if (!string.Equals(current, root, StringComparison.OrdinalIgnoreCase))
+                        {
+                            yield return current;
+                        }
+                        continue;
+                    }
+
+                    pending.Push(child);
+                }
+            }
         }
 
         private static bool TryExtractAppIdFromSovereignIni(string iniPath, out int appId)
@@ -2219,7 +2621,7 @@ namespace PlayniteAchievements.Providers.Local
                         }
                         catch (Exception ex)
                         {
-                            _logger?.Debug(ex, $"[Local] Steam store search request failed for query '{query}'.");
+                            ForkLog.Wrap(_logger)?.Debug(ex, $"[Local] Steam store search request failed for query '{query}'.");
                             continue;
                         }
 
@@ -2297,7 +2699,7 @@ namespace PlayniteAchievements.Providers.Local
             }
             catch (Exception ex)
             {
-                _logger?.Debug(ex, $"[Local] Steam store search failed for game '{gameName}'.");
+                ForkLog.Wrap(_logger)?.Debug(ex, $"[Local] Steam store search failed for game '{gameName}'.");
                 _lumaPlaySteamAppIdCache[gameName] = 0;
                 return 0;
             }
@@ -2588,7 +2990,7 @@ namespace PlayniteAchievements.Providers.Local
                         continue;
                     }
 
-                    var schemaEntries = ExtractSteamAppCacheSchemaFromKv(schemaRoot);
+                    var schemaEntries = ExtractSteamAppCacheSchemaFromKv(schemaRoot, GetSteamLanguage());
                     if (schemaEntries.Count == 0)
                     {
                         continue;
@@ -2853,10 +3255,10 @@ namespace PlayniteAchievements.Providers.Local
             node[key] = value;
         }
 
-        private static List<SteamKvSchemaEntry> ExtractSteamAppCacheSchemaFromKv(Dictionary<string, object> root)
+        private static List<SteamKvSchemaEntry> ExtractSteamAppCacheSchemaFromKv(Dictionary<string, object> root, string preferredLanguage = null)
         {
             var results = new List<SteamKvSchemaEntry>();
-            WalkSteamAppCacheSchemaNode(root, new List<string> { "root" }, results);
+            WalkSteamAppCacheSchemaNode(root, new List<string> { "root" }, results, preferredLanguage);
 
             var deduplicated = new List<SteamKvSchemaEntry>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2874,7 +3276,7 @@ namespace PlayniteAchievements.Providers.Local
             return deduplicated;
         }
 
-        private static void WalkSteamAppCacheSchemaNode(object node, List<string> path, List<SteamKvSchemaEntry> results)
+        private static void WalkSteamAppCacheSchemaNode(object node, List<string> path, List<SteamKvSchemaEntry> results, string preferredLanguage)
         {
             var dict = AsSteamKvDictionary(node);
             if (dict == null)
@@ -2920,11 +3322,11 @@ namespace PlayniteAchievements.Providers.Local
                             Bit = bit.Value,
                             ApiName = apiName,
                             DisplayName = FirstNonEmpty(
-                                ResolveSteamKvLocalizedField(GetSteamKvValue(bitDict, "display"), "name"),
+                                ResolveSteamKvLocalizedField(GetSteamKvValue(bitDict, "display"), "name", preferredLanguage),
                                 AsSteamKvString(GetSteamKvValue(bitDict, "displayName")),
                                 AsSteamKvString(GetSteamKvValue(bitDict, "name"))),
                             Description = FirstNonEmpty(
-                                ResolveSteamKvLocalizedField(GetSteamKvValue(bitDict, "display"), "desc"),
+                                ResolveSteamKvLocalizedField(GetSteamKvValue(bitDict, "display"), "desc", preferredLanguage),
                                 AsSteamKvString(GetSteamKvValue(bitDict, "description")),
                                 AsSteamKvString(GetSteamKvValue(bitDict, "desc"))),
                             IconHash = FirstNonEmpty(
@@ -2950,11 +3352,11 @@ namespace PlayniteAchievements.Providers.Local
                     Bit = legacyBit,
                     ApiName = legacyName,
                     DisplayName = FirstNonEmpty(
-                        ResolveSteamKvLocalizedField(GetSteamKvValue(dict, "display"), "name"),
+                        ResolveSteamKvLocalizedField(GetSteamKvValue(dict, "display"), "name", preferredLanguage),
                         AsSteamKvString(GetSteamKvValue(dict, "display")),
                         legacyName),
                     Description = FirstNonEmpty(
-                        ResolveSteamKvLocalizedField(GetSteamKvValue(dict, "display"), "desc"),
+                        ResolveSteamKvLocalizedField(GetSteamKvValue(dict, "display"), "desc", preferredLanguage),
                         AsSteamKvString(GetSteamKvValue(dict, "description")),
                         AsSteamKvString(GetSteamKvValue(dict, "desc"))),
                     IconHash = FirstNonEmpty(
@@ -2976,7 +3378,7 @@ namespace PlayniteAchievements.Providers.Local
                     if (AsSteamKvDictionary(child) != null)
                     {
                         var childPath = new List<string>(path) { pair.Key };
-                        WalkSteamAppCacheSchemaNode(child, childPath, results);
+                        WalkSteamAppCacheSchemaNode(child, childPath, results, preferredLanguage);
                     }
                 }
             }
@@ -3140,7 +3542,7 @@ namespace PlayniteAchievements.Providers.Local
             return null;
         }
 
-        private static string ResolveSteamKvLocalizedField(object containerNode, string fieldName)
+        private static string ResolveSteamKvLocalizedField(object containerNode, string fieldName, string preferredLanguage = null)
         {
             var fieldNode = ResolveSteamKvRawField(containerNode, fieldName);
             var fieldText = AsSteamKvString(fieldNode);
@@ -3153,6 +3555,16 @@ namespace PlayniteAchievements.Providers.Local
             if (dict == null)
             {
                 return null;
+            }
+
+            if (!IsEnglishSteamLanguage(preferredLanguage))
+            {
+                // The appcache schema holds every language; take the plugin's own first.
+                var localized = AsSteamKvString(GetSteamKvValue(dict, preferredLanguage.Trim()));
+                if (!string.IsNullOrWhiteSpace(localized))
+                {
+                    return localized;
+                }
             }
 
             var english = AsSteamKvString(GetSteamKvValue(dict, "english"));
@@ -3629,6 +4041,7 @@ namespace PlayniteAchievements.Providers.Local
 
         private List<SteamAppCacheSchemaSection> TryGetSteamAppCacheSchemaSections(int appId)
         {
+            var schemaLanguage = GetSteamLanguage();
             foreach (var schemaPath in GetSteamAppCacheSchemaFilePaths(appId))
             {
                 try
@@ -3700,13 +4113,13 @@ namespace PlayniteAchievements.Providers.Local
                                 var token = tokens[index];
                                 if (string.Equals(token, "display", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    entry.DisplayName = ParseLocalizedTokenValue(tokens, ref index);
+                                    entry.DisplayName = ParseLocalizedTokenValue(tokens, ref index, schemaLanguage);
                                     continue;
                                 }
 
                                 if (string.Equals(token, "desc", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    entry.Description = ParseLocalizedTokenValue(tokens, ref index);
+                                    entry.Description = ParseLocalizedTokenValue(tokens, ref index, schemaLanguage);
                                     continue;
                                 }
 
@@ -4071,9 +4484,12 @@ namespace PlayniteAchievements.Providers.Local
             }
         }
 
-        private static string ParseLocalizedTokenValue(IReadOnlyList<string> tokens, ref int index)
+        private static string ParseLocalizedTokenValue(IReadOnlyList<string> tokens, ref int index, string preferredLanguage = null)
         {
             string fallback = null;
+            string english = null;
+            string preferred = null;
+            var wantsLocalized = !IsEnglishSteamLanguage(preferredLanguage);
             index++;
 
             if (index < tokens.Count && string.Equals(tokens[index], "name", StringComparison.OrdinalIgnoreCase))
@@ -4105,21 +4521,29 @@ namespace PlayniteAchievements.Providers.Local
                 }
 
                 var value = tokens[index + 1];
-                if (string.Equals(language, "english", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(value))
+                if (!string.IsNullOrWhiteSpace(value))
                 {
-                    index += 2;
-                    return value;
-                }
+                    // The appcache schema holds every language; take the plugin's own first.
+                    if (wantsLocalized && preferred == null &&
+                        string.Equals(language, preferredLanguage, StringComparison.OrdinalIgnoreCase))
+                    {
+                        preferred = value;
+                    }
+                    else if (english == null && string.Equals(language, "english", StringComparison.OrdinalIgnoreCase))
+                    {
+                        english = value;
+                    }
 
-                if (string.IsNullOrWhiteSpace(fallback) && !string.IsNullOrWhiteSpace(value))
-                {
-                    fallback = value;
+                    if (fallback == null)
+                    {
+                        fallback = value;
+                    }
                 }
 
                 index += 2;
             }
 
-            return fallback;
+            return preferred ?? english ?? fallback;
         }
 
         private static bool IsSchemaFieldToken(string token)
@@ -4515,13 +4939,13 @@ namespace PlayniteAchievements.Providers.Local
                     }
                 }
 
-                _logger?.Debug(
+                ForkLog.Wrap(_logger)?.Debug(
                     $"[Local] Background Steam menu-user discovery completed: " +
                     $"users={users?.Count ?? 0}, ms={(DateTime.UtcNow - startedUtc).TotalMilliseconds:0}.");
             }
             catch (Exception ex)
             {
-                _logger?.Warn(ex, "[Local] Background Steam menu-user discovery failed.");
+                ForkLog.Wrap(_logger)?.Warn(ex, "[Local] Background Steam menu-user discovery failed.");
             }
             finally
             {
@@ -4724,20 +5148,65 @@ namespace PlayniteAchievements.Providers.Local
                 return false;
             }
 
-            return TryResolveLocalFolder(
+            var resolved = TryResolveLocalFolder(
                 game,
                 appId.ToString(CultureInfo.InvariantCulture),
                 out selectedFolderPath,
                 out candidateFolders,
                 out isOverridden,
                 out isAmbiguous);
+            selectedFolderPath = GetExistingPathDisplayCasing(selectedFolderPath);
+            candidateFolders = candidateFolders.Select(GetExistingPathDisplayCasing).ToList();
+            return resolved;
+        }
+
+        private static string GetExistingPathDisplayCasing(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return path;
+            }
+
+            try
+            {
+                var fullPath = Path.GetFullPath(path);
+                var root = Path.GetPathRoot(fullPath);
+                var current = root;
+                if (root.Length >= 2 && root[1] == ':')
+                {
+                    current = char.ToUpperInvariant(root[0]) + root.Substring(1);
+                }
+
+                // FullName alone preserves input casing. Read each directory entry to
+                // display its stored spelling without resolving junctions or symlinks.
+                foreach (var part in fullPath.Substring(root.Length).Split(
+                    new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                    StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var entry = Directory.EnumerateFileSystemEntries(current, part)
+                        .FirstOrDefault(candidate => string.Equals(
+                            Path.GetFileName(candidate), part, StringComparison.OrdinalIgnoreCase));
+                    if (entry == null)
+                    {
+                        return path;
+                    }
+                    current = entry;
+                }
+
+                return current;
+            }
+            catch
+            {
+                // Unavailable paths must remain usable in settings.
+                return path;
+            }
         }
 
         internal string GetLocalAchievementSourceDisplayPath(Game game, string folderOrFilePath)
         {
             if (string.IsNullOrWhiteSpace(folderOrFilePath) || File.Exists(folderOrFilePath))
             {
-                return folderOrFilePath ?? string.Empty;
+                return GetExistingPathDisplayCasing(folderOrFilePath) ?? string.Empty;
             }
 
             var sourcePaths = new List<string>();
@@ -4769,8 +5238,8 @@ namespace PlayniteAchievements.Providers.Local
             }
 
             return sourcePaths.Count > 0
-                ? string.Join(" | ", sourcePaths)
-                : folderOrFilePath;
+                ? string.Join(" | ", sourcePaths.Select(GetExistingPathDisplayCasing))
+                : GetExistingPathDisplayCasing(folderOrFilePath);
         }
 
         private static void AddSourcePathWithinFolder(ICollection<string> paths, string folderPath, string sourcePath)
@@ -5783,8 +6252,19 @@ namespace PlayniteAchievements.Providers.Local
                 Icon = icon ?? string.Empty,
                 IconGray = iconGray ?? string.Empty,
                 Hidden = TryParseCustomSchemaHidden(source["hidden"]),
-                GlobalPercent = TryParseCustomSchemaPercent(source["globalPercent"] ?? source["percent"])
+                GlobalPercent = TryParseCustomSchemaPercent(
+                    source["globalPercent"] ?? source["global_percent"] ?? source["percent"] ??
+                    source["percentage"] ?? source["unlockPercent"] ?? source["rarity"]),
+                Points = TryParseCustomSchemaPoints(source["points"] ?? source["score"] ?? source["gamerscore"])
             };
+        }
+
+        private static int? TryParseCustomSchemaPoints(JToken token)
+        {
+            var value = TryParseCustomSchemaNumber(token);
+            return value.HasValue && value.Value >= 0 && value.Value <= int.MaxValue
+                ? (int)Math.Round(value.Value)
+                : (int?)null;
         }
 
         private static string ResolveCustomSchemaText(JToken token)
@@ -5863,6 +6343,18 @@ namespace PlayniteAchievements.Providers.Local
 
         private static double? TryParseCustomSchemaPercent(JToken token)
         {
+            // {"rarity": {"percent": 12.3}} and similar nested shapes.
+            if (token is JObject nested)
+            {
+                token = nested["globalPercent"] ?? nested["percent"] ?? nested["percentage"] ?? nested["value"];
+            }
+
+            return TryParseCustomSchemaNumber(token);
+        }
+
+        // Numbers, or strings such as "12.5", "12,5" and "12.5%". Text tiers ("Rare") are not numbers.
+        private static double? TryParseCustomSchemaNumber(JToken token)
+        {
             if (token == null)
             {
                 return null;
@@ -5873,13 +6365,25 @@ namespace PlayniteAchievements.Providers.Local
                 return token.Value<double>();
             }
 
-            if (token.Type == JTokenType.String &&
-                double.TryParse(token.Value<string>(), NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed))
+            if (token.Type != JTokenType.String)
             {
-                return parsed;
+                return null;
             }
 
-            return null;
+            var text = token.Value<string>()?.Trim().TrimEnd('%').Trim();
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return null;
+            }
+
+            if (text.IndexOf(',') >= 0 && text.IndexOf('.') < 0)
+            {
+                text = text.Replace(',', '.');
+            }
+
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                ? parsed
+                : (double?)null;
         }
 
         private static string NormalizeCustomSchemaIconPath(string rawPath, string schemaDirectory)
@@ -6267,6 +6771,8 @@ namespace PlayniteAchievements.Providers.Local
                 return correlated;
             }
 
+            localEntries = RemapAwnCrcEntries(localEntries, schemaAchievements);
+            localEntries = RemapAwnObjectiveIdEntries(localEntries, schemaAchievements);
             var workingEntries = RemapGenericAchievementEntries(
                 localEntries.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
                 schemaAchievements);
@@ -7434,6 +7940,7 @@ namespace PlayniteAchievements.Providers.Local
                 }
                 else
                 {
+                    if (!await CanUseLocalSchemaNetworkAsync().ConfigureAwait(false)) return null;
                     var identity = ResolveNemirtingasEpicIdentity(game, savePath);
                     schema = string.IsNullOrWhiteSpace(identity)
                         ? new List<SchemaAchievement>()
@@ -7530,6 +8037,7 @@ namespace PlayniteAchievements.Providers.Local
         {
             try
             {
+                if (!await CanUseLocalSchemaNetworkAsync().ConfigureAwait(false)) return;
                 var identity = ResolveNemirtingasEpicIdentity(game, savePath);
                 if (string.IsNullOrWhiteSpace(identity))
                 {
@@ -7657,12 +8165,20 @@ namespace PlayniteAchievements.Providers.Local
 
         private async Task<Dictionary<string, LocalEntry>> LoadLocalEntriesAsync(string jsonPath, IEnumerable<string> iniPaths)
         {
+            using var pollingStage = PlayniteAchievements.Services.Logging.PollingDebugLog.Stage("local.read-parse");
+            PlayniteAchievements.Services.Logging.PollingDebugLog.ObserveFile(jsonPath);
             var merged = new Dictionary<string, LocalEntry>(StringComparer.OrdinalIgnoreCase);
 
             if (!string.IsNullOrWhiteSpace(jsonPath) && File.Exists(jsonPath))
             {
-                var json = await Task.Run(() => File.ReadAllText(jsonPath)).ConfigureAwait(false);
-                var jsonEntries = JsonConvert.DeserializeObject<Dictionary<string, LocalEntry>>(json);
+                var json = await Task.Run(() =>
+                {
+                    using var fileStage = PlayniteAchievements.Services.Logging.PollingDebugLog.Stage("local.json-read");
+                    return File.ReadAllText(jsonPath);
+                }).ConfigureAwait(false);
+                Dictionary<string, LocalEntry> jsonEntries;
+                using (PlayniteAchievements.Services.Logging.PollingDebugLog.Stage("local.json-parse"))
+                    jsonEntries = ParseLocalJsonSave(json, IsListOnlyUnlockedSave(jsonPath));
                 if (jsonEntries != null)
                 {
                     var jsonDirectory = Path.GetDirectoryName(jsonPath);
@@ -7682,8 +8198,21 @@ namespace PlayniteAchievements.Providers.Local
                     continue;
                 }
 
-                var ini = await Task.Run(() => File.ReadAllLines(iniPath)).ConfigureAwait(false);
-                var iniEntries = ParseIniEntries(ini);
+                PlayniteAchievements.Services.Logging.PollingDebugLog.ObserveFile(iniPath);
+                Dictionary<string, LocalEntry> iniEntries;
+                try
+                {
+                    iniEntries = await Task.Run(() =>
+                    {
+                        using var fileStage = PlayniteAchievements.Services.Logging.PollingDebugLog.Stage("local.ini-parse");
+                        return ParseLocalSaveFileWithAwnFormats(iniPath);
+                    }).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException)
+                {
+                    Log($"LOCAL SAVE READ ERROR: file={iniPath} msg={ex.Message}");
+                    continue;
+                }
                 var iniDirectory = Path.GetDirectoryName(iniPath);
                 foreach (var entry in iniEntries)
                 {
@@ -7704,6 +8233,16 @@ namespace PlayniteAchievements.Providers.Local
                         if (incoming.percent.HasValue)
                         {
                             existing.percent = incoming.percent;
+                        }
+
+                        if (incoming.progress.HasValue)
+                        {
+                            existing.progress = incoming.progress;
+                        }
+
+                        if (incoming.max_progress.HasValue)
+                        {
+                            existing.max_progress = incoming.max_progress;
                         }
 
                         if (!string.IsNullOrWhiteSpace(incoming.displayName))
@@ -8251,7 +8790,7 @@ namespace PlayniteAchievements.Providers.Local
             return false;
         }
 
-        private bool TryResolveLocalFolder(
+        private bool TryResolveLocalFolderUncached(
             Game game,
             string appId,
             out string folderPath,
@@ -8259,36 +8798,35 @@ namespace PlayniteAchievements.Providers.Local
             out bool isOverridden,
             out bool isAmbiguous)
         {
+            using var pollingStage = PlayniteAchievements.Services.Logging.PollingDebugLog.Stage("local.folder-discovery");
             folderPath = null;
             candidateFolders = Array.Empty<string>();
             isOverridden = false;
             isAmbiguous = false;
 
-            if (game != null && TryGetFolderOverride(game.Id, out var overriddenFolderPath))
+            var candidates = string.IsNullOrWhiteSpace(appId)
+                ? new List<string>()
+                : FindLocalFolders(appId, game);
+            foreach (var installLocalFolder in GetInstallLocalAchievementFolders(game).Concat(GetAwnNameKeyedSaveFolders(game, appId)))
+            {
+                if (!candidates.Contains(installLocalFolder, StringComparer.OrdinalIgnoreCase))
+                {
+                    candidates.Add(installLocalFolder);
+                }
+            }
+
+            if (game != null && TryGetExpandedFolderOverride(game, out var overriddenFolderPath))
             {
                 if (Directory.Exists(overriddenFolderPath) || File.Exists(overriddenFolderPath))
                 {
-                    var overrideCandidates = string.IsNullOrWhiteSpace(appId)
-                        ? new List<string>()
-                        : FindLocalFolders(appId);
-
                     folderPath = overriddenFolderPath;
-                    candidateFolders = overrideCandidates;
+                    candidateFolders = candidates;
                     isOverridden = true;
-                    isAmbiguous = overrideCandidates.Count > 1;
+                    isAmbiguous = candidates.Count > 1;
                     return true;
                 }
 
-                _logger?.Warn($"Local save folder or file override for '{game.Name}' no longer exists: {overriddenFolderPath}");
-            }
-
-            var candidates = string.IsNullOrWhiteSpace(appId)
-                ? new List<string>()
-                : FindLocalFolders(appId);
-            if (TryGetInstallLocalAchievementFolder(game, out var installLocalFolder) &&
-                !candidates.Contains(installLocalFolder, StringComparer.OrdinalIgnoreCase))
-            {
-                candidates.Add(installLocalFolder);
+                ForkLog.Wrap(_logger)?.Warn($"Local save folder or file override for '{game.Name}' no longer exists: {overriddenFolderPath}");
             }
 
             candidateFolders = candidates;
@@ -8310,25 +8848,32 @@ namespace PlayniteAchievements.Providers.Local
             return !string.IsNullOrWhiteSpace(folderPath);
         }
 
-        private List<string> FindLocalFolders(string appId)
+        private List<string> FindLocalFolders(string appId, Game game = null)
         {
             if (string.IsNullOrWhiteSpace(appId))
             {
                 return new List<string>();
             }
 
+            var customPaths = LocalSettings.SplitExtraLocalPaths(_pluginSettings?.Persisted?.ExtraLocalPaths).ToList();
+            var useCache = !customPaths.Any(PathExpansion.IsCustomFolderTemplate) &&
+                !LocalSettings.SplitExtraLocalPaths(_pluginSettings?.Persisted?.ExcludedLocalPaths)
+                    .Any(PathExpansion.IsCustomFolderTemplate);
             lock (_discoveryCacheLock)
             {
-                if (_localFolderCandidatesCache.TryGetValue(appId, out var cachedFolders))
+                if (useCache && _localFolderCandidatesCache.TryGetValue(appId, out var cachedFolders))
                 {
                     return cachedFolders.ToList();
                 }
             }
 
             var folders = new List<string>();
-            var excludedLocalPaths = GetExcludedLocalPathEntries().ToList();
+            var excludedLocalPaths = GetExcludedLocalPathEntries(game).ToList();
 
-            foreach (var root in GetLocalRootPaths())
+            var gameCustomRoots = game == null ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) :
+                new HashSet<string>(customPaths.Where(PathExpansion.IsCustomFolderTemplate)
+                    .SelectMany(path => ExpandFolderPaths(_api, game, path)), StringComparer.OrdinalIgnoreCase);
+            foreach (var root in GetLocalRootPaths(game))
             {
                 if (string.IsNullOrWhiteSpace(root))
                 {
@@ -8344,6 +8889,10 @@ namespace PlayniteAchievements.Providers.Local
                 {
                     if (Directory.Exists(root))
                     {
+                        if (gameCustomRoots.Contains(root))
+                        {
+                            TryAddLocalFolderCandidate(folders, root);
+                        }
                         var candidate = Path.Combine(root, appId);
                         if (!IsPathExcludedFromLocalScan(candidate, excludedLocalPaths))
                         {
@@ -8393,7 +8942,7 @@ namespace PlayniteAchievements.Providers.Local
 
             lock (_discoveryCacheLock)
             {
-                _localFolderCandidatesCache[appId] = resolvedFolders;
+                if (useCache) _localFolderCandidatesCache[appId] = resolvedFolders;
             }
 
             return resolvedFolders.ToList();
@@ -8430,11 +8979,8 @@ namespace PlayniteAchievements.Providers.Local
 
         private static bool HasLocalAchievementFiles(string folderPath)
         {
-            return !string.IsNullOrWhiteSpace(ResolveAchievementFilePath(folderPath, "achievements.ini")) ||
-                !string.IsNullOrWhiteSpace(ResolveAchievementFilePath(folderPath, "user_stats.ini")) ||
-                !string.IsNullOrWhiteSpace(ResolveAchievementFilePath(folderPath, "tenoke.ini")) ||
-                !string.IsNullOrWhiteSpace(ResolveAchievementFilePath(folderPath, "SOVEREIGN.ini")) ||
-                !string.IsNullOrWhiteSpace(ResolveAchievementFilePath(folderPath, "achievements.json"));
+            return !string.IsNullOrWhiteSpace(ResolveAchievementFilePath(folderPath, "achievements.json")) ||
+                LocalAchievementIniFileNames.Any(fileName => !string.IsNullOrWhiteSpace(ResolveAchievementFilePath(folderPath, fileName)));
         }
 
         private string ChooseBestLocalFolderCandidate(IEnumerable<string> candidates)
@@ -8482,13 +9028,18 @@ namespace PlayniteAchievements.Providers.Local
                 score += 1;
             }
 
+            if (score == 0 && HasLocalAchievementFiles(folderPath))
+            {
+                score += 1;
+            }
+
             return score;
         }
 
         private static DateTime GetLatestAchievementFileWriteTime(string folderPath)
         {
             var latest = DateTime.MinValue;
-            foreach (var fileName in new[] { "achievements.ini", "user_stats.ini", "tenoke.ini", "SOVEREIGN.ini", "achievements.json" })
+            foreach (var fileName in LocalAchievementIniFileNames.Concat(new[] { "achievements.json" }))
             {
                 var filePath = ResolveAchievementFilePath(folderPath, fileName);
                 if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
@@ -8526,7 +9077,7 @@ namespace PlayniteAchievements.Providers.Local
                 var candidatePath = string.IsNullOrWhiteSpace(relativeDirectory)
                     ? Path.Combine(folderPath, fileName)
                     : Path.Combine(folderPath, relativeDirectory, fileName);
-                if (File.Exists(candidatePath))
+                if (File.Exists(candidatePath) && IsAwnSaveFileAccepted(candidatePath))
                 {
                     return candidatePath;
                 }
@@ -8575,7 +9126,7 @@ namespace PlayniteAchievements.Providers.Local
             }
             catch (Exception ex)
             {
-                _logger?.Debug(ex, $"Failed to show Local folder ambiguity notification for '{game.Name}'.");
+                ForkLog.Wrap(_logger)?.Debug(ex, $"Failed to show Local folder ambiguity notification for '{game.Name}'.");
             }
         }
 
@@ -9009,14 +9560,26 @@ namespace PlayniteAchievements.Providers.Local
                 Directory.Exists(Path.Combine(configuredPath, "appcache", "stats")))
             {
                 roots.Add(configuredPath);
+            }
 
-                var configuredRoots = roots.ToList();
-                lock (_discoveryCacheLock)
+            // A second Steam install (for example on another drive) keeps its own appcache; look at
+            // every fixed drive's root as well, so a configured path does not hide it.
+            try
+            {
+                foreach (var drive in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady))
                 {
-                    _steamInstallRootsCache = configuredRoots;
+                    foreach (var folder in new[] { "Steam", "steam", Path.Combine("Program Files (x86)", "Steam") })
+                    {
+                        var candidateRoot = Path.Combine(drive.Name, folder);
+                        if (Directory.Exists(Path.Combine(candidateRoot, "appcache", "stats")))
+                        {
+                            roots.Add(candidateRoot);
+                        }
+                    }
                 }
-
-                return configuredRoots;
+            }
+            catch
+            {
             }
 
             foreach (var candidate in GetSteamInstallCandidates())
@@ -9212,14 +9775,30 @@ namespace PlayniteAchievements.Providers.Local
                     }
                     catch (Exception ex)
                     {
-                        _logger?.Debug(ex, $"[Local] Steam Web API schema fetch failed for appId={appId}; falling back to anonymous sources.");
+                        ForkLog.Wrap(_logger)?.Debug(ex, $"[Local] Steam Web API schema fetch failed for appId={appId}; falling back to anonymous sources.");
                     }
                 }
 
                 return null;
             }
 
-            var authenticatedSteamSchema = await TryAuthenticatedSteamSchemaAsync().ConfigureAwait(false);
+            // Explicit SteamHunters preference is account-free, including before any Steam
+            // authentication probe. Keep Steam's authenticated path for the Steam preference.
+            if (schemaPreference == LocalSteamSchemaPreference.PreferSteamHunters)
+            {
+                if (cachedFallback != null) return cachedFallback;
+                var anonymousSchema = await TryGetSteamHuntersSchemaAsync(appId).ConfigureAwait(false);
+                if (anonymousSchema?.Achievements?.Count > 0)
+                {
+                    CacheSchema(anonymousSchema, "steamhunters");
+                    Log($"SCHEMA SOURCE SELECTED: appId={appId} preference={schemaPreference} source=steamhunters (no login)");
+                    return anonymousSchema;
+                }
+            }
+
+            var authenticatedSteamSchema = schemaPreference == LocalSteamSchemaPreference.PreferSteamHunters
+                ? null
+                : await TryAuthenticatedSteamSchemaAsync().ConfigureAwait(false);
             if (authenticatedSteamSchema?.Achievements?.Count > 0)
             {
                 CacheSchema(authenticatedSteamSchema, "steam-web-api");
@@ -9239,7 +9818,7 @@ namespace PlayniteAchievements.Providers.Local
                 switch (schemaPreference)
                 {
                     case LocalSteamSchemaPreference.PreferSteamHunters:
-                        baseSchema = await TryGetSteamHuntersSchemaAsync(appId).ConfigureAwait(false);
+                        // Already attempted before the authenticated path.
                         break;
                     case LocalSteamSchemaPreference.PreferSteam:
                         baseSchema = await TryGetSteamHuntersSchemaAsync(appId).ConfigureAwait(false);
@@ -9388,7 +9967,7 @@ namespace PlayniteAchievements.Providers.Local
             // anonymous fallback the user selected.
             if (string.Equals(source, "steam-web-api", StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                return preference != LocalSteamSchemaPreference.PreferSteamHunters;
             }
 
             switch (preference)
@@ -9529,6 +10108,25 @@ namespace PlayniteAchievements.Providers.Local
             }
         }
 
+        /// <summary>
+        /// Steam now redirects /stats/{appId}/achievements to /achievements/{appId} and drops the
+        /// ?l= parameter on the way, so the page came back in English. Request the current page
+        /// directly and also send Steam's language cookie so a later redirect keeps the language.
+        /// </summary>
+        private static async Task<string> GetSteamCommunityAchievementsHtmlAsync(HttpClient httpClient, int appId, string language)
+        {
+            var url = $"https://steamcommunity.com/achievements/{appId}?l={Uri.EscapeDataString(language)}";
+            using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+            {
+                request.Headers.TryAddWithoutValidation("Cookie", $"Steam_Language={language}");
+                using (var response = await httpClient.SendAsync(request).ConfigureAwait(false))
+                {
+                    response.EnsureSuccessStatusCode();
+                    return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                }
+            }
+        }
+
         private async Task<SchemaAndPercentages> TryGetSteamCommunityStatsSchemaAsync(HttpClient httpClient, int appId, string languageOverride = null)
         {
             if (httpClient == null || appId <= 0)
@@ -9539,8 +10137,7 @@ namespace PlayniteAchievements.Providers.Local
             try
             {
                 var language = NormalizeSteamLanguage(languageOverride ?? GetSteamLanguage());
-                var url = $"https://steamcommunity.com/stats/{appId}/achievements?l={language}";
-                var html = await httpClient.GetStringAsync(url).ConfigureAwait(false);
+                var html = await GetSteamCommunityAchievementsHtmlAsync(httpClient, appId, language).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(html))
                 {
                     Log($"STEAM COMMUNITY SCHEMA: appId={appId} fetch=empty");
@@ -9549,6 +10146,17 @@ namespace PlayniteAchievements.Providers.Local
 
                 var doc = new HtmlDocument();
                 doc.LoadHtml(html);
+
+                var embeddedSchema = ParseSteamCommunityEmbeddedSchema(doc, appId);
+                if (embeddedSchema.Count > 0)
+                {
+                    Log($"STEAM COMMUNITY SCHEMA: appId={appId} format=ssr usable={embeddedSchema.Count} hidden={embeddedSchema.Count(achievement => achievement.Hidden == 1)}");
+                    return new SchemaAndPercentages
+                    {
+                        Achievements = embeddedSchema,
+                        GlobalPercentages = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                    };
+                }
 
                 var rows = doc.DocumentNode.SelectNodes("//div[contains(@class,'achieveRow')]") ??
                            doc.DocumentNode.SelectNodes("//div[contains(@class,'achieveTxtHolder')]");
@@ -9722,6 +10330,63 @@ namespace PlayniteAchievements.Providers.Local
             }
         }
 
+        private static List<SchemaAchievement> ParseSteamCommunityEmbeddedSchema(HtmlDocument doc, int appId)
+        {
+            var result = new List<SchemaAchievement>();
+            var script = doc.DocumentNode.SelectSingleNode("//script[@id='valve-ssr-data']");
+            if (script == null)
+            {
+                return result;
+            }
+
+            var root = JObject.Parse(script.InnerText);
+            var queryText = root["renderContext"]?["queryData"]?.Value<string>();
+            if (string.IsNullOrWhiteSpace(queryText))
+            {
+                return result;
+            }
+
+            var queries = JObject.Parse(queryText)["queries"] as JArray;
+            foreach (var query in queries ?? new JArray())
+            {
+                var data = query["state"]?["data"] as JObject;
+                if (data?["appid"]?.Value<int?>() != appId || !(data["groups"] is JArray groups))
+                {
+                    continue;
+                }
+
+                foreach (var group in groups.OfType<JObject>())
+                {
+                    if (group["developeronly"]?.Value<bool?>() == true || group["ispublic"]?.Value<bool?>() == false)
+                    {
+                        continue;
+                    }
+
+                    foreach (var item in (group["achievements"] as JArray ?? new JArray()).OfType<JObject>())
+                    {
+                        var apiName = item["api_name"]?.Value<string>()?.Trim();
+                        if (string.IsNullOrWhiteSpace(apiName))
+                        {
+                            continue;
+                        }
+
+                        result.Add(new SchemaAchievement
+                        {
+                            Name = apiName,
+                            DisplayName = item["name"]?.Value<string>() ?? apiName,
+                            Description = item["description"]?.Value<string>() ?? string.Empty,
+                            Icon = BuildSteamAchievementIconUrl(appId, item["icon_achieved"]?.Value<string>()),
+                            IconGray = BuildSteamAchievementIconUrl(appId, item["icon_unachieved"]?.Value<string>()),
+                            Hidden = item["hidden"]?.Value<bool?>() == true ? 1 : 0
+                        });
+                    }
+                }
+            }
+
+            return result.GroupBy(achievement => achievement.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First()).ToList();
+        }
+
         private static void SplitCompletionistTitleAndDescription(string text, out string displayName, out string description)
         {
             displayName = string.Empty;
@@ -9766,27 +10431,28 @@ namespace PlayniteAchievements.Providers.Local
             try
             {
                 using var httpClient = CreateAnonymousSteamHttpClient();
-                var url = $"https://steamhunters.com/api/apps/{appId}/achievements";
-                var payload = await httpClient.GetStringAsync(url).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(payload))
-                {
-                    return null;
-                }
-
-                var items = JArray.Parse(payload);
-                if (items.Count == 0)
+                var steamProvider = ProviderRegistry.Instance?.GetProvider("Steam") as SteamDataProvider;
+                var rows = steamProvider == null ? null :
+                    await steamProvider.GetSteamHuntersSchemaAsync(appId, CancellationToken.None).ConfigureAwait(false);
+                if (rows == null || rows.Count == 0)
                 {
                     return null;
                 }
 
                 var percentages = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-                var achievements = items
-                    .OfType<JObject>()
-                    .Select(item => CreateSteamHuntersAchievement(appId, item, percentages))
-                    .Where(achievement => achievement != null && !string.IsNullOrWhiteSpace(achievement.Name))
-                    .GroupBy(achievement => achievement.Name, StringComparer.OrdinalIgnoreCase)
-                    .Select(group => group.First())
-                    .ToList();
+                var achievements = rows.Select(row => new SchemaAchievement
+                {
+                    Name = row.ApiName,
+                    DisplayName = row.DisplayName,
+                    Description = row.Description,
+                    Icon = row.UnlockedIconPath,
+                    IconGray = row.LockedIconPath,
+                    Hidden = row.Hidden ? 1 : 0,
+                    GlobalPercent = row.GlobalPercentUnlocked,
+                    Points = row.Points
+                }).ToList();
+                foreach (var row in rows.Where(row => row.GlobalPercentUnlocked.HasValue))
+                    percentages[row.ApiName] = row.GlobalPercentUnlocked.Value;
 
                 if (achievements.Count == 0)
                 {
@@ -9969,8 +10635,7 @@ namespace PlayniteAchievements.Providers.Local
 
             try
             {
-                var url = $"https://steamcommunity.com/stats/{appId}/achievements?l={GetSteamLanguage()}";
-                var html = await httpClient.GetStringAsync(url).ConfigureAwait(false);
+                var html = await GetSteamCommunityAchievementsHtmlAsync(httpClient, appId, NormalizeSteamLanguage(GetSteamLanguage())).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(html))
                 {
                     return;
@@ -10399,9 +11064,10 @@ namespace PlayniteAchievements.Providers.Local
         private IEnumerable<string> GetInstallSchemaFilePaths(int appId)
         {
             var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var excludedLocalPaths = GetExcludedLocalPathEntries().ToList();
+            var game = TryGetPlayniteGameForAppId(appId);
+            var excludedLocalPaths = GetExcludedLocalPathEntries(game).ToList();
 
-            foreach (var root in GetLocalRootPaths())
+            foreach (var root in GetLocalRootPaths(game))
             {
                 if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
                 {
@@ -10420,7 +11086,7 @@ namespace PlayniteAchievements.Providers.Local
                         foreach (var relativePath in InstallSchemaRelativePaths)
                         {
                             var candidate = Path.Combine(directory, relativePath);
-                            if (File.Exists(candidate))
+                            if (File.Exists(candidate) && !IsPathExcludedFromLocalScan(candidate, excludedLocalPaths))
                             {
                                 candidates.Add(candidate);
                             }
@@ -10432,14 +11098,14 @@ namespace PlayniteAchievements.Providers.Local
                 }
             }
 
-            var game = TryGetPlayniteGameForAppId(appId);
             var installDirectory = PathExpansion.ExpandGamePath(_api, game, game?.InstallDirectory);
-            if (!string.IsNullOrWhiteSpace(installDirectory) && Directory.Exists(installDirectory))
+            if (!string.IsNullOrWhiteSpace(installDirectory) && Directory.Exists(installDirectory) &&
+                !IsPathExcludedFromLocalScan(installDirectory, excludedLocalPaths))
             {
                 foreach (var relativePath in InstallSchemaRelativePaths)
                 {
                     var candidate = Path.Combine(installDirectory, relativePath);
-                    if (File.Exists(candidate))
+                    if (File.Exists(candidate) && !IsPathExcludedFromLocalScan(candidate, excludedLocalPaths))
                     {
                         candidates.Add(candidate);
                     }
@@ -10449,7 +11115,8 @@ namespace PlayniteAchievements.Providers.Local
                 {
                     foreach (var nestedPath in Directory.EnumerateFiles(installDirectory, "achievements.json", SearchOption.AllDirectories))
                     {
-                        if (nestedPath.IndexOf("steam_settings", StringComparison.OrdinalIgnoreCase) >= 0)
+                        if (nestedPath.IndexOf("steam_settings", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                            !IsPathExcludedFromLocalScan(nestedPath, excludedLocalPaths))
                         {
                             candidates.Add(nestedPath);
                         }
@@ -10723,7 +11390,7 @@ namespace PlayniteAchievements.Providers.Local
             return Math.Max(0d, Math.Min(100d, rawPercent.Value));
         }
 
-        private IEnumerable<string> GetLocalRootPaths()
+        private IEnumerable<string> GetLocalRootPaths(Game game = null)
         {
             var roots = new List<string>();
             var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -10744,7 +11411,6 @@ namespace PlayniteAchievements.Providers.Local
                 roots.Add(Path.Combine(publicFolder, "Documents", "OnlineFix"));
                 roots.Add(Path.Combine(publicFolder, "Documents", "Steam", "RUNE"));
                 roots.Add(Path.Combine(publicFolder, "Documents", "Steam", "CODEX"));
-                roots.Add(Path.Combine(publicFolder, "EMPRESS"));
             }
 
             if (!string.IsNullOrWhiteSpace(documents))
@@ -10769,25 +11435,27 @@ namespace PlayniteAchievements.Providers.Local
             }
 
             roots.Add(Path.Combine(localAppData, "SKIDROW"));
+            roots.AddRange(GetAwnCompatSaveRoots());
 
             foreach (var extraPath in LocalSettings.SplitExtraLocalPaths(_pluginSettings?.Persisted?.ExtraLocalPaths))
             {
-                var expanded = Environment.ExpandEnvironmentVariables(extraPath);
-                roots.Add(expanded);
+                roots.AddRange(ExpandFolderPaths(_api, game, extraPath));
             }
 
             return roots.Distinct(StringComparer.OrdinalIgnoreCase);
         }
 
-        private IEnumerable<string> GetExcludedLocalPathEntries()
+        private IEnumerable<string> GetExcludedLocalPathEntries(Game game = null)
         {
             foreach (var excludedPath in LocalSettings.SplitExtraLocalPaths(_pluginSettings?.Persisted?.ExcludedLocalPaths))
             {
-                var expanded = Environment.ExpandEnvironmentVariables(excludedPath);
-                var normalized = NormalizeDirectoryPath(expanded);
-                if (!string.IsNullOrWhiteSpace(normalized))
+                foreach (var expanded in ExpandFolderPaths(_api, game, excludedPath))
                 {
-                    yield return normalized;
+                    var normalized = NormalizeDirectoryPath(expanded);
+                    if (!string.IsNullOrWhiteSpace(normalized))
+                    {
+                        yield return normalized;
+                    }
                 }
             }
         }

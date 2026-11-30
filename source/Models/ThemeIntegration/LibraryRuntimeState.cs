@@ -5,11 +5,7 @@ namespace PlayniteAchievements.Models.ThemeIntegration
 {
     internal sealed class LibraryRuntimeState
     {
-        public bool HasData =>
-            TotalTrophies > 0 ||
-            (AllAchievements != null && AllAchievements.Count > 0) ||
-            (AllGamesWithAchievements != null && AllGamesWithAchievements.Count > 0);
-        public bool HeavyListsBuilt { get; set; } = true;
+        public bool HasData => TotalTrophies > 0;
 
         public List<GameAchievementSummary> AllGamesWithAchievements { get; set; } = new List<GameAchievementSummary>();
         public List<GameAchievementSummary> CompletedGamesAsc { get; set; } = new List<GameAchievementSummary>();
@@ -51,6 +47,7 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         public AchievementRarityStats TotalUltraRare { get; set; } = new AchievementRarityStats();
         public AchievementRarityStats TotalRareAndUltraRare { get; set; } = new AchievementRarityStats();
         public AchievementRarityStats TotalOverall { get; set; } = new AchievementRarityStats();
+        public List<AchievementTagStats> TotalTagStats { get; set; } = new List<AchievementTagStats>();
         public int Score { get; set; }
         public int Level { get; set; }
         public double LevelProgress { get; set; }
@@ -65,14 +62,16 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         public string PrestigeRank { get; set; } = "Bronze5";
         public int CollectorMastery { get; set; }
         public int PrestigeMastery { get; set; }
+        public int GamerscoreScore { get; set; }
+        public int GamerscoreTotal { get; set; }
+        public int EpicXpScore { get; set; }
+        public int EpicXpTotal { get; set; }
+        public int RetroPointsScore { get; set; }
+        public int RetroPointsTotal { get; set; }
 
-        public List<AchievementDetail> AllAchievements { get; set; } = new List<AchievementDetail>();
-        public List<AchievementDetail> AllAchievementsUnlockAsc { get; set; } = new List<AchievementDetail>();
-        public List<AchievementDetail> AllAchievementsUnlockDesc { get; set; } = new List<AchievementDetail>();
-        public List<AchievementDetail> AllAchievementsRarityAsc { get; set; } = new List<AchievementDetail>();
-        public List<AchievementDetail> AllAchievementsRarityDesc { get; set; } = new List<AchievementDetail>();
-        public List<AchievementDetail> MostRecentUnlocks { get; set; } = new List<AchievementDetail>();
-        public List<AchievementDetail> RarestRecentUnlocks { get; set; } = new List<AchievementDetail>();
+        /// <summary>Every points family with points to earn, most earned first.</summary>
+        public List<PointsScoreItem> PointsScores { get; set; } = new List<PointsScoreItem>();
+
         public List<AchievementDetail> MostRecentUnlocksTop3 { get; set; } = new List<AchievementDetail>();
         public List<AchievementDetail> MostRecentUnlocksTop5 { get; set; } = new List<AchievementDetail>();
         public List<AchievementDetail> MostRecentUnlocksTop10 { get; set; } = new List<AchievementDetail>();

@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using PlayniteAchievements.Common;
 using PlayniteAchievements.Models;
+using PlayniteAchievements.Models.Achievements.Scoring;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Services.Achievements;
 using PlayniteAchievements.Services.Overview;
 using PlayniteAchievements.ViewModels;
 using PlayniteAchievements.ViewModels.Items;
@@ -44,17 +47,16 @@ namespace PlayniteAchievements.Services.Showcase
         /// <summary>0 = no unlocks; 1..4 = percentile bucket among the window's active days,
         /// with the busiest day always 4.</summary>
         public int Intensity { get; set; }
-
-        /// <summary>The achievements unlocked on this local day in unlock order, or null when
-        /// none; the rows are the snapshot's own instances, shared across windows.</summary>
-        public IReadOnlyList<AchievementDisplayItem> Unlocks { get; set; }
     }
 
     public sealed class ShowcaseActivityCalendar
     {
-        /// <summary>Contiguous ascending days; the first entry is a Sunday and the last is the end date.</summary>
+        /// <summary>Contiguous ascending days; the first entry falls on <see cref="FirstDayOfWeek"/> and the last is the end date.</summary>
         public IReadOnlyList<ShowcaseActivityDay> Days { get; set; } =
             Array.Empty<ShowcaseActivityDay>();
+
+        /// <summary>The weekday each week column starts on.</summary>
+        public DayOfWeek FirstDayOfWeek { get; set; } = DayOfWeek.Sunday;
 
         public DateTime StartDate { get; set; }
 
@@ -76,6 +78,31 @@ namespace PlayniteAchievements.Services.Showcase
 
         /// <summary>Cumulative prestige score as of the end of <see cref="Date"/>.</summary>
         public int PrestigeScore { get; set; }
+
+        /// <summary>Cumulative points per points family as of the end of <see cref="Date"/>.</summary>
+        public IReadOnlyDictionary<string, int> PointsByFamily { get; set; } =
+            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        public int Gamerscore => GetPoints(PointsFamilies.Xbox);
+
+        public int EpicXp => GetPoints(PointsFamilies.Epic);
+
+        public int RetroPoints => GetPoints(PointsFamilies.RetroAchievements);
+
+        public int GetPoints(string family) =>
+            family != null && PointsByFamily != null && PointsByFamily.TryGetValue(family, out var points)
+                ? points
+                : 0;
+
+        public int GetScore(ScoreCardType type)
+        {
+            if (type.IsPrestige)
+            {
+                return PrestigeScore;
+            }
+
+            return type.IsPoints ? GetPoints(type.PointsFamily) : CollectionScore;
+        }
     }
 
     public sealed class ShowcaseAchievementItem
@@ -96,6 +123,93 @@ namespace PlayniteAchievements.Services.Showcase
             string.Empty;
 
         public string IconPath => Achievement?.DisplayIcon;
+    }
+
+    /// <summary>
+    /// The pin collection a widget is limited to, resolved against the showcase it projects from.
+    /// A game collection keeps its games (and their achievements); an achievement collection
+    /// keeps its pins, whose games are what the widget's Game filter lists.
+    /// </summary>
+    public sealed class ShowcaseCollectionScope
+    {
+        private readonly HashSet<Guid> _games;
+        private readonly HashSet<(Guid, string)> _pins;
+
+        private ShowcaseCollectionScope(
+            ShowcaseCollectionType type,
+            string collectionId,
+            IReadOnlyList<Guid> gameIds,
+            IReadOnlyList<PinnedAchievementReference> pins)
+        {
+            Type = type;
+            CollectionId = collectionId;
+            Pins = pins ?? Array.Empty<PinnedAchievementReference>();
+            GameIds = gameIds;
+            _games = new HashSet<Guid>(gameIds);
+            _pins = new HashSet<(Guid, string)>(Pins.Select(pin => (pin.GameId, pin.ApiName?.ToUpperInvariant())));
+        }
+
+        public ShowcaseCollectionType Type { get; }
+
+        public string CollectionId { get; }
+
+        /// <summary>The collection's games, in pin order for a game collection.</summary>
+        public IReadOnlyList<Guid> GameIds { get; }
+
+        /// <summary>An achievement collection's pins in pin order; empty for a game collection.</summary>
+        public IReadOnlyList<PinnedAchievementReference> Pins { get; }
+
+        /// <summary>The instance's collection, or null when it has none or the collection is gone.</summary>
+        public static ShowcaseCollectionScope Resolve(
+            ShowcaseSettings settings,
+            ShowcaseWidgetInstanceSettings instance)
+        {
+            var collectionId = ShowcaseWidgetOptions.GetPinCollectionId(instance);
+            switch (ShowcaseWidgetOptions.GetCollectionType(instance))
+            {
+                case ShowcaseCollectionType.Achievements:
+                    var achievements = ShowcasePinService.ResolveAchievementCollection(settings, collectionId);
+                    if (achievements == null)
+                    {
+                        return null;
+                    }
+
+                    var pins = (achievements.Pins ?? new List<PinnedAchievementReference>())
+                        .Where(pin => pin != null)
+                        .ToList();
+                    return new ShowcaseCollectionScope(
+                        ShowcaseCollectionType.Achievements,
+                        achievements.CollectionId,
+                        pins.Select(pin => pin.GameId).Distinct().ToList(),
+                        pins);
+                case ShowcaseCollectionType.Games:
+                    var games = ShowcasePinService.ResolveGameCollection(settings, collectionId);
+                    return games == null
+                        ? null
+                        : new ShowcaseCollectionScope(
+                            ShowcaseCollectionType.Games,
+                            games.CollectionId,
+                            (games.GameIds ?? new List<Guid>()).Distinct().ToList(),
+                            null);
+                default:
+                    return null;
+            }
+        }
+
+        public bool ContainsGame(Guid? gameId) => gameId.HasValue && _games.Contains(gameId.Value);
+
+        /// <summary>A pinned achievement for an achievement collection; any achievement of a listed game otherwise.</summary>
+        public bool ContainsAchievement(AchievementDisplayItem item)
+        {
+            if (item?.PlayniteGameId == null)
+            {
+                return false;
+            }
+
+            return Type == ShowcaseCollectionType.Achievements
+                ? _pins.Contains((item.PlayniteGameId.Value, item.ApiName?.ToUpperInvariant()))
+                : _games.Contains(item.PlayniteGameId.Value);
+        }
     }
 
     public sealed class ShowcaseWidgetProjection
@@ -122,11 +236,24 @@ namespace PlayniteAchievements.Services.Showcase
         public IReadOnlyDictionary<DateTime, int> Timeline { get; set; } =
             new Dictionary<DateTime, int>();
 
+        /// <summary>Per-platform segments of <see cref="Timeline"/>; null unless the widget splits by platform.</summary>
+        public IReadOnlyList<TimelineSeriesCounts> TimelineByPlatform { get; set; }
+
         public ShowcaseProfileSettings Profile { get; set; }
 
-        /// <summary>Grid-ready achievement rows (pinned or recent, per widget kind).</summary>
+        /// <summary>Grid-ready achievement rows (pinned or Unlock Next, per widget source).</summary>
         public IReadOnlyList<AchievementDisplayItem> AchievementRows { get; set; } =
             Array.Empty<AchievementDisplayItem>();
+
+        /// <summary>
+        /// The unlocks a grid or mosaic reads itself: the snapshot's, within the widget's
+        /// collection. Null when <see cref="AchievementRows"/> or <see cref="MosaicAchievements"/>
+        /// hold the rows.
+        /// </summary>
+        internal Database.AchievementQuery RowsQuery { get; set; }
+
+        /// <summary>Whether a grid or mosaic has any row to show.</summary>
+        public bool HasRows { get; set; }
 
         public ShowcaseActivityCalendar ActivityCalendar { get; set; } =
             new ShowcaseActivityCalendar();
@@ -145,10 +272,45 @@ namespace PlayniteAchievements.Services.Showcase
         public object GridWidgetOptions { get; set; }
 
         /// <summary>
-        /// Collection actually used by a pinned-source widget after falling back to the
-        /// protected Default collection. Reorder and unpin commands use this stable id.
+        /// The collection a widget showing a collection in pin order uses, after falling back to
+        /// the protected Default collection. Reorder and unpin commands use this stable id.
         /// </summary>
         public string ResolvedPinCollectionId { get; set; }
+
+        /// <summary>The pin collection the widget is limited to; null when it has none.</summary>
+        public ShowcaseCollectionScope Collection { get; set; }
+
+        /// <summary>
+        /// Set by the overview's mini-showcase: the snapshot already follows the overview's
+        /// filters, and the widget's clicks set those filters.
+        /// </summary>
+        public bool IsLinked { get; set; }
+
+        /// <summary>
+        /// The overview's whole library, for a linked widget's own control bar to offer its
+        /// choices from, so the overview's filters (set by other widgets' clicks too) never
+        /// shrink that bar or drop its selections. Null for an unlinked widget.
+        /// </summary>
+        public IReadOnlyList<GameSummaryItem> LinkedOptionGames { get; set; }
+
+        /// <summary>
+        /// A linked pie's selected slices as <see cref="OverviewLinkedSliceKeys"/> values or
+        /// provider keys, never display labels.
+        /// </summary>
+        public IReadOnlyCollection<string> LinkedSliceKeys { get; set; } = Array.Empty<string>();
+
+        /// <summary>The overview's unlock-day filter, for a linked timeline or calendar to mark.</summary>
+        public UnlockDaySpan? HighlightedSpan { get; set; }
+
+        /// <summary>The game a linked widget narrowed to, shown beside its title.</summary>
+        public string ContextLabel { get; set; }
+
+        /// <summary>
+        /// The linked state this projection was decorated with (selected slices, the marked
+        /// days, the narrowed game), in one comparable string. That state can change while the
+        /// snapshot does not, and only a widget whose own stamp moved needs reprojecting.
+        /// </summary>
+        public string LinkedStamp { get; set; }
     }
 
     public static class ShowcaseWidgetProjectionService
@@ -175,16 +337,14 @@ namespace PlayniteAchievements.Services.Showcase
 
             public DailyScoreDeltas ScoreDeltas;
 
-            /// <summary>Unlocked rows grouped by local unlock day, each day in unlock order.</summary>
-            public Dictionary<DateTime, IReadOnlyList<AchievementDisplayItem>> UnlocksByDay;
-
-            public IReadOnlyList<AchievementDisplayItem> AllAchievementRows;
-
             public readonly Dictionary<string, IReadOnlyList<AchievementDisplayItem>> PinRows =
                 new Dictionary<string, IReadOnlyList<AchievementDisplayItem>>(StringComparer.Ordinal);
 
             /// <summary>Unlock Next candidates still locked, with their game summary attached.</summary>
             public IReadOnlyList<UnlockNextCandidate> UnlockNextPool;
+
+            /// <summary>The candidate list <see cref="UnlockNextPool"/> was built from.</summary>
+            public List<AchievementDisplayItem> UnlockNextSource;
         }
 
         /// <summary>
@@ -208,7 +368,8 @@ namespace PlayniteAchievements.Services.Showcase
             ShowcaseSettings settings,
             ShowcaseWidgetInstanceSettings instance,
             DateTime? now = null,
-            GridOptionsCatalog gridOptions = null)
+            GridOptionsCatalog gridOptions = null,
+            bool trimCalendarToUnlocks = false)
         {
             snapshot = snapshot ?? new OverviewDataSnapshot();
             settings = settings ?? new ShowcaseSettings();
@@ -231,6 +392,10 @@ namespace PlayniteAchievements.Services.Showcase
                     achievementOptions = gridOptions.GetAchievement(surfaceKey);
                     result.GridWidgetOptions = achievementOptions;
                 }
+                else if (ShowcaseGridSurfaces.IsFriendSummariesSurface(surfaceKey))
+                {
+                    result.GridWidgetOptions = gridOptions.GetFriendSummaries(surfaceKey);
+                }
                 else
                 {
                     gameOptions = gridOptions.GetGameSummaries(surfaceKey);
@@ -240,13 +405,24 @@ namespace PlayniteAchievements.Services.Showcase
 
             switch (instance.Kind)
             {
+                case ShowcaseWidgetKind.FriendUnlocks:
+                case ShowcaseWidgetKind.FriendLeaderboard:
+                case ShowcaseWidgetKind.FriendGames:
+                    // The friends widgets read the friend lists themselves; whether they have
+                    // rows is known only once the lists load.
+                    result.HasRows = true;
+                    break;
                 case ShowcaseWidgetKind.Profile:
+                    // The library's statistics; the view model narrows them to its collection and
+                    // control bar.
+                    result.Collection = ShowcaseCollectionScope.Resolve(settings, instance);
                     result.Statistics = GetStatistics(snapshot, now ?? DateTime.Now);
                     result.ResolvedProfile = ShowcaseProfileResolver.Resolve(
                         instance.Profile,
                         snapshot.CurrentUserIdentities);
                     break;
                 case ShowcaseWidgetKind.Statistics:
+                    result.Collection = ShowcaseCollectionScope.Resolve(settings, instance);
                     result.Statistics = GetStatistics(snapshot, now ?? DateTime.Now);
                     break;
                 case ShowcaseWidgetKind.NativePoints:
@@ -255,77 +431,93 @@ namespace PlayniteAchievements.Services.Showcase
                 case ShowcaseWidgetKind.IconMosaic:
                     // The collapsed Mosaic: achievement icons or game covers per the Content
                     // option; each content mode keeps its own source semantics.
+                    result.Collection = ShowcaseCollectionScope.Resolve(settings, instance);
                     if (ShowcaseWidgetOptions.GetMosaicContent(instance) == ShowcaseMosaicContent.Games)
                     {
-                        if (ShowcaseWidgetOptions.GetGameMosaicSource(instance) == ShowcaseGameMosaicSource.Pinned)
+                        if (ShowsGameCollectionInPinOrder(instance, result.Collection))
                         {
-                            result.ResolvedPinCollectionId = ShowcasePinService.ResolveGameCollection(
-                                settings,
-                                ShowcaseWidgetOptions.GetPinCollectionId(instance))?.CollectionId;
+                            result.ResolvedPinCollectionId = result.Collection.CollectionId;
                         }
+
                         result.Games = ResolveGameMosaic(snapshot, settings, instance, int.MaxValue);
                         break;
                     }
 
-                    if (ShowcaseWidgetOptions.GetMosaicSource(instance) == ShowcaseMosaicSource.Pinned)
+                    if (ShowsPinsInPinOrder(instance, result.Collection))
                     {
-                        result.ResolvedPinCollectionId = ShowcasePinService.ResolveAchievementCollection(
-                            settings,
-                            ShowcaseWidgetOptions.GetPinCollectionId(instance))?.CollectionId;
+                        result.ResolvedPinCollectionId = result.Collection.CollectionId;
                     }
+                    else if (ShowcaseWidgetOptions.GetMosaicSource(instance) != ShowcaseMosaicSource.UnlockNext)
+                    {
+                        result.RowsQuery = CollectionQuery(snapshot, result.Collection).WhereUnlockTimeKnown();
+                        result.HasRows = snapshot.Unlocks.Any(fact => fact.Day.HasValue && result.Collection?.ContainsGame(fact.GameId) != false);
+                        break;
+                    }
+
                     result.MosaicAchievements = ResolveMosaic(snapshot, settings, instance, int.MaxValue);
+                    result.HasRows = result.MosaicAchievements.Count > 0;
                     break;
                 case ShowcaseWidgetKind.RecentAchievements:
-                    // The collapsed Achievements Grid: every unlocked achievement by default, a pin
-                    // collection's rows with reorder support, or the Unlock Next candidates.
-                    switch (ShowcaseWidgetOptions.GetAchievementGridSource(instance))
+                    // The collapsed Achievements Grid: every unlocked achievement by default, an
+                    // achievement collection's pins with reorder support, or the Unlock Next
+                    // candidates; a collection limits the other sources to its rows.
+                    result.Collection = ShowcaseCollectionScope.Resolve(settings, instance);
+                    if (ShowsPinsInPinOrder(instance, result.Collection))
                     {
-                        case ShowcaseAchievementGridSource.Pinned:
-                            var gridPins = ShowcasePinService.ResolveAchievementCollection(
-                                settings,
-                                ShowcaseWidgetOptions.GetPinCollectionId(instance));
-                            result.ResolvedPinCollectionId = gridPins?.CollectionId;
-                            result.Achievements = ResolvePinnedAchievements(snapshot, gridPins?.Pins);
-                            result.AchievementRows = ResolvePinRowsCached(snapshot, result.Achievements);
-                            break;
-                        case ShowcaseAchievementGridSource.UnlockNext:
-                            // Uncapped here: the grid's MaxRows applies after its search filter.
-                            result.AchievementRows = ResolveUnlockNext(snapshot, instance, int.MaxValue, now);
-                            break;
-                        default:
-                            result.AchievementRows = ResolveAllAchievements(snapshot);
-                            break;
+                        result.ResolvedPinCollectionId = result.Collection.CollectionId;
+                        result.Achievements = ResolvePinnedAchievements(snapshot, result.Collection.Pins);
+                        result.AchievementRows = ResolvePinRowsCached(snapshot, result.Achievements);
+                        result.HasRows = result.AchievementRows.Count > 0;
+                        break;
                     }
 
+                    if (ShowcaseWidgetOptions.GetAchievementGridSource(instance) == ShowcaseAchievementGridSource.UnlockNext)
+                    {
+                        // Uncapped here: the grid's MaxRows applies after its search filter.
+                        result.AchievementRows = LimitToCollection(ResolveUnlockNext(snapshot, instance, int.MaxValue, now), result.Collection);
+                        result.HasRows = result.AchievementRows.Count > 0;
+                        break;
+                    }
+
+                    result.RowsQuery = CollectionQuery(snapshot, result.Collection);
+                    result.HasRows = snapshot.Unlocks.Any(fact => result.Collection?.ContainsGame(fact.GameId) != false);
                     break;
                 case ShowcaseWidgetKind.GameSummaries:
-                    // The collapsed Game Summaries Grid: the library by default, or the pinned
-                    // collection / Playnite favorites subsets.
+                    // The collapsed Game Summaries Grid: the library by default, or the Playnite
+                    // favorites or Finish Next subsets; a game collection limits them to its games,
+                    // the library in pin order.
+                    result.Collection = ShowcaseCollectionScope.Resolve(settings, instance);
+                    IReadOnlyList<GameSummaryItem> gridGames;
                     switch (ShowcaseWidgetOptions.GetGameGridSource(instance))
                     {
-                        case ShowcaseGameGridSource.Pinned:
-                            var gridGames = ShowcasePinService.ResolveGameCollection(
-                                settings,
-                                ShowcaseWidgetOptions.GetPinCollectionId(instance));
-                            result.ResolvedPinCollectionId = gridGames?.CollectionId;
-                            result.Games = ResolvePinnedGameSummaries(
-                                snapshot?.GameSummaries ?? new List<GameSummaryItem>(),
-                                gridGames?.GameIds);
-                            break;
                         case ShowcaseGameGridSource.PlayniteFavorites:
-                            result.Games = ResolvePlayniteFavorites(snapshot?.GameSummaries);
+                            gridGames = ResolvePlayniteFavorites(snapshot?.GameSummaries);
                             break;
                         case ShowcaseGameGridSource.FinishNext:
-                            result.Games = ResolveFinishNextGames(snapshot?.GameSummaries, instance, now).ToList();
+                            gridGames = ResolveFinishNextGames(snapshot?.GameSummaries, instance, now).ToList();
                             break;
                         default:
-                            result.Games = ResolveGameSummaries(snapshot, instance);
+                            gridGames = ResolveGameSummaries(snapshot, instance);
+                            if (result.Collection != null)
+                            {
+                                result.ResolvedPinCollectionId = result.Collection.CollectionId;
+                                gridGames = ResolvePinnedGameSummaries(gridGames, result.Collection.GameIds);
+                            }
+
                             break;
                     }
 
+                    result.Games = LimitToCollection(gridGames, result.Collection);
+                    break;
+                case ShowcaseWidgetKind.Pie:
+                    result.Collection = ShowcaseCollectionScope.Resolve(settings, instance);
                     break;
                 case ShowcaseWidgetKind.ActivityCalendar:
-                    result.ActivityCalendar = GetActivityCalendar(snapshot, instance, (now ?? DateTime.Now).Date);
+                    result.ActivityCalendar = GetActivityCalendar(
+                        snapshot,
+                        instance,
+                        (now ?? DateTime.Now).Date,
+                        trimCalendarToUnlocks);
                     break;
                 case ShowcaseWidgetKind.Scores:
                     result.ScoreHistory = GetScoreHistory(snapshot, instance, (now ?? DateTime.Now).Date);
@@ -335,6 +527,11 @@ namespace PlayniteAchievements.Services.Showcase
                     // TimeWindow the options hold), so the projection hands over the per-day
                     // counts unwindowed rather than clipping them a second time here.
                     result.Timeline = NormalizeDailyCounts(snapshot);
+                    // Built per call rather than cached on the snapshot, so a platform recolor
+                    // reaches the segments on the next rebuild.
+                    result.TimelineByPlatform = ShowcaseTimelineOptions.GetSplit(instance) == ShowcaseTimelineSplit.Platform
+                        ? TimelinePlatformSeries.FromSnapshot(snapshot)
+                        : null;
                     break;
             }
 
@@ -377,13 +574,17 @@ namespace PlayniteAchievements.Services.Showcase
         private static ShowcaseActivityCalendar GetActivityCalendar(
             OverviewDataSnapshot snapshot,
             ShowcaseWidgetInstanceSettings instance,
-            DateTime endDate)
+            DateTime endDate,
+            bool trimToUnlocks)
         {
             var cache = DerivedCache.GetOrCreateValue(snapshot);
-            var key = WindowKey(ShowcaseTimelineOptions.GetWindow(instance), endDate);
+            var firstDayOfWeek = FormattingCulture.Current.DateTimeFormat.FirstDayOfWeek;
+            var key = WindowKey(ShowcaseTimelineOptions.GetWindow(instance), endDate)
+                + (trimToUnlocks ? "|trim" : string.Empty)
+                + "|" + (int)firstDayOfWeek;
             if (!cache.ActivityCalendars.TryGetValue(key, out var calendar))
             {
-                calendar = BuildActivityCalendar(snapshot, instance, endDate);
+                calendar = BuildActivityCalendar(snapshot, instance, endDate, trimToUnlocks, firstDayOfWeek);
                 cache.ActivityCalendars[key] = calendar;
             }
 
@@ -426,13 +627,44 @@ namespace PlayniteAchievements.Services.Showcase
             }
         }
 
+        /// <summary>The statistics that count games; a single counted game makes them trivial.</summary>
+        public static readonly IReadOnlyCollection<string> GameCountStatisticKeys = new HashSet<string>(
+            new[] { "trackedGames", "playedGames", "completedGames" },
+            StringComparer.Ordinal);
+
+        /// <summary>
+        /// The statistics a Statistics widget shows: the chosen keys in the chosen order, or every
+        /// statistic when <paramref name="chosenKeys"/> is null, less the game counts while it
+        /// counts a single game.
+        /// </summary>
+        public static IReadOnlyList<ShowcaseStatistic> SelectStatistics(
+            IReadOnlyList<ShowcaseStatistic> all,
+            IReadOnlyList<string> chosenKeys,
+            int gameCount)
+        {
+            IEnumerable<ShowcaseStatistic> items = (all ?? Array.Empty<ShowcaseStatistic>()).Where(item => item != null);
+            if (chosenKeys != null)
+            {
+                var byKey = items.Where(item => item.Key != null)
+                    .GroupBy(item => item.Key, StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+                items = chosenKeys.Where(byKey.ContainsKey).Select(key => byKey[key]);
+            }
+
+            if (gameCount == 1)
+            {
+                items = items.Where(item => item.Key == null || !GameCountStatisticKeys.Contains(item.Key));
+            }
+
+            return items.ToList();
+        }
+
         public static IReadOnlyList<ShowcaseStatistic> BuildStatistics(
             OverviewDataSnapshot snapshot,
             DateTime now)
         {
             snapshot = snapshot ?? new OverviewDataSnapshot();
             var summaries = snapshot.GameSummaries ?? new List<GameSummaryItem>();
-            var achievements = snapshot.Achievements ?? new List<AchievementDisplayItem>();
             var counts = snapshot.GlobalUnlockCountsByDate ?? new Dictionary<DateTime, int>();
 
             // One pass over the day counts: the library can hold years of them and this runs for
@@ -457,20 +689,10 @@ namespace PlayniteAchievements.Services.Showcase
                 }
             }
 
-            // One pass over the achievements, accumulating instead of materializing the
-            // ~tens of thousands of rarity percentages just to average them.
-            var rarityCount = 0;
-            var raritySum = 0d;
-            foreach (var item in achievements)
-            {
-                if (item?.Unlocked == true && item.GlobalPercentUnlocked.HasValue)
-                {
-                    rarityCount++;
-                    raritySum += item.GlobalPercentUnlocked.Value;
-                }
-            }
+            var rarityCount = snapshot.Unlocks.Sum(fact => fact.PercentCount);
+            var raritySum = snapshot.Unlocks.Sum(fact => fact.PercentSum);
 
-            CalculateStreaks(counts, now.Date, out var currentStreak, out var longestStreak);
+            UnlockStreaks.Calculate(counts, now.Date, out var currentStreak, out var longestStreak);
 
             var playedGames = 0;
             var totalPlaytime = 0d;
@@ -492,8 +714,9 @@ namespace PlayniteAchievements.Services.Showcase
             return new List<ShowcaseStatistic>
             {
                 Stat("unlocked", "LOCPlayAch_Common_Unlocked", snapshot.TotalUnlocked),
+                Stat("points", "LOCPlayAch_Column_Points", summaries.Sum(game => (double)(game?.Points ?? 0))),
                 Stat("locked", "LOCPlayAch_Common_Locked", snapshot.TotalLocked),
-                Stat("completion", "LOCPlayAch_Showcase_Stat_Completion", snapshot.GlobalProgressionPercent),
+                Stat("completion", "LOCPlayAch_ManageAchievements_Overview_Completion", snapshot.GlobalProgressionPercent),
                 Stat("trackedGames", "LOCPlayAch_Showcase_Stat_TrackedGames", snapshot.TotalGames),
                 Stat("playedGames", "LOCPlayAch_Showcase_Stat_PlayedGames", playedGames),
                 Stat("completedGames", "LOCPlayAch_Showcase_Stat_CompletedGames", snapshot.Completions),
@@ -537,41 +760,48 @@ namespace PlayniteAchievements.Services.Showcase
             }
             else
             {
-                entries = summaries
-                    .Where(game => game != null && game.Points > 0)
-                    .GroupBy(
-                        game => string.IsNullOrWhiteSpace(game.ProviderKey)
-                            ? "Unknown"
-                            : game.ProviderKey,
-                        StringComparer.OrdinalIgnoreCase)
-                    .Select(group => new ShowcaseChartEntry
-                    {
-                        Key = group.Key,
-                        LabelKey = string.Equals(
-                            group.Key,
-                            "Unknown",
-                            StringComparison.OrdinalIgnoreCase)
-                            ? "LOCPlayAch_Showcase_UnknownProvider"
-                            : null,
-                        Label = group.Select(game => game.Provider)
-                            .FirstOrDefault(label => !string.IsNullOrWhiteSpace(label)) ?? group.Key,
-                        Value = group.Sum(game => (double)game.Points)
-                    });
+                entries = SumPointsByProvider(summaries);
             }
 
             return ApplyTopN(entries, topN);
+        }
+
+        /// <summary>
+        /// Earned points summed per platform, one entry per provider key with any points. Games
+        /// without a provider key fall under "Unknown". Unordered: callers sort.
+        /// </summary>
+        public static IEnumerable<ShowcaseChartEntry> SumPointsByProvider(IEnumerable<GameSummaryItem> summaries)
+        {
+            return (summaries ?? Enumerable.Empty<GameSummaryItem>())
+                .Where(game => game != null && game.Points > 0)
+                .GroupBy(
+                    game => string.IsNullOrWhiteSpace(game.ProviderKey)
+                        ? "Unknown"
+                        : game.ProviderKey,
+                    StringComparer.OrdinalIgnoreCase)
+                .Select(group => new ShowcaseChartEntry
+                {
+                    Key = group.Key,
+                    LabelKey = string.Equals(
+                        group.Key,
+                        "Unknown",
+                        StringComparison.OrdinalIgnoreCase)
+                        ? "LOCPlayAch_Showcase_UnknownProvider"
+                        : null,
+                    Label = group.Select(game => game.Provider)
+                        .FirstOrDefault(label => !string.IsNullOrWhiteSpace(label)) ?? group.Key,
+                    Value = group.Sum(game => (double)game.Points)
+                });
         }
 
         public static IReadOnlyList<ShowcaseAchievementItem> ResolvePinnedAchievements(
             OverviewDataSnapshot snapshot,
             IEnumerable<PinnedAchievementReference> pins)
         {
-            var achievements = snapshot?.Achievements ?? new List<AchievementDisplayItem>();
+            var achievements = snapshot?.PinnedRows ?? Array.Empty<AchievementDisplayItem>();
 
-            // Index by (game id, case-insensitive api name) so each pin resolves in O(1)
-            // instead of scanning every achievement. The first entry wins on a key collision,
-            // mirroring the prior FirstOrDefault; achievements without a Playnite game id cannot
-            // match a pinned reference and are skipped.
+            // Index by (game id, case-insensitive api name). The first entry wins on a key
+            // collision; achievements without a Playnite game id cannot match a pin.
             var lookup = new Dictionary<(Guid, string), AchievementDisplayItem>();
             foreach (var item in achievements)
             {
@@ -596,6 +826,45 @@ namespace PlayniteAchievements.Services.Showcase
                 })
                 .ToList();
         }
+
+        // An achievement collection on the source that lists everything (the grid's All, the
+        // mosaic's Recent) shows the collection itself: its pins in pin order, reorderable.
+        private static bool ShowsPinsInPinOrder(
+            ShowcaseWidgetInstanceSettings instance,
+            ShowcaseCollectionScope collection)
+        {
+            if (collection?.Type != ShowcaseCollectionType.Achievements)
+            {
+                return false;
+            }
+
+            return instance.Kind == ShowcaseWidgetKind.IconMosaic
+                ? ShowcaseWidgetOptions.GetMosaicSource(instance) == ShowcaseMosaicSource.All
+                : ShowcaseWidgetOptions.GetAchievementGridSource(instance) == ShowcaseAchievementGridSource.All;
+        }
+
+        // The game mosaic's All source with a game collection shows its games in pin order.
+        private static bool ShowsGameCollectionInPinOrder(
+            ShowcaseWidgetInstanceSettings instance,
+            ShowcaseCollectionScope collection) =>
+            collection?.Type == ShowcaseCollectionType.Games &&
+            ShowcaseWidgetOptions.GetGameMosaicSource(instance) == ShowcaseGameMosaicSource.All;
+
+        private static IReadOnlyList<AchievementDisplayItem> LimitToCollection(
+            IReadOnlyList<AchievementDisplayItem> rows,
+            ShowcaseCollectionScope collection) =>
+            collection == null
+                ? rows
+                : (rows ?? Array.Empty<AchievementDisplayItem>()).Where(collection.ContainsAchievement).ToList();
+
+        private static IReadOnlyList<GameSummaryItem> LimitToCollection(
+            IReadOnlyList<GameSummaryItem> games,
+            ShowcaseCollectionScope collection) =>
+            collection == null
+                ? games
+                : (games ?? Array.Empty<GameSummaryItem>())
+                    .Where(game => collection.ContainsGame(game?.PlayniteGameId))
+                    .ToList();
 
         /// <summary>Pinned games in pin order; unknown ids are skipped.</summary>
         private static IReadOnlyList<GameSummaryItem> ResolvePinnedGameSummaries(
@@ -686,32 +955,13 @@ namespace PlayniteAchievements.Services.Showcase
             return row;
         }
 
-        /// <summary>
-        /// Every unlocked achievement in the snapshot, newest unlock first, so the grid's Default
-        /// sort reads as newest unlocks. The snapshot also carries locked pinned goals (hydrated for
-        /// the pinned widgets); they stay out of this source, where they read as spoiler-covered
-        /// rows among the unlocks. Cached per snapshot because the full library is sorted once, not
-        /// per dashboard rebuild; the MaxRows cap applies in the widget view model after its search
-        /// filter.
-        /// </summary>
-        public static IReadOnlyList<AchievementDisplayItem> ResolveAllAchievements(
-            OverviewDataSnapshot snapshot)
+        /// <summary>The snapshot's unlocks within a game collection; the snapshot's own while there is none.</summary>
+        internal static Database.AchievementQuery CollectionQuery(
+            OverviewDataSnapshot snapshot,
+            ShowcaseCollectionScope collection)
         {
-            if (snapshot == null)
-            {
-                return new List<AchievementDisplayItem>();
-            }
-
-            var cache = DerivedCache.GetOrCreateValue(snapshot);
-            if (cache.AllAchievementRows == null)
-            {
-                cache.AllAchievementRows = (snapshot.Achievements ?? new List<AchievementDisplayItem>())
-                    .Where(item => item != null && item.Unlocked)
-                    .OrderByDescending(item => item.UnlockTimeUtc ?? DateTime.MinValue)
-                    .ToList();
-            }
-
-            return cache.AllAchievementRows;
+            var query = snapshot.UnlockQuery();
+            return collection == null ? query : query.ForGames(query.GameIds.Where(id => collection.ContainsGame(id)));
         }
 
         /// <summary>
@@ -800,22 +1050,7 @@ namespace PlayniteAchievements.Services.Showcase
             var games = (snapshot?.GameSummaries ?? new List<GameSummaryItem>())
                 .Where(game => game != null);
 
-            // Per-widget scope: which games qualify by played/unplayed activity.
-            var activityScope = ShowcaseWidgetOptions.GetGameActivityScope(instance);
-            if (activityScope != GameActivityScope.All && activityScope != GameActivityScope.None)
-            {
-                games = OverviewGameSummaryFilters.ApplyActivityAndProgressFilters(
-                    games,
-                    activityScope,
-                    GameProgressScope.None);
-            }
-
-            if (ShowcaseWidgetOptions.GetHideCompleted(instance))
-            {
-                games = games.Where(game => !game.IsCompleted);
-            }
-
-            // Sorting and the MaxRows cap apply in the widget view model (alongside its
+            // Progress and activity are the control bar's filters. Sorting and the MaxRows cap apply in the widget view model (alongside its
             // control-bar filters), so editing those options re-orders one widget's rows
             // instead of re-projecting the whole dashboard.
             return games.ToList();
@@ -839,21 +1074,10 @@ namespace PlayniteAchievements.Services.Showcase
             int count)
         {
             var summaries = snapshot?.GameSummaries ?? new List<GameSummaryItem>();
+            var collection = ShowcaseCollectionScope.Resolve(settings, instance);
             IEnumerable<GameSummaryItem> games;
             switch (ShowcaseWidgetOptions.GetGameMosaicSource(instance))
             {
-                case ShowcaseGameMosaicSource.All:
-                    games = summaries
-                        .Where(game => game != null)
-                        .OrderByDescending(game => game.LastUnlockUtc ?? DateTime.MinValue);
-                    break;
-                case ShowcaseGameMosaicSource.Pinned:
-                    games = ResolvePinnedGameSummaries(
-                        summaries,
-                        ShowcasePinService.ResolveGameCollection(
-                            settings,
-                            ShowcaseWidgetOptions.GetPinCollectionId(instance))?.GameIds);
-                    break;
                 case ShowcaseGameMosaicSource.PlayniteFavorites:
                     games = summaries
                         .Where(game => game?.IsFavorite == true)
@@ -863,27 +1087,58 @@ namespace PlayniteAchievements.Services.Showcase
                     games = ResolveFinishNextGames(summaries, instance);
                     break;
                 default:
-                    games = summaries
-                        .Where(game => game?.IsCompleted == true)
-                        .OrderByDescending(game => game.LastUnlockUtc ?? DateTime.MinValue);
+                    games = ShowsGameCollectionInPinOrder(instance, collection)
+                        ? ResolvePinnedGameSummaries(summaries, collection.GameIds)
+                        : summaries
+                            .Where(game => game != null)
+                            .OrderByDescending(game => game.LastUnlockUtc ?? DateTime.MinValue);
                     break;
+            }
+
+            if (collection != null)
+            {
+                games = games.Where(game => collection.ContainsGame(game?.PlayniteGameId));
             }
 
             return games.Take(count).ToList();
         }
 
+        /// <param name="trimToUnlocks">
+        /// Narrows the window to the days from the first unlock in it to the last, for a calendar
+        /// following a selection (the overview's mini-showcase) whose span is what matters, not
+        /// the run up to today.
+        /// </param>
+        /// <param name="firstDayOfWeek">
+        /// The weekday week columns start on; null follows the formatting culture, so a locale
+        /// whose weeks start on Monday gets Monday-first columns.
+        /// </param>
         public static ShowcaseActivityCalendar BuildActivityCalendar(
             OverviewDataSnapshot snapshot,
             ShowcaseWidgetInstanceSettings instance,
-            DateTime endDate)
+            DateTime endDate,
+            bool trimToUnlocks = false,
+            DayOfWeek? firstDayOfWeek = null)
         {
+            var weekStart = firstDayOfWeek ?? FormattingCulture.Current.DateTimeFormat.FirstDayOfWeek;
             var counts = NormalizeDailyCounts(snapshot);
             var range = ResolveDayRange(instance, endDate.Date, counts);
             var start = range.Start;
             // A custom window with a fixed end stops the calendar there rather than at today.
             endDate = range.End;
-            // Weeks render as Sunday-first columns, so the window starts on a Sunday.
-            while (start.DayOfWeek != DayOfWeek.Sunday)
+            if (trimToUnlocks)
+            {
+                var active = counts
+                    .Where(pair => pair.Value > 0 && pair.Key >= start && pair.Key <= endDate)
+                    .Select(pair => pair.Key)
+                    .ToList();
+                if (active.Count > 0)
+                {
+                    start = active.Min();
+                    endDate = active.Max();
+                }
+            }
+            // Weeks render as columns starting on weekStart, so the window starts on that weekday.
+            while (start.DayOfWeek != weekStart)
             {
                 start = start.AddDays(-1);
             }
@@ -892,19 +1147,12 @@ namespace PlayniteAchievements.Services.Showcase
             var max = 0;
             var total = 0;
             var activeDays = 0;
-            var unlocksByDay = GetUnlocksByDay(snapshot);
             foreach (var day in EnumerateDailyWindow(start, endDate, counts))
             {
                 max = Math.Max(max, day.Count);
                 total += day.Count;
-                IReadOnlyList<AchievementDisplayItem> unlocks = null;
-                if (day.Count > 0)
-                {
-                    activeDays++;
-                    unlocksByDay.TryGetValue(day.Date, out unlocks);
-                }
-
-                days.Add(new ShowcaseActivityDay { Date = day.Date, Count = day.Count, Unlocks = unlocks });
+                activeDays += day.Count > 0 ? 1 : 0;
+                days.Add(new ShowcaseActivityDay { Date = day.Date, Count = day.Count });
             }
 
             var activeCounts = days
@@ -928,62 +1176,13 @@ namespace PlayniteAchievements.Services.Showcase
             return new ShowcaseActivityCalendar
             {
                 Days = days,
+                FirstDayOfWeek = weekStart,
                 StartDate = start,
                 EndDate = endDate,
                 MaxCount = max,
                 TotalCount = total,
                 ActiveDayCount = activeDays
             };
-        }
-
-        /// <summary>
-        /// The snapshot's unlocked rows grouped by local unlock day, folded once per snapshot the
-        /// way the score deltas are. A calendar cell hands its day's list to the day popup, so the
-        /// lists hold the snapshot's own row instances and die with the snapshot; undated unlocks
-        /// have no day and are left out, matching the day counts.
-        /// </summary>
-        private static Dictionary<DateTime, IReadOnlyList<AchievementDisplayItem>> GetUnlocksByDay(
-            OverviewDataSnapshot snapshot)
-        {
-            if (snapshot == null)
-            {
-                return new Dictionary<DateTime, IReadOnlyList<AchievementDisplayItem>>();
-            }
-
-            var cache = DerivedCache.GetOrCreateValue(snapshot);
-            if (cache.UnlocksByDay != null)
-            {
-                return cache.UnlocksByDay;
-            }
-
-            var grouped = new Dictionary<DateTime, List<AchievementDisplayItem>>();
-            foreach (var item in snapshot.Achievements ?? new List<AchievementDisplayItem>())
-            {
-                if (item?.Unlocked != true || !item.UnlockTimeUtc.HasValue)
-                {
-                    continue;
-                }
-
-                var day = UnlockDayCounts.DayOf(item.UnlockTimeUtc.Value);
-                if (!grouped.TryGetValue(day, out var rows))
-                {
-                    rows = new List<AchievementDisplayItem>();
-                    grouped[day] = rows;
-                }
-
-                rows.Add(item);
-            }
-
-            var index = new Dictionary<DateTime, IReadOnlyList<AchievementDisplayItem>>(grouped.Count);
-            foreach (var pair in grouped)
-            {
-                // Chronological within the day, so the list reads as the day's activity.
-                pair.Value.Sort((left, right) => left.UnlockTimeUtc.Value.CompareTo(right.UnlockTimeUtc.Value));
-                index[pair.Key] = pair.Value;
-            }
-
-            cache.UnlocksByDay = index;
-            return index;
         }
 
         /// <summary>
@@ -1028,15 +1227,55 @@ namespace PlayniteAchievements.Services.Showcase
         {
             public readonly Dictionary<DateTime, int> Collection = new Dictionary<DateTime, int>();
             public readonly Dictionary<DateTime, int> Prestige = new Dictionary<DateTime, int>();
+            public readonly Dictionary<string, Dictionary<DateTime, int>> Points =
+                new Dictionary<string, Dictionary<DateTime, int>>(StringComparer.OrdinalIgnoreCase);
+            public readonly Dictionary<string, int> PointsBaseline =
+                new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             public int BaselineCollection;
             public int BaselinePrestige;
             public bool SawUnlocked;
+
+            public void AddPoints(string family, DateTime day, int points)
+            {
+                if (!Points.TryGetValue(family, out var daily))
+                {
+                    daily = new Dictionary<DateTime, int>();
+                    Points[family] = daily;
+                }
+
+                daily.TryGetValue(day, out var earned);
+                daily[day] = earned + points;
+            }
+
+            public void AddPointsBaseline(string family, int points)
+            {
+                PointsBaseline.TryGetValue(family, out var baseline);
+                PointsBaseline[family] = baseline + points;
+            }
         }
 
         /// <summary>
-        /// Per-day score earned, folded out of the achievement list once per snapshot. This is the
-        /// only step that scales with the library, so changing a chart's range re-windows these
-        /// deltas instead of rescanning every achievement.
+        /// The points family per game, from the game summary, which already folds in the game's
+        /// override and its effective platform key. A game whose points count toward no card maps
+        /// to null.
+        /// </summary>
+        private static Dictionary<Guid, string> BuildPointsFamiliesByGame(OverviewDataSnapshot snapshot)
+        {
+            var families = new Dictionary<Guid, string>();
+            foreach (var game in snapshot?.GameSummaries ?? new List<GameSummaryItem>())
+            {
+                if (game?.PlayniteGameId.HasValue == true)
+                {
+                    families[game.PlayniteGameId.Value] = game.PointsFamily;
+                }
+            }
+
+            return families;
+        }
+
+        /// <summary>
+        /// Per-day score earned, folded out of the snapshot's unlocks once per snapshot, so changing
+        /// a chart's range re-windows these deltas.
         /// </summary>
         private static DailyScoreDeltas GetDailyScoreDeltas(OverviewDataSnapshot snapshot)
         {
@@ -1052,28 +1291,32 @@ namespace PlayniteAchievements.Services.Showcase
             }
 
             var deltas = new DailyScoreDeltas();
-            // Single pass over the full achievement list - materializing the unlocked subset
-            // would allocate a list the size of the user's whole unlock history.
-            foreach (var item in snapshot.Achievements ?? new List<AchievementDisplayItem>())
+            var familiesByGame = BuildPointsFamiliesByGame(snapshot);
+            foreach (var fact in snapshot.Unlocks)
             {
-                if (item?.Unlocked != true)
-                {
-                    continue;
-                }
-
                 deltas.SawUnlocked = true;
-                if (item.UnlockTimeUtc.HasValue)
+                familiesByGame.TryGetValue(fact.GameId, out var family);
+                // Softcore unlocks are left out of the platform points, as in the points totals.
+                var platformPoints = family != null ? fact.PlatformScorePoints : 0;
+                if (fact.Day is DateTime day)
                 {
-                    var day = UnlockDayCounts.DayOf(item.UnlockTimeUtc.Value);
                     deltas.Collection.TryGetValue(day, out var collection);
-                    deltas.Collection[day] = collection + item.CollectionScore;
+                    deltas.Collection[day] = collection + fact.CollectionScore;
                     deltas.Prestige.TryGetValue(day, out var prestige);
-                    deltas.Prestige[day] = prestige + item.PrestigeScore;
+                    deltas.Prestige[day] = prestige + fact.PrestigeScore;
+                    if (platformPoints > 0)
+                    {
+                        deltas.AddPoints(family, day, platformPoints);
+                    }
                 }
                 else
                 {
-                    deltas.BaselineCollection += item.CollectionScore;
-                    deltas.BaselinePrestige += item.PrestigeScore;
+                    deltas.BaselineCollection += fact.CollectionScore;
+                    deltas.BaselinePrestige += fact.PrestigeScore;
+                    if (platformPoints > 0)
+                    {
+                        deltas.AddPointsBaseline(family, platformPoints);
+                    }
                 }
             }
 
@@ -1111,6 +1354,16 @@ namespace PlayniteAchievements.Services.Showcase
                 dailyCollection.Where(pair => pair.Key < start).Sum(pair => pair.Value);
             var cumulativePrestige = deltas.BaselinePrestige +
                 dailyPrestige.Where(pair => pair.Key < start).Sum(pair => pair.Value);
+            var cumulativePoints = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var family in deltas.Points.Keys
+                .Concat(deltas.PointsBaseline.Keys)
+                .Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                deltas.PointsBaseline.TryGetValue(family, out var baseline);
+                cumulativePoints[family] = baseline + (deltas.Points.TryGetValue(family, out var daily)
+                    ? daily.Where(pair => pair.Key < start).Sum(pair => pair.Value)
+                    : 0);
+            }
 
             var rangeDays = Math.Max(1, (endDate - start).Days + 1);
             // The chart is a couple of hundred pixels wide at most, and a hoverable LiveCharts
@@ -1127,13 +1380,22 @@ namespace PlayniteAchievements.Services.Showcase
                     cumulativePrestige += prestige;
                 }
 
+                foreach (var family in deltas.Points)
+                {
+                    if (family.Value.TryGetValue(day.Date, out var earned))
+                    {
+                        cumulativePoints[family.Key] += earned;
+                    }
+                }
+
                 if (offset % step == 0 || offset == rangeDays - 1)
                 {
                     points.Add(new ShowcaseScorePoint
                     {
                         Date = day.Date,
                         CollectionScore = cumulativeCollection,
-                        PrestigeScore = cumulativePrestige
+                        PrestigeScore = cumulativePrestige,
+                        PointsByFamily = new Dictionary<string, int>(cumulativePoints, StringComparer.OrdinalIgnoreCase)
                     });
                 }
 
@@ -1162,44 +1424,35 @@ namespace PlayniteAchievements.Services.Showcase
             int count)
         {
             var source = ShowcaseWidgetOptions.GetMosaicSource(instance);
+            var collection = ShowcaseCollectionScope.Resolve(settings, instance);
             IEnumerable<AchievementDisplayItem> achievements;
             switch (source)
             {
-                case ShowcaseMosaicSource.Rarest:
-                    achievements = (snapshot?.Achievements ?? new List<AchievementDisplayItem>())
-                        .Where(item => item?.Unlocked == true)
-                        // Match every established rarity-sorted surface. The resolver keeps
-                        // tier-only achievements in their correct band instead of pushing them
-                        // behind all percentage-backed achievements.
-                        .OrderBy(item => item.RaritySortValue)
-                        .ThenByDescending(item => item.UnlockTimeUtc);
-                    break;
-                case ShowcaseMosaicSource.Capstones:
-                    // Hydration folds a game's manual capstone override into IsCapstone, so the
-                    // flag on the display item is already the effective capstone.
-                    achievements = (snapshot?.Achievements ?? new List<AchievementDisplayItem>())
-                        .Where(item => item?.Unlocked == true && item.IsCapstone)
-                        .OrderByDescending(item => item.UnlockTimeUtc);
-                    break;
                 case ShowcaseMosaicSource.UnlockNext:
                     // Selection, not re-arrangement: the criterion decides which locked
                     // achievements make the cut, so it runs here and the widget's generic sort
-                    // is hidden for this source.
-                    return ResolveUnlockNext(snapshot, instance, count);
-                case ShowcaseMosaicSource.Pinned:
-                    achievements = ResolvePinnedAchievements(
-                            snapshot,
-                            ShowcasePinService.ResolveAchievementCollection(
-                                settings,
-                                ShowcaseWidgetOptions.GetPinCollectionId(instance))?.Pins)
-                        .Where(item => !item.IsMissing)
-                        .Select(item => item.Achievement);
+                    // is hidden for this source. A collection drops the rest of the ranking, so
+                    // the cap applies after it.
+                    if (collection == null)
+                    {
+                        return ResolveUnlockNext(snapshot, instance, count);
+                    }
+
+                    achievements = ResolveUnlockNext(snapshot, instance, int.MaxValue);
                     break;
                 default:
-                    achievements = (snapshot?.RecentAchievements ?? new List<AchievementDisplayItem>())
-                        .Where(item => item != null)
-                        .OrderByDescending(item => item.UnlockTimeUtc);
+                    // The recent unlocks are read by the widget itself (see RowsQuery).
+                    achievements = ShowsPinsInPinOrder(instance, collection)
+                        ? ResolvePinnedAchievements(snapshot, collection.Pins)
+                            .Where(item => !item.IsMissing)
+                            .Select(item => item.Achievement)
+                        : Enumerable.Empty<AchievementDisplayItem>();
                     break;
+            }
+
+            if (collection != null)
+            {
+                achievements = achievements.Where(collection.ContainsAchievement);
             }
 
             return achievements.Take(count).ToList();
@@ -1259,9 +1512,8 @@ namespace PlayniteAchievements.Services.Showcase
         }
 
         /// <summary>
-        /// The snapshot's candidate pool, dropping anything unlocked since it was built (a delta
-        /// tick carries the pool forward rather than rehydrating it) and pairing each row with its
-        /// game summary. Cached per snapshot because it scans the library's unlocked rows once.
+        /// The snapshot's candidate pool, each row paired with its game summary, cached per
+        /// snapshot.
         /// </summary>
         private static IReadOnlyList<UnlockNextCandidate> ResolveUnlockNextPool(
             OverviewDataSnapshot snapshot)
@@ -1271,13 +1523,16 @@ namespace PlayniteAchievements.Services.Showcase
                 return new List<UnlockNextCandidate>();
             }
 
+            // Keyed by the candidate list too: the pool lands on the snapshot after its first
+            // projections, as a new list.
             var cache = DerivedCache.GetOrCreateValue(snapshot);
-            if (cache.UnlockNextPool != null)
+            var candidates = snapshot.UnlockNextCandidates ?? new List<AchievementDisplayItem>();
+            if (cache.UnlockNextPool != null && ReferenceEquals(cache.UnlockNextSource, snapshot.UnlockNextCandidates))
             {
                 return cache.UnlockNextPool;
             }
 
-            var candidates = snapshot.UnlockNextCandidates ?? new List<AchievementDisplayItem>();
+            cache.UnlockNextSource = snapshot.UnlockNextCandidates;
             if (candidates.Count == 0)
             {
                 cache.UnlockNextPool = new List<UnlockNextCandidate>();
@@ -1293,20 +1548,12 @@ namespace PlayniteAchievements.Services.Showcase
                 }
             }
 
-            var unlockedSince = BuildUnlockedKeySet(snapshot, candidates);
             var pool = new List<UnlockNextCandidate>(candidates.Count);
             foreach (var achievement in candidates)
             {
                 if (achievement == null ||
                     achievement.Unlocked ||
                     achievement.PlayniteGameId == null)
-                {
-                    continue;
-                }
-
-                if (unlockedSince.Contains(UnlockNextKey(
-                        achievement.PlayniteGameId.Value,
-                        achievement.ApiName)))
                 {
                     continue;
                 }
@@ -1323,44 +1570,6 @@ namespace PlayniteAchievements.Services.Showcase
             cache.UnlockNextPool = pool;
             return pool;
         }
-
-        /// <summary>
-        /// Keys of pool achievements that the snapshot now reports as unlocked. Built from the
-        /// pool's own keys so the scan over the library's unlocked rows allocates nothing per row.
-        /// </summary>
-        private static HashSet<string> BuildUnlockedKeySet(
-            OverviewDataSnapshot snapshot,
-            IReadOnlyList<AchievementDisplayItem> candidates)
-        {
-            var poolKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var candidate in candidates)
-            {
-                if (candidate?.PlayniteGameId != null)
-                {
-                    poolKeys.Add(UnlockNextKey(candidate.PlayniteGameId.Value, candidate.ApiName));
-                }
-            }
-
-            var unlocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in snapshot.Achievements ?? new List<AchievementDisplayItem>())
-            {
-                if (item?.Unlocked != true || item.PlayniteGameId == null)
-                {
-                    continue;
-                }
-
-                var key = UnlockNextKey(item.PlayniteGameId.Value, item.ApiName);
-                if (poolKeys.Contains(key))
-                {
-                    unlocked.Add(key);
-                }
-            }
-
-            return unlocked;
-        }
-
-        private static string UnlockNextKey(Guid gameId, string apiName) =>
-            gameId.ToString("N") + "|" + (apiName ?? string.Empty);
 
         /// <summary>
         /// One ranked list across every game. Easiest leads with the most commonly earned;
@@ -1430,41 +1639,10 @@ namespace PlayniteAchievements.Services.Showcase
             result.Add(new ShowcaseChartEntry
             {
                 Key = "Other",
-                LabelKey = "LOCPlayAch_Showcase_Other",
+                LabelKey = "LOCPlayAch_Common_Other",
                 Value = ordered.Skip(topN).Sum(entry => entry.Value)
             });
             return result;
-        }
-
-        private static void CalculateStreaks(
-            IDictionary<DateTime, int> counts,
-            DateTime today,
-            out int current,
-            out int longest)
-        {
-            var dates = new HashSet<DateTime>(
-                (counts ?? new Dictionary<DateTime, int>())
-                    .Where(pair => pair.Value > 0)
-                    .Select(pair => pair.Key.Date));
-            longest = 0;
-            var running = 0;
-            DateTime? previous = null;
-            foreach (var date in dates.OrderBy(date => date))
-            {
-                running = previous.HasValue && date == previous.Value.AddDays(1)
-                    ? running + 1
-                    : 1;
-                longest = Math.Max(longest, running);
-                previous = date;
-            }
-
-            current = 0;
-            var cursor = dates.Contains(today) ? today : today.AddDays(-1);
-            while (dates.Contains(cursor))
-            {
-                current++;
-                cursor = cursor.AddDays(-1);
-            }
         }
 
         private static ShowcaseStatistic Stat(

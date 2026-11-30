@@ -1,7 +1,8 @@
-<UserControl x:Class="PlayniteAchievements.Views.Settings.General.HotkeySettingsSection"
+﻿<UserControl x:Class="PlayniteAchievements.Views.Settings.General.HotkeySettingsSection"
              x:Name="HotkeySettingsSectionRoot"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:helpers="clr-namespace:PlayniteAchievements.Views.Helpers"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:controls="clr-namespace:PlayniteAchievements.Views.Controls"
@@ -11,19 +12,20 @@
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/SettingsScopedControlStyles.xaml"/>
+                <helpers:SharedResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/SettingsScopedControlStyles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto"
                   HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="20">
+        <StackPanel Margin="20" Grid.IsSharedSizeScope="True">
 
             <!-- ================== HOTKEYS ================== -->
             <Border Style="{StaticResource SectionBorderStyle}">
-                <StackPanel Grid.IsSharedSizeScope="True">
+                <StackPanel>
                     <TextBlock Text="{DynamicResource LOCPlayAch_Hotkeys_Title}"
                                Style="{StaticResource SectionHeaderStyle}"/>
+                    <Border Style="{StaticResource SectionAccentRuleStyle}"/>
 
                     <TextBlock Text="{DynamicResource LOCPlayAch_Hotkeys_Description}"
                                Style="{StaticResource MutedTextStyle}"
@@ -34,14 +36,36 @@
                         <CheckBox IsChecked="{Binding Persisted.EnableAchievementHotkeys}"/>
                     </controls:SettingRow>
 
-                    <!-- Every hotkey row only applies while the master toggle is on, so the whole
-                         group carries the IsEnabled rather than each row. -->
-                    <StackPanel Margin="{StaticResource PlayAch.Thickness.SettingRow.Indent}"
-                                IsEnabled="{Binding Persisted.EnableAchievementHotkeys}"
-                                Grid.IsSharedSizeScope="True">
+                    <controls:SettingRow Label="{DynamicResource LOCPlayAch_Hotkeys_EnableController}"
+                                         Hint="{DynamicResource LOCPlayAch_Hotkeys_ControllerHelp}">
+                        <CheckBox IsChecked="{Binding Persisted.EnableControllerHotkeys}"/>
+                    </controls:SettingRow>
+
+                    <!-- Each action row holds a keyboard and a controller capture button. Each button
+                         follows its own master toggle; the per-action checkbox covers both. -->
+                    <StackPanel Margin="{StaticResource PlayAch.Thickness.SettingRow.Indent}">
                         <controls:SettingRow Label="{DynamicResource LOCPlayAch_Hotkeys_EnableGlobal}"
                                              Hint="{DynamicResource LOCPlayAch_Hotkeys_GlobalHelp}">
                             <CheckBox IsChecked="{Binding Persisted.EnableGlobalAchievementHotkeys}"/>
+                        </controls:SettingRow>
+
+                        <!-- Column headers for the capture buttons below. The hidden CheckBox reserves
+                             the same width as each row's enable checkbox so the headers line up. -->
+                        <controls:SettingRow Margin="{StaticResource PlayAch.Thickness.Bottom.Sm}">
+                            <StackPanel Orientation="Horizontal">
+                                <CheckBox Visibility="Hidden"
+                                          VerticalAlignment="Center"
+                                          Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <TextBlock Text="{DynamicResource LOCPlayAch_Hotkeys_KeyboardColumn}"
+                                           Style="{StaticResource MutedTextStyle}"
+                                           Width="150"
+                                           TextAlignment="Center"
+                                           Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <TextBlock Text="{DynamicResource LOCPlayAch_Hotkeys_ControllerColumn}"
+                                           Style="{StaticResource MutedTextStyle}"
+                                           Width="150"
+                                           TextAlignment="Center"/>
+                            </StackPanel>
                         </controls:SettingRow>
 
                         <controls:SettingRow Label="{DynamicResource LOCPlayAch_Menu_ViewAchievements}">
@@ -49,14 +73,22 @@
                                 <CheckBox IsChecked="{Binding Persisted.EnableViewAchievementsHotkey}"
                                           VerticalAlignment="Center"
                                           Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button x:Name="ViewAchievementsHotkeyCaptureButton"
+                                <Button MinWidth="150" x:Name="ViewAchievementsHotkeyCaptureButton"
                                         Content="{Binding ViewAchievementsHotkeyButtonText, ElementName=HotkeySettingsSectionRoot}"
                                         Click="HotkeyCapture_Click"
                                         CommandParameter="ViewAchievements"
                                         PreviewKeyDown="HotkeyCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableAchievementHotkeys}"
                                         Width="150"
                                         Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button Content="{DynamicResource LOCPlayAch_Button_Reset}"
+                                <Button x:Name="ViewAchievementsControllerCaptureButton"
+                                        Click="ControllerCapture_Click"
+                                        CommandParameter="ViewAchievements"
+                                        PreviewKeyDown="ControllerCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableControllerHotkeys}"
+                                        Width="150"
+                                        Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button Content="{DynamicResource LOCPlayAch_Common_Reset}"
                                         Click="ResetHotkey_Click"
                                         CommandParameter="ViewAchievements"
                                         MinWidth="{StaticResource PlayAch.Size.Button.ResetMinWidth}"/>
@@ -68,14 +100,22 @@
                                 <CheckBox IsChecked="{Binding Persisted.EnableManageAchievementsHotkey}"
                                           VerticalAlignment="Center"
                                           Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button x:Name="ManageAchievementsHotkeyCaptureButton"
+                                <Button MinWidth="150" x:Name="ManageAchievementsHotkeyCaptureButton"
                                         Content="{Binding ManageAchievementsHotkeyButtonText, ElementName=HotkeySettingsSectionRoot}"
                                         Click="HotkeyCapture_Click"
                                         CommandParameter="ManageAchievements"
                                         PreviewKeyDown="HotkeyCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableAchievementHotkeys}"
                                         Width="150"
                                         Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button Content="{DynamicResource LOCPlayAch_Button_Reset}"
+                                <Button x:Name="ManageAchievementsControllerCaptureButton"
+                                        Click="ControllerCapture_Click"
+                                        CommandParameter="ManageAchievements"
+                                        PreviewKeyDown="ControllerCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableControllerHotkeys}"
+                                        Width="150"
+                                        Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button Content="{DynamicResource LOCPlayAch_Common_Reset}"
                                         Click="ResetHotkey_Click"
                                         CommandParameter="ManageAchievements"
                                         MinWidth="{StaticResource PlayAch.Size.Button.ResetMinWidth}"/>
@@ -87,14 +127,22 @@
                                 <CheckBox IsChecked="{Binding Persisted.EnableOverviewHotkey}"
                                           VerticalAlignment="Center"
                                           Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button x:Name="OverviewHotkeyCaptureButton"
+                                <Button MinWidth="150" x:Name="OverviewHotkeyCaptureButton"
                                         Content="{Binding OverviewHotkeyButtonText, ElementName=HotkeySettingsSectionRoot}"
                                         Click="HotkeyCapture_Click"
                                         CommandParameter="Overview"
                                         PreviewKeyDown="HotkeyCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableAchievementHotkeys}"
                                         Width="150"
                                         Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button Content="{DynamicResource LOCPlayAch_Button_Reset}"
+                                <Button x:Name="OverviewControllerCaptureButton"
+                                        Click="ControllerCapture_Click"
+                                        CommandParameter="Overview"
+                                        PreviewKeyDown="ControllerCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableControllerHotkeys}"
+                                        Width="150"
+                                        Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button Content="{DynamicResource LOCPlayAch_Common_Reset}"
                                         Click="ResetHotkey_Click"
                                         CommandParameter="Overview"
                                         MinWidth="{StaticResource PlayAch.Size.Button.ResetMinWidth}"/>
@@ -106,16 +154,78 @@
                                 <CheckBox IsChecked="{Binding Persisted.EnableOpenSettingsHotkey}"
                                           VerticalAlignment="Center"
                                           Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button x:Name="OpenSettingsHotkeyCaptureButton"
+                                <Button MinWidth="150" x:Name="OpenSettingsHotkeyCaptureButton"
                                         Content="{Binding OpenSettingsHotkeyButtonText, ElementName=HotkeySettingsSectionRoot}"
                                         Click="HotkeyCapture_Click"
                                         CommandParameter="OpenSettings"
                                         PreviewKeyDown="HotkeyCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableAchievementHotkeys}"
                                         Width="150"
                                         Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button Content="{DynamicResource LOCPlayAch_Button_Reset}"
+                                <Button x:Name="OpenSettingsControllerCaptureButton"
+                                        Click="ControllerCapture_Click"
+                                        CommandParameter="OpenSettings"
+                                        PreviewKeyDown="ControllerCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableControllerHotkeys}"
+                                        Width="150"
+                                        Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button Content="{DynamicResource LOCPlayAch_Common_Reset}"
                                         Click="ResetHotkey_Click"
                                         CommandParameter="OpenSettings"
+                                        MinWidth="{StaticResource PlayAch.Size.Button.ResetMinWidth}"/>
+                            </StackPanel>
+                        </controls:SettingRow>
+
+                        <controls:SettingRow Label="{DynamicResource LOCPlayAch_Workshop_Title}">
+                            <StackPanel Orientation="Horizontal">
+                                <CheckBox IsChecked="{Binding Persisted.EnableWorkshopHotkey}"
+                                          VerticalAlignment="Center"
+                                          Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button MinWidth="150" x:Name="WorkshopHotkeyCaptureButton"
+                                        Content="{Binding WorkshopHotkeyButtonText, ElementName=HotkeySettingsSectionRoot}"
+                                        Click="HotkeyCapture_Click"
+                                        CommandParameter="Workshop"
+                                        PreviewKeyDown="HotkeyCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableAchievementHotkeys}"
+                                        Width="150"
+                                        Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button x:Name="WorkshopControllerCaptureButton"
+                                        Click="ControllerCapture_Click"
+                                        CommandParameter="Workshop"
+                                        PreviewKeyDown="ControllerCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableControllerHotkeys}"
+                                        Width="150"
+                                        Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button Content="{DynamicResource LOCPlayAch_Common_Reset}"
+                                        Click="ResetHotkey_Click"
+                                        CommandParameter="Workshop"
+                                        MinWidth="{StaticResource PlayAch.Size.Button.ResetMinWidth}"/>
+                            </StackPanel>
+                        </controls:SettingRow>
+
+                        <controls:SettingRow Label="{DynamicResource LOCPlayAch_Menu_AchievementEditor}">
+                            <StackPanel Orientation="Horizontal">
+                                <CheckBox IsChecked="{Binding Persisted.EnableAchievementEditorHotkey}"
+                                          VerticalAlignment="Center"
+                                          Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button x:Name="AchievementEditorHotkeyCaptureButton"
+                                        Content="{Binding AchievementEditorHotkeyButtonText, ElementName=HotkeySettingsSectionRoot}"
+                                        Click="HotkeyCapture_Click"
+                                        CommandParameter="AchievementEditor"
+                                        PreviewKeyDown="HotkeyCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableAchievementHotkeys}"
+                                        Width="150"
+                                        Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button x:Name="AchievementEditorControllerCaptureButton"
+                                        Click="ControllerCapture_Click"
+                                        CommandParameter="AchievementEditor"
+                                        PreviewKeyDown="ControllerCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableControllerHotkeys}"
+                                        Width="150"
+                                        Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button Content="{DynamicResource LOCPlayAch_Common_Reset}"
+                                        Click="ResetHotkey_Click"
+                                        CommandParameter="AchievementEditor"
                                         MinWidth="{StaticResource PlayAch.Size.Button.ResetMinWidth}"/>
                             </StackPanel>
                         </controls:SettingRow>
@@ -126,14 +236,22 @@
                                 <CheckBox IsChecked="{Binding Persisted.EnableCategoryModeHotkey}"
                                           VerticalAlignment="Center"
                                           Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button x:Name="CategoryModeHotkeyCaptureButton"
+                                <Button MinWidth="150" x:Name="CategoryModeHotkeyCaptureButton"
                                         Content="{Binding CategoryModeHotkeyButtonText, ElementName=HotkeySettingsSectionRoot}"
                                         Click="HotkeyCapture_Click"
                                         CommandParameter="CategoryMode"
                                         PreviewKeyDown="HotkeyCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableAchievementHotkeys}"
                                         Width="150"
                                         Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button Content="{DynamicResource LOCPlayAch_Button_Reset}"
+                                <Button x:Name="CategoryModeControllerCaptureButton"
+                                        Click="ControllerCapture_Click"
+                                        CommandParameter="CategoryMode"
+                                        PreviewKeyDown="ControllerCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableControllerHotkeys}"
+                                        Width="150"
+                                        Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button Content="{DynamicResource LOCPlayAch_Common_Reset}"
                                         Click="ResetHotkey_Click"
                                         CommandParameter="CategoryMode"
                                         MinWidth="{StaticResource PlayAch.Size.Button.ResetMinWidth}"/>
@@ -146,14 +264,22 @@
                                 <CheckBox IsChecked="{Binding Persisted.EnableTestUnlockHotkey}"
                                           VerticalAlignment="Center"
                                           Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button x:Name="TestUnlockHotkeyCaptureButton"
+                                <Button MinWidth="150" x:Name="TestUnlockHotkeyCaptureButton"
                                         Content="{Binding TestUnlockHotkeyButtonText, ElementName=HotkeySettingsSectionRoot}"
                                         Click="HotkeyCapture_Click"
                                         CommandParameter="TestUnlock"
                                         PreviewKeyDown="HotkeyCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableAchievementHotkeys}"
                                         Width="150"
                                         Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
-                                <Button Content="{DynamicResource LOCPlayAch_Button_Reset}"
+                                <Button x:Name="TestUnlockControllerCaptureButton"
+                                        Click="ControllerCapture_Click"
+                                        CommandParameter="TestUnlock"
+                                        PreviewKeyDown="ControllerCapture_PreviewKeyDown"
+                                        IsEnabled="{Binding Persisted.EnableControllerHotkeys}"
+                                        Width="150"
+                                        Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
+                                <Button Content="{DynamicResource LOCPlayAch_Common_Reset}"
                                         Click="ResetHotkey_Click"
                                         CommandParameter="TestUnlock"
                                         MinWidth="{StaticResource PlayAch.Size.Button.ResetMinWidth}"/>

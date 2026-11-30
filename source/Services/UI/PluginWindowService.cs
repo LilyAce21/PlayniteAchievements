@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -20,7 +21,6 @@ using PlayniteAchievements.Services.Cache;
 using PlayniteAchievements.Services.Captures;
 using PlayniteAchievements.Services.Images;
 using PlayniteAchievements.Services.GameCustomData;
-using PlayniteAchievements.Services.Library;
 using PlayniteAchievements.Services.Logging;
 using PlayniteAchievements.Services.Friends;
 using PlayniteAchievements.Services.Refresh;
@@ -31,6 +31,9 @@ using PlayniteAchievements.Views;
 using PlayniteAchievements.Views.Dialogs;
 using PlayniteAchievements.Views.Helpers;
 using PlayniteAchievements.Views.ManageAchievements;
+using PlayniteAchievements.Views.Settings.Notifications;
+using Newtonsoft.Json.Linq;
+using PlayniteAchievements.Services.UI.Controller;
 
 namespace PlayniteAchievements.Services.UI
 {
@@ -62,10 +65,7 @@ namespace PlayniteAchievements.Services.UI
         private readonly Action _persistSettingsForUi;
         private readonly AchievementOverridesService _achievementOverridesService;
         private readonly AchievementDataService _achievementDataService;
-        private readonly LibraryProjectionService _libraryProjectionService;
         private readonly GameCustomDataStore _gameCustomDataStore;
-        private readonly FriendsOverviewDataCoordinator _friendsOverviewDataCoordinator;
-        private readonly FriendGameAchievementsDataCoordinator _friendGameAchievementsDataCoordinator;
         private readonly Func<Widgets.WidgetDataCoordinator> _widgetCoordinatorAccessor;
         private readonly PlayniteAchievementsSettings _settings;
         private readonly ManualSourceRegistry _manualSourceRegistry;
@@ -85,14 +85,11 @@ namespace PlayniteAchievements.Services.UI
             Action persistSettingsForUi,
             AchievementOverridesService achievementOverridesService,
             AchievementDataService achievementDataService,
-            LibraryProjectionService libraryProjectionService,
             GameCustomDataStore gameCustomDataStore,
             PlayniteAchievementsSettings settings,
             ManualSourceRegistry manualSourceRegistry,
             Action ensureAchievementResourcesLoaded,
             FullscreenControllerNavigationService fullscreenControllerNavigationService,
-            FriendsOverviewDataCoordinator friendsOverviewDataCoordinator = null,
-            FriendGameAchievementsDataCoordinator friendGameAchievementsDataCoordinator = null,
             Func<Widgets.WidgetDataCoordinator> widgetCoordinatorAccessor = null)
         {
             _api = api;
@@ -103,10 +100,7 @@ namespace PlayniteAchievements.Services.UI
             _persistSettingsForUi = persistSettingsForUi ?? throw new ArgumentNullException(nameof(persistSettingsForUi));
             _achievementOverridesService = achievementOverridesService;
             _achievementDataService = achievementDataService ?? throw new ArgumentNullException(nameof(achievementDataService));
-            _libraryProjectionService = libraryProjectionService;
             _gameCustomDataStore = gameCustomDataStore;
-            _friendsOverviewDataCoordinator = friendsOverviewDataCoordinator;
-            _friendGameAchievementsDataCoordinator = friendGameAchievementsDataCoordinator;
             _widgetCoordinatorAccessor = widgetCoordinatorAccessor;
             _settings = settings;
             _manualSourceRegistry = manualSourceRegistry ?? throw new ArgumentNullException(nameof(manualSourceRegistry));
@@ -207,6 +201,64 @@ namespace PlayniteAchievements.Services.UI
 
             window.Loaded += loadedHandler;
             window.ContentRendered += contentRenderedHandler;
+        }
+
+        /// <summary>
+        /// Opens the style editor for one official-SAN notification slot as a dialog. Edits go
+        /// straight into the slot; <paramref name="test"/> shows a test notification with them.
+        /// </summary>
+        public void OpenSanStyleEditor(
+            Window owner,
+            OfficialSanSlot slot,
+            JObject baseline,
+            string title,
+            Action test,
+            Action<System.Collections.Generic.Dictionary<string, string>> copyToAll)
+        {
+            _ensureAchievementResourcesLoaded?.Invoke();
+
+            Window window = null;
+            var view = new SanStyleEditorControl(
+                slot,
+                baseline,
+                title,
+                current =>
+                {
+                    // The picker works in WPF colour text; SAN's is CSS (alpha last).
+                    var picked = PickColor(window ?? owner, current);
+                    return string.IsNullOrWhiteSpace(picked) ? null : picked;
+                },
+                test,
+                copyToAll);
+
+            window = PlayniteUiProvider.CreateExtensionWindow(
+                title,
+                view,
+                new WindowOptions
+                {
+                    ShowMinimizeButton = false,
+                    ShowMaximizeButton = true,
+                    ShowCloseButton = true,
+                    CanBeResizable = true,
+                    Width = 780,
+                    Height = 820
+                });
+
+            window.MinWidth = 620;
+            window.MinHeight = 520;
+
+            try
+            {
+                window.Owner = owner ?? _api?.Dialogs?.GetCurrentAppWindow();
+                window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, "Failed to set owner for the SAN style editor window.");
+            }
+
+            PrepareForegroundActivation(window);
+            window.ShowDialog();
         }
 
         public string PickColor(Window owner, string currentValue)
@@ -527,9 +579,9 @@ namespace PlayniteAchievements.Services.UI
                 if (validateAuthentication)
                 {
                     authContext = await _refreshService
-                        .GetRefreshAuthContextOrShowDialogAsync(request, progress.CancelToken)
+                        .GetRefreshAuthContextOrNotifyAsync(request, progress.CancelToken)
                         .ConfigureAwait(false);
-                    if (authContext == null || !authContext.HasAuthenticatedProviders)
+                    if (authContext == null || !authContext.CanProceed)
                     {
                         _logger?.Info("RunRefreshWithGlobalProgressAsync: Authentication preflight found no authenticated providers.");
                         SafeInvokeRefreshCompleted(onCompleted, false);
@@ -778,18 +830,30 @@ namespace PlayniteAchievements.Services.UI
             }
         }
 
-        public void OpenOverviewWindow()
+        /// <summary>
+        /// Opens the Overview window, or brings the open one forward. With
+        /// <paramref name="showcasePageId"/> it shows the Showcase on that page.
+        /// </summary>
+        public void OpenOverviewWindow(string showcasePageId = null)
         {
             try
             {
                 InvokeOnUiThread(() =>
                 {
+                    var open = FindOpenOverviewWindow();
+                    if (open != null
+                        && !string.IsNullOrWhiteSpace(showcasePageId)
+                        && TryGetWindowContent<OverviewControl>(open, out var openView))
+                    {
+                        openView.ShowShowcasePage(showcasePageId);
+                    }
+
                     if (TryActivateOverviewWindow(closeIfActive: false))
                     {
                         return;
                     }
 
-                    OpenOverviewWindowCore();
+                    OpenOverviewWindowCore(showcasePageId);
                 });
             }
             catch (Exception ex)
@@ -973,32 +1037,95 @@ namespace PlayniteAchievements.Services.UI
 
         private static bool IsOverviewWindow(Window window)
         {
-            return ContainsOverviewControl(window?.Content);
+            return HostsControl<OverviewControl>(window?.Content);
         }
 
-        private static bool ContainsOverviewControl(object content)
+        /// <summary>
+        /// For hotkeys: brings the open plugin window that hosts a <typeparamref name="T"/> to the
+        /// front, or closes it when it is already the active window. False when none is open.
+        /// Runs on the UI thread.
+        /// </summary>
+        public bool TryToggleOpenWindowHosting<T>() where T : class
         {
-            if (content == null)
+            var application = Application.Current;
+            var window = application?.Windows?
+                .OfType<Window>()
+                .FirstOrDefault(candidate => candidate != null
+                                             && candidate.IsVisible
+                                             && !ReferenceEquals(candidate, application.MainWindow)
+                                             && HostsControl<T>(candidate.Content));
+            if (window == null)
             {
                 return false;
             }
 
-            if (content is OverviewControl)
+            if (window.IsActive)
             {
-                return true;
+                window.Close();
+            }
+            else
+            {
+                ActivateTrackedWindow(window);
             }
 
-            if (content is FullscreenOverlayContainer overlay)
-            {
-                return ContainsOverviewControl(overlay.HostedContent);
-            }
+            return true;
+        }
 
-            if (content is ContentControl contentControl)
+        /// <summary>
+        /// Brings the open plugin window that hosts a <typeparamref name="T"/> to the front. False
+        /// when none is open. Runs on the UI thread.
+        /// </summary>
+        public bool TryActivateOpenWindowHosting<T>() where T : class =>
+            TryActivateOpenWindowHosting<T>(out _);
+
+        /// <summary>
+        /// Brings the open plugin window that hosts a <typeparamref name="T"/> to the front and
+        /// returns the hosted control. False when none is open. Runs on the UI thread.
+        /// </summary>
+        public bool TryActivateOpenWindowHosting<T>(out T control) where T : class
+        {
+            control = null;
+            var application = Application.Current;
+            foreach (var candidate in application?.Windows?.OfType<Window>() ?? Enumerable.Empty<Window>())
             {
-                return ContainsOverviewControl(contentControl.Content);
+                if (candidate == null
+                    || !candidate.IsVisible
+                    || ReferenceEquals(candidate, application.MainWindow))
+                {
+                    continue;
+                }
+
+                control = FindHostedControl<T>(candidate.Content);
+                if (control != null)
+                {
+                    ActivateTrackedWindow(candidate);
+                    return true;
+                }
             }
 
             return false;
+        }
+
+        /// <summary>Whether a window's content is, or directly wraps, a <typeparamref name="T"/>.</summary>
+        private static bool HostsControl<T>(object content) where T : class =>
+            FindHostedControl<T>(content) != null;
+
+        /// <summary>A window's content when it is, or directly wraps, a <typeparamref name="T"/>; else null.</summary>
+        private static T FindHostedControl<T>(object content) where T : class
+        {
+            switch (content)
+            {
+                case null:
+                    return null;
+                case T control:
+                    return control;
+                case FullscreenOverlayContainer overlay:
+                    return FindHostedControl<T>(overlay.HostedContent);
+                case ContentControl contentControl:
+                    return FindHostedControl<T>(contentControl.Content);
+                default:
+                    return null;
+            }
         }
 
         private void TrackOverviewWindow(Window window)
@@ -1055,7 +1182,8 @@ namespace PlayniteAchievements.Services.UI
         private bool TryActivateManageAchievementsWindow(
             Guid gameId,
             ManageAchievementsTab tab,
-            bool selectManageCategoriesSubTab = false)
+            bool selectManageCategoriesSubTab = false,
+            NotificationSurface? notificationsSurface = null)
         {
             if (!TryGetTrackedWindow(AchievementWindowKind.ManageAchievements, gameId, out var window))
             {
@@ -1064,7 +1192,7 @@ namespace PlayniteAchievements.Services.UI
 
             if (TryGetWindowContent<ManageAchievementsControl>(window, out var control))
             {
-                control.SelectTab(tab, selectManageCategoriesSubTab);
+                control.SelectTab(tab, selectManageCategoriesSubTab, notificationsSurface);
             }
 
             ActivateTrackedWindow(window);
@@ -1283,7 +1411,7 @@ namespace PlayniteAchievements.Services.UI
             }
         }
 
-        private void OpenOverviewWindowCore()
+        private void OpenOverviewWindowCore(string showcasePageId = null)
         {
             try
             {
@@ -1297,13 +1425,15 @@ namespace PlayniteAchievements.Services.UI
                     _persistSettingsForUi,
                     _achievementOverridesService,
                     _achievementDataService,
-                    _libraryProjectionService,
                     _gameCustomDataStore,
                     _refreshCoordinator,
                     _settings,
                     OverviewLaunchContext.Popout,
-                    _friendsOverviewDataCoordinator,
                     _widgetCoordinatorAccessor);
+                if (!string.IsNullOrWhiteSpace(showcasePageId))
+                {
+                    view.ShowShowcasePage(showcasePageId);
+                }
 
                 var windowOptions = new WindowOptions
                 {
@@ -1460,7 +1590,7 @@ namespace PlayniteAchievements.Services.UI
                 var isFullscreen = DetectFullscreenMode();
                 var view = new ViewFriendsAchievementsControl(
                     gameId,
-                    _friendGameAchievementsDataCoordinator,
+                    _cacheManager as IFriendCacheManager,
                     _refreshService,
                     _refreshCoordinator,
                     _api,
@@ -1626,14 +1756,16 @@ namespace PlayniteAchievements.Services.UI
         public void OpenManageAchievementsView(
             Guid gameId,
             ManageAchievementsTab initialTab,
-            bool selectManageCategoriesSubTab = false)
+            bool selectManageCategoriesSubTab = false,
+            NotificationSurface? notificationsSurface = null)
         {
             try
             {
                 InvokeOnUiThread(() => OpenManageAchievementsViewCore(
                     gameId,
                     initialTab,
-                    selectManageCategoriesSubTab));
+                    selectManageCategoriesSubTab,
+                    notificationsSurface));
             }
             catch (Exception ex)
             {
@@ -1647,12 +1779,14 @@ namespace PlayniteAchievements.Services.UI
         private void OpenManageAchievementsViewCore(
             Guid gameId,
             ManageAchievementsTab initialTab,
-            bool selectManageCategoriesSubTab = false)
+            bool selectManageCategoriesSubTab = false,
+            NotificationSurface? notificationsSurface = null)
         {
             if (TryActivateManageAchievementsWindow(
                 gameId,
                 initialTab,
-                selectManageCategoriesSubTab))
+                selectManageCategoriesSubTab,
+                notificationsSurface))
             {
                 return;
             }
@@ -1696,7 +1830,8 @@ namespace PlayniteAchievements.Services.UI
                         _logger,
                         _settings,
                         _manualSourceRegistry,
-                        selectManageCategoriesSubTab);
+                        selectManageCategoriesSubTab,
+                        notificationsSurface);
                 }
 
                 var windowOptions = new WindowOptions
@@ -1755,7 +1890,7 @@ namespace PlayniteAchievements.Services.UI
             }
             catch (Exception ex)
             {
-                _logger.Error(ex, $"Failed to open local achievements editor for gameId={gameId}");
+                ForkLog.Wrap(_logger).Error(ex, $"Failed to open local achievements editor for gameId={gameId}");
                 _api?.Dialogs?.ShowErrorMessage(
                     $"Failed to open local achievements editor: {ex.Message}",
                     "Playnite Achievements");

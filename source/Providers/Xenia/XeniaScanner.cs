@@ -16,9 +16,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using PlayniteAchievements.Services.Images;
 
 namespace PlayniteAchievements.Providers.Xenia
 {
@@ -31,7 +31,6 @@ namespace PlayniteAchievements.Providers.Xenia
         private readonly PlayniteAchievementsSettings _settings;
 
         List<KeyValuePair<Guid, string>> _titleIDCache = new List<KeyValuePair<Guid, string>>();
-        List<string> KnownPublishers = new List<string>() { "5444", "464F", "4143", "4156", "4158", "4142", "4144", "4150", "4151", "4157", "414B", "4148", "4153", "4159", "4154", "424D", "4241", "4257", "4253", "4242", "4248", "4246", "4245", "4247", "4254", "4244", "4252", "4256", "4255", "4343", "434D", "4356", "4354", "4458", "4445", "4443", "4546", "4553", "4541", "454D", "4543", "454C", "4556", "464C", "4649", "4653", "4746", "4745", "4756", "4857", "4850", "4845", "4855", "4946", "494F", "494D", "4947", "494C", "4950", "4958", "4A41", "4A57", "4B59", "4B4F", "4B4E", "4B41", "4B54", "4C41", "4D4A", "4D45", "4D44", "4D53", "4D57", "4D4D", "4E4D", "4E4B", "4E4C", "4F47", "4F58", "5058", "504C", "5043", "5241", "5341", "5343", "5345", "5353", "534E", "5350", "5351", "5354", "5355", "5357", "5441", "5454", "544B", "544D", "5443", "5451", "5453", "5553", "5647", "5656", "5643", "5655", "5745", "5752", "584B", "584C", "5841", "5849", "5850", "5942", "5A44", "4450", "394F", "4C53", "4656", "3734", "4133", "545A", "435A", "4346", "4D4B", "434E", "4436", "5A45", "4645" };
 
         public XeniaScanner(
             ILogger logger,
@@ -65,40 +64,41 @@ namespace PlayniteAchievements.Providers.Xenia
                 return new RebuildPayload { Summary = new RebuildSummary() };
             }
 
-            var rarityEnricher = await CreateRarityEnricherAsync(cancel).ConfigureAwait(false);
+            return await ProviderRefreshExecutor.RunProviderGamesAsync(
+                gamesToRefresh,
+                onGameStarting,
+                (game, token) =>
+                {
+                    var data = GetAchievementData(game, out var gpdTitle);
+                    if (data != null)
+                    {
+                        // The GPD's title is searched before the Playnite name; the achievements are Xbox 360's.
+                        data.MetadataHints = new MetadataHints { SearchName = gpdTitle, PlatformSlug = "xbox-360" };
+                    }
 
-            try
-            {
-                return await ProviderRefreshExecutor.RunProviderGamesAsync(
-                    gamesToRefresh,
-                    onGameStarting,
-                    async (game, token) =>
+                    return Task.FromResult(new ProviderRefreshExecutor.ProviderGameResult
                     {
-                        var data = GetAchievementData(game);
-                        await EnrichRarityAsync(game, data, rarityEnricher, token).ConfigureAwait(false);
-                        return new ProviderRefreshExecutor.ProviderGameResult
-                        {
-                            Data = data
-                        };
-                    },
-                    onGameCompleted,
-                    isAuthRequiredException: _ => false,
-                    onGameError: (game, ex, consecutiveErrors) =>
-                    {
-                        _logger?.Warn(ex, $"[Xenia] Failed to scan game '{game?.Name}'");
-                    },
-                    delayBetweenGamesAsync: null,
-                    delayAfterErrorAsync: null,
-                    cancel).ConfigureAwait(false);
-            }
-            finally
-            {
-                rarityEnricher?.Dispose();
-            }
+                        Data = data
+                    });
+                },
+                onGameCompleted,
+                isAuthRequiredException: _ => false,
+                onGameError: (game, ex, consecutiveErrors) =>
+                {
+                    _logger?.Warn(ex, $"[Xenia] Failed to scan game '{game?.Name}'");
+                },
+                delayBetweenGamesAsync: null,
+                delayAfterErrorAsync: null,
+                cancel).ConfigureAwait(false);
         }
 
-        private GameAchievementData GetAchievementData(Game game)
+        /// <param name="gpdTitle">
+        /// The game's title as its GPD records it (the first non-empty one across account
+        /// folders), or null when no GPD carries one.
+        /// </param>
+        private GameAchievementData GetAchievementData(Game game, out string gpdTitle)
         {
+            gpdTitle = null;
             var accountDirectories = XeniaAccountResolver.ResolveAccountDirectories(game, _providerSettings, _playniteApi);
             if (!ResolveTitleID(game, accountDirectories, out var titleID))
             {
@@ -127,21 +127,35 @@ namespace PlayniteAchievements.Providers.Xenia
             else
             {
                 var gpdFiles = gpdPaths.Select(path => new GPDResolver().LoadGPD(path)).ToList();
+                gpdTitle = gpdFiles
+                    .Select(file => file.StringData?.Trim())
+                    .FirstOrDefault(title => !string.IsNullOrEmpty(title));
 
                 // Write icon data to icon cache; the first file carrying an icon id wins
-                var iconDirectory = $"{_pluginUserDataPath}\\icon_cache\\{game.Id}\\";
-                Directory.CreateDirectory(iconDirectory);
-                var writtenIconIds = new HashSet<int>();
-                foreach (var icon in gpdFiles.SelectMany(file => file.IconData))
+                var iconDirectory = Path.Combine(IconCacheLocation.CurrentRootOrDefault(_pluginUserDataPath), game.Id.ToString()) + Path.DirectorySeparatorChar;
+                if (IconCacheLocation.CurrentAcceptsWrites)
                 {
-                    if (!writtenIconIds.Add(icon.Key))
+                    try
                     {
-                        continue;
-                    }
+                        Directory.CreateDirectory(iconDirectory);
+                        var writtenIconIds = new HashSet<int>();
+                        foreach (var icon in gpdFiles.SelectMany(file => file.IconData))
+                        {
+                            if (!writtenIconIds.Add(icon.Key))
+                            {
+                                continue;
+                            }
 
-                    using (var fs = new FileStream($"{iconDirectory}{icon.Key}.png", FileMode.Create, FileAccess.Write))
+                            using (var fs = new FileStream($"{iconDirectory}{icon.Key}.png", FileMode.Create, FileAccess.Write))
+                            {
+                                fs.Write(icon.Value, 0, icon.Value.Length);
+                            }
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                     {
-                        fs.Write(icon.Value, 0, icon.Value.Length);
+                        // The achievements still load; their icons fall back to the default art.
+                        _logger.Warn(ex, $"[Xenia] Failed to write icons for {game.Name} to '{iconDirectory}'.");
                     }
                 }
 
@@ -200,6 +214,7 @@ namespace PlayniteAchievements.Providers.Xenia
                     LibrarySourceName = game?.Source?.Name,
                     LastUpdatedUtc = DateTime.UtcNow,
                     HasAchievements = achievements.Count > 0,
+                    RaritySource = RaritySource.Tier,
                     PlayniteGameId = game?.Id,
                     Achievements = achievements
                 };
@@ -208,32 +223,6 @@ namespace PlayniteAchievements.Providers.Xenia
             SaveTitleIdCache();
 
             return data;
-        }
-
-        private async Task<ExophaseMetadataEnricher> CreateRarityEnricherAsync(CancellationToken cancel)
-        {
-            if (_providerSettings?.UseExophaseForRarity != true)
-            {
-                return null;
-            }
-
-            var enricher = new ExophaseMetadataEnricher(_playniteApi, _logger, _settings, _pluginUserDataPath);
-            await enricher.InitializeAsync(cancel).ConfigureAwait(false);
-            return enricher;
-        }
-
-        private static async Task EnrichRarityAsync(
-            Game game,
-            GameAchievementData data,
-            ExophaseMetadataEnricher rarityEnricher,
-            CancellationToken cancel)
-        {
-            if (rarityEnricher == null || data?.Achievements == null || data.Achievements.Count == 0)
-            {
-                return;
-            }
-
-            await rarityEnricher.EnrichAsync(game, data.Achievements, "xbox-360", "Xbox", cancel).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -299,80 +288,6 @@ namespace PlayniteAchievements.Providers.Xenia
                         CacheTitleId(game.Id, titleID);
                         return true;
                     }
-                }
-            }
-
-            // Try to find TitleID in file
-            int exeAreaSize = 300;
-            foreach (var path in candidatePaths)
-            {
-                if (!File.Exists(path))
-                {
-                    continue;
-                }
-
-                if (path.EndsWith(".iso", StringComparison.OrdinalIgnoreCase) ||
-                    path.EndsWith(".xex", StringComparison.OrdinalIgnoreCase) ||
-                    string.IsNullOrEmpty(Path.GetExtension(path)))
-                {
-                    var chunksize = 8 * 1024; // 8 KB buffer
-                    var buffer = new byte[chunksize];
-                    // Carries the tail of the previous read so a marker straddling a read boundary is still found
-                    var previousbuffer = new byte[chunksize];
-                    byte[] combinedbuffer = new byte[chunksize * 2];
-                    byte[] exeChunk = new byte[exeAreaSize];
-                    byte[] exeMarker = Encoding.UTF8.GetBytes(".exe");
-                    byte[] peMarker = Encoding.UTF8.GetBytes(".pe");
-
-                    // Playnite is a 32-bit process; the file must be streamed, never memory-mapped,
-                    // because a large contiguous view reservation exhausts virtual address space
-                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, chunksize, FileOptions.SequentialScan);
-
-                    int bytesRead;
-                    while ((bytesRead = stream.Read(buffer, 0, buffer.Length)) > 0)
-                    {
-                        Array.Copy(previousbuffer, combinedbuffer, previousbuffer.Length);
-                        Array.Copy(buffer, 0, combinedbuffer, chunksize, bytesRead);
-
-                        var combinedLength = previousbuffer.Length + bytesRead;
-                        var foundexe = IndexOf(combinedbuffer, combinedLength, exeMarker);
-                        var foundpe = IndexOf(combinedbuffer, combinedLength, peMarker);
-
-                        if (foundexe >= exeAreaSize)
-                        {
-                            // Pull the previous 300 characters and convert to char array (300 is arbitry just to account for possible lots of data between titleID and .exe entry)
-                            Array.Copy(combinedbuffer, foundexe - exeAreaSize, exeChunk, 0, exeAreaSize);
-
-                            var temptitleID = CheckChunk(ref exeChunk);
-                            if (!string.IsNullOrEmpty(temptitleID))
-                            {
-                                titleID = temptitleID;
-                                CacheTitleId(game.Id, temptitleID);
-                                return true;
-
-                            }
-                        }
-                        if (foundpe >= exeAreaSize)
-                        {
-                            Array.Copy(combinedbuffer, foundpe - exeAreaSize, exeChunk, 0, exeAreaSize);
-
-                            var temptitleID = CheckChunk(ref exeChunk);
-                            if (!string.IsNullOrEmpty(temptitleID))
-                            {
-                                titleID = temptitleID;
-                                CacheTitleId(game.Id, temptitleID);
-                                return true;
-                            }
-                        }
-
-                        Array.Clear(previousbuffer, 0, previousbuffer.Length);
-                        var tailCount = Math.Min(previousbuffer.Length, bytesRead);
-                        Array.Copy(buffer, bytesRead - tailCount, previousbuffer, previousbuffer.Length - tailCount, tailCount);
-                    }
-                }
-                else
-                {
-                    _logger.Error("[Xenia] Unsupported ROM only .xex, .iso, or extensionless package files are supported!");
                 }
             }
 
@@ -625,73 +540,6 @@ namespace PlayniteAchievements.Providers.Xenia
         private static string GetTitleIdCachePath(string pluginUserDataPath)
         {
             return Path.Combine(pluginUserDataPath ?? string.Empty, "xenia", "titleID_cache.json");
-        }
-
-        private string CheckChunk(ref byte[] chunk)
-        {
-            byte[] publisherCheck = new byte[4];
-            // Im not sure if this is 100% accurate but out of 28/28 ROMs tested passed taking on average 100ms to find! (.iso)
-            // This will take longer with larger files and if the title ID is at the end of the file (Longest i've seen is 11s, maybe it could be multi-threaded?)
-            for (int i = 0; i < chunk.Length; i++)
-            {
-                if (i + 8 > chunk.Length - 1)
-                {
-                    break;
-                }
-
-                // Check for publisher code
-                publisherCheck[0] = chunk[i];
-                publisherCheck[1] = chunk[i + 1];
-                publisherCheck[2] = chunk[i + 2];
-                publisherCheck[3] = chunk[i + 3];
-                bool passedcheck = KnownPublishers.Any(x => x == System.Text.Encoding.UTF8.GetString(publisherCheck, 0, 4));
-                if (!passedcheck)
-                    continue;       
-
-                passedcheck &= char.IsDigit((char)chunk[i + 4]) || char.IsUpper((char)chunk[i + 4]);
-                passedcheck &= char.IsDigit((char)chunk[i + 5]) || char.IsUpper((char)chunk[i + 5]);
-                passedcheck &= char.IsDigit((char)chunk[i + 6]) || char.IsUpper((char)chunk[i + 6]);
-                passedcheck &= char.IsDigit((char)chunk[i + 7]) || char.IsUpper((char)chunk[i + 7]);
-
-                if (!passedcheck)
-                {
-                    continue;
-                }
-                else
-                {
-                    return System.Text.Encoding.UTF8.GetString(chunk, i, 8);
-                }
-            }
-
-            return "";
-        }
-
-        private static int IndexOf(byte[] buffer, int bytesRead, byte[] pattern)
-        {
-            if (buffer == null || pattern == null || pattern.Length == 0 || bytesRead < pattern.Length)
-            {
-                return -1;
-            }
-
-            for (var i = 0; i <= bytesRead - pattern.Length; i++)
-            {
-                var match = true;
-                for (var j = 0; j < pattern.Length; j++)
-                {
-                    if (buffer[i + j] != pattern[j])
-                    {
-                        match = false;
-                        break;
-                    }
-                }
-
-                if (match)
-                {
-                    return i;
-                }
-            }
-
-            return -1;
         }
 
         private static RarityTier GetRarityFromXboxPoints(int? points)

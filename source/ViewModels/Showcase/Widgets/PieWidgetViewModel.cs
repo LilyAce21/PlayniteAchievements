@@ -1,100 +1,143 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Windows.Media;
 using Playnite.SDK;
 using PlayniteAchievements.Common;
 using PlayniteAchievements.Models;
+using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Services.Achievements;
 using PlayniteAchievements.Services.Overview;
 using PlayniteAchievements.ViewModels;
 using PlayniteAchievements.ViewModels.Items;
 
 namespace PlayniteAchievements.ViewModels.Showcase.Widgets
 {
-    /// <summary>A pie legend row: color swatch, label, and formatted count.</summary>
-    public sealed class PieLegendRowViewModel
-    {
-        public PieLegendRowViewModel(LegendItem item)
-        {
-            Label = item?.Label ?? string.Empty;
-            CountText = (item?.Count ?? 0).ToString("N0", FormattingCulture.Current);
-            Swatch = CreateSwatch(item?.ColorHex);
-        }
-
-        public Brush Swatch { get; }
-
-        public string Label { get; }
-
-        public string CountText { get; }
-
-        private static Brush CreateSwatch(string colorHex)
-        {
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(colorHex) &&
-                    new BrushConverter().ConvertFromString(colorHex) is Brush brush)
-                {
-                    if (brush.CanFreeze)
-                    {
-                        brush.Freeze();
-                    }
-
-                    return brush;
-                }
-            }
-            catch
-            {
-                // Fall through to a neutral swatch when the provider color cannot be parsed.
-            }
-
-            var fallback = new SolidColorBrush(Colors.Gray);
-            fallback.Freeze();
-            return fallback;
-        }
-    }
-
     /// <summary>
     /// Backs the Pie widget by reusing PieChartWithRadialIcons/PieChartViewModel. Builds the chart
-    /// for the configured distribution (completed games / provider / rarity / trophy) plus an
-    /// optional legend (a per-widget setting) capped to 8 rows. A fresh chart is produced per
-    /// refresh so the bound control always reflects the latest data.
+    /// for the configured distribution (completed games / provider / rarity / trophy); the legend
+    /// and its side are per-widget settings that the chart control renders. A fresh chart is
+    /// produced per refresh so the bound control always reflects the latest data. The widget's
+    /// control bar filters the games the totals are computed from, so a pie can cover a single
+    /// platform or progress bucket, and on a pie counting achievements its tag, rarity and trophy
+    /// filters narrow which achievements count, locked ones included.
     /// </summary>
     public sealed class PieWidgetViewModel : ShowcaseWidgetViewModelBase, IDisposable
     {
+        // The widget instance's shared adapter, so the filters survive view model swaps.
+        private readonly ShowcaseControlBarSlot<PieControlBarAdapter> _controlBarSlot;
         private PieChartViewModel _chart = new PieChartViewModel();
-        private bool _showCenterPercentage = true;
-        private bool _showLegend = true;
+        private GridControlBarViewModel _controlBar;
+
+        // Held so the weak subscription lives as long as this widget.
+        private readonly Action _onChoicesChanged;
+
+        // Bumped when tag definitions change, which a Tag pie cannot see in its snapshot: names
+        // and colors live elsewhere.
+        private int _tagVersion;
+
+        public PieWidgetViewModel()
+        {
+            _controlBarSlot = new ShowcaseControlBarSlot<PieControlBarAdapter>(Refresh);
+            AchievementTagRegistry.Changed += OnTagDefinitionsChanged;
+            // A Completions pie sorts its finishes by the Achievement styles.
+            _onChoicesChanged = OnProgressChoicesChanged;
+            ProgressFilterChoices.Subscribe(_onChoicesChanged);
+        }
 
         public PieChartViewModel Chart { get => _chart; private set => SetValue(ref _chart, value); }
 
-        /// <summary>Per-widget option; the legend shows at every size when enabled.</summary>
-        public bool ShowLegend { get => _showLegend; private set => SetValue(ref _showLegend, value); }
-
-        /// <summary>Per-widget option; replaces the retired global pie display settings.</summary>
-        public bool ShowCenterPercentage
+        /// <summary>The game filter items the widget's settings show; null when they show none.</summary>
+        public GridControlBarViewModel ControlBar
         {
-            get => _showCenterPercentage;
-            private set => SetValue(ref _showCenterPercentage, value);
+            get => _controlBar;
+            private set
+            {
+                if (SetValueAndReturn(ref _controlBar, value))
+                {
+                    OnPropertyChanged(nameof(ShowControlBar));
+                }
+            }
         }
 
-        public BulkObservableCollection<PieLegendRowViewModel> LegendRows { get; } =
-            new BulkObservableCollection<PieLegendRowViewModel>();
+        public bool ShowControlBar => ControlBar != null;
+
+        public ShowcasePieMode Mode { get; private set; }
+
+        // What the current chart was built from, so a highlight-only refresh can keep it.
+        private OverviewDataSnapshot _chartSnapshot;
+        private string _chartOptionsKey;
+
+        private static string OptionsKey(ShowcaseWidgetInstanceSettings instance) =>
+            string.Join(
+                "\u001f",
+                (instance?.Options ?? new Dictionary<string, string>())
+                    .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                    .Select(pair => pair.Key + "=" + pair.Value));
 
         protected override void Refresh()
         {
-            var snapshot = Projection?.Snapshot ?? new OverviewDataSnapshot();
+            // A linked pie's snapshot already follows the overview's filters; its own control bar
+            // narrows that further.
+            var linked = Projection?.IsLinked == true;
             var mode = ShowcaseWidgetOptions.GetPieMode(Projection?.Instance);
-            ShowCenterPercentage = ShowcaseWidgetOptions.GetPieShowCenterPercentage(Projection?.Instance);
-            ShowLegend = ShowcaseWidgetOptions.GetPieShowLegend(Projection?.Instance);
-            var chart = new PieChartViewModel
+            Mode = mode;
+            var snapshot = ApplyControlBarFilter(Projection?.Snapshot ?? new OverviewDataSnapshot(), linked);
+            var tagScope = mode == ShowcasePieMode.Tag ? ResolveTagScope(snapshot, linked) : null;
+
+            // A linked pie is reprojected when the overview's selection moves even though its
+            // data did not; then only the highlight changes, and rebuilding the chart would
+            // redraw every slice for it. A Tag pie also redraws for what its snapshot does not
+            // show: the tags picked, the games they resolve on, and a tag change.
+            var optionsKey = OptionsKey(Projection?.Instance);
+            var detailOrder = mode == ShowcasePieMode.CompletedGames
+                ? ProgressDetailOrder.EnabledStyles(PlayniteAchievementsPlugin.Instance?.Settings?.Persisted?.ProgressDetails)
+                : null;
+            if (detailOrder != null)
+            {
+                // The detail priority picks each finish's slice, so a new order redraws.
+                optionsKey += "\u001fdetails=" + string.Join(",", detailOrder);
+            }
+
+            if (tagScope != null)
+            {
+                optionsKey += "\u001ftags=" + string.Join(",", _controlBarSlot.Adapter.TagFilter.SelectedTags.OrderBy(key => key, StringComparer.OrdinalIgnoreCase)) +
+                              "\u001fscope=" + string.Join(",", tagScope.OrderBy(id => id)) +
+                              "\u001fv=" + _tagVersion;
+            }
+            if (linked &&
+                Chart != null &&
+                ReferenceEquals(snapshot, _chartSnapshot) &&
+                string.Equals(optionsKey, _chartOptionsKey, StringComparison.Ordinal))
+            {
+                Chart.SetSelectedLabels((Projection.LinkedSliceKeys ?? Array.Empty<string>())
+                    .SelectMany(key => LabelsForSliceKey(Chart, mode, key)));
+                return;
+            }
+
+            // New data under the same options goes into the chart already shown: its Set*Data
+            // calls sync the slices and legend in place, where a fresh chart view model hands
+            // the control a new series collection that it redraws (and animates) from nothing.
+            var reuse = Chart != null && string.Equals(optionsKey, _chartOptionsKey, StringComparison.Ordinal);
+            _chartSnapshot = linked ? snapshot : null;
+            _chartOptionsKey = optionsKey;
+            var chart = reuse ? Chart : new PieChartViewModel
             {
                 // Both are applied by each Set*Data call, so they must be assigned before
                 // the data.
                 SmallSliceMode = ShowcaseWidgetOptions.GetPieSmallSliceMode(Projection?.Instance),
                 IncludeLocked = ShowcaseWidgetOptions.GetPieIncludeLocked(Projection?.Instance),
-                ShowCenterPercentageRequested = ShowCenterPercentage
+                CenterMode = ShowcaseWidgetOptions.GetPieCenterMode(Projection?.Instance),
+                ShowIcons = ShowcaseWidgetOptions.GetPieShowIcons(Projection?.Instance),
+                ShowLegend = ShowcaseWidgetOptions.GetShowLegend(Projection?.Instance),
+                LegendPosition = ShowcaseWidgetOptions.GetPieLegendPosition(Projection?.Instance)
             };
+            // Set on a reused chart too: the same options can show a cut view after a whole one.
+            // A pie counting games is cut when its completions are cut to a span.
+            var countsAchievements = ShowcaseWidgetOptions.CountsAchievements(Projection?.Instance);
+            chart.CountsUnlocksOnly = countsAchievements
+                ? snapshot.IsAchievementClip
+                : snapshot.CompletionSpan.HasValue;
             switch (mode)
             {
                 case ShowcasePieMode.Provider:
@@ -116,6 +159,37 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
                         group => group.Select(game => game.Provider)
                             .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? group.Key,
                         StringComparer.OrdinalIgnoreCase);
+                    if (ShowcaseWidgetOptions.GetPieCount(Projection?.Instance) == ShowcasePieCount.CompletedGames)
+                    {
+                        // Games rather than achievements: each platform's completed games, then
+                        // every game not completed yet. Cut to a span, only the games completed
+                        // in it count, with no remainder.
+                        var completedInSpan = snapshot.CompletionSpan is UnlockDaySpan span
+                            ? OverviewLinkedSnapshots.GamesCompletedDuring(snapshot, span)
+                            : null;
+                        Func<GameSummaryItem, bool> isCompleted = completedInSpan == null
+                            ? (Func<GameSummaryItem, bool>)(game => game.IsCompleted)
+                            : game => game.PlayniteGameId is Guid id && completedInSpan.Contains(id);
+                        var completed = providerGroups.ToDictionary(
+                            group => group.Key,
+                            group => group.Count(isCompleted),
+                            StringComparer.OrdinalIgnoreCase);
+                        var gameCounts = completedInSpan == null
+                            ? providerGroups.ToDictionary(
+                                group => group.Key,
+                                group => group.Count(),
+                                StringComparer.OrdinalIgnoreCase)
+                            : completed;
+                        chart.SetProviderData(
+                            completed.Where(pair => pair.Value > 0).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
+                            gameCounts,
+                            gameCounts.Values.Sum() - completed.Values.Sum(),
+                            Localize("LOCPlayAch_Overview_Incomplete"),
+                            metadata,
+                            providerNames);
+                        break;
+                    }
+
                     chart.SetProviderData(
                         snapshot.UnlockedByProvider,
                         snapshot.TotalByProvider,
@@ -141,6 +215,9 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
                         Localize("LOCPlayAch_Rarity_UltraRare"),
                         Localize("LOCPlayAch_Common_Locked"));
                     break;
+                case ShowcasePieMode.Tag:
+                    SetTagData(chart, snapshot, tagScope);
+                    break;
                 case ShowcasePieMode.Trophy:
                     chart.SetTrophyData(
                         snapshot.TotalPlatinum,
@@ -158,12 +235,14 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
                         Localize("LOCPlayAch_Common_Locked"));
                     break;
                 default:
-                    chart.SetGameData(
-                        snapshot.PossibleCompletions,
-                        snapshot.Completions,
-                        Localize("LOCPlayAch_Completed"),
-                        Localize("LOCPlayAch_Overview_Incomplete"));
+                    chart.SetCompletionData(CompletionBreakdown.From(snapshot, detailOrder));
                     break;
+            }
+
+            if (linked)
+            {
+                chart.SetSelectedLabels((Projection.LinkedSliceKeys ?? Array.Empty<string>())
+                    .SelectMany(key => LabelsForSliceKey(chart, mode, key)));
             }
 
             // The replaced chart is subscribed to the process-lifetime appearance event, so it
@@ -175,10 +254,147 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
             {
                 previous?.Dispose();
             }
+        }
 
-            CollectionHelper.Replace(LegendRows, (chart.LegendItems ?? Enumerable.Empty<LegendItem>())
-                .Take(8)
-                .Select(item => new PieLegendRowViewModel(item)));
+        // The last narrowed linked view, reused while its source and games are unchanged so a
+        // reprojection that only moves the selection still takes the highlight-only path.
+        private OverviewDataSnapshot _narrowedFrom;
+        private HashSet<GameSummaryItem> _narrowedGames;
+        private OverviewDataSnapshot _narrowed;
+
+        // The last view counted through the achievement filters, reused while its source and
+        // picks are unchanged, for the same reason.
+        private OverviewDataSnapshot _filteredFrom;
+        private string _filteredKey;
+        private OverviewDataSnapshot _filtered;
+
+        /// <summary>
+        /// Filters the snapshot through the widget instance's control bar (which stays in effect
+        /// while the bar is hidden): its game filters narrow the games, then, on a pie counting
+        /// achievements, its tag, rarity and trophy filters narrow their achievements, locked ones
+        /// included. The original snapshot is returned when nothing is filtered. A linked view
+        /// keeps what the overview's filters made of it, cut to matching unlocks where it was.
+        /// </summary>
+        private OverviewDataSnapshot ApplyControlBarFilter(OverviewDataSnapshot snapshot, bool linked)
+        {
+            var narrowed = ApplyGameFilter(snapshot, linked);
+            var adapter = _controlBarSlot.Adapter;
+            if (!adapter.HasAchievementSelection)
+            {
+                return narrowed;
+            }
+
+            var key = string.Join(",", adapter.TagFilter.SelectedTags.OrderBy(tag => tag, StringComparer.OrdinalIgnoreCase)) +
+                      "|" + adapter.TierFilters.SelectedRarityText + "|" + adapter.TierFilters.SelectedTrophyText;
+            if (!ReferenceEquals(_filteredFrom, narrowed) || !string.Equals(_filteredKey, key, StringComparison.Ordinal))
+            {
+                _filteredFrom = narrowed;
+                _filteredKey = key;
+                _filtered = OverviewLinkedSnapshots.FilterAchievements(
+                    narrowed,
+                    adapter.MatchesTally);
+            }
+
+            return _filtered;
+        }
+
+        // The snapshot narrowed to the games the bar's game filters keep.
+        private OverviewDataSnapshot ApplyGameFilter(OverviewDataSnapshot snapshot, bool linked)
+        {
+            _controlBarSlot.Bind(Projection?.Instance?.InstanceId);
+            _controlBarSlot.UpdateShownBar(Projection?.Instance);
+            ControlBar = _controlBarSlot.ShownBar;
+
+            var adapter = _controlBarSlot.Adapter;
+            adapter.SetAchievementFiltersApply(ShowcaseWidgetOptions.CountsAchievements(Projection?.Instance));
+            var collection = Projection?.Collection;
+            var games = (snapshot.GameSummaries ?? new List<GameSummaryItem>())
+                .Where(game => game != null)
+                .ToList();
+            // A linked pie's bar offers the whole library, not what the overview's filters left.
+            adapter.UpdateOptions(linked && Projection?.LinkedOptionGames != null
+                ? Projection.LinkedOptionGames.Where(game => game != null)
+                : games);
+            adapter.GameFilter.SetScope(collection?.GameIds);
+
+            // The widget's collection comes before the bar, so its games are all the bar offers.
+            var filtered = adapter.Apply(collection == null
+                ? games
+                : games.Where(game => collection.ContainsGame(game.PlayniteGameId)));
+            if (filtered.Count == games.Count)
+            {
+                return snapshot;
+            }
+
+            if (!linked)
+            {
+                return OverviewDataSnapshot.FromGameSummaries(filtered);
+            }
+
+            var kept = new HashSet<GameSummaryItem>(filtered);
+            if (!ReferenceEquals(_narrowedFrom, snapshot) || _narrowedGames == null || !_narrowedGames.SetEquals(kept))
+            {
+                _narrowedFrom = snapshot;
+                _narrowedGames = kept;
+                _narrowed = OverviewLinkedSnapshots.NarrowToGames(snapshot, filtered);
+            }
+
+            return _narrowed;
+        }
+
+        /// <summary>
+        /// The slice identity behind a clicked label: a provider key for the platform pie, or an
+        /// <see cref="OverviewLinkedSliceKeys"/> value. Null for a slice the overview cannot filter by.
+        /// </summary>
+        public string SliceKeyForLabel(string label)
+        {
+            if (string.IsNullOrWhiteSpace(label))
+            {
+                return null;
+            }
+
+            switch (Mode)
+            {
+                case ShowcasePieMode.Provider:
+                    return string.Equals(label, Localize("LOCPlayAch_Common_Locked"), StringComparison.OrdinalIgnoreCase)
+                        ? OverviewLinkedSliceKeys.Locked
+                        : Chart?.GetProviderKeyFromLabel(label);
+                case ShowcasePieMode.CompletedGames:
+                    // Each slice is one of the Progress filter's choices, under the same label.
+                    return ProgressFilterChoices.KeyForLabel(label);
+                case ShowcasePieMode.Rarity:
+                case ShowcasePieMode.Trophy:
+                    // The overview's rarity and trophy filters list these same labels.
+                    return string.Equals(label, Localize("LOCPlayAch_Common_Locked"), StringComparison.OrdinalIgnoreCase)
+                        ? OverviewLinkedSliceKeys.Locked
+                        : label;
+                case ShowcasePieMode.Tag:
+                    // Tag names are the user's, so a slice maps back through its tag key.
+                    return string.Equals(label, Localize("LOCPlayAch_Common_Locked"), StringComparison.OrdinalIgnoreCase)
+                        ? OverviewLinkedSliceKeys.Locked
+                        : Chart?.GetTagKeyFromLabel(label);
+                default:
+                    return null;
+            }
+        }
+
+        // The labels a linked slice key highlights; labels the chart does not draw are ignored.
+        private static IEnumerable<string> LabelsForSliceKey(PieChartViewModel chart, ShowcasePieMode mode, string key)
+        {
+            switch (mode)
+            {
+                case ShowcasePieMode.Provider:
+                    return new[] { chart.GetLabelForProviderKey(key) };
+                case ShowcasePieMode.CompletedGames:
+                    return new[] { ProgressFilterChoices.Label(key) };
+                case ShowcasePieMode.Rarity:
+                case ShowcasePieMode.Trophy:
+                    return new[] { key };
+                case ShowcasePieMode.Tag:
+                    return new[] { chart.GetLabelForTagKey(key) };
+                default:
+                    return Array.Empty<string>();
+            }
         }
 
         /// <summary>
@@ -190,6 +406,130 @@ namespace PlayniteAchievements.ViewModels.Showcase.Widgets
         public void Dispose()
         {
             _chart?.Dispose();
+            AchievementTagRegistry.Changed -= OnTagDefinitionsChanged;
+        }
+
+        // Distinct colors for tags the user left uncolored, by their place in the pie.
+        private static readonly string[] TagPalette =
+        {
+            "#4E79A7", "#F28E2B", "#E15759", "#76B7B2", "#59A14F",
+            "#EDC948", "#B07AA1", "#FF9DA7", "#9C755F", "#86BCB6"
+        };
+
+        /// <summary>
+        /// The games a Tag pie's tags resolve on: the games its bar picked, else the game a linked
+        /// pie's overview narrowed it to, else none (the global tags).
+        /// </summary>
+        private IReadOnlyCollection<Guid> ResolveTagScope(OverviewDataSnapshot snapshot, bool linked)
+        {
+            var picked = _controlBarSlot.Adapter.GameFilter.SelectedGameIds;
+            if (picked.Count > 0)
+            {
+                return picked.ToList();
+            }
+
+            if (linked && !string.IsNullOrEmpty(Projection?.ContextLabel))
+            {
+                var narrowedTo = (snapshot.GameSummaries ?? new List<GameSummaryItem>())
+                    .Where(game => game?.PlayniteGameId != null)
+                    .Select(game => game.PlayniteGameId.Value)
+                    .Distinct()
+                    .ToList();
+                if (narrowedTo.Count == 1)
+                {
+                    return narrowedTo;
+                }
+            }
+
+            return Array.Empty<Guid>();
+        }
+
+        private static IReadOnlyList<string> TagOptions(OverviewDataSnapshot snapshot, IReadOnlyCollection<Guid> scope) =>
+            AchievementTagScope.OptionKeys(
+                scope,
+                gameId => (snapshot.GameSummaries ?? new List<GameSummaryItem>())
+                    .Where(game => game?.PlayniteGameId == gameId)
+                    .SelectMany(game => game.Tallies ?? Array.Empty<AchievementTally>())
+                    .SelectMany(tally => tally.Tags));
+
+        /// <summary>
+        /// One slice per picked tag (every offered tag when none are picked) of its unlocked
+        /// achievements, then the locked ones among them, each counted once however many of the
+        /// drawn tags it carries; the centre counts the same way. A view cut to matching unlocks
+        /// has only unlocked rows to count, so there every count is of unlocks.
+        /// </summary>
+        private void SetTagData(PieChartViewModel chart, OverviewDataSnapshot snapshot, IReadOnlyCollection<Guid> scope)
+        {
+            var options = TagOptions(snapshot, scope);
+            var picked = _controlBarSlot.Adapter.TagFilter.SelectedTags;
+            var keys = options.Where(key => picked.Count == 0 || picked.Contains(key)).ToList();
+            IEnumerable<AchievementTally> tallies;
+            if (snapshot.IsAchievementClip)
+            {
+                var unlocks = new AchievementTallyBuilder();
+                foreach (var fact in snapshot.Unlocks)
+                {
+                    unlocks.Add(fact.Tally.Key, fact.Count, fact.Count);
+                }
+
+                tallies = unlocks.Build() ?? Array.Empty<AchievementTally>();
+            }
+            else
+            {
+                // The bar's rarity and trophy filters count here as they count everywhere else;
+                // its tags are the slices themselves.
+                var keep = snapshot.TallyFilter;
+                tallies = (snapshot.GameSummaries ?? new List<GameSummaryItem>())
+                    .SelectMany(game => game?.Tallies ?? Array.Empty<AchievementTally>())
+                    .Where(tally => keep == null || keep(tally));
+            }
+
+            var (counts, unlocked, total) = AchievementTallyBuilder.CountShown(tallies, keys);
+            var namingGame = AchievementTagScope.NamingGame(scope);
+            var slices = new List<(string Key, string Label, int Unlocked, int Total, string ColorHex, string IconKey)>();
+            foreach (var key in keys)
+            {
+                var count = counts[key];
+                if (count.Total <= 0)
+                {
+                    continue;
+                }
+
+                var definition = AchievementTagRegistry.Resolve(key, namingGame);
+                slices.Add((
+                    key,
+                    AchievementTagRegistry.GetName(key, namingGame),
+                    count.Unlocked,
+                    count.Total,
+                    AchievementTagHelper.NormalizeColor(definition?.Color) ?? TagPalette[slices.Count % TagPalette.Length],
+                    Views.Converters.ProviderIconConverter.TagIconKey(definition?.Icon)));
+            }
+
+            chart.SetTagData(slices, unlocked, total, Localize("LOCPlayAch_Common_Locked"));
+        }
+
+        private void OnTagDefinitionsChanged(object sender, AchievementTagsChangedEventArgs e) => RefreshTagPie();
+
+        private void OnProgressChoicesChanged()
+        {
+            if (Mode == ShowcasePieMode.CompletedGames)
+            {
+                System.Windows.Application.Current?.Dispatcher?.InvokeIfNeeded(Refresh);
+            }
+        }
+
+        private void RefreshTagPie()
+        {
+            System.Windows.Application.Current?.Dispatcher?.InvokeIfNeeded(() =>
+            {
+                if (Mode != ShowcasePieMode.Tag || Projection == null)
+                {
+                    return;
+                }
+
+                _tagVersion++;
+                Refresh();
+            });
         }
 
         private static string Localize(string key) => ResourceProvider.GetString(key);

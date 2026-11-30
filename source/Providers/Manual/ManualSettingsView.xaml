@@ -19,20 +19,20 @@
         <StackPanel Margin="20">
 
             <!-- Provider Header -->
-            <StackPanel Style="{StaticResource ProviderHeaderPanelStyle}">
-                <Viewbox Style="{StaticResource ProviderHeaderIconStyle}">
-                    <Path Data="{StaticResource GeoManual}" Fill="{StaticResource PlayAch.Brush.ProviderManual}"/>
-                </Viewbox>
-                <TextBlock Text="{DynamicResource LOCPlayAch_Provider_Manual}" Style="{StaticResource ProviderTitleTextStyle}"/>
-            </StackPanel>
-
-            <Border Style="{StaticResource ProviderEnableToggleBorderStyle}" Grid.IsSharedSizeScope="True">
-                <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_ProviderEnabled}"
-                                     FontWeight="SemiBold"
-                                     Margin="0">
-                    <CheckBox IsChecked="{Binding Settings.IsEnabled, Mode=TwoWay}"/>
-                </controls:SettingRow>
-            </Border>
+            <DockPanel Style="{StaticResource ProviderHeaderRowStyle}">
+                <StackPanel Style="{StaticResource ProviderEnableTogglePanelStyle}">
+                    <TextBlock Text="{DynamicResource LOCPlayAch_Settings_ProviderEnabled}" Style="{StaticResource ProviderEnableLabelStyle}"/>
+                    <CheckBox IsChecked="{Binding Settings.IsEnabled, Mode=TwoWay}"
+                              VerticalAlignment="Center"
+                              AutomationProperties.Name="{DynamicResource LOCPlayAch_Settings_ProviderEnabled}"/>
+                </StackPanel>
+                <StackPanel Style="{StaticResource ProviderHeaderPanelStyle}">
+                    <Viewbox Style="{StaticResource ProviderHeaderIconStyle}">
+                        <Path Data="{StaticResource GeoManual}" Fill="{StaticResource PlayAch.Brush.ProviderManual}"/>
+                    </Viewbox>
+                    <TextBlock Text="{DynamicResource LOCPlayAch_Provider_Manual}" Style="{StaticResource ProviderTitleTextStyle}"/>
+                </StackPanel>
+            </DockPanel>
 
             <TextBlock Text="{DynamicResource LOCPlayAch_Settings_ProviderDisabledMessage}" Style="{StaticResource ProviderDisabledMessageStyle}"/>
 
@@ -40,14 +40,9 @@
                     Grid.IsSharedSizeScope="True">
                 <StackPanel>
                     <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_Manual_Override_Enable}"
-                                         Hint="{DynamicResource LOCPlayAch_Settings_Manual_Override_Description}">
-                        <CheckBox IsChecked="{Binding Settings.ManualTrackingOverrideEnabled, Mode=TwoWay}"/>
-                    </controls:SettingRow>
-
-                    <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_Manual_RequireExophaseAuth}"
-                                         Hint="{DynamicResource LOCPlayAch_Settings_Manual_RequireExophaseAuth_Description}"
+                                         Hint="{DynamicResource LOCPlayAch_Settings_Manual_Override_Description}"
                                          Margin="0">
-                        <CheckBox IsChecked="{Binding Settings.RequireExophaseAuthentication, Mode=TwoWay}"/>
+                        <CheckBox IsChecked="{Binding Settings.ManualTrackingOverrideEnabled, Mode=TwoWay}"/>
                     </controls:SettingRow>
                 </StackPanel>
             </Border>
@@ -58,6 +53,7 @@
                     <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Manual_Legacy_Header}"
                                Style="{StaticResource SectionHeaderStyle}"
                                Margin="{StaticResource PlayAch.Thickness.Bottom.Md}"/>
+                    <Border Style="{StaticResource SectionAccentRuleStyle}"/>
 
                     <TextBlock Text="{DynamicResource LOCPlayAch_Settings_Manual_Legacy_Description}"
                                Style="{StaticResource MutedTextStyle}"
@@ -79,13 +75,14 @@
                                      Margin="{StaticResource PlayAch.Thickness.Right.Sm}"/>
 
                             <Button Grid.Column="1"
-                                Content="{DynamicResource LOCPlayAch_Button_Browse}"
+                                Content="..."
+                                ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
                                     Click="ManualLegacyBrowse_Click"
                                     Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Compact}"/>
                         </Grid>
                     </controls:SettingRow>
 
-                    <Button Content="{DynamicResource LOCPlayAch_Settings_Manual_Legacy_ImportButton}"
+                    <Button Content="{DynamicResource LOCPlayAch_Settings_Manual_Legacy_ImportButton}" ContentTemplate="{DynamicResource PlayAch.ButtonContent.Import}"
                             Click="ManualLegacyImport_Click"
                             Padding="{StaticResource PlayAch.Thickness.ButtonPadding.Wide}"
                             MinWidth="180"

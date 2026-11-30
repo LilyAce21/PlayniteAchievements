@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -20,13 +21,22 @@ using PlayniteAchievements.Views.Helpers;
 
 namespace PlayniteAchievements.Views.Controls
 {
-    public partial class GameSummariesGridControl : UserControl, IDisposable
+    public partial class GameSummariesGridControl : SummaryGridControlBase, IDisposable
     {
+        static GameSummariesGridControl()
+        {
+            ColumnSettingsKeyProperty.OverrideMetadata(
+                typeof(GameSummariesGridControl),
+                new PropertyMetadata("OverviewGameSummaries"));
+        }
+
         private static readonly ILogger Logger = LogManager.GetLogger();
-        private DataGridColumnLayoutService _columnPersistence;
+
+        // Tracing only: how many rows each layout pass prepares, per grid.
+        private RowPrepareCounter _rowPrepareCounter;
         private bool _isAttached;
         private PersistedSettingsSubscription _persistedSubscription;
-        private GameSummaryGridOptions _subscribedShowcaseOptions;
+        private INotifyPropertyChanged _subscribedShowcaseOptions;
         private INotifyCollectionChanged _watchedRows;
         private bool _tailSlackPending;
         private const double DefaultCoverColumnWidth = 96;
@@ -51,6 +61,15 @@ namespace PlayniteAchievements.Views.Controls
                 ["Captures"] = DefaultCapturesColumnWidth
             };
 
+        // The Workshop preview's category tree shows category art as a thumbnail beside the name.
+        private static readonly IReadOnlyDictionary<string, double> WorkshopPreviewImageColumnWidthSeeds =
+            new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Cover"] = 56,
+                ["GameSummaryPlatform"] = DefaultPlatformColumnWidth,
+                ["Captures"] = DefaultCapturesColumnWidth
+            };
+
         private static readonly IReadOnlyDictionary<string, double> LegacyImageColumnRuntimeDefaults =
             new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
             {
@@ -59,12 +78,12 @@ namespace PlayniteAchievements.Views.Controls
             };
 
         // Columns only meaningful on the friend game-summaries surfaces: Owned marks games the
-        // current user shares with friends, and Last unlock surfaces the newest friend unlock per
-        // game (MAX across friends on the aggregate grids, the friend's own on selected-friend).
+        // current user shares with friends.
         private static readonly string[] FriendGameOnlyColumnKeys =
         {
             "GameSummaryOwned",
-            "GameSummaryLastUnlock"
+            "GameSummaryFriendCount",
+            "GameSummaryFriendUnlocks"
         };
 
         // Columns kept in the codebase for other surfaces but not wanted on the aggregate
@@ -75,7 +94,8 @@ namespace PlayniteAchievements.Views.Controls
             "TotalAchievements",
             "GameSummaryCollectionScore",
             "GameSummaryPrestigeScore",
-            "GameSummaryPoints"
+            "GameSummaryPoints",
+            "GameSummaryRemaining"
         };
 
         // Columns with no per-category meaning; dropped entirely from category-summaries grids.
@@ -87,10 +107,19 @@ namespace PlayniteAchievements.Views.Controls
             "GameSummaryPlatform",
             "GameSummaryPlaytime",
             "GameSummaryLastPlayed",
+            "GameSummaryAdded",
+            "GameSummaryReleaseDate",
             "Captures"
         };
 
+        // Columns only meaningful on category-summaries grids; dropped entirely from game grids.
+        private static readonly string[] CategoryOnlyColumnKeys =
+        {
+            "CategoryKind"
+        };
+
         private static readonly string[] MirroredAppearanceResourceKeys =
+        new[]
         {
             "PlayAch.Brush.CompletedGame",
             "PlayAch.Effect.CompletedGlowStart",
@@ -113,7 +142,10 @@ namespace PlayniteAchievements.Views.Controls
             "PlayAch.Brush.Trophy.Gold",
             "PlayAch.Brush.Trophy.Silver",
             "PlayAch.Brush.Trophy.Bronze"
-        };
+        }
+        .Concat(PlayniteAchievements.Models.Achievements.RarityAppearanceHelper.CustomIconResourceKeys)
+        .Distinct()
+        .ToArray();
 
         // Defaults are applied only when a saved layout is missing a key.
         private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, bool>> DefaultVisibilityByColumnSettingsKey =
@@ -165,6 +197,14 @@ namespace PlayniteAchievements.Views.Controls
                 // attach time since category rows are plain GameSummaryItem.
                 ["ShowcasePinnedGames"] = CreateGameSummaryVisibility(),
                 ["ShowcaseGameSummaries"] = CreateGameSummaryVisibility(lastUnlock: true),
+                // The friends' games widget: who plays each game and how far they got together.
+                [ShowcaseGridSurfaces.FriendGames] = CreateGameSummaryVisibility(
+                    platform: true,
+                    lastUnlock: true,
+                    progress: false,
+                    total: false,
+                    friendCount: true,
+                    friendUnlocks: true),
                 ["ViewAchievementsCategorySummaries"] = CreateCategorySummaryVisibility(),
                 ["OverviewSelectedGameCategorySummaries"] = CreateCategorySummaryVisibility(),
                 ["FriendsOverviewCategorySummaries"] = CreateCategorySummaryVisibility(),
@@ -191,33 +231,45 @@ namespace PlayniteAchievements.Views.Controls
         private static IReadOnlyDictionary<string, bool> CreateGameSummaryVisibility(
             bool cover = true,
             bool game = true,
+            bool categoryKind = false,
             bool platform = false,
             bool owned = false,
             bool lastPlayed = false,
             bool lastUnlock = false,
             bool playtime = false,
+            bool added = false,
+            bool releaseDate = false,
             bool progress = true,
             bool total = true,
+            bool remaining = false,
             bool collectionScore = false,
             bool prestigeScore = false,
             bool points = false,
-            bool captures = false)
+            bool captures = false,
+            bool friendCount = false,
+            bool friendUnlocks = false)
         {
             return new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
             {
                 ["Cover"] = cover,
                 ["GameSummaryName"] = game,
+                ["CategoryKind"] = categoryKind,
                 ["GameSummaryPlatform"] = platform,
                 ["GameSummaryOwned"] = owned,
                 ["GameSummaryLastPlayed"] = lastPlayed,
                 ["GameSummaryLastUnlock"] = lastUnlock,
                 ["GameSummaryPlaytime"] = playtime,
+                ["GameSummaryAdded"] = added,
+                ["GameSummaryReleaseDate"] = releaseDate,
                 ["GameSummaryProgression"] = progress,
                 ["TotalAchievements"] = total,
+                ["GameSummaryRemaining"] = remaining,
                 ["GameSummaryCollectionScore"] = collectionScore,
                 ["GameSummaryPrestigeScore"] = prestigeScore,
                 ["GameSummaryPoints"] = points,
-                ["Captures"] = captures
+                ["Captures"] = captures,
+                ["GameSummaryFriendCount"] = friendCount,
+                ["GameSummaryFriendUnlocks"] = friendUnlocks
             };
         }
 
@@ -258,19 +310,6 @@ namespace PlayniteAchievements.Views.Controls
         {
             get => (bool)GetValue(UseCoverImagesProperty);
             set => SetValue(UseCoverImagesProperty, value);
-        }
-
-        public static readonly DependencyProperty FixedRowHeightProperty =
-            DependencyProperty.Register(
-                nameof(FixedRowHeight),
-                typeof(double?),
-                typeof(GameSummariesGridControl),
-                new PropertyMetadata(null, OnRowSizingChanged));
-
-        public double? FixedRowHeight
-        {
-            get => (double?)GetValue(FixedRowHeightProperty);
-            set => SetValue(FixedRowHeightProperty, value);
         }
 
         /// <summary>
@@ -403,35 +442,6 @@ namespace PlayniteAchievements.Views.Controls
             set => SetValue(SoftGlowTiersProperty, value);
         }
 
-        public static readonly DependencyProperty ColumnSettingsKeyProperty =
-            DependencyProperty.Register(
-                nameof(ColumnSettingsKey),
-                typeof(string),
-                typeof(GameSummariesGridControl),
-                new PropertyMetadata("OverviewGameSummaries", OnColumnSettingsKeyChanged));
-
-        public string ColumnSettingsKey
-        {
-            get => (string)GetValue(ColumnSettingsKeyProperty);
-            set => SetValue(ColumnSettingsKeyProperty, value);
-        }
-
-        /// <summary>
-        /// When false, the grid offers no "Display settings…" entry.
-        /// </summary>
-        public static readonly DependencyProperty AllowDisplaySettingsMenuProperty =
-            DependencyProperty.Register(
-                nameof(AllowDisplaySettingsMenu),
-                typeof(bool),
-                typeof(GameSummariesGridControl),
-                new PropertyMetadata(true));
-
-        public bool AllowDisplaySettingsMenu
-        {
-            get => (bool)GetValue(AllowDisplaySettingsMenuProperty);
-            set => SetValue(AllowDisplaySettingsMenuProperty, value);
-        }
-
         public static readonly DependencyProperty LastPlayedDateModeProperty =
             DependencyProperty.Register(
                 nameof(LastPlayedDateMode),
@@ -476,22 +486,162 @@ namespace PlayniteAchievements.Views.Controls
             private set => SetValue(ShowNameAboveProgressProperty, value);
         }
 
-        public static readonly DependencyProperty PreferTrophyBadgesProperty =
+        public static readonly DependencyProperty ShowMetadataTotalProperty =
             DependencyProperty.Register(
-                nameof(PreferTrophyBadges),
+                nameof(ShowMetadataTotal),
                 typeof(bool),
                 typeof(GameSummariesGridControl),
-                new PropertyMetadata(true));
+                new PropertyMetadata(false));
+
+        // Resolved per-surface toggle adding the total achievement count to the line under
+        // the game/category name; consumed by the GameSummaryName column's metadata line.
+        public bool ShowMetadataTotal
+        {
+            get => (bool)GetValue(ShowMetadataTotalProperty);
+            private set => SetValue(ShowMetadataTotalProperty, value);
+        }
+
+        public static readonly DependencyProperty ShowMetadataPointsProperty =
+            DependencyProperty.Register(
+                nameof(ShowMetadataPoints),
+                typeof(bool),
+                typeof(GameSummariesGridControl),
+                new PropertyMetadata(false));
+
+        // Resolved per-surface toggle adding the earned points to the line under the
+        // game/category name; consumed by the GameSummaryName column's metadata line.
+        public bool ShowMetadataPoints
+        {
+            get => (bool)GetValue(ShowMetadataPointsProperty);
+            private set => SetValue(ShowMetadataPointsProperty, value);
+        }
+
+        public static readonly DependencyProperty ShowMetadataCollectionProperty =
+            DependencyProperty.Register(
+                nameof(ShowMetadataCollection),
+                typeof(bool),
+                typeof(GameSummariesGridControl),
+                new PropertyMetadata(false));
+
+        // Resolved per-surface toggle adding the Collection score total to the line under the
+        // game/category name; consumed by the GameSummaryName column's metadata line.
+        public bool ShowMetadataCollection
+        {
+            get => (bool)GetValue(ShowMetadataCollectionProperty);
+            private set => SetValue(ShowMetadataCollectionProperty, value);
+        }
+
+        public static readonly DependencyProperty ShowMetadataPrestigeProperty =
+            DependencyProperty.Register(
+                nameof(ShowMetadataPrestige),
+                typeof(bool),
+                typeof(GameSummariesGridControl),
+                new PropertyMetadata(false));
+
+        // Resolved per-surface toggle adding the Prestige score total to the line under the
+        // game/category name; consumed by the GameSummaryName column's metadata line.
+        public bool ShowMetadataPrestige
+        {
+            get => (bool)GetValue(ShowMetadataPrestigeProperty);
+            private set => SetValue(ShowMetadataPrestigeProperty, value);
+        }
+
+        public static readonly DependencyProperty ShowTreeOnlyProperty =
+            DependencyProperty.Register(
+                nameof(ShowTreeOnly),
+                typeof(bool),
+                typeof(GameSummariesGridControl),
+                new PropertyMetadata(false));
+
+        // Resolved per-surface toggle (category surfaces only) that hides the name text of rows
+        // carrying a tree guide; consumed by the GameSummaryName column's cell frame.
+        public bool ShowTreeOnly
+        {
+            get => (bool)GetValue(ShowTreeOnlyProperty);
+            private set => SetValue(ShowTreeOnlyProperty, value);
+        }
+
+        public static readonly DependencyProperty ProgressDetailStylesProperty =
+            DependencyProperty.Register(
+                nameof(ProgressDetailStyles),
+                typeof(IReadOnlyList<ProgressDetailStyle>),
+                typeof(GameSummariesGridControl),
+                new PropertyMetadata(null));
 
         /// <summary>
-        /// Whether a game that has trophies shows trophy badges in place of its rarity badges.
-        /// Resolved from the global setting; consumed by the footer's ProgressBadgeStrip, which
-        /// pairs it with each row's own HasTrophyTypes.
+        /// The enabled progress detail styles in priority order, resolved from the global setting;
+        /// consumed by the footer's ProgressDetailStrip.
         /// </summary>
-        public bool PreferTrophyBadges
+        public IReadOnlyList<ProgressDetailStyle> ProgressDetailStyles
         {
-            get => (bool)GetValue(PreferTrophyBadgesProperty);
-            private set => SetValue(PreferTrophyBadgesProperty, value);
+            get => (IReadOnlyList<ProgressDetailStyle>)GetValue(ProgressDetailStylesProperty);
+            private set => SetValue(ProgressDetailStylesProperty, value);
+        }
+
+        public static readonly DependencyProperty ProgressTopDetailStylesProperty =
+            DependencyProperty.Register(
+                nameof(ProgressTopDetailStyles),
+                typeof(IReadOnlyList<ProgressDetailStyle>),
+                typeof(GameSummariesGridControl),
+                new PropertyMetadata(null));
+
+        /// <summary>
+        /// The single style shown on the row above the progress bar (empty when that row is off);
+        /// consumed by the header's ProgressDetailStrip.
+        /// </summary>
+        public IReadOnlyList<ProgressDetailStyle> ProgressTopDetailStyles
+        {
+            get => (IReadOnlyList<ProgressDetailStyle>)GetValue(ProgressTopDetailStylesProperty);
+            private set => SetValue(ProgressTopDetailStylesProperty, value);
+        }
+
+        public static readonly DependencyProperty ShowProgressTopDetailProperty =
+            DependencyProperty.Register(
+                nameof(ShowProgressTopDetail),
+                typeof(bool),
+                typeof(GameSummariesGridControl),
+                new PropertyMetadata(false));
+
+        /// <summary>Whether the row above the progress bar is on.</summary>
+        public bool ShowProgressTopDetail
+        {
+            get => (bool)GetValue(ShowProgressTopDetailProperty);
+            private set => SetValue(ShowProgressTopDetailProperty, value);
+        }
+
+        public static readonly DependencyProperty ProgressDetailCenterTrophiesProperty =
+            DependencyProperty.Register(
+                nameof(ProgressDetailCenterTrophies),
+                typeof(bool),
+                typeof(GameSummariesGridControl),
+                new PropertyMetadata(false));
+
+        /// <summary>
+        /// True when rarity is on the top row: a footer showing both points and trophies then
+        /// centers the trophies between the completion badge and the points, and a game with
+        /// neither shows its rarity icons in the footer instead.
+        /// </summary>
+        public bool ProgressDetailCenterTrophies
+        {
+            get => (bool)GetValue(ProgressDetailCenterTrophiesProperty);
+            private set => SetValue(ProgressDetailCenterTrophiesProperty, value);
+        }
+
+        public static readonly DependencyProperty ProgressDetailShownCountProperty =
+            DependencyProperty.Register(
+                nameof(ProgressDetailShownCount),
+                typeof(int),
+                typeof(GameSummariesGridControl),
+                new PropertyMetadata(ProgressDetailOrder.MinShownCount));
+
+        /// <summary>
+        /// How many of <see cref="ProgressDetailStyles"/> each footer strip shows side by side,
+        /// resolved from the global setting.
+        /// </summary>
+        public int ProgressDetailShownCount
+        {
+            get => (int)GetValue(ProgressDetailShownCountProperty);
+            private set => SetValue(ProgressDetailShownCountProperty, value);
         }
 
         public static readonly DependencyProperty ShowRarityBadgesBelowProgressProperty =
@@ -510,12 +660,21 @@ namespace PlayniteAchievements.Views.Controls
             private set => SetValue(ShowRarityBadgesBelowProgressProperty, value);
         }
 
-        public static readonly DependencyProperty ShowColumnHeadersProperty =
+        public static readonly DependencyProperty ShowCompletionFrameProperty =
             DependencyProperty.Register(
-                nameof(ShowColumnHeaders),
+                nameof(ShowCompletionFrame),
                 typeof(bool),
                 typeof(GameSummariesGridControl),
-                new PropertyMetadata(true, OnShowColumnHeadersChanged));
+                new PropertyMetadata(false));
+
+        // Resolved per-surface toggle for the completion frame on the Cover column (the completed
+        // brush border and the completion badge on the cover's bottom edge). Game summary surfaces
+        // only; category surfaces resolve false.
+        public bool ShowCompletionFrame
+        {
+            get => (bool)GetValue(ShowCompletionFrameProperty);
+            private set => SetValue(ShowCompletionFrameProperty, value);
+        }
 
         public static readonly DependencyProperty DisableRowSelectionProperty =
             DependencyProperty.Register(
@@ -529,51 +688,6 @@ namespace PlayniteAchievements.Views.Controls
         {
             get => (bool)GetValue(DisableRowSelectionProperty);
             set => SetValue(DisableRowSelectionProperty, value);
-        }
-
-        public bool ShowColumnHeaders
-        {
-            get => (bool)GetValue(ShowColumnHeadersProperty);
-            set => SetValue(ShowColumnHeadersProperty, value);
-        }
-
-        public static readonly DependencyProperty DelayInitialRenderUntilNormalizedProperty =
-            DependencyProperty.Register(
-                nameof(DelayInitialRenderUntilNormalized),
-                typeof(bool),
-                typeof(GameSummariesGridControl),
-                new PropertyMetadata(false, OnDelayInitialRenderUntilNormalizedChanged));
-
-        public bool DelayInitialRenderUntilNormalized
-        {
-            get => (bool)GetValue(DelayInitialRenderUntilNormalizedProperty);
-            set => SetValue(DelayInitialRenderUntilNormalizedProperty, value);
-        }
-
-        public static readonly DependencyProperty ControlBarProperty =
-            DependencyProperty.Register(
-                nameof(ControlBar),
-                typeof(GridControlBarViewModel),
-                typeof(GameSummariesGridControl),
-                new PropertyMetadata(null));
-
-        public GridControlBarViewModel ControlBar
-        {
-            get => (GridControlBarViewModel)GetValue(ControlBarProperty);
-            set => SetValue(ControlBarProperty, value);
-        }
-
-        public static readonly DependencyProperty ShowControlBarProperty =
-            DependencyProperty.Register(
-                nameof(ShowControlBar),
-                typeof(bool),
-                typeof(GameSummariesGridControl),
-                new PropertyMetadata(true));
-
-        public bool ShowControlBar
-        {
-            get => (bool)GetValue(ShowControlBarProperty);
-            set => SetValue(ShowControlBarProperty, value);
         }
 
         public static readonly DependencyProperty PreserveImageResolutionProperty =
@@ -591,47 +705,6 @@ namespace PlayniteAchievements.Views.Controls
 
         public event SelectionChangedEventHandler SelectionChanged;
 
-        public event EventHandler<DataGridSortingEventArgs> Sorting;
-
-        public static readonly RoutedEvent RowPreviewMouseLeftButtonDownEvent =
-            EventManager.RegisterRoutedEvent(
-                nameof(RowPreviewMouseLeftButtonDown),
-                RoutingStrategy.Bubble,
-                typeof(MouseButtonEventHandler),
-                typeof(GameSummariesGridControl));
-
-        public event MouseButtonEventHandler RowPreviewMouseLeftButtonDown
-        {
-            add => AddHandler(RowPreviewMouseLeftButtonDownEvent, value);
-            remove => RemoveHandler(RowPreviewMouseLeftButtonDownEvent, value);
-        }
-
-        public static readonly RoutedEvent RowPreviewMouseRightButtonDownEvent =
-            EventManager.RegisterRoutedEvent(
-                nameof(RowPreviewMouseRightButtonDown),
-                RoutingStrategy.Bubble,
-                typeof(MouseButtonEventHandler),
-                typeof(GameSummariesGridControl));
-
-        public event MouseButtonEventHandler RowPreviewMouseRightButtonDown
-        {
-            add => AddHandler(RowPreviewMouseRightButtonDownEvent, value);
-            remove => RemoveHandler(RowPreviewMouseRightButtonDownEvent, value);
-        }
-
-        public static readonly RoutedEvent RowPreviewMouseRightButtonUpEvent =
-            EventManager.RegisterRoutedEvent(
-                nameof(RowPreviewMouseRightButtonUp),
-                RoutingStrategy.Bubble,
-                typeof(MouseButtonEventHandler),
-                typeof(GameSummariesGridControl));
-
-        public event MouseButtonEventHandler RowPreviewMouseRightButtonUp
-        {
-            add => AddHandler(RowPreviewMouseRightButtonUpEvent, value);
-            remove => RemoveHandler(RowPreviewMouseRightButtonUpEvent, value);
-        }
-
         public GameSummariesGridControl()
         {
             InitializeComponent();
@@ -641,10 +714,35 @@ namespace PlayniteAchievements.Views.Controls
             UpdateColumnHeadersVisibility();
         }
 
-        public DataGrid InternalDataGrid => GameSummariesGrid;
+        private protected override DataGrid SummaryGrid => GameSummariesGrid;
+
+        private protected override GridControlBarControl ControlBarElement => ControlBarHost;
+
+        private protected override void ApplyRealizedRowSizing(DataGridRow row)
+        {
+            ApplyFixedRowHeight(row);
+            ApplyTailToggleSlack(row);
+        }
+
+        /// <summary>
+        /// When set, the only columns the grid shows, by column key; every other column stays
+        /// collapsed whatever the saved layout says, and is left out of the column menu. Set it
+        /// before <see cref="ColumnSettingsKey"/>, which is when the saved layout is applied.
+        /// </summary>
+        public ISet<string> AllowedColumnKeys { get; set; }
+
+        // The bar leaves out the items this grid's Display Settings hide.
+        private void UpdateControlBarOptions()
+        {
+            ControlBarHost.GridOptions = Helpers.GridSurfaceOptions.Resolve(
+                Settings.Controls.GridOptionKind.GameSummaries,
+                ColumnSettingsKey);
+        }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
+            _ownerDisposes = GridLifetime.GetOwnerDisposes(this);
+            UpdateControlBarOptions();
             if (_isAttached)
             {
                 return;
@@ -656,8 +754,7 @@ namespace PlayniteAchievements.Views.Controls
                 return;
             }
 
-            // Loaded runs in the dispatcher pass after the first layout, so this cost lands
-            // outside the host's Showcase.Widget.Layout scope; it is timed separately.
+            // Loaded runs in the dispatcher pass after the first layout; it is timed separately.
             using var perf = Common.PerfScope.Start(
                 Logger,
                 "GameGrid.Loaded",
@@ -680,9 +777,12 @@ namespace PlayniteAchievements.Views.Controls
 
             UpdateLastPlayedDateMode(settings);
             UpdateColorRarityColumnsByRarity(settings);
-            UpdatePreferTrophyBadges(settings);
+            UpdateProgressDetails(settings);
             UpdateShowNameAboveProgress(settings);
             UpdateShowRarityBadgesBelowProgress(settings);
+            UpdateShowCompletionFrame(settings);
+            UpdateShowMetadataCounts(settings);
+            UpdateShowTreeOnly(settings);
             UpdateShowcaseOptionsSubscription(settings);
             // Tracks the current Persisted instance: CancelEdit replaces it, and a direct
             // subscription would leave this grid on the orphan, keeping the reverted
@@ -747,7 +847,9 @@ namespace PlayniteAchievements.Views.Controls
                 applyCellAlignments: () => DataGridAlignmentBehavior.Refresh(GameSummariesGrid),
                 isRuntimeDefaultWidth: IsRuntimeDefaultWidth,
                 getLocks: () => GetSurfaceSettings(settings)?.GetLocks(),
-                setLocks: map => GetSurfaceSettings(settings)?.SetLocks(map));
+                setLocks: map => GetSurfaceSettings(settings)?.SetLocks(map),
+                getHiddenHeaders: () => GetSurfaceSettings(settings)?.GetHiddenHeaders(),
+                setHiddenHeaders: map => GetSurfaceSettings(settings)?.SetHiddenHeaders(map));
             _columnPersistence.DelayInitialRenderUntilNormalized = DelayInitialRenderUntilNormalized;
             ApplyFriendColumnRestrictions();
         }
@@ -760,7 +862,10 @@ namespace PlayniteAchievements.Views.Controls
         // before rows realize; both are idempotent and cheap.
         private void PrepareColumnsForFirstMeasure()
         {
-            if (_isAttached || GameSummariesGrid == null)
+            // Not before the template: until then a host may still be handing this grid a
+            // placeholder key (a category list starts on its parent's default), and reading a
+            // record fills its missing column defaults, which would write into another grid's.
+            if (_isAttached || !_templateApplied || GameSummariesGrid == null)
             {
                 return;
             }
@@ -778,38 +883,21 @@ namespace PlayniteAchievements.Views.Controls
         public override void OnApplyTemplate()
         {
             base.OnApplyTemplate();
+            _templateApplied = true;
             PrepareColumnsForFirstMeasure();
         }
 
-        private static void OnShowColumnHeadersChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
-        {
-            if (d is GameSummariesGridControl control)
-            {
-                control.UpdateColumnHeadersVisibility();
-            }
-        }
+        private bool _templateApplied;
 
-        private static void OnDelayInitialRenderUntilNormalizedChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
-        {
-            if (d is GameSummariesGridControl control && control._columnPersistence != null)
-            {
-                control._columnPersistence.DelayInitialRenderUntilNormalized = e.NewValue is bool value && value;
-            }
-        }
-
-        private void UpdateColumnHeadersVisibility()
-        {
-            if (GameSummariesGrid != null)
-            {
-                GameSummariesGrid.HeadersVisibility = ShowColumnHeaders
-                    ? DataGridHeadersVisibility.Column
-                    : DataGridHeadersVisibility.None;
-            }
-        }
+        // Read at Loaded: by Unloaded the inherited value has left with the tree.
+        private bool _ownerDisposes;
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
-            Dispose();
+            if (!_ownerDisposes)
+            {
+                Dispose();
+            }
         }
 
         private void RarityAppearanceHelper_AppearanceChanged(object sender, EventArgs e)
@@ -858,35 +946,13 @@ namespace PlayniteAchievements.Views.Controls
                 DispatcherPriority.Loaded);
         }
 
-        private static void OnRowSizingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
-        {
-            if (d is GameSummariesGridControl control)
-            {
-                control.UpdateRealizedRowHeights();
-            }
-        }
-
         private void GameSummariesGrid_LoadingRow(object sender, DataGridRowEventArgs e)
         {
+            (_rowPrepareCounter ?? (_rowPrepareCounter = new RowPrepareCounter(
+                Services.Logging.PluginLogger.GetLogger(nameof(GameSummariesGridControl)),
+                ColumnSettingsKey))).RowPrepared(Dispatcher, e.Row);
             ApplyFixedRowHeight(e.Row);
             ApplyTailToggleSlack(e.Row);
-        }
-
-        private void UpdateRealizedRowHeights()
-        {
-            if (GameSummariesGrid == null)
-            {
-                return;
-            }
-
-            foreach (var item in GameSummariesGrid.Items)
-            {
-                if (GameSummariesGrid.ItemContainerGenerator.ContainerFromItem(item) is DataGridRow row)
-                {
-                    ApplyFixedRowHeight(row);
-                    ApplyTailToggleSlack(row);
-                }
-            }
         }
 
         /// <summary>
@@ -918,39 +984,6 @@ namespace PlayniteAchievements.Views.Controls
             }
 
             row.ClearValue(FrameworkElement.MarginProperty);
-        }
-
-        private void ApplyFixedRowHeight(DataGridRow row)
-        {
-            if (row == null)
-            {
-                return;
-            }
-
-            var fixedHeight = ResolveFixedRowHeight();
-            if (fixedHeight.HasValue)
-            {
-                row.Height = fixedHeight.Value;
-                row.MinHeight = fixedHeight.Value;
-                return;
-            }
-
-            row.ClearValue(FrameworkElement.HeightProperty);
-            row.ClearValue(FrameworkElement.MinHeightProperty);
-        }
-
-        private double? ResolveFixedRowHeight()
-        {
-            var height = FixedRowHeight;
-            if (!height.HasValue ||
-                double.IsNaN(height.Value) ||
-                double.IsInfinity(height.Value) ||
-                height.Value <= 0)
-            {
-                return null;
-            }
-
-            return Math.Max(PersistedSettings.MinimumGridRowHeight, height.Value);
         }
 
         private Dictionary<string, double> GetWidthsByKey(PlayniteAchievementsSettings settings)
@@ -1082,22 +1115,27 @@ namespace PlayniteAchievements.Views.Controls
 
             var surface = ResolveSurface();
             // Showcase widgets persist their whole grid-options record (columns and display
-            // options) under their own (per-instance) surface key; other surfaces resolve
-            // per-surface behavior through the GridSurface switches below.
+            // options) under their own (per-instance) surface key: a game list's game-summary
+            // record, or an achievement widget's category list's category-summary record. Other
+            // surfaces resolve per-surface behavior through the GridSurface switches below.
             var showcaseOptions = ShowcaseGridSurfaces.IsGameSurface(ColumnSettingsKey)
                 ? persisted.GridOptions.GetGameSummaries(ColumnSettingsKey)
                 : null;
-            var columns = showcaseOptions != null
-                ? showcaseOptions.Columns
-                : ResolveColumnLayoutOptions(persisted, surface);
-            return CreateSurfaceSettings(persisted, surface, columns, showcaseOptions);
+            var showcaseCategoryOptions = surface == GridSurface.ShowcaseCategory
+                ? persisted.GridOptions.GetCategorySummaries(ColumnSettingsKey)
+                : null;
+            var columns = showcaseOptions?.Columns ??
+                          showcaseCategoryOptions?.Columns ??
+                          ResolveColumnLayoutOptions(persisted, surface);
+            return CreateSurfaceSettings(persisted, surface, columns, showcaseOptions, showcaseCategoryOptions);
         }
 
         private static GameSummarySurfaceSettings CreateSurfaceSettings(
             PersistedSettings persisted,
             GridSurface surface,
             GridColumnLayoutOptions columns,
-            GameSummaryGridOptions showcaseOptions)
+            GameSummaryGridOptions showcaseOptions,
+            CategorySummaryGridOptions showcaseCategoryOptions = null)
         {
             return new GameSummarySurfaceSettings
             {
@@ -1157,15 +1195,98 @@ namespace PlayniteAchievements.Views.Controls
                         columns.Locked = map;
                     }
                 },
+                GetHiddenHeaders = () => columns?.HiddenHeaders,
+                SetHiddenHeaders = map =>
+                {
+                    if (columns != null)
+                    {
+                        columns.HiddenHeaders = map;
+                    }
+                },
                 GetLastPlayedDateMode = () => showcaseOptions?.LastPlayedDateMode ??
                     ResolveLastPlayedDateMode(persisted, surface),
                 GetColorRarityColumnsByRarity = () => showcaseOptions?.ColorRarityColumnsByRarity ??
+                    showcaseCategoryOptions?.ColorRarityColumnsByRarity ??
                     ResolveColorRarityColumnsByRarity(persisted, surface),
                 GetShowNameAboveProgress = () => showcaseOptions?.ShowNameAboveProgress ??
+                    showcaseCategoryOptions?.ShowNameAboveProgress ??
                     ResolveShowNameAboveProgress(persisted, surface),
                 GetShowRarityBadgesBelowProgress = () => showcaseOptions?.ShowRarityBadgesBelowProgress ??
-                    ResolveShowRarityBadgesBelowProgress(persisted, surface)
+                    showcaseCategoryOptions?.ShowRarityBadgesBelowProgress ??
+                    ResolveShowRarityBadgesBelowProgress(persisted, surface),
+                GetShowCompletionFrame = () => showcaseOptions?.ShowCompletionFrame ??
+                    ResolveShowCompletionFrame(persisted, surface),
+                GetShowMetadataTotal = () => showcaseOptions?.ShowMetadataTotal ??
+                    showcaseCategoryOptions?.ShowMetadataTotal ??
+                    ResolveSurfaceOptions(persisted, surface, (game, category) =>
+                        game?.ShowMetadataTotal ?? category?.ShowMetadataTotal ?? false),
+                GetShowMetadataPoints = () => showcaseOptions?.ShowMetadataPoints ??
+                    showcaseCategoryOptions?.ShowMetadataPoints ??
+                    ResolveSurfaceOptions(persisted, surface, (game, category) =>
+                        game?.ShowMetadataPoints ?? category?.ShowMetadataPoints ?? false),
+                GetShowMetadataCollection = () => showcaseOptions?.ShowMetadataCollection ??
+                    showcaseCategoryOptions?.ShowMetadataCollection ??
+                    ResolveSurfaceOptions(persisted, surface, (game, category) =>
+                        game?.ShowMetadataCollection ?? category?.ShowMetadataCollection ?? false),
+                GetShowMetadataPrestige = () => showcaseOptions?.ShowMetadataPrestige ??
+                    showcaseCategoryOptions?.ShowMetadataPrestige ??
+                    ResolveSurfaceOptions(persisted, surface, (game, category) =>
+                        game?.ShowMetadataPrestige ?? category?.ShowMetadataPrestige ?? false),
+                GetShowTreeOnly = () => showcaseCategoryOptions?.ShowTreeOnly ??
+                    ResolveSurfaceOptions(persisted, surface, (game, category) =>
+                        category?.ShowTreeOnly ?? false)
             };
+        }
+
+        /// <summary>
+        /// Hands the surface's own option record to <paramref name="read"/>: the game-summary
+        /// record for game surfaces, the category-summary record for category surfaces.
+        /// Showcase surfaces are resolved by the caller from their own record.
+        /// </summary>
+        private static T ResolveSurfaceOptions<T>(
+            PersistedSettings persisted,
+            GridSurface surface,
+            Func<GameSummaryGridOptions, CategorySummaryGridOptions, T> read)
+        {
+            if (persisted == null)
+            {
+                return read(null, null);
+            }
+
+            var options = persisted.GridOptions;
+            switch (surface)
+            {
+                case GridSurface.StartPage:
+                    return read(options.GetGameSummaries(GridOptionKeys.GameSummaries.StartPage), null);
+                case GridSurface.ViewAchievements:
+                    return read(options.GetGameSummaries(GridOptionKeys.GameSummaries.ViewAchievements), null);
+                case GridSurface.FriendsOverview:
+                    return read(options.GetGameSummaries(GridOptionKeys.GameSummaries.FriendsOverview), null);
+                case GridSurface.FriendsOverviewSelectedFriend:
+                    return read(options.GetGameSummaries(GridOptionKeys.GameSummaries.FriendsOverviewSelectedFriend), null);
+                case GridSurface.ViewFriendsAchievements:
+                    return read(options.GetGameSummaries(GridOptionKeys.GameSummaries.ViewFriendsAchievements), null);
+                case GridSurface.ViewFriendsAchievementsSelectedFriend:
+                    return read(options.GetGameSummaries(GridOptionKeys.GameSummaries.ViewFriendsAchievementsSelectedFriend), null);
+                case GridSurface.DesktopTheme:
+                    return read(options.GetGameSummaries(GridOptionKeys.GameSummaries.DesktopTheme), null);
+                case GridSurface.ViewAchievementsCategory:
+                    return read(null, options.GetCategorySummaries(GridOptionKeys.CategorySummaries.ViewAchievements));
+                case GridSurface.OverviewSelectedGameCategory:
+                    return read(null, options.GetCategorySummaries(GridOptionKeys.CategorySummaries.OverviewSelectedGame));
+                case GridSurface.FriendsOverviewCategory:
+                    return read(null, options.GetCategorySummaries(GridOptionKeys.CategorySummaries.FriendsOverview));
+                case GridSurface.ViewFriendsAchievementsCategory:
+                    return read(null, options.GetCategorySummaries(GridOptionKeys.CategorySummaries.ViewFriendsAchievements));
+                case GridSurface.DesktopThemeCategory:
+                    return read(null, options.GetCategorySummaries(GridOptionKeys.CategorySummaries.DesktopTheme));
+                case GridSurface.WorkshopPreviewCategory:
+                    return read(null, options.GetCategorySummaries(GridOptionKeys.CategorySummaries.WorkshopPreview));
+                case GridSurface.ShowcaseCategory:
+                    return read(null, null);
+                default:
+                    return read(options.GetGameSummaries(GridOptionKeys.GameSummaries.Overview), null);
+            }
         }
 
         private static GridColumnLayoutOptions ResolveColumnLayoutOptions(
@@ -1201,6 +1322,8 @@ namespace PlayniteAchievements.Views.Controls
                     return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.ViewFriendsAchievements).Columns;
                 case GridSurface.DesktopThemeCategory:
                     return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.DesktopTheme).Columns;
+                case GridSurface.WorkshopPreviewCategory:
+                    return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.WorkshopPreview).Columns;
                 case GridSurface.DesktopTheme:
                     return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.DesktopTheme).Columns;
                 default:
@@ -1241,6 +1364,8 @@ namespace PlayniteAchievements.Views.Controls
                     return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.ViewFriendsAchievements).ColorRarityColumnsByRarity;
                 case GridSurface.DesktopThemeCategory:
                     return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.DesktopTheme).ColorRarityColumnsByRarity;
+                case GridSurface.WorkshopPreviewCategory:
+                    return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.WorkshopPreview).ColorRarityColumnsByRarity;
                 case GridSurface.DesktopTheme:
                     return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.DesktopTheme).ColorRarityColumnsByRarity;
                 default:
@@ -1281,6 +1406,8 @@ namespace PlayniteAchievements.Views.Controls
                     return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.ViewFriendsAchievements).ShowNameAboveProgress;
                 case GridSurface.DesktopThemeCategory:
                     return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.DesktopTheme).ShowNameAboveProgress;
+                case GridSurface.WorkshopPreviewCategory:
+                    return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.WorkshopPreview).ShowNameAboveProgress;
                 case GridSurface.DesktopTheme:
                     return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.DesktopTheme).ShowNameAboveProgress;
                 default:
@@ -1321,10 +1448,50 @@ namespace PlayniteAchievements.Views.Controls
                     return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.ViewFriendsAchievements).ShowRarityBadgesBelowProgress;
                 case GridSurface.DesktopThemeCategory:
                     return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.DesktopTheme).ShowRarityBadgesBelowProgress;
+                case GridSurface.WorkshopPreviewCategory:
+                    return persisted.GridOptions.GetCategorySummaries(GridOptionKeys.CategorySummaries.WorkshopPreview).ShowRarityBadgesBelowProgress;
                 case GridSurface.DesktopTheme:
                     return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.DesktopTheme).ShowRarityBadgesBelowProgress;
                 default:
                     return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.Overview).ShowRarityBadgesBelowProgress;
+            }
+        }
+
+        private static bool ResolveShowCompletionFrame(
+            PersistedSettings persisted,
+            GridSurface surface)
+        {
+            if (persisted == null)
+            {
+                return false;
+            }
+
+            switch (surface)
+            {
+                case GridSurface.StartPage:
+                    return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.StartPage).ShowCompletionFrame;
+                case GridSurface.ViewAchievements:
+                    return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.ViewAchievements).ShowCompletionFrame;
+                case GridSurface.FriendsOverview:
+                    return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.FriendsOverview).ShowCompletionFrame;
+                case GridSurface.FriendsOverviewSelectedFriend:
+                    return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.FriendsOverviewSelectedFriend).ShowCompletionFrame;
+                case GridSurface.ViewFriendsAchievements:
+                    return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.ViewFriendsAchievements).ShowCompletionFrame;
+                case GridSurface.ViewFriendsAchievementsSelectedFriend:
+                    return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.ViewFriendsAchievementsSelectedFriend).ShowCompletionFrame;
+                case GridSurface.ViewAchievementsCategory:
+                case GridSurface.OverviewSelectedGameCategory:
+                case GridSurface.FriendsOverviewCategory:
+                case GridSurface.ViewFriendsAchievementsCategory:
+                case GridSurface.DesktopThemeCategory:
+                case GridSurface.WorkshopPreviewCategory:
+                case GridSurface.ShowcaseCategory:
+                    return false;
+                case GridSurface.DesktopTheme:
+                    return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.DesktopTheme).ShowCompletionFrame;
+                default:
+                    return persisted.GridOptions.GetGameSummaries(GridOptionKeys.GameSummaries.Overview).ShowCompletionFrame;
             }
         }
 
@@ -1376,10 +1543,18 @@ namespace PlayniteAchievements.Views.Controls
             public Action<Dictionary<string, GridAlignment>> SetHeaderAlignments { get; set; }
             public Func<Dictionary<string, bool>> GetLocks { get; set; }
             public Action<Dictionary<string, bool>> SetLocks { get; set; }
+            public Func<Dictionary<string, bool>> GetHiddenHeaders { get; set; }
+            public Action<Dictionary<string, bool>> SetHiddenHeaders { get; set; }
             public Func<DateDisplayMode> GetLastPlayedDateMode { get; set; }
             public Func<bool> GetColorRarityColumnsByRarity { get; set; }
             public Func<bool> GetShowNameAboveProgress { get; set; }
             public Func<bool> GetShowRarityBadgesBelowProgress { get; set; }
+            public Func<bool> GetShowCompletionFrame { get; set; }
+            public Func<bool> GetShowMetadataTotal { get; set; }
+            public Func<bool> GetShowMetadataPoints { get; set; }
+            public Func<bool> GetShowMetadataCollection { get; set; }
+            public Func<bool> GetShowMetadataPrestige { get; set; }
+            public Func<bool> GetShowTreeOnly { get; set; }
         }
 
         private enum GridSurface
@@ -1396,12 +1571,19 @@ namespace PlayniteAchievements.Views.Controls
             FriendsOverviewCategory,
             ViewFriendsAchievementsCategory,
             DesktopThemeCategory,
-            DesktopTheme
+            DesktopTheme,
+            WorkshopPreviewCategory,
+            ShowcaseCategory
         }
 
         private IReadOnlyDictionary<string, double> ResolveDefaultWidthSeeds()
         {
             var surface = ResolveSurface();
+            if (surface == GridSurface.WorkshopPreviewCategory)
+            {
+                return WorkshopPreviewImageColumnWidthSeeds;
+            }
+
             return surface == GridSurface.ViewFriendsAchievements ||
                    surface == GridSurface.ViewFriendsAchievementsSelectedFriend
                 ? CompactImageColumnWidthSeeds
@@ -1410,6 +1592,21 @@ namespace PlayniteAchievements.Views.Controls
 
         private GridSurface ResolveSurface()
         {
+            if (ShowcaseGridSurfaces.IsAchievementCategorySurface(ColumnSettingsKey))
+            {
+                return GridSurface.ShowcaseCategory;
+            }
+
+            // The friends' games widget lists every picked friend's games at once, as the
+            // Friends Overview's games list does, and takes its column rules.
+            if (string.Equals(
+                    ShowcaseGridSurfaces.GetBaseKey(ColumnSettingsKey),
+                    ShowcaseGridSurfaces.FriendGames,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return GridSurface.FriendsOverview;
+            }
+
             if (string.Equals(ColumnSettingsKey, "StartPageGameSummaries", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(ColumnSettingsKey, "StartPageOverview", StringComparison.OrdinalIgnoreCase))
             {
@@ -1471,11 +1668,17 @@ namespace PlayniteAchievements.Views.Controls
                 return GridSurface.DesktopTheme;
             }
 
+            if (string.Equals(ColumnSettingsKey, "WorkshopPreviewCategorySummaries", StringComparison.OrdinalIgnoreCase))
+            {
+                return GridSurface.WorkshopPreviewCategory;
+            }
+
             return GridSurface.Overview;
         }
 
         // Category-summaries surfaces reuse this grid with category labels in the name column,
-        // so that column takes the Category header instead of Game.
+        // so that column takes the Category header instead of Game. A key can arrive after the
+        // grid attached, so this runs again on every key change.
         private void ApplyCategoryHeaderOverride()
         {
             if (!IsCategorySurface(ResolveSurface()) || GameSummariesGrid?.Columns == null)
@@ -1490,7 +1693,7 @@ namespace PlayniteAchievements.Views.Controls
                     "GameSummaryName",
                     StringComparison.OrdinalIgnoreCase))
                 {
-                    var header = ResourceProvider.GetString("LOCPlayAch_Common_Label_Category");
+                    var header = ResourceProvider.GetString("LOCPlayAch_Common_Category");
                     column.Header = string.IsNullOrWhiteSpace(header) ? "Category" : header;
                     return;
                 }
@@ -1503,7 +1706,9 @@ namespace PlayniteAchievements.Views.Controls
                    surface == GridSurface.OverviewSelectedGameCategory ||
                    surface == GridSurface.FriendsOverviewCategory ||
                    surface == GridSurface.ViewFriendsAchievementsCategory ||
-                   surface == GridSurface.DesktopThemeCategory;
+                   surface == GridSurface.DesktopThemeCategory ||
+                   surface == GridSurface.WorkshopPreviewCategory ||
+                   surface == GridSurface.ShowcaseCategory;
         }
 
         private const string CapturesColumnKey = "Captures";
@@ -1558,10 +1763,22 @@ namespace PlayniteAchievements.Views.Controls
                 }
             }
 
-            if (IsCategorySurface(surface))
+            foreach (var key in IsCategorySurface(surface) ? CategoryExcludedColumnKeys : CategoryOnlyColumnKeys)
             {
-                foreach (var key in CategoryExcludedColumnKeys)
+                _columnPersistence.ForcedCollapsedKeys.Add(key);
+                _columnPersistence.ExcludedVisibilityKeys.Add(key);
+            }
+
+            if (AllowedColumnKeys != null)
+            {
+                foreach (var column in GameSummariesGrid.Columns)
                 {
+                    var key = ColumnVisibilityHelper.GetColumnKey(column);
+                    if (string.IsNullOrEmpty(key) || AllowedColumnKeys.Contains(key))
+                    {
+                        continue;
+                    }
+
                     _columnPersistence.ForcedCollapsedKeys.Add(key);
                     _columnPersistence.ExcludedVisibilityKeys.Add(key);
                 }
@@ -1592,7 +1809,14 @@ namespace PlayniteAchievements.Views.Controls
                 e.PropertyName.EndsWith(nameof(GameSummaryGridOptions.ColorRarityColumnsByRarity), StringComparison.Ordinal))
             {
                 UpdateColorRarityColumnsByRarity(PlayniteAchievementsPlugin.Instance?.Settings);
-                UpdatePreferTrophyBadges(PlayniteAchievementsPlugin.Instance?.Settings);
+            }
+
+            if (string.IsNullOrEmpty(e.PropertyName) ||
+                e.PropertyName == nameof(PersistedSettings.ProgressDetails) ||
+                e.PropertyName == nameof(PersistedSettings.ProgressTopDetail) ||
+                e.PropertyName == nameof(PersistedSettings.ProgressDetailShownCount))
+            {
+                UpdateProgressDetails(PlayniteAchievementsPlugin.Instance?.Settings);
             }
 
             // Matches the per-surface flat compatibility names for both the game-summary and
@@ -1610,6 +1834,25 @@ namespace PlayniteAchievements.Views.Controls
             {
                 UpdateShowRarityBadgesBelowProgress(PlayniteAchievementsPlugin.Instance?.Settings);
             }
+
+            // Matches the per-surface flat compatibility names (game-summary surfaces only).
+            if (string.IsNullOrEmpty(e.PropertyName) ||
+                e.PropertyName.EndsWith(nameof(GameSummaryGridOptions.ShowCompletionFrame), StringComparison.Ordinal))
+            {
+                UpdateShowCompletionFrame(PlayniteAchievementsPlugin.Instance?.Settings);
+            }
+
+            // These options have no flat compatibility names; the grid options bridge raises
+            // them as GridOptions.<member> (PersistedSettings.GridCompatibility.Notifications.cs).
+            if (IsMetadataCountsChange(e.PropertyName))
+            {
+                UpdateShowMetadataCounts(PlayniteAchievementsPlugin.Instance?.Settings);
+            }
+
+            if (IsShowTreeOnlyChange(e.PropertyName))
+            {
+                UpdateShowTreeOnly(PlayniteAchievementsPlugin.Instance?.Settings);
+            }
         }
 
         private void UpdateLastPlayedDateMode(PlayniteAchievementsSettings settings)
@@ -1622,13 +1865,22 @@ namespace PlayniteAchievements.Views.Controls
         }
 
         /// <summary>
-        /// The global choice of which badges the progress footer shows. Trophy data used to
-        /// take over from rarity with nothing exposed to turn it off.
+        /// The global progress details priority list: the enabled styles and shown count for the
+        /// footer strips. The enabled styles also decide each row's completion badge.
         /// </summary>
-        private void UpdatePreferTrophyBadges(PlayniteAchievementsSettings settings)
+        private void UpdateProgressDetails(PlayniteAchievementsSettings settings)
         {
-            PreferTrophyBadges =
-                settings?.Persisted?.ProgressBadgeSource != ProgressBadgeSource.Rarity;
+            var details = settings?.Persisted?.ProgressDetails ?? ProgressDetailOrder.Default();
+            var top = ProgressDetailOrder.TopDetailStyle(settings?.Persisted?.ProgressTopDetail ?? ProgressTopDetail.None);
+            var enabled = ProgressDetailOrder.EnabledStyles(details);
+            // The style on the top row is left out of the footer, which also lets the footer's
+            // leading style (and so the finish badge) follow what is actually shown beneath.
+            ProgressDetailStyles = top.HasValue ? enabled.Where(style => style != top.Value).ToList() : enabled;
+            ProgressTopDetailStyles = top.HasValue ? new List<ProgressDetailStyle> { top.Value } : new List<ProgressDetailStyle>();
+            ShowProgressTopDetail = top.HasValue;
+            ProgressDetailCenterTrophies = top == ProgressDetailStyle.Rarity;
+            ProgressDetailShownCount = ProgressDetailOrder.ClampShownCount(
+                settings?.Persisted?.ProgressDetailShownCount ?? ProgressDetailOrder.MinShownCount);
         }
 
         private void UpdateColorRarityColumnsByRarity(PlayniteAchievementsSettings settings)
@@ -1658,13 +1910,66 @@ namespace PlayniteAchievements.Views.Controls
             }
         }
 
+        private void UpdateShowCompletionFrame(PlayniteAchievementsSettings settings)
+        {
+            var surfaceSettings = GetSurfaceSettings(settings);
+            if (surfaceSettings != null)
+            {
+                ShowCompletionFrame = surfaceSettings.GetShowCompletionFrame();
+            }
+        }
+
+        private void UpdateShowMetadataCounts(PlayniteAchievementsSettings settings)
+        {
+            var surfaceSettings = GetSurfaceSettings(settings);
+            if (surfaceSettings != null)
+            {
+                ShowMetadataTotal = surfaceSettings.GetShowMetadataTotal();
+                ShowMetadataPoints = surfaceSettings.GetShowMetadataPoints();
+                ShowMetadataCollection = surfaceSettings.GetShowMetadataCollection();
+                ShowMetadataPrestige = surfaceSettings.GetShowMetadataPrestige();
+            }
+        }
+
+        private static bool IsMetadataCountsChange(string propertyName)
+        {
+            return string.IsNullOrEmpty(propertyName) ||
+                   propertyName.EndsWith(nameof(GameSummaryGridOptions.ShowMetadataTotal), StringComparison.Ordinal) ||
+                   propertyName.EndsWith(nameof(GameSummaryGridOptions.ShowMetadataPoints), StringComparison.Ordinal) ||
+                   propertyName.EndsWith(nameof(GameSummaryGridOptions.ShowMetadataCollection), StringComparison.Ordinal) ||
+                   propertyName.EndsWith(nameof(GameSummaryGridOptions.ShowMetadataPrestige), StringComparison.Ordinal);
+        }
+
+        private void UpdateShowTreeOnly(PlayniteAchievementsSettings settings)
+        {
+            var surfaceSettings = GetSurfaceSettings(settings);
+            if (surfaceSettings != null)
+            {
+                ShowTreeOnly = surfaceSettings.GetShowTreeOnly();
+            }
+        }
+
+        private static bool IsShowTreeOnlyChange(string propertyName)
+        {
+            return string.IsNullOrEmpty(propertyName) ||
+                   propertyName.EndsWith(nameof(CategorySummaryGridOptions.ShowTreeOnly), StringComparison.Ordinal);
+        }
+
         // Showcase surfaces have no flat compatibility names, so PersistedSettings.PropertyChanged
         // never fires for their edits; the control listens to the surface's option record directly.
         private void UpdateShowcaseOptionsSubscription(PlayniteAchievementsSettings settings)
         {
-            var options = ShowcaseGridSurfaces.IsGameSurface(ColumnSettingsKey)
-                ? settings?.Persisted?.GridOptions?.GetGameSummaries(ColumnSettingsKey)
-                : null;
+            var gridOptions = settings?.Persisted?.GridOptions;
+            INotifyPropertyChanged options = null;
+            if (ShowcaseGridSurfaces.IsGameSurface(ColumnSettingsKey))
+            {
+                options = gridOptions?.GetGameSummaries(ColumnSettingsKey);
+            }
+            else if (ShowcaseGridSurfaces.IsAchievementCategorySurface(ColumnSettingsKey))
+            {
+                options = gridOptions?.GetCategorySummaries(ColumnSettingsKey);
+            }
+
             if (ReferenceEquals(_subscribedShowcaseOptions, options))
             {
                 return;
@@ -1708,26 +2013,55 @@ namespace PlayniteAchievements.Views.Controls
             {
                 UpdateShowRarityBadgesBelowProgress(settings);
             }
+
+            if (string.IsNullOrEmpty(e.PropertyName) ||
+                e.PropertyName == nameof(GameSummaryGridOptions.ShowCompletionFrame))
+            {
+                UpdateShowCompletionFrame(settings);
+            }
+
+            if (IsMetadataCountsChange(e.PropertyName))
+            {
+                UpdateShowMetadataCounts(settings);
+            }
+
+            if (IsShowTreeOnlyChange(e.PropertyName))
+            {
+                UpdateShowTreeOnly(settings);
+            }
         }
 
-        private static void OnColumnSettingsKeyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        private protected override void OnColumnSettingsKeyChanged(DependencyPropertyChangedEventArgs e)
         {
-            var control = (GameSummariesGridControl)d;
             var settings = PlayniteAchievementsPlugin.Instance?.Settings;
-            control.UpdateShowcaseOptionsSubscription(settings);
-            control.UpdateLastPlayedDateMode(settings);
-            control.UpdateColorRarityColumnsByRarity(settings);
-            control.UpdateShowNameAboveProgress(settings);
-            control.UpdateShowRarityBadgesBelowProgress(settings);
-            if (!control._isAttached && control._columnPersistence != null)
+            UpdateControlBarOptions();
+            UpdateShowcaseOptionsSubscription(settings);
+            UpdateLastPlayedDateMode(settings);
+            UpdateColorRarityColumnsByRarity(settings);
+            UpdateShowNameAboveProgress(settings);
+            UpdateShowRarityBadgesBelowProgress(settings);
+            UpdateShowCompletionFrame(settings);
+            UpdateShowMetadataCounts(settings);
+            UpdateShowTreeOnly(settings);
+            if (!_isAttached && _columnPersistence != null)
             {
                 // The surface restrictions were resolved for the previous key; a pre-attach
                 // service is cheap to rebuild for the new one.
-                control._columnPersistence.Dispose();
-                control._columnPersistence = null;
+                _columnPersistence.Dispose();
+                _columnPersistence = null;
+            }
+            else if (_isAttached && !string.Equals(
+                         e.OldValue as string,
+                         e.NewValue as string,
+                         StringComparison.Ordinal))
+            {
+                // The service reads the surface through the current key, so re-applying shows
+                // the new key's columns instead of the layout applied under the previous one.
+                _columnPersistence?.Refresh();
             }
 
-            control.PrepareColumnsForFirstMeasure();
+            PrepareColumnsForFirstMeasure();
+            ApplyCategoryHeaderOverride();
         }
 
         private static bool IsLegacyImageColumnRuntimeDefaultWidth(string key, double width)
@@ -1790,17 +2124,6 @@ namespace PlayniteAchievements.Views.Controls
             SelectionChanged?.Invoke(sender, e);
         }
 
-        private void DataGrid_Sorting(object sender, DataGridSortingEventArgs e)
-        {
-            Sorting?.Invoke(sender, e);
-            if (e.Handled)
-            {
-                return;
-            }
-
-            DataGridSortingHelper.ApplyCollectionViewSorting(sender, e, GameSummariesGrid);
-        }
-
         private void DataGridRow_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             // A click on an in-cell button (e.g. the Captures button) must not also drive row
@@ -1828,131 +2151,6 @@ namespace PlayniteAchievements.Views.Controls
             }
 
             e.Handled = true;
-        }
-
-        private void DataGridRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            ForwardRowMouseEvent(e, RowPreviewMouseRightButtonDownEvent, sender);
-        }
-
-        private void DataGridRow_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
-        {
-            ForwardRowMouseEvent(e, RowPreviewMouseRightButtonUpEvent, sender);
-            if (e.Handled)
-            {
-                return;
-            }
-
-            // Hosts that build a row menu append the display settings item themselves. Where a
-            // host offers no row menu, offer the display settings on their own.
-            GridDisplaySettingsMenuBuilder.TryOpenRowFallbackMenu(this, sender as DataGridRow, e);
-        }
-
-        private void ForwardRowMouseEvent(MouseButtonEventArgs sourceEvent, RoutedEvent routedEvent, object source)
-        {
-            var forwardedEvent = new MouseButtonEventArgs(
-                sourceEvent.MouseDevice,
-                sourceEvent.Timestamp,
-                sourceEvent.ChangedButton)
-            {
-                RoutedEvent = routedEvent,
-                Source = source
-            };
-            RaiseEvent(forwardedEvent);
-            if (forwardedEvent.Handled)
-            {
-                sourceEvent.Handled = true;
-            }
-        }
-
-        /// <summary>
-        /// Tunnels ahead of the row handlers, so it must decline a row hit and leave the row menu
-        /// to run. Handles a column header hit, then falls back to the display settings menu for a
-        /// click on the grid itself.
-        /// </summary>
-        private void DataGrid_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
-        {
-            if (!(sender is DataGrid grid))
-            {
-                return;
-            }
-
-            var header = VisualTreeHelpers.FindVisualParent<DataGridColumnHeader>(
-                e.OriginalSource as DependencyObject);
-            if (header?.Column != null)
-            {
-                e.Handled = true;
-                OpenColumnVisibilityMenu(grid, header, useControllerPlacement: false);
-                return;
-            }
-
-            GridDisplaySettingsMenuBuilder.TryOpenFallbackMenu(this, grid, e);
-        }
-
-        public bool OpenColumnVisibilityMenuForController()
-        {
-            var header = FullscreenControllerNavigationService.GetFocusedDataGridColumnHeader(GameSummariesGrid);
-            if (header == null)
-            {
-                return false;
-            }
-
-            return OpenColumnVisibilityMenu(
-                GameSummariesGrid,
-                header,
-                useControllerPlacement: true);
-        }
-
-        public bool IsColumnHeaderFocusedForController()
-        {
-            return FullscreenControllerNavigationService.IsFocusWithinDataGridColumnHeader(GameSummariesGrid);
-        }
-
-        public bool ActivateFocusedColumnHeaderForController()
-        {
-            return FullscreenControllerNavigationService.ActivateFocusedDataGridColumnHeader(GameSummariesGrid);
-        }
-
-        public bool OpenFocusedControlBarMenuForController()
-        {
-            return ControlBarHost?.OpenFocusedSelectorForController() == true;
-        }
-
-        public bool IsControlBarFocusedForController()
-        {
-            return ControlBarHost?.IsKeyboardFocusWithin == true;
-        }
-
-        public IList<UIElement> GetControlBarControllerElements()
-        {
-            return ControlBarHost?.GetControllerElements() ?? new List<UIElement>();
-        }
-
-        private bool OpenColumnVisibilityMenu(DataGrid grid, FrameworkElement owner, bool useControllerPlacement)
-        {
-            if (grid == null || owner == null)
-            {
-                return false;
-            }
-
-            var menu = _columnPersistence?.BuildColumnVisibilityMenu((owner as DataGridColumnHeader)?.Column);
-            if (menu == null || menu.Items.Count == 0)
-            {
-                return false;
-            }
-
-            ContextMenuStyleHelper.ApplyAchievementContextMenuStyle(owner, menu);
-            if (useControllerPlacement)
-            {
-                return FullscreenControllerNavigationService.OpenContextMenu(owner, menu);
-            }
-
-            menu.Placement = PlacementMode.Bottom;
-            menu.PlacementTarget = owner;
-            menu.HorizontalOffset = 0;
-            menu.VerticalOffset = 0;
-            menu.IsOpen = true;
-            return true;
         }
 
         /// <summary>
@@ -1987,11 +2185,6 @@ namespace PlayniteAchievements.Views.Controls
             scrollViewer?.ScrollToVerticalOffset(offset);
         }
 
-        public void SetSortIndicator(string sortMemberPath, ListSortDirection? direction)
-        {
-            DataGridSortingHelper.SetSortIndicator(GameSummariesGrid, sortMemberPath, direction);
-        }
-
         public void Refresh()
         {
             _columnPersistence?.Refresh();
@@ -1999,6 +2192,9 @@ namespace PlayniteAchievements.Views.Controls
             UpdateColorRarityColumnsByRarity(PlayniteAchievementsPlugin.Instance?.Settings);
             UpdateShowNameAboveProgress(PlayniteAchievementsPlugin.Instance?.Settings);
             UpdateShowRarityBadgesBelowProgress(PlayniteAchievementsPlugin.Instance?.Settings);
+            UpdateShowCompletionFrame(PlayniteAchievementsPlugin.Instance?.Settings);
+            UpdateShowMetadataCounts(PlayniteAchievementsPlugin.Instance?.Settings);
+            UpdateShowTreeOnly(PlayniteAchievementsPlugin.Instance?.Settings);
             RefreshPlaytimeText();
         }
 

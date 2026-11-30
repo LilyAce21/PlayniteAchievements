@@ -1,3 +1,4 @@
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -103,7 +104,7 @@ namespace PlayniteAchievements.Services.Logging
                 // rotate an existing file behind their back when append was selected.
                 _logger = new FileLogger(_logDirectory, FileName, long.MaxValue);
                 _lastSettingsSnapshot = null;
-                _logger.Info(
+                ForkLog.Wrap(_logger).Info(
                     $"Achievement Notification debug session started. " +
                     $"pluginVersion='{Assembly.GetExecutingAssembly().GetName().Version}', " +
                     $"OS='{Environment.OSVersion}', process64Bit='{Environment.Is64BitProcess}'.");
@@ -112,22 +113,22 @@ namespace PlayniteAchievements.Services.Logging
 
         public static void Info(string message)
         {
-            lock (SyncRoot) { _logger?.Info(message); }
+            lock (SyncRoot) { ForkLog.Wrap(_logger)?.Info(message); }
         }
 
         public static void Warn(string message)
         {
-            lock (SyncRoot) { _logger?.Warn(message); }
+            lock (SyncRoot) { ForkLog.Wrap(_logger)?.Warn(message); }
         }
 
         public static void Warn(Exception exception, string message)
         {
-            lock (SyncRoot) { _logger?.Warn(exception, message); }
+            lock (SyncRoot) { ForkLog.Wrap(_logger)?.Warn(exception, message); }
         }
 
         public static void Error(Exception exception, string message)
         {
-            lock (SyncRoot) { _logger?.Error(exception, message); }
+            lock (SyncRoot) { ForkLog.Wrap(_logger)?.Error(exception, message); }
         }
 
         public static void LogSettingsSnapshot(
@@ -152,7 +153,7 @@ namespace PlayniteAchievements.Services.Logging
                     }
 
                     _lastSettingsSnapshot = snapshot;
-                    _logger.Info(
+                    ForkLog.Wrap(_logger).Info(
                         $"Achievement Notification settings snapshot reason='{reason ?? "unspecified"}':" +
                         Environment.NewLine + snapshot);
                 }
@@ -180,12 +181,6 @@ namespace PlayniteAchievements.Services.Logging
             var builder = new StringBuilder();
             builder.AppendLine("[Local notification settings]");
             AppendProperties(builder, localSettings, IsLocalNotificationSetting);
-
-            var slots = localSettings.CustomOverlayStyleSlots;
-            builder.AppendLine($"CustomOverlayStyleSlotCount={slots?.Count ?? 0}");
-            var selectedSlotIndex = Math.Max(0, (localSettings.SelectedCustomStyleSlot - 1));
-            var selectedSlot = slots != null && selectedSlotIndex < slots.Count ? slots[selectedSlotIndex] : null;
-            builder.AppendLine($"SelectedCustomStyleSlotName={FormatValue(selectedSlot?.Name)}");
 
             builder.AppendLine("[Global notification settings]");
             if (persistedSettings != null)
@@ -219,15 +214,7 @@ namespace PlayniteAchievements.Services.Logging
                    name.StartsWith("ActiveGameMonitoring", StringComparison.Ordinal) ||
                    name == nameof(LocalSettings.EnableActiveGameMonitoring) ||
                    name == nameof(LocalSettings.EnableOverlayDebugLogging) ||
-                   name == nameof(LocalSettings.EnableWindowsToastNotifications) ||
-                   name == nameof(LocalSettings.EnableInAppUnlockNotifications) ||
                    name == nameof(LocalSettings.ShowOverlayOnActiveGameMonitor) ||
-                   name == nameof(LocalSettings.BundledUnlockSoundPath) ||
-                   name == nameof(LocalSettings.CustomUnlockSoundPath) ||
-                   name == nameof(LocalSettings.ExtraUnlockSoundPaths) ||
-                   name == nameof(LocalSettings.EffectiveBundledUnlockSoundPath) ||
-                   name == nameof(LocalSettings.EffectiveScreenshotSaveFolder) ||
-                   name == nameof(LocalSettings.SelectedCustomStyleSlot) ||
                    name == nameof(LocalSettings.CollectionProgressNotifications) ||
                    name == nameof(LocalSettings.PrestigeProgressNotifications);
         }
@@ -236,7 +223,6 @@ namespace PlayniteAchievements.Services.Logging
         {
             foreach (var property in source.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public)
                 .Where(property => property.CanRead && property.GetIndexParameters().Length == 0 && include(property))
-                .Where(property => property.Name != nameof(LocalSettings.CustomOverlayStyleSlots))
                 .OrderBy(property => property.Name, StringComparer.Ordinal))
             {
                 AppendProperty(builder, source, property);

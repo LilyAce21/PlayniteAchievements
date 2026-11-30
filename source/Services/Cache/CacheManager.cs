@@ -6,11 +6,13 @@ using PlayniteAchievements.Common;
 using PlayniteAchievements.Models;
 using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Friends;
+using PlayniteAchievements.Services.Achievements;
 using PlayniteAchievements.Services.Database;
 using PlayniteAchievements.Services.Friends;
 using PlayniteAchievements.Services.Images;
 using PlayniteAchievements.Services.Logging;
 using PlayniteAchievements.Providers;
+using PlayniteAchievements.ViewModels.Items;
 using Playnite.SDK;
 using System.Windows;
 
@@ -19,18 +21,7 @@ namespace PlayniteAchievements.Services.Cache
     // ICacheReadOptimizations lives in its own file, so the sources that consume it can be
     // linked into the test project without dragging this one in.
 
-    // Write access to the AchievementOverrides mirror table — the summary queries' SQL-side view
-    // of the per-achievement override records that live in the separate custom-data database.
-    // Carries the filter flags plus the user-editable points and trophy type, which aggregates
-    // read directly; fields no query aggregates stay in the blob.
-    internal interface IAchievementOverrideMirror
-    {
-        void ReplaceAchievementOverrides(Guid playniteGameId, IReadOnlyList<AchievementOverrideMirrorEntry> entries);
-
-        void ResyncAllAchievementOverrides(IReadOnlyDictionary<Guid, IReadOnlyList<AchievementOverrideMirrorEntry>> entriesByGameId);
-    }
-
-    public sealed class CacheManager : ICacheManager, ICacheReadOptimizations, IAchievementOverrideMirror, IFriendCacheManager, IInGameProgressCacheWriter, IDisposable
+    public sealed class CacheManager : ICacheManager, ICacheReadOptimizations, IMetadataStateDatabase, IFriendCacheManager, IInGameProgressCacheWriter, IDisposable
     {
         private const int MaxInMemoryGames = 256;
 
@@ -38,40 +29,6 @@ namespace PlayniteAchievements.Services.Cache
         {
             public GameAchievementData Data { get; set; }
             public LinkedListNode<string> Node { get; set; }
-        }
-
-        private sealed class FriendCacheInvalidationBatch : IFriendCacheInvalidationBatch
-        {
-            private CacheManager _owner;
-            private bool _disposed;
-
-            public FriendCacheInvalidationBatch(CacheManager owner)
-            {
-                _owner = owner;
-            }
-
-            public void Flush()
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                _owner?.FlushFriendCacheInvalidationBatch();
-            }
-
-            public void Dispose()
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                _disposed = true;
-                var owner = _owner;
-                _owner = null;
-                owner?.EndFriendCacheInvalidationBatch();
-            }
         }
 
         private readonly IPlayniteAPI _api;
@@ -94,31 +51,57 @@ namespace PlayniteAchievements.Services.Cache
         private bool _scopeInitialized;
         private Exception _initializationFailure;
         private bool _startupFailureDialogShown;
-        private int _friendCacheInvalidationBatchDepth;
-        private bool _friendCacheInvalidationBatchDirty;
-        // Scope accumulated across deferred raises within a batch window (guarded by _sync);
-        // drained on every flush so scope travels with the event, not the batch lifetime.
-        private readonly FriendCacheInvalidationScopeAccumulator _friendCacheInvalidationScope =
-            new FriendCacheInvalidationScopeAccumulator();
-        private readonly object _friendDataGameIdIndexSync = new object();
-        private IReadOnlyCollection<Guid> _friendDataPlayniteGameIds;
-        private int _friendDataGameIdIndexVersion;
-
-        // Bumped under _sync on every in-memory mutation. LoadAllGameDataFast reads the
-        // whole-library snapshot off _sync, so it uses this to detect writes that landed during
-        // that read and skip stale-entry pruning (which could otherwise drop a freshly written
-        // game absent from the snapshot).
-        private long _writeGeneration;
+        private readonly AchievementDataFeed _feed;
 
         public event EventHandler<GameCacheUpdatedEventArgs> GameCacheUpdated;
         public event EventHandler<CacheDeltaEventArgs> CacheDeltaUpdated;
         public event EventHandler<CacheInvalidatedEventArgs> CacheInvalidated;
-        public event EventHandler<FriendCacheInvalidatedEventArgs> FriendCacheInvalidated;
 
-        event EventHandler<FriendCacheInvalidatedEventArgs> IFriendCacheManager.FriendCacheInvalidated
+        // Raised at the end of ClearCache, after every platform and metadata row has been deleted.
+        private event EventHandler MetadataStateCleared;
+
+        event EventHandler IMetadataStateDatabase.MetadataStateCleared
         {
-            add => FriendCacheInvalidated += value;
-            remove => FriendCacheInvalidated -= value;
+            add => MetadataStateCleared += value;
+            remove => MetadataStateCleared -= value;
+        }
+
+        /// <summary>One change event per write batch, for read models.</summary>
+        internal AchievementDataFeed Feed => _feed;
+
+        /// <summary>Reads resolved achievement rows, totals and keys on the store's read connection.</summary>
+        internal AchievementReadService Reads => _reads ?? (_reads = new AchievementReadService(read =>
+        {
+            EnsureReadyForRead("AchievementReadService");
+            return _store.ReadOrThrow(read);
+        }, _logger));
+
+        private AchievementReadService _reads;
+
+        /// <summary>Every friend read: the lists, and friend rows as display items.</summary>
+        IFriendsOverviewReads IFriendCacheManager.FriendReads => _friendReads ?? (_friendReads = new FriendsOverviewReads(
+            _feed,
+            gameId =>
+            {
+                EnsureReadyForRead("LoadFriendLists");
+                return _store.LoadFriendLists(gameId);
+            },
+            Reads,
+            (rows, compare) => _store.MapFriendRowRecords(rows, compare)));
+
+        private IFriendsOverviewReads _friendReads;
+
+        private IEnumerable<Guid> LibraryGamesOf(IReadOnlyList<FriendCacheChange> changes)
+        {
+            try
+            {
+                return Reads.LibraryGamesOf(changes);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, "Failed to map friend definition changes to library games.");
+                return Array.Empty<Guid>();
+            }
         }
 
         public CacheManager(IPlayniteAPI api, ILogger logger, PlayniteAchievementsPlugin plugin, DiskImageService diskImageService)
@@ -126,6 +109,11 @@ namespace PlayniteAchievements.Services.Cache
             _api = api;
             _logger = logger;
             _plugin = plugin;
+            _feed = new AchievementDataFeed(
+                InvokeCacheInvalidated,
+                args => _logger?.Debug($"[RefreshPerf] kind=friends phase=invalidation.raise full={args.IsFull} changes={args.Changes.Count}"),
+                ex => _logger?.Error(ex, "Failed to notify cache subscribers."),
+                LibraryGamesOf);
             _storage = new CacheStorage(plugin, logger);
             _store = new SqlNadoCacheStore(plugin, logger, _storage.BaseDir);
             _importer = new LegacyJsonCacheImporter(_storage, _store, logger);
@@ -155,44 +143,105 @@ namespace PlayniteAchievements.Services.Cache
             }
         }
 
-        List<GameAchievementData> ICacheReadOptimizations.LoadAllGameDataFast()
+        List<GameAchievementData> ICacheReadOptimizations.LoadAllGameHeadersFast()
         {
-            return LoadAllGameDataFast();
+            return LoadAllGameHeaders().ConvertAll(record => record.Value);
         }
 
-        CachedSummaryData ICacheReadOptimizations.LoadCachedSummaryDataFast(int recentAchievementDetailLimit)
+        /// <summary>
+        /// Every current-user game without its achievements, read off <c>_sync</c>; the memory
+        /// cache is neither read nor filled, since it holds whole games.
+        /// </summary>
+        private List<KeyValuePair<string, GameAchievementData>> LoadAllGameHeaders()
         {
-            return LoadCachedSummaryDataFast(recentAchievementDetailLimit);
+            EnsureReadyForRead("LoadAllGameHeaders");
+            var records = _store.LoadAllCurrentUserGameHeadersByCacheKey() ??
+                          new List<KeyValuePair<string, GameAchievementData>>();
+            var result = new List<KeyValuePair<string, GameAchievementData>>(records.Count);
+            foreach (var record in records)
+            {
+                var cacheKey = UserKey(record.Key);
+                if (string.IsNullOrWhiteSpace(cacheKey) || record.Value == null)
+                {
+                    continue;
+                }
+
+                NormalizeLoadedData(cacheKey, record.Value);
+                result.Add(new KeyValuePair<string, GameAchievementData>(cacheKey, record.Value));
+            }
+
+            return result;
         }
 
-        CachedSummaryData ICacheReadOptimizations.LoadCachedSummaryDataForGameFast(Guid playniteGameId)
+        AchievementReadService ICacheReadOptimizations.Reads => Reads;
+
+        AchievementDataFeed ICacheReadOptimizations.Feed => _feed;
+
+        List<CachedRecentUnlockData> ICacheReadOptimizations.LoadRows(AchievementQuery query, IReadOnlyList<AchievementQuerySql.RowKey> keys) =>
+            Reads.Read(db => _store.LoadRows(db, query, keys));
+
+        EditorRowsRead ICacheReadOptimizations.LoadEditorRows(AchievementQuery query, IReadOnlyList<AchievementQuerySql.RowKey> keys) =>
+            Reads.Read(db => _store.LoadEditorRows(db, query, keys));
+
+        CachedSummaryData ICacheReadOptimizations.LoadCachedSummaryDataFast(
+            int limit,
+            IEnumerable<Guid> excludedGameIds,
+            Func<Guid, CachedGameSummaryData> authoredGame,
+            bool days)
         {
-            return LoadCachedSummaryDataForGameFast(playniteGameId);
+            using (PerfScope.Start(_logger, "Cache.LoadCachedSummaryDataFast", thresholdMs: 25))
+            {
+                var scopeChanged = false;
+                try
+                {
+                    lock (_sync)
+                    {
+                        EnsureReady_Locked("LoadCachedSummaryDataFast");
+                        scopeChanged = RefreshScopeToken_Locked(clearMemoryOnChange: true);
+                    }
+
+                    // On the store's read connection, off _sync.
+                    return _store.LoadCachedSummaryData(limit, excludedGameIds, authoredGame, days) ?? new CachedSummaryData();
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Error(ex, "Failed loading cached summary data from cache.");
+                    return null;
+                }
+                finally
+                {
+                    if (scopeChanged)
+                    {
+                        RaiseCacheDeltaUpdatedEvent(string.Empty, CacheDeltaOperationType.FullReset);
+                    }
+                }
+            }
         }
 
-        Dictionary<Guid, HashSet<string>> ICacheReadOptimizations.LoadUnlockedApiNamesFast(
-            IReadOnlyDictionary<Guid, HashSet<string>> wanted)
+        HashSet<Guid> ICacheReadOptimizations.GetGameIdsWithTag(string tagKey)
         {
+            var result = new HashSet<Guid>();
             try
             {
                 lock (_sync)
                 {
-                    EnsureReady_Locked("LoadUnlockedApiNamesFast");
+                    EnsureReady_Locked("GetGameIdsWithTag");
                 }
 
-                using (var scope = PerfScope.Start(_logger, "Cache.LoadUnlockedApiNamesFast", thresholdMs: 25))
+                foreach (var key in _store.GetCacheKeysWithTag(tagKey))
                 {
-                    scope?.SetContext("games=" + (wanted?.Count ?? 0));
-
-                    // Read off _sync, on the store's read connection, like the summary it corrects.
-                    return _store.LoadUnlockedApiNames(wanted) ?? new Dictionary<Guid, HashSet<string>>();
+                    if (Guid.TryParse(key, out var gameId) && gameId != Guid.Empty)
+                    {
+                        result.Add(gameId);
+                    }
                 }
             }
             catch (Exception ex)
             {
-                _logger?.Debug(ex, "Failed reading unlocked capstone ApiNames.");
-                return null;
+                _logger?.Debug(ex, "Failed reading the games with a tag.");
             }
+
+            return result;
         }
 
         HashSet<Guid> ICacheReadOptimizations.GetNoAchievementGameIds()
@@ -228,36 +277,61 @@ namespace PlayniteAchievements.Services.Cache
             return result;
         }
 
-        // Mirror writes never throw: when the store failed to initialize, summaries are
-        // unavailable anyway and the summary reader fails open (empty table = unfiltered).
-        void IAchievementOverrideMirror.ReplaceAchievementOverrides(
-            Guid playniteGameId,
-            IReadOnlyList<AchievementOverrideMirrorEntry> entries)
+        // Metadata state access delegates straight to the store; exceptions propagate so the
+        // consumer can tell a failed load from an empty one.
+        List<MetadataAppliedRow> IMetadataStateDatabase.LoadMetadataApplied()
         {
-            try
-            {
-                _store.ReplaceAchievementOverrides(playniteGameId, entries);
-            }
-            catch (Exception ex)
-            {
-                _logger?.Warn(ex, $"Failed to sync achievement filter mirror for game {playniteGameId}.");
-            }
+            return _store.LoadMetadataApplied();
         }
 
-        void IAchievementOverrideMirror.ResyncAllAchievementOverrides(
-            IReadOnlyDictionary<Guid, IReadOnlyList<AchievementOverrideMirrorEntry>> entriesByGameId)
+        List<MetadataCoverageRow> IMetadataStateDatabase.LoadMetadataCoverage()
         {
-            try
-            {
-                var changedGames = _store.ResyncAllAchievementOverrides(entriesByGameId);
-                _logger?.Debug(changedGames > 0
-                    ? $"[Filters] Achievement filter mirror resynced for {changedGames} game(s)."
-                    : "[Filters] Achievement filter mirror unchanged.");
-            }
-            catch (Exception ex)
-            {
-                _logger?.Warn(ex, "Failed to resync achievement filter mirror.");
-            }
+            return _store.LoadMetadataCoverage();
+        }
+
+        void IMetadataStateDatabase.SaveMetadataApplied(
+            MetadataAppliedRow applied,
+            IReadOnlyList<MetadataCoverageRow> coverage)
+        {
+            _store.SaveMetadataApplied(applied, coverage);
+        }
+
+        void IMetadataStateDatabase.DeleteMetadataApplied(string playniteGameId)
+        {
+            _store.DeleteMetadataApplied(playniteGameId);
+        }
+
+        MetadataSourceSnapshotRow IMetadataStateDatabase.GetMetadataSourceSnapshot(string playniteGameId, string sourceKey)
+        {
+            return _store.GetMetadataSourceSnapshot(playniteGameId, sourceKey);
+        }
+
+        List<MetadataSourceSnapshotRow> IMetadataStateDatabase.LoadMetadataSourceSnapshots()
+        {
+            return _store.LoadMetadataSourceSnapshots();
+        }
+
+        void IMetadataStateDatabase.SaveMetadataSourceSnapshot(MetadataSourceSnapshotRow row)
+        {
+            _store.SaveMetadataSourceSnapshot(row);
+        }
+
+        void IMetadataStateDatabase.DeleteMetadataSourceSnapshot(string playniteGameId, string sourceKey)
+        {
+            _store.DeleteMetadataSourceSnapshot(playniteGameId, sourceKey);
+        }
+
+        List<MetadataSourcePageRow> IMetadataStateDatabase.LoadMetadataSourcePages(string sourceKey)
+        {
+            return _store.LoadMetadataSourcePages(sourceKey);
+        }
+
+        void IMetadataStateDatabase.ReplaceMetadataSourcePages(
+            string playniteGameId,
+            string sourceKey,
+            IReadOnlyList<MetadataSourcePageRow> rows)
+        {
+            _store.ReplaceMetadataSourcePages(playniteGameId, sourceKey, rows);
         }
 
         private void InitializeCacheStartup()
@@ -331,104 +405,36 @@ namespace PlayniteAchievements.Services.Cache
             }
         }
 
+        // Both cache events are raised through _feed, so one raise of either or both raises one
+        // AchievementDataChanged.
         private void RaiseCacheInvalidatedEvent(CacheInvalidatedEventArgs args = null)
         {
-            try { CacheInvalidated?.Invoke(this, args ?? CacheInvalidatedEventArgs.FullInvalidation); }
-            catch (Exception ex)
-            {
-                _logger?.Error(ex, "Failed to notify cache subscribers.");
-            }
-        }
-
-        private void RaiseFriendCacheInvalidatedEvent(FriendCacheInvalidatedEventArgs args)
-        {
-            args = args ?? FriendCacheInvalidatedEventArgs.FullInvalidation;
-            lock (_sync)
-            {
-                _friendDataPlayniteGameIds = null;
-                _friendDataGameIdIndexVersion++;
-            }
-
-            _logger?.Debug(
-                $"[RefreshPerf] kind=friends phase=invalidation.raise full={args.IsFull} changes={args.Changes.Count}");
-            try { FriendCacheInvalidated?.Invoke(this, args); }
-            catch (Exception ex)
-            {
-                _logger?.Error(ex, "Failed to notify cache subscribers.");
-            }
+            using var pollingStage = PlayniteAchievements.Services.Logging.PollingDebugLog.Stage("cache.invalidation-callbacks");
+            PlayniteAchievements.Services.Logging.PollingDebugLog.Write("invalidation full=" + (args?.IsFull != false));
+            _feed.Raise(args ?? CacheInvalidatedEventArgs.FullInvalidation, null);
         }
 
         private void RaiseOrDeferFriendCacheInvalidatedEvent(FriendCacheChange change)
         {
-            if (_friendCacheInvalidationBatchDepth > 0)
-            {
-                _friendCacheInvalidationBatchDirty = true;
-                _friendCacheInvalidationScope.Add(change);
-                return;
-            }
-
-            RaiseFriendCacheInvalidatedEvent(
-                change == null
-                    ? FriendCacheInvalidatedEventArgs.FullInvalidation
-                    : FriendCacheInvalidatedEventArgs.Scoped(new[] { change }));
+            _feed.RaiseFriendChange(change);
         }
 
-        private void FlushFriendCacheInvalidationBatch()
+        private void InvokeCacheInvalidated(CacheInvalidatedEventArgs args)
         {
-            FriendCacheInvalidatedEventArgs args = null;
-            lock (_sync)
+            try { CacheInvalidated?.Invoke(this, args); }
+            catch (Exception ex)
             {
-                if (_friendCacheInvalidationBatchDirty)
-                {
-                    _friendCacheInvalidationBatchDirty = false;
-                    args = _friendCacheInvalidationScope.Drain();
-                }
-            }
-
-            if (args != null)
-            {
-                RaiseFriendCacheInvalidatedEvent(args);
+                _logger?.Error(ex, "Failed to notify cache subscribers.");
             }
         }
 
-        private void EndFriendCacheInvalidationBatch()
-        {
-            FriendCacheInvalidatedEventArgs args = null;
-            lock (_sync)
-            {
-                if (_friendCacheInvalidationBatchDepth > 0)
-                {
-                    _friendCacheInvalidationBatchDepth--;
-                }
-
-                if (_friendCacheInvalidationBatchDepth == 0 && _friendCacheInvalidationBatchDirty)
-                {
-                    _friendCacheInvalidationBatchDirty = false;
-                    args = _friendCacheInvalidationScope.Drain();
-                }
-            }
-
-            if (args != null)
-            {
-                RaiseFriendCacheInvalidatedEvent(args);
-            }
-        }
-
-        IFriendCacheInvalidationBatch IFriendCacheManager.BeginFriendCacheInvalidationBatch()
-        {
-            lock (_sync)
-            {
-                _friendCacheInvalidationBatchDepth++;
-            }
-
-            return new FriendCacheInvalidationBatch(this);
-        }
+        IFriendCacheInvalidationBatch IFriendCacheManager.BeginFriendCacheInvalidationBatch() =>
+            _feed.BeginFriendBatch();
 
         private void ClearMemoryState_Locked()
         {
             _userAchievements = new Dictionary<string, CacheEntry>(StringComparer.OrdinalIgnoreCase);
             _lruOrder = new LinkedList<string>();
-            _writeGeneration++;
         }
 
         private bool TryGetMemoryGameData_Locked(string key, out GameAchievementData data)
@@ -455,6 +461,8 @@ namespace PlayniteAchievements.Services.Cache
             return true;
         }
 
+        // Takes ownership of data: every caller passes a copy no one else holds, and every read
+        // from memory is cloned.
         private void SetMemoryGameData_Locked(string key, GameAchievementData data)
         {
             if (string.IsNullOrWhiteSpace(key) || data == null)
@@ -463,11 +471,9 @@ namespace PlayniteAchievements.Services.Cache
             }
 
             var normalized = UserKey(key);
-            var copy = CloneGameData(data);
-            _writeGeneration++;
             if (_userAchievements.TryGetValue(normalized, out var existing) && existing != null)
             {
-                existing.Data = copy;
+                existing.Data = data;
                 if (existing.Node != null)
                 {
                     _lruOrder.Remove(existing.Node);
@@ -480,7 +486,7 @@ namespace PlayniteAchievements.Services.Cache
             _lruOrder.AddFirst(node);
             _userAchievements[normalized] = new CacheEntry
             {
-                Data = copy,
+                Data = data,
                 Node = node
             };
 
@@ -531,29 +537,6 @@ namespace PlayniteAchievements.Services.Cache
                 }
 
                 _userAchievements.Remove(normalized);
-                _writeGeneration++;
-            }
-        }
-
-        private void RemoveStaleMemoryEntries_Locked(HashSet<string> validKeys)
-        {
-            if (validKeys == null)
-            {
-                return;
-            }
-
-            var stale = new List<string>();
-            foreach (var key in _userAchievements.Keys)
-            {
-                if (!validKeys.Contains(key))
-                {
-                    stale.Add(key);
-                }
-            }
-
-            for (var i = 0; i < stale.Count; i++)
-            {
-                RemoveMemoryGameData_Locked(stale[i]);
             }
         }
 
@@ -675,6 +658,21 @@ namespace PlayniteAchievements.Services.Cache
             }
         }
 
+        /// <summary>
+        /// Drops every game held in memory, whose icon paths name the old icon cache folder, and
+        /// tells every surface to reload. Called once the icon cache has moved.
+        /// </summary>
+        public void ResetMemoryForIconCacheMove()
+        {
+            lock (_sync)
+            {
+                ClearMemoryState_Locked();
+            }
+
+            RaiseCacheDeltaUpdatedEvent(string.Empty, CacheDeltaOperationType.FullReset);
+            _feed.Raise(CacheInvalidatedEventArgs.FullInvalidation, FriendCacheInvalidatedEventArgs.FullInvalidation);
+        }
+
         public bool CacheFileExists() => CoreArtifactsPresent();
 
         public bool IsCacheValid()
@@ -742,6 +740,12 @@ namespace PlayniteAchievements.Services.Cache
 
             RaiseCacheDeltaUpdatedEvent(string.Empty, CacheDeltaOperationType.FullReset);
             RaiseCacheInvalidatedEvent();
+
+            try { MetadataStateCleared?.Invoke(this, EventArgs.Empty); }
+            catch (Exception ex)
+            {
+                _logger?.Error(ex, "Failed to notify metadata state subscribers.");
+            }
         }
 
         // ---------------------------
@@ -749,166 +753,6 @@ namespace PlayniteAchievements.Services.Cache
         // ---------------------------
 
         private string UserKey(string key) => key?.Trim() ?? string.Empty;
-
-        internal List<GameAchievementData> LoadAllGameDataFast()
-        {
-            using (PerfScope.Start(_logger, "Cache.LoadAllGameDataFast", thresholdMs: 25))
-            {
-                var scopeChanged = false;
-
-                try
-                {
-                    long startGeneration;
-                    lock (_sync)
-                    {
-                        EnsureReady_Locked("LoadAllGameDataFast");
-                        scopeChanged = RefreshScopeToken_Locked(clearMemoryOnChange: true);
-                        startGeneration = _writeGeneration;
-                    }
-
-                    // Read the whole-library snapshot off _sync (on the store's read connection)
-                    // so this multi-second scan does not stall short per-game grid reads.
-                    var records = _store.LoadAllCurrentUserGameDataByCacheKey() ??
-                                  new List<KeyValuePair<string, GameAchievementData>>();
-
-                    lock (_sync)
-                    {
-                        // A write that landed while the snapshot was read may have added a game
-                        // absent from it; skip pruning in that case so the freshly written game
-                        // is kept. The per-entry timestamp check below still prevents clobbering
-                        // newer in-memory data with the older snapshot.
-                        var pruneStaleEntries = _writeGeneration == startGeneration;
-
-                        var result = new List<GameAchievementData>(records.Count);
-                        var validKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                        for (var i = 0; i < records.Count; i++)
-                        {
-                            var record = records[i];
-                            var cacheKey = UserKey(record.Key);
-                            if (string.IsNullOrWhiteSpace(cacheKey))
-                            {
-                                continue;
-                            }
-
-                            validKeys.Add(cacheKey);
-
-                            var dbData = record.Value;
-                            if (dbData == null)
-                            {
-                                RemoveMemoryGameData_Locked(cacheKey);
-                                continue;
-                            }
-
-                            NormalizeLoadedData(cacheKey, dbData);
-
-                            if (TryGetMemoryGameData_Locked(cacheKey, out var memoryData) && memoryData != null)
-                            {
-                                var memoryUpdated = DateTimeUtilities.AsUtcKind(memoryData.LastUpdatedUtc);
-                                var dbUpdated = DateTimeUtilities.AsUtcKind(dbData.LastUpdatedUtc);
-                                if (memoryUpdated >= dbUpdated)
-                                {
-                                    result.Add(CloneGameData(memoryData));
-                                    continue;
-                                }
-                            }
-
-                            SetMemoryGameData_Locked(cacheKey, dbData);
-                            result.Add(CloneGameData(dbData));
-                        }
-
-                        if (pruneStaleEntries)
-                        {
-                            RemoveStaleMemoryEntries_Locked(validKeys);
-                        }
-
-                        return result;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger?.Error(ex, "Failed loading all game data from cache.");
-                    return new List<GameAchievementData>();
-                }
-                finally
-                {
-                    if (scopeChanged)
-                    {
-                        RaiseCacheDeltaUpdatedEvent(string.Empty, CacheDeltaOperationType.FullReset);
-                    }
-                }
-            }
-        }
-
-        internal CachedSummaryData LoadCachedSummaryDataFast(int recentAchievementDetailLimit = 0)
-        {
-            using (PerfScope.Start(_logger, "Cache.LoadCachedSummaryDataFast", thresholdMs: 25))
-            {
-                var scopeChanged = false;
-
-                try
-                {
-                    lock (_sync)
-                    {
-                        EnsureReady_Locked("LoadCachedSummaryDataFast");
-                        scopeChanged = RefreshScopeToken_Locked(clearMemoryOnChange: true);
-                    }
-
-                    // Read off _sync (on the store's read connection) so a concurrent grid read
-                    // is not blocked while this summary query runs.
-                    return _store.LoadCachedSummaryData(recentAchievementDetailLimit) ?? new CachedSummaryData();
-                }
-                catch (Exception ex)
-                {
-                    _logger?.Error(ex, "Failed loading cached summary data from cache.");
-                    return null;
-                }
-                finally
-                {
-                    if (scopeChanged)
-                    {
-                        RaiseCacheDeltaUpdatedEvent(string.Empty, CacheDeltaOperationType.FullReset);
-                    }
-                }
-            }
-        }
-
-        internal CachedSummaryData LoadCachedSummaryDataForGameFast(Guid playniteGameId)
-        {
-            using (var scope = PerfScope.Start(_logger, "Cache.LoadCachedSummaryDataForGameFast", thresholdMs: 25))
-            {
-                scope?.SetContext(playniteGameId.ToString());
-                var scopeChanged = false;
-
-                try
-                {
-                    lock (_sync)
-                    {
-                        EnsureReady_Locked("LoadCachedSummaryDataForGameFast");
-                        scopeChanged = RefreshScopeToken_Locked(clearMemoryOnChange: true);
-                    }
-
-                    // Read off _sync, on the store's read connection, exactly as the
-                    // whole-library read does.
-                    return _store.LoadCachedSummaryDataForGame(playniteGameId);
-                }
-                catch (Exception ex)
-                {
-                    _logger?.Error(ex, $"Failed loading cached summary data for game {playniteGameId}.");
-
-                    // null, not an empty result: the caller must fall back to a full rebuild
-                    // rather than conclude the game now contributes nothing.
-                    return null;
-                }
-                finally
-                {
-                    if (scopeChanged)
-                    {
-                        RaiseCacheDeltaUpdatedEvent(string.Empty, CacheDeltaOperationType.FullReset);
-                    }
-                }
-            }
-        }
 
         public GameAchievementData LoadGameData(string key)
         {
@@ -993,6 +837,7 @@ namespace PlayniteAchievements.Services.Cache
 
         public CacheWriteResult SaveGameData(string key, GameAchievementData data, bool allowLocalRelock = false)
         {
+            using var pollingStage = PlayniteAchievements.Services.Logging.PollingDebugLog.Stage("cache.write-and-delta");
             using (PerfScope.Start(_logger, "Cache.SaveGameData", thresholdMs: 25, context: key))
             {
                 if (string.IsNullOrWhiteSpace(key))
@@ -1007,6 +852,7 @@ namespace PlayniteAchievements.Services.Cache
                 var writeTime = DateTime.UtcNow;
                 var providerKey = data?.ProviderKey;
                 var scopeChanged = false;
+                var changed = false;
                 Dictionary<string, string> renamedApiNames = null;
                 Guid? renamedPlayniteGameId = null;
 
@@ -1037,10 +883,14 @@ namespace PlayniteAchievements.Services.Cache
                             toWrite.PlayniteGameId = parsedId;
                         }
 
-                        renamedApiNames = _store.SaveCurrentUserGameData(normalizedKey, toWrite, allowLocalRelock);
+                        using (PlayniteAchievements.Services.Logging.PollingDebugLog.Stage("cache.sql-write"))
+                            renamedApiNames = _store.SaveCurrentUserGameData(normalizedKey, toWrite, out changed, allowLocalRelock);
                         renamedPlayniteGameId = toWrite.PlayniteGameId;
 
                         scopeChanged = RefreshScopeToken_Locked(clearMemoryOnChange: true);
+                        // The payload arrives in the provider's order; the store reads in the
+                        // metadata order, and so must the copy served from memory.
+                        AchievementLayers.SortByMetadataOrder(toWrite.Achievements);
                         SetMemoryGameData_Locked(normalizedKey, toWrite);
                     }
                 }
@@ -1069,6 +919,13 @@ namespace PlayniteAchievements.Services.Cache
 
                 RaiseGameCacheUpdatedEvent(normalizedKey);
                 RaiseCacheDeltaUpdatedEvent(normalizedKey, CacheDeltaOperationType.Upsert);
+                // A save that only moved the stamps (an in-game poll of a game with no schema) wakes no reader.
+                if (scopeChanged || changed)
+                {
+                    _feed.Publish(scopeChanged || !renamedPlayniteGameId.HasValue
+                        ? AchievementDataChange.Full
+                        : AchievementDataChange.ForGames(new[] { renamedPlayniteGameId.Value }));
+                }
 
                 return CacheWriteResult.CreateSuccess(normalizedKey, writeTime);
             }
@@ -1161,15 +1018,147 @@ namespace PlayniteAchievements.Services.Cache
                 RaiseGameCacheUpdatedEvent(cacheKey);
                 RaiseCacheDeltaUpdatedEvent(cacheKey, CacheDeltaOperationType.Remove);
 
-                // Scoped, like the in-game write path above. A full invalidation makes
-                // LibraryProjectionService treat this as unscoped, which skips its idle delay
-                // and schedules an eager whole-library projection rebuild -- for one game
-                // leaving the cache. The id is already in hand.
+                // Scoped, like the in-game write path above: the id is in hand, and a full
+                // invalidation would rebuild every read model for one game leaving the cache.
                 RaiseCacheInvalidatedEvent(CacheInvalidatedEventArgs.Scoped(new[] { playniteGameId }));
             }
             catch (Exception ex)
             {
                 _logger?.Error(ex, $"Failed removing cached data for gameId={playniteGameId}");
+            }
+        }
+
+        /// <summary>
+        /// Clears the metadata layer of the given games, or of every game when
+        /// <paramref name="playniteGameIds"/> is null (provider-only friend games included), and
+        /// returns the Playnite games that had one. Their memory copies are dropped so the next read
+        /// shows the platform's values.
+        /// </summary>
+        public IReadOnlyList<Guid> ClearMetadataLayers(IReadOnlyCollection<Guid> playniteGameIds = null)
+        {
+            List<Guid> cleared;
+            bool clearedUnmapped;
+            lock (_sync)
+            {
+                EnsureReady_Locked("ClearMetadataLayers");
+                cleared = _store.ClearMetadataLayers(playniteGameIds, out clearedUnmapped);
+                foreach (var gameId in cleared)
+                {
+                    RemoveMemoryGameData_Locked(UserKey(gameId.ToString()));
+                }
+            }
+
+            // Provider-only friend games have no Playnite id to scope; the friend views reload.
+            if (cleared.Count > 0 || clearedUnmapped)
+            {
+                _feed.Raise(
+                    cleared.Count > 0 ? CacheInvalidatedEventArgs.Scoped(cleared) : null,
+                    clearedUnmapped ? FriendCacheInvalidatedEventArgs.FullInvalidation : null);
+            }
+
+            return cleared;
+        }
+
+        /// <summary>
+        /// Stores generated trophy grades and Gamerscore for a game. Native, metadata and user values
+        /// are never overwritten: the data layer skips any slot another layer supplies. Returns how
+        /// many values were stored.
+        /// </summary>
+        public int WriteEstimatedValues(Guid playniteGameId, string model, IReadOnlyList<EstimatedValueRow> rows)
+        {
+            int written;
+            lock (_sync)
+            {
+                EnsureReady_Locked("WriteEstimatedValues");
+                written = _store.WriteEstimatedValues(playniteGameId, model, rows);
+                if (written > 0)
+                {
+                    RemoveMemoryGameData_Locked(UserKey(playniteGameId.ToString()));
+                }
+            }
+
+            if (written > 0)
+            {
+                RaiseCacheInvalidatedEvent(CacheInvalidatedEventArgs.Scoped(new[] { playniteGameId }));
+            }
+
+            return written;
+        }
+
+        /// <summary>Drops estimates that native, metadata or user data has since superseded. Safe at any time.</summary>
+        public void PurgeSupersededEstimates()
+        {
+            lock (_sync)
+            {
+                EnsureReady_Locked("PurgeSupersededEstimates");
+                _store.PurgeSupersededEstimates();
+            }
+        }
+
+        /// <summary>
+        /// Deletes every generated trophy grade and Gamerscore, the roll-back for estimated data.
+        /// Native, metadata and custom data are untouched. Returns how many rows were deleted.
+        /// </summary>
+        public long ClearEstimatedValues()
+        {
+            long cleared;
+            lock (_sync)
+            {
+                EnsureReady_Locked("ClearEstimatedValues");
+                cleared = _store.ClearEstimatedValues();
+                if (cleared > 0)
+                {
+                    ClearMemoryState_Locked();
+                }
+            }
+
+            if (cleared > 0)
+            {
+                // The memory copies carry the estimates, so every game reloads from the cache.
+                RaiseCacheInvalidatedEvent(CacheInvalidatedEventArgs.FullInvalidation);
+            }
+
+            return cleared;
+        }
+
+        /// <summary>Replaces one game's rows in the capture index. Never throws.</summary>
+        internal void ReplaceAchievementCaptures(Guid playniteGameId, IReadOnlyList<Captures.CaptureIndexRow> rows)
+        {
+            try
+            {
+                _store.ReplaceAchievementCaptures(playniteGameId, rows);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, $"Failed to update the capture index for game {playniteGameId}.");
+                return;
+            }
+
+            // The resolved rows carry the capture paths.
+            if (playniteGameId != Guid.Empty)
+            {
+                _feed.Publish(AchievementDataChange.ForGames(new[] { playniteGameId }));
+            }
+        }
+
+        /// <summary>Drops the capture index rows of every game not in <paramref name="keep"/>. Never throws.</summary>
+        internal void RemoveAchievementCapturesExcept(ISet<Guid> keep)
+        {
+            List<Guid> removed;
+            try
+            {
+                removed = _store.RemoveAchievementCapturesExcept(keep);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "Failed to prune the capture index.");
+                return;
+            }
+
+            // The resolved rows carry the capture paths.
+            if (removed.Count > 0)
+            {
+                _feed.Publish(AchievementDataChange.ForGames(removed));
             }
         }
 
@@ -1211,58 +1200,64 @@ namespace PlayniteAchievements.Services.Cache
             }
         }
 
-        FriendCacheWriteResult IFriendCacheManager.SaveFriendList(
-            string providerKey,
-            IReadOnlyList<FriendIdentity> friends)
+        private T FriendRead<T>(string operation, Func<T> read)
         {
             lock (_sync)
             {
-                EnsureReady_Locked("SaveFriendList");
-                var result = _store.SaveFriendList(providerKey, friends);
-                if (result?.Success == true)
-                {
-                    RaiseOrDeferFriendCacheInvalidatedEvent(FriendCacheChange.ForRoster(providerKey));
-                }
-
-                return result;
+                EnsureReady_Locked(operation);
+                return read();
             }
         }
+
+        // The change is raised outside the cache lock: a definition change reads which library
+        // games it names on the read connection, and handlers may call back into the cache.
+        private FriendCacheWriteResult FriendWrite(
+            string operation,
+            Func<FriendCacheWriteResult> write,
+            Func<FriendCacheChange> change,
+            Func<FriendCacheWriteResult, bool> changed = null)
+        {
+            FriendCacheWriteResult result;
+            lock (_sync)
+            {
+                EnsureReady_Locked(operation);
+                result = write();
+            }
+
+            if (result?.Success == true && changed?.Invoke(result) != false)
+            {
+                RaiseOrDeferFriendCacheInvalidatedEvent(change());
+            }
+
+            return result;
+        }
+
+        FriendCacheWriteResult IFriendCacheManager.SaveFriendList(
+            string providerKey,
+            IReadOnlyList<FriendIdentity> friends) =>
+            FriendWrite(
+                "SaveFriendList",
+                () => _store.SaveFriendList(providerKey, friends),
+                () => FriendCacheChange.ForRoster(providerKey));
 
         FriendCacheWriteResult IFriendCacheManager.SaveFriendOwnership(
             string providerKey,
             string externalUserId,
             IReadOnlyList<FriendGameOwnership> ownership,
-            FriendOwnershipSaveOptions options)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("SaveFriendOwnership");
-                var result = _store.SaveFriendOwnership(providerKey, externalUserId, ownership, options);
-                if (result?.Success == true)
-                {
-                    RaiseOrDeferFriendCacheInvalidatedEvent(FriendCacheChange.ForFriendOwnership(providerKey, externalUserId));
-                }
-
-                return result;
-            }
-        }
+            FriendOwnershipSaveOptions options) =>
+            FriendWrite(
+                "SaveFriendOwnership",
+                () => _store.SaveFriendOwnership(providerKey, externalUserId, ownership, options),
+                () => FriendCacheChange.ForFriendOwnership(providerKey, externalUserId));
 
         FriendCacheWriteResult IFriendCacheManager.SaveFriendGameDefinition(
             string providerKey,
             FriendGameDefinition definition)
         {
-            FriendCacheWriteResult result;
-            lock (_sync)
-            {
-                EnsureReady_Locked("SaveFriendGameDefinition");
-                result = _store.SaveFriendGameDefinition(providerKey, definition);
-                if (result?.Success == true)
-                {
-                    RaiseOrDeferFriendCacheInvalidatedEvent(
-                        FriendCacheChange.ForGameDefinition(providerKey, definition?.AppId ?? 0, definition?.ProviderGameKey));
-                }
-            }
-
+            var result = FriendWrite(
+                "SaveFriendGameDefinition",
+                () => _store.SaveFriendGameDefinition(providerKey, definition),
+                () => FriendCacheChange.ForGameDefinition(providerKey, definition?.AppId ?? 0, definition?.ProviderGameKey));
             if (result?.Success == true)
             {
                 // Outside the cache lock: CustomDataChanged handlers are synchronous and may call
@@ -1278,126 +1273,79 @@ namespace PlayniteAchievements.Services.Cache
             string providerGameKey,
             int appId,
             string iconAbsolutePath,
-            string coverAbsolutePath)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("SaveProviderGameImagePaths");
-                var result = _store.SaveProviderGameImagePaths(providerKey, providerGameKey, appId, iconAbsolutePath, coverAbsolutePath);
-                if (result?.Success == true)
-                {
-                    RaiseOrDeferFriendCacheInvalidatedEvent(
-                        FriendCacheChange.ForGameDefinition(providerKey, appId, providerGameKey));
-                }
-
-                return result;
-            }
-        }
+            string coverAbsolutePath) =>
+            FriendWrite(
+                "SaveProviderGameImagePaths",
+                () => _store.SaveProviderGameImagePaths(providerKey, providerGameKey, appId, iconAbsolutePath, coverAbsolutePath),
+                () => FriendCacheChange.ForGameDefinition(providerKey, appId, providerGameKey));
 
         Dictionary<string, FriendGameDefinitionState> IFriendCacheManager.LoadFriendGameDefinitionStates(
             string providerKey,
-            IReadOnlyCollection<string> providerGameKeys)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("LoadFriendGameDefinitionStates");
-                return _store.LoadFriendGameDefinitionStates(providerKey, providerGameKeys) ??
-                       new Dictionary<string, FriendGameDefinitionState>(StringComparer.OrdinalIgnoreCase);
-            }
-        }
+            IReadOnlyCollection<string> providerGameKeys) =>
+            FriendRead(
+                "LoadFriendGameDefinitionStates",
+                () => _store.LoadFriendGameDefinitionStates(providerKey, providerGameKeys) ??
+                      new Dictionary<string, FriendGameDefinitionState>(StringComparer.OrdinalIgnoreCase));
 
         List<string> IFriendCacheManager.LoadLegacyKeyedDefinitionGameKeys(
             string providerKey,
-            IReadOnlyCollection<string> providerGameKeys)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("LoadLegacyKeyedDefinitionGameKeys");
-                return _store.LoadLegacyKeyedDefinitionGameKeys(providerKey, providerGameKeys) ?? new List<string>();
-            }
-        }
+            IReadOnlyCollection<string> providerGameKeys) =>
+            FriendRead(
+                "LoadLegacyKeyedDefinitionGameKeys",
+                () => _store.LoadLegacyKeyedDefinitionGameKeys(providerKey, providerGameKeys) ?? new List<string>());
 
-        FriendUnownedCacheStats IFriendCacheManager.GetUnownedFriendGameCacheStats()
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("GetUnownedFriendGameCacheStats");
-                return _store.GetUnownedFriendGameCacheStats() ?? new FriendUnownedCacheStats();
-            }
-        }
+        FriendUnownedCacheStats IFriendCacheManager.GetUnownedFriendGameCacheStats() =>
+            FriendRead(
+                "GetUnownedFriendGameCacheStats",
+                () => _store.GetUnownedFriendGameCacheStats() ?? new FriendUnownedCacheStats());
 
         FriendUnownedCacheClearResult IFriendCacheManager.ClearUnownedFriendGameData()
         {
+            FriendUnownedCacheClearResult result;
             lock (_sync)
             {
                 EnsureReady_Locked("ClearUnownedFriendGameData");
-                var result = _store.ClearUnownedFriendGameData();
-                if (result?.Success == true)
-                {
-                    // Bulk clear has no per-game scope; forces a full invalidation.
-                    RaiseOrDeferFriendCacheInvalidatedEvent(null);
-                }
-
-                return result;
+                result = _store.ClearUnownedFriendGameData();
             }
+
+            if (result?.Success == true)
+            {
+                // Bulk clear has no per-game scope; forces a full invalidation.
+                RaiseOrDeferFriendCacheInvalidatedEvent(null);
+            }
+
+            return result;
         }
 
         FriendCacheWriteResult IFriendCacheManager.ClearUnownedFriendGame(
             string providerKey,
             int appId,
-            string providerGameKey)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("ClearUnownedFriendGame");
-                var result = _store.ClearUnownedFriendGame(providerKey, appId, providerGameKey);
-                if (result?.Success == true)
-                {
-                    RaiseOrDeferFriendCacheInvalidatedEvent(
-                        FriendCacheChange.ForGameDefinition(providerKey, appId, providerGameKey));
-                }
+            string providerGameKey) =>
+            FriendWrite(
+                "ClearUnownedFriendGame",
+                () => _store.ClearUnownedFriendGame(providerKey, appId, providerGameKey),
+                () => FriendCacheChange.ForGameDefinition(providerKey, appId, providerGameKey));
 
-                return result;
-            }
-        }
+        bool IFriendCacheManager.IsProviderGameMappedToPlayniteLibrary(string providerKey, int appId, string providerGameKey) =>
+            FriendRead(
+                "IsProviderGameMappedToPlayniteLibrary",
+                () => _store.IsProviderGameMappedToPlayniteLibrary(providerKey, appId, providerGameKey));
 
-        bool IFriendCacheManager.IsProviderGameMappedToPlayniteLibrary(string providerKey, int appId, string providerGameKey)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("IsProviderGameMappedToPlayniteLibrary");
-                return _store.IsProviderGameMappedToPlayniteLibrary(providerKey, appId, providerGameKey);
-            }
-        }
-
-        IReadOnlyList<FriendGameMapping> IFriendCacheManager.LoadFriendGameMappings(string providerKey)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("LoadFriendGameMappings");
-                return _store.LoadFriendGameMappings(providerKey) ?? new List<FriendGameMapping>();
-            }
-        }
+        IReadOnlyList<FriendGameMapping> IFriendCacheManager.LoadFriendGameMappings(string providerKey) =>
+            FriendRead(
+                "LoadFriendGameMappings",
+                () => _store.LoadFriendGameMappings(providerKey) ?? new List<FriendGameMapping>());
 
         FriendCacheWriteResult IFriendCacheManager.PromoteProviderOnlyGameToPlayniteBacked(
             string providerKey,
             int appId,
             string providerGameKey,
-            Guid playniteGameId)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("PromoteProviderOnlyGameToPlayniteBacked");
-                var result = _store.PromoteProviderOnlyGameToPlayniteBacked(providerKey, appId, providerGameKey, playniteGameId);
-                if (result?.Success == true && result.WrittenCount > 0)
-                {
-                    RaiseOrDeferFriendCacheInvalidatedEvent(
-                        FriendCacheChange.ForGameDefinition(providerKey, appId, providerGameKey));
-                }
-
-                return result;
-            }
-        }
+            Guid playniteGameId) =>
+            FriendWrite(
+                "PromoteProviderOnlyGameToPlayniteBacked",
+                () => _store.PromoteProviderOnlyGameToPlayniteBacked(providerKey, appId, providerGameKey, playniteGameId),
+                () => FriendCacheChange.ForGameDefinition(providerKey, appId, providerGameKey),
+                result => result.WrittenCount > 0);
 
         FriendCacheWriteResult IFriendCacheManager.SaveFriendGameAchievements(
             string providerKey,
@@ -1406,17 +1354,10 @@ namespace PlayniteAchievements.Services.Cache
             int appId,
             FriendGameAchievements achievements)
         {
-            FriendCacheWriteResult result;
-            lock (_sync)
-            {
-                EnsureReady_Locked("SaveFriendGameAchievements");
-                result = _store.SaveFriendGameAchievements(providerKey, externalUserId, providerGameKey, appId, achievements);
-                if (result?.Success == true)
-                {
-                    RaiseOrDeferFriendCacheInvalidatedEvent(
-                        FriendCacheChange.ForFriendGameAchievements(providerKey, externalUserId, appId, providerGameKey));
-                }
-            }
+            var result = FriendWrite(
+                "SaveFriendGameAchievements",
+                () => _store.SaveFriendGameAchievements(providerKey, externalUserId, providerGameKey, appId, achievements),
+                () => FriendCacheChange.ForFriendGameAchievements(providerKey, externalUserId, appId, providerGameKey));
 
             if (result?.Success == true)
             {
@@ -1432,180 +1373,56 @@ namespace PlayniteAchievements.Services.Cache
             string providerKey,
             string externalUserId,
             int appId,
-            string providerGameKey)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("LoadFriendGameAchievements");
-                return _store.LoadFriendGameAchievements(providerKey, externalUserId, appId, providerGameKey) ??
-                       new List<FriendAchievementRow>();
-            }
-        }
+            string providerGameKey) =>
+            FriendRead(
+                "LoadFriendGameAchievements",
+                () => _store.LoadFriendGameAchievements(providerKey, externalUserId, appId, providerGameKey) ??
+                      new List<FriendAchievementRow>());
 
         FriendCacheWriteResult IFriendCacheManager.DeleteFriendData(
             string providerKey,
             string externalUserId,
-            bool preserveFriendRecord)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("DeleteFriendData");
-                var result = _store.DeleteFriendData(providerKey, externalUserId, preserveFriendRecord);
-                if (result?.Success == true)
-                {
-                    RaiseOrDeferFriendCacheInvalidatedEvent(
-                        FriendCacheChange.ForFriendRemoved(providerKey, externalUserId));
-                }
+            bool preserveFriendRecord) =>
+            FriendWrite(
+                "DeleteFriendData",
+                () => _store.DeleteFriendData(providerKey, externalUserId, preserveFriendRecord),
+                () => FriendCacheChange.ForFriendRemoved(providerKey, externalUserId));
 
-                return result;
-            }
-        }
+        List<FriendIdentity> IFriendCacheManager.LoadFriendIdentities(string providerKey) =>
+            FriendRead(
+                "LoadFriendIdentities",
+                () => _store.LoadFriendIdentities(providerKey) ?? new List<FriendIdentity>());
 
-        List<FriendIdentity> IFriendCacheManager.LoadFriendIdentities(string providerKey)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("LoadFriendIdentities");
-                return _store.LoadFriendIdentities(providerKey) ?? new List<FriendIdentity>();
-            }
-        }
+        List<FriendIdentity> IFriendCacheManager.LoadCurrentUserIdentities() =>
+            FriendRead(
+                "LoadCurrentUserIdentities",
+                () => _store.LoadCurrentUserIdentities() ?? new List<FriendIdentity>());
 
-        List<FriendIdentity> IFriendCacheManager.LoadCurrentUserIdentities()
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("LoadCurrentUserIdentities");
-                return _store.LoadCurrentUserIdentities() ?? new List<FriendIdentity>();
-            }
-        }
+        bool IFriendCacheManager.SaveCurrentUserProfile(string providerKey, FriendIdentity self) =>
+            FriendRead("SaveCurrentUserProfile", () => _store.SaveCurrentUserProfile(providerKey, self));
 
-        bool IFriendCacheManager.SaveCurrentUserProfile(string providerKey, FriendIdentity self)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("SaveCurrentUserProfile");
-                return _store.SaveCurrentUserProfile(providerKey, self);
-            }
-        }
-
-        DateTime? IFriendCacheManager.GetMostRecentFriendLastRefreshedUtc()
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("GetMostRecentFriendLastRefreshedUtc");
-                return _store.GetMostRecentFriendLastRefreshedUtc();
-            }
-        }
+        DateTime? IFriendCacheManager.GetMostRecentFriendLastRefreshedUtc() =>
+            FriendRead("GetMostRecentFriendLastRefreshedUtc", () => _store.GetMostRecentFriendLastRefreshedUtc());
 
         List<FriendRefreshCandidate> IFriendCacheManager.LoadFriendRefreshCandidates(
             string providerKey,
-            FriendRefreshOptions options)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("LoadFriendRefreshCandidates");
-                return _store.LoadFriendRefreshCandidates(providerKey, options) ??
-                       new List<FriendRefreshCandidate>();
-            }
-        }
+            FriendRefreshOptions options) =>
+            FriendRead(
+                "LoadFriendRefreshCandidates",
+                () => _store.LoadFriendRefreshCandidates(providerKey, options) ??
+                      new List<FriendRefreshCandidate>());
 
         IReadOnlyDictionary<string, FriendOwnershipRecency> IFriendCacheManager.LoadFriendOwnershipRecency(
             string providerKey,
-            string externalUserId)
-        {
-            lock (_sync)
-            {
-                EnsureReady_Locked("LoadFriendOwnershipRecency");
-                return _store.LoadFriendOwnershipRecency(providerKey, externalUserId) ??
-                       new Dictionary<string, FriendOwnershipRecency>(StringComparer.OrdinalIgnoreCase);
-            }
-        }
-
-        FriendsOverviewData IFriendCacheManager.LoadFriendsOverviewData(int recentLimit)
-        {
-            EnsureReadyForRead("LoadFriendsOverviewData");
-            return _store.LoadFriendsOverviewData(recentLimit) ??
-                   new FriendsOverviewData();
-        }
-
-        FriendsOverviewData IFriendCacheManager.LoadFriendsOverviewPatchData(IReadOnlyList<FriendCacheChange> reloadScopes)
-        {
-            EnsureReadyForRead("LoadFriendsOverviewPatchData");
-            return _store.LoadFriendsOverviewPatchData(reloadScopes) ??
-                   new FriendsOverviewData();
-        }
-
-        FriendsOverviewData IFriendCacheManager.LoadFriendGameAchievementData(Guid playniteGameId)
-        {
-            EnsureReadyForRead("LoadFriendGameAchievementData");
-            return _store.LoadFriendGameAchievementData(playniteGameId) ??
-                   new FriendsOverviewData();
-        }
-
-        IReadOnlyCollection<Guid> IFriendCacheManager.LoadFriendDataPlayniteGameIds()
-        {
-            EnsureReadyForRead("LoadFriendDataPlayniteGameIds");
-            lock (_sync)
-            {
-                if (_friendDataPlayniteGameIds != null)
-                {
-                    return _friendDataPlayniteGameIds;
-                }
-            }
-
-            // Multiple compare surfaces can select a game during the same layout pass. Coalesce
-            // their cold-start reads while keeping the database call off the general cache lock.
-            lock (_friendDataGameIdIndexSync)
-            {
-                while (true)
-                {
-                    int version;
-                    lock (_sync)
-                    {
-                        if (_friendDataPlayniteGameIds != null)
-                        {
-                            return _friendDataPlayniteGameIds;
-                        }
-
-                        version = _friendDataGameIdIndexVersion;
-                    }
-
-                    var loaded = _store.LoadFriendDataPlayniteGameIds() ?? Array.Empty<Guid>();
-                    lock (_sync)
-                    {
-                        // A write landed during the query, so retry rather than publishing or
-                        // returning a stale availability answer to the active compare surface.
-                        if (version != _friendDataGameIdIndexVersion)
-                        {
-                            continue;
-                        }
-
-                        _friendDataPlayniteGameIds = loaded;
-                        return _friendDataPlayniteGameIds;
-                    }
-                }
-            }
-        }
-
-        FriendsOverviewData IFriendCacheManager.LoadFriendGameAchievementData(FriendCacheChange gameScope)
-        {
-            EnsureReadyForRead("LoadFriendGameAchievementData");
-            return _store.LoadFriendGameAchievementData(gameScope) ??
-                   new FriendsOverviewData();
-        }
-
-        FriendsOverviewData IFriendCacheManager.LoadFriendRecentUnlocksData(int recentLimit)
-        {
-            EnsureReadyForRead("LoadFriendRecentUnlocksData");
-            return _store.LoadFriendRecentUnlocksData(recentLimit) ??
-                   new FriendsOverviewData();
-        }
+            string externalUserId) =>
+            FriendRead(
+                "LoadFriendOwnershipRecency",
+                () => _store.LoadFriendOwnershipRecency(providerKey, externalUserId) ??
+                      new Dictionary<string, FriendOwnershipRecency>(StringComparer.OrdinalIgnoreCase));
 
         IReadOnlyList<CurrentUserGameLabel> IFriendCacheManager.LoadCurrentUserGameLabels()
         {
-            EnsureReadyForRead("LoadCurrentUserGameLabels");
-            var records = _store.LoadAllCurrentUserGameDataByCacheKey() ??
-                          new List<KeyValuePair<string, GameAchievementData>>();
+            var records = LoadAllGameHeaders();
 
             var labels = new List<CurrentUserGameLabel>(records.Count);
             for (var i = 0; i < records.Count; i++)
@@ -1670,11 +1487,16 @@ namespace PlayniteAchievements.Services.Cache
                 ProviderKey = source.ProviderKey,
                 ProviderPlatformKey = source.ProviderPlatformKey,
                 LibrarySourceName = source.LibrarySourceName,
+                RaritySource = source.RaritySource,
+                PlatformFields = source.PlatformFields,
+                MetadataFields = source.MetadataFields,
                 HasAchievements = source.HasAchievements,
                 ExcludedByUser = source.ExcludedByUser,
                 IsAchievementSchemaAuthoritative = source.IsAchievementSchemaAuthoritative,
                 GameName = source.GameName,
                 AppId = source.AppId,
+                ProviderGameKey = source.ProviderGameKey,
+                IsAppIdOverridden = source.IsAppIdOverridden,
                 PlayniteGameId = source.PlayniteGameId,
                 Game = source.Game,
                 Achievements = new List<AchievementDetail>()
@@ -1702,7 +1524,8 @@ namespace PlayniteAchievements.Services.Cache
                     LockedIconPath = achievement.LockedIconPath,
                     Points = achievement.Points,
                     ScaledPoints = achievement.ScaledPoints,
-                    CategoryType = achievement.CategoryType,
+                    Tags = achievement.Tags,
+                    CategoryKind = achievement.CategoryKind,
                     Category = achievement.Category,
                     // Carried with Category, not derived from it later: hydration overwrites
                     // Category with the user's assignment and keeps the provider's own label here,
@@ -1710,6 +1533,8 @@ namespace PlayniteAchievements.Services.Cache
                     // provider label" defence dead across any cache round-trip, leaving the
                     // provider baseline to be reconstructed from a value the user can replace.
                     ProviderCategory = achievement.ProviderCategory,
+                    ProviderTags = achievement.ProviderTags,
+                    ProviderCategoryKind = achievement.ProviderCategoryKind,
                     TrophyType = achievement.TrophyType,
                     Hidden = achievement.Hidden,
                     IsCapstone = achievement.IsCapstone,
@@ -1722,7 +1547,13 @@ namespace PlayniteAchievements.Services.Cache
                     Rarity = achievement.Rarity,
                     ProgressNum = achievement.ProgressNum,
                     ProgressDenom = achievement.ProgressDenom,
-                    AchievementNote = achievement.AchievementNote
+                    AchievementNote = achievement.AchievementNote,
+                    MetadataOrderIndex = achievement.MetadataOrderIndex,
+                    PlatformLayer = achievement.PlatformLayer,
+                    MetadataLayer = achievement.MetadataLayer,
+                    EstimatedLayer = achievement.EstimatedLayer,
+                    IsPointsEstimated = achievement.IsPointsEstimated,
+                    IsTrophyTypeEstimated = achievement.IsTrophyTypeEstimated
                 });
             }
 

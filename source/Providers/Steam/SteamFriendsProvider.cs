@@ -1,7 +1,12 @@
+using PlayniteAchievements.Common;
+using PlayniteAchievements.Models;
 using PlayniteAchievements.Models.Friends;
 using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Achievements.Scoring;
+using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Providers.Metadata;
 using PlayniteAchievements.Providers.Steam.Models;
+using PlayniteAchievements.Services.Metadata;
 using Playnite.SDK;
 using System;
 using System.Collections.Generic;
@@ -13,6 +18,7 @@ namespace PlayniteAchievements.Providers.Steam
 {
     internal sealed class SteamFriendsProvider : IFriendsProvider
     {
+        private readonly PlayniteAchievementsSettings _settings;
         private readonly SteamHttpClient _steamClient;
         private readonly SteamApiClient _steamApiClient;
         private readonly SteamScanner _scanner;
@@ -27,6 +33,7 @@ namespace PlayniteAchievements.Providers.Steam
             new Dictionary<int, Task<SchemaAndPercentages>>();
 
         public SteamFriendsProvider(
+            PlayniteAchievementsSettings settings,
             SteamHttpClient steamClient,
             SteamApiClient steamApiClient,
             SteamScanner scanner,
@@ -35,6 +42,7 @@ namespace PlayniteAchievements.Providers.Steam
             SteamSessionManager sessionManager,
             ILogger logger)
         {
+            _settings = settings;
             _steamClient = steamClient ?? throw new ArgumentNullException(nameof(steamClient));
             _steamApiClient = steamApiClient ?? throw new ArgumentNullException(nameof(steamApiClient));
             _scanner = scanner ?? throw new ArgumentNullException(nameof(scanner));
@@ -152,7 +160,7 @@ namespace PlayniteAchievements.Providers.Steam
             {
                 ProviderKey = ProviderKey,
                 ExternalUserId = steamId,
-                DisplayName = FirstNonEmpty(personaName, steamId),
+                DisplayName = StringCoalesce.FirstNonBlankTrimmed(personaName, steamId),
                 AvatarUrl = avatarUrl,
                 LastRefreshedUtc = DateTime.UtcNow
             });
@@ -196,7 +204,7 @@ namespace PlayniteAchievements.Providers.Steam
                     ProviderKey = ProviderKey,
                     ExternalUserId = friend.ExternalUserId,
                     AppId = game.AppId,
-                    GameName = FirstNonEmpty(game.Name, $"Steam App {game.AppId}"),
+                    GameName = StringCoalesce.FirstNonBlankTrimmed(game.Name, $"Steam App {game.AppId}"),
                     IconUrl = SteamImageUrls.Icon(game.AppId),
                     CoverUrl = SteamImageUrls.Cover(game.AppId),
                     PlaytimeForeverMinutes = Math.Max(0, game.PlaytimeForever),
@@ -207,7 +215,9 @@ namespace PlayniteAchievements.Providers.Steam
                 })
                 .ToList();
 
-            return FriendsProviderResult<IReadOnlyList<FriendGameOwnership>>.FromData(result);
+            var ownershipResult = FriendsProviderResult<IReadOnlyList<FriendGameOwnership>>.FromData(result);
+            ownershipResult.IsPartial = !gamesResult.IsCompleteList;
+            return ownershipResult;
         }
 
         private static bool HasSteamAchievementProgressSignal(SteamOwnedGame game)
@@ -263,7 +273,7 @@ namespace PlayniteAchievements.Providers.Steam
                 {
                     ProviderKey = ProviderKey,
                     ExternalUserId = friend.SteamId.Trim(),
-                    DisplayName = FirstNonEmpty(friend.DisplayName, friend.SteamId),
+                    DisplayName = StringCoalesce.FirstNonBlankTrimmed(friend.DisplayName, friend.SteamId),
                     ProviderNickname = friend.ProviderNickname,
                     AvatarUrl = friend.AvatarUrl,
                     LastRefreshedUtc = now
@@ -357,13 +367,13 @@ namespace PlayniteAchievements.Providers.Steam
                     $"GamesPage={BuildPageSignature(page)}; ProfileXml={profilePageResult?.ErrorMessage ?? "not checked"}");
             }
 
-            var games = SteamCommunityPageParser.ParseOwnedGames(page.Html);
+            var games = SteamCommunityPageParser.ParseOwnedGames(page.Html, out var isCompleteList);
             if (games.Count > 0)
             {
                 _logger?.Debug(
                     $"Steam community owned games parsed for friend {steamId64}: " +
-                    $"renderedGamesPage={games.Count}.");
-                return OwnedGamesPageResult.FromGames(games);
+                    $"games={games.Count}, completeList={isCompleteList}.");
+                return OwnedGamesPageResult.FromGames(games, isCompleteList);
             }
 
             var fallbackProfilePageResult = await GetOwnedGamesFromProfileXmlPageAsync(steamId64, cancel).ConfigureAwait(false);
@@ -410,7 +420,8 @@ namespace PlayniteAchievements.Providers.Steam
                 return OwnedGamesPageResult.Failed(BuildPageSignature(page));
             }
 
-            return OwnedGamesPageResult.FromGames(SteamCommunityPageParser.ParseOwnedGames(page.Html));
+            var xmlGames = SteamCommunityPageParser.ParseOwnedGames(page.Html, out var xmlIsCompleteList);
+            return OwnedGamesPageResult.FromGames(xmlGames, xmlIsCompleteList);
         }
 
         public async Task<FriendsProviderResult<FriendGameAchievements>> GetFriendGameAchievementsAsync(
@@ -431,6 +442,65 @@ namespace PlayniteAchievements.Providers.Steam
                 return FriendsProviderResult<FriendGameAchievements>.Failed(
                     token.ErrorMessage,
                     authRequired: token.AuthRequired);
+            }
+
+            // Web API, then the friend's achievements page in the viewer's session (friends-only
+            // profiles), both keyed by internal key; the legacy stats-page scrape is the fallback.
+            SteamScanner.UserAchievementsFetch fetch = null;
+            try
+            {
+                fetch = await _scanner
+                    .FetchUserAchievementsAsync(friend.ExternalUserId, appId, token.WebApiToken, cancel)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, $"Steam friend achievements request failed for friend={friend.ExternalUserId}, appId={appId}.");
+            }
+
+            if (fetch?.TokenRejected == true)
+            {
+                _logger?.Warn($"[SteamFriends] Steam rejected the web token for friend={friend.ExternalUserId}, appId={appId}; only public data is readable until Steam is signed in again.");
+            }
+
+            if (fetch?.Data == null && fetch?.AuthProblem == true)
+            {
+                // A friends-only profile is readable only as a signed-in viewer; report sign-in
+                // rather than marking the friend private.
+                return FriendsProviderResult<FriendGameAchievements>.Failed(
+                    "Steam sign-in is needed to read this friend's achievements.",
+                    authRequired: true);
+            }
+
+            if (fetch?.Data != null)
+            {
+                var rows = await BuildRowsFromUserAchievementsAsync(token.WebApiToken, appId, fetch, cancel)
+                    .ConfigureAwait(false);
+                if (rows != null)
+                {
+                    return FriendsProviderResult<FriendGameAchievements>.FromData(new FriendGameAchievements
+                    {
+                        Friend = friend,
+                        AppId = appId,
+                        LastUpdatedUtc = DateTime.UtcNow,
+                        DetailCode = SteamScrapeDetail.Scraped,
+                        Rows = rows
+                    });
+                }
+            }
+
+            if (fetch?.ConfirmedPrivate == true)
+            {
+                return FriendsProviderResult<FriendGameAchievements>.FromData(new FriendGameAchievements
+                {
+                    Friend = friend,
+                    AppId = appId,
+                    LastUpdatedUtc = DateTime.UtcNow,
+                    StatsUnavailable = true,
+                    DetailCode = SteamScrapeDetail.ProfilePrivate,
+                    Rows = new List<FriendAchievementRow>()
+                });
             }
 
             AchievementsScrapeResponse scrape;
@@ -487,6 +557,7 @@ namespace PlayniteAchievements.Providers.Steam
             string providerGameKey,
             int appId,
             string gameName,
+            bool mappedToLibrary,
             CancellationToken cancel)
         {
             if (appId <= 0)
@@ -508,7 +579,19 @@ namespace PlayniteAchievements.Providers.Steam
                     .GetSchemaForGameDetailedAsync(token.WebApiToken, appId, "english", cancel)
                     .ConfigureAwait(false);
                 var achievements = MapSchemaAchievements(schema);
-                await EnrichSteamHuntersCategoriesAsync(appId, gameName, achievements, cancel).ConfigureAwait(false);
+
+                // Friends refreshes never download default category art (playniteGameId: null):
+                // provider-only friend games have no Playnite id to key art files by, and mapped
+                // games get their art from the owner's own library scan. Steam's own category
+                // labels/types set here do persist for mapped games (seed/backfill at definition-save
+                // time); SteamHunters applies to provider-only games only, as their metadata layer.
+                await _scanner
+                    .ApplyCategoriesAsync(appId, gameName, achievements, schema, playniteGameId: null, cancel)
+                    .ConfigureAwait(false);
+                if (!mappedToLibrary)
+                {
+                    await ApplySteamHuntersAsync(appId, gameName, achievements, cancel).ConfigureAwait(false);
+                }
 
                 var status = achievements.Count > 0
                     ? FriendGameDefinitionStatus.Ok
@@ -518,7 +601,7 @@ namespace PlayniteAchievements.Providers.Steam
                 {
                     ProviderKey = ProviderKey,
                     AppId = appId,
-                    GameName = FirstNonEmpty(gameName, $"Steam App {appId}"),
+                    GameName = StringCoalesce.FirstNonBlankTrimmed(gameName, $"Steam App {appId}"),
                     Status = status,
                     LastCheckedUtc = DateTime.UtcNow,
                     Achievements = achievements
@@ -534,28 +617,44 @@ namespace PlayniteAchievements.Providers.Steam
             }
         }
 
-        private Task EnrichSteamHuntersCategoriesAsync(
+        /// <summary>
+        /// SteamHunters' grouping for a provider-only friend game, which the metadata overlay never
+        /// sees, as each row's metadata layer by the user's Steam-level choices: Steam's values stay
+        /// in the platform layer, the fields not chosen keep them, and archived achievements stay
+        /// Unobtainable through the platform's tags. A miss leaves the rows unlayered, so the stored
+        /// layer is kept.
+        /// </summary>
+        private async Task ApplySteamHuntersAsync(
             int appId,
             string gameName,
             IList<AchievementDetail> achievements,
             CancellationToken cancel)
         {
-            if (_steamHuntersCategoryEnricher == null ||
-                !ShouldUseSteamHuntersForCategories())
+            var choices = _settings?.Persisted?.ResolveMetadataChoices("Steam");
+            var categories = string.Equals(choices?.Categories, MetadataChoices.SteamHunters, StringComparison.OrdinalIgnoreCase);
+            var tags = string.Equals(choices?.Tags, MetadataChoices.SteamHunters, StringComparison.OrdinalIgnoreCase);
+            if (achievements == null)
             {
-                return Task.CompletedTask;
+                return;
             }
 
-            // Friends refreshes never download default category art (playniteGameId: null):
-            // provider-only friend games have no Playnite id to key art files by, and mapped
-            // games get their art from the owner's own library scan. The category labels/types
-            // set here do persist for mapped games (seed/backfill at definition-save time).
-            return _steamHuntersCategoryEnricher.EnrichAsync(appId, gameName, achievements, playniteGameId: null, cancel);
-        }
+            // Not chosen: the rows are layered with no metadata, so a stored layer is removed.
+            if (_steamHuntersCategoryEnricher == null || (!categories && !tags))
+            {
+                MetadataOverlayRun.LayerByApiName(achievements, null, false, false);
+                return;
+            }
 
-        private static bool ShouldUseSteamHuntersForCategories()
-        {
-            return ProviderRegistry.Settings<SteamSettings>()?.UseSteamHuntersForCategories == true;
+            var rows = SteamHuntersCategoryEnricher.OwnRowsFor(achievements);
+            var applied = rows.Count > 0 && await _steamHuntersCategoryEnricher
+                .EnrichAsync(appId, gameName, rows, null, cancel)
+                .ConfigureAwait(false);
+            if (!applied)
+            {
+                return;
+            }
+
+            MetadataOverlayRun.LayerByApiName(achievements, rows, categories, tags);
         }
 
         private static bool IsUsableCommunityPage(SteamPageResult page)
@@ -758,6 +857,61 @@ namespace PlayniteAchievements.Providers.Steam
             }
         }
 
+        /// <summary>
+        /// One row per schema achievement, unlocked or not, matching what the stats-page scrape
+        /// produced with locked rows included. Returns null when no schema is available to name
+        /// the achievements.
+        /// </summary>
+        private async Task<List<FriendAchievementRow>> BuildRowsFromUserAchievementsAsync(
+            string accessToken,
+            int appId,
+            SteamScanner.UserAchievementsFetch fetch,
+            CancellationToken cancel)
+        {
+            SchemaAndPercentages schema = null;
+            try
+            {
+                schema = await FetchFriendRefreshSchemaAsync(accessToken, appId, cancel).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                RemoveCachedFriendRefreshSchemaTask(appId);
+                _logger?.Debug(ex, $"Steam friend schema fetch failed for appId={appId}; using the achievements page schema.");
+            }
+
+            schema = schema ?? fetch.PageSchema;
+            if (schema?.Achievements == null || schema.Achievements.Count == 0)
+            {
+                return null;
+            }
+
+            var unlocks = SteamAchievementSetMapper.MapUnlocks(appId, schema, fetch.Data, fetch.PageSchema).Unlocks;
+            return schema.Achievements
+                .Where(definition => !string.IsNullOrWhiteSpace(definition?.Name))
+                .Select(definition =>
+                {
+                    var apiName = definition.Name.Trim();
+                    var unlocked = unlocks.UnlockedApiNames.Contains(apiName);
+                    unlocks.ProgressNum.TryGetValue(apiName, out var progressNum);
+                    unlocks.ProgressDenom.TryGetValue(apiName, out var progressDenom);
+                    return new FriendAchievementRow
+                    {
+                        ApiName = apiName,
+                        DisplayName = string.IsNullOrWhiteSpace(definition.DisplayName) ? apiName : definition.DisplayName,
+                        Description = definition.Description ?? string.Empty,
+                        IconUrl = unlocked || string.IsNullOrWhiteSpace(definition.IconGray)
+                            ? definition.Icon
+                            : definition.IconGray,
+                        Unlocked = unlocked,
+                        UnlockTimeUtc = unlocks.UnlockTimesUtc.TryGetValue(apiName, out var time) ? time : (DateTime?)null,
+                        ProgressNum = progressNum,
+                        ProgressDenom = progressDenom
+                    };
+                })
+                .ToList();
+        }
+
         private static List<FriendAchievementRow> MapRows(
             IEnumerable<ScrapedAchievement> rows,
             IReadOnlyDictionary<ScrapedAchievement, string> apiNamesByRow)
@@ -863,11 +1017,6 @@ namespace PlayniteAchievements.Providers.Steam
             }
         }
 
-        private static string FirstNonEmpty(params string[] values)
-        {
-            return values?.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
-        }
-
         private sealed class TokenState
         {
             public bool IsSuccess { get; set; }
@@ -885,12 +1034,16 @@ namespace PlayniteAchievements.Providers.Steam
             public string ErrorMessage { get; private set; }
             public IReadOnlyList<SteamOwnedGame> Games { get; private set; }
 
-            public static OwnedGamesPageResult FromGames(IReadOnlyList<SteamOwnedGame> games)
+            // The games came from a source that lists the whole library.
+            public bool IsCompleteList { get; private set; }
+
+            public static OwnedGamesPageResult FromGames(IReadOnlyList<SteamOwnedGame> games, bool isCompleteList)
             {
                 return new OwnedGamesPageResult
                 {
                     Success = true,
-                    Games = games ?? Array.Empty<SteamOwnedGame>()
+                    Games = games ?? Array.Empty<SteamOwnedGame>(),
+                    IsCompleteList = isCompleteList
                 };
             }
 

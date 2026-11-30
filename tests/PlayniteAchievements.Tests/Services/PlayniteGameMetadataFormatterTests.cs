@@ -77,18 +77,36 @@ namespace PlayniteAchievements.Services.Tests
         }
 
         [TestMethod]
-        public void FormatPlaytime_UsesThousandsSeparatorForHours()
+        public void FormatPlaytime_KeepsFullHoursBelowOneThousand()
         {
-            var playtimeSeconds = 1234UL * 60 * 60;
+            var playtimeSeconds = ((999UL * 60) + 59UL) * 60;
             Assert.AreEqual(
-                "1,234h",
+                "999h59m",
+                PlayniteGameMetadataFormatter.FormatPlaytime(playtimeSeconds, PlaytimeDisplayMode.HoursAndMinutes));
+            Assert.AreEqual(
+                "999h",
                 PlayniteGameMetadataFormatter.FormatPlaytime(playtimeSeconds, PlaytimeDisplayMode.HoursOnly));
+        }
+
+        [TestMethod]
+        public void FormatPlaytime_CompactsThousandsOfHours()
+        {
+            var playtimeSeconds = ((23412UL * 60) + 15UL) * 60;
+            Assert.AreEqual(
+                "23.4k h",
+                PlayniteGameMetadataFormatter.FormatPlaytime(playtimeSeconds, PlaytimeDisplayMode.HoursAndMinutes));
+            Assert.AreEqual(
+                "23.4k h",
+                PlayniteGameMetadataFormatter.FormatPlaytime(playtimeSeconds, PlaytimeDisplayMode.HoursOnly));
+            Assert.AreEqual(
+                "1.0k h",
+                PlayniteGameMetadataFormatter.FormatPlaytime(1000UL * 60 * 60, PlaytimeDisplayMode.HoursOnly));
 
             FormattingCulture.Initialize(() => "german");
             try
             {
                 Assert.AreEqual(
-                    "1.234h",
+                    "23,4k h",
                     PlayniteGameMetadataFormatter.FormatPlaytime(playtimeSeconds, PlaytimeDisplayMode.HoursOnly));
             }
             finally
@@ -207,6 +225,77 @@ namespace PlayniteAchievements.Services.Tests
                 PlayniteGameMetadataFormatter.BuildOverviewMetadataText(
                     "PlayStation 3", string.Empty, string.Empty,
                     showPlatform: true, showPlaytime: true, showRegion: true));
+        }
+
+        [TestMethod]
+        public void BuildOverviewMetadataText_WithCounts_AppendsTotalThenPoints()
+        {
+            Assert.AreEqual(
+                "PlayStation 3 • 125h28m • 🏆 1,234 • 12,500 pts",
+                PlayniteGameMetadataFormatter.BuildOverviewMetadataText(
+                    "PlayStation 3", "125h28m", string.Empty, 1234, 12500,
+                    showPlatform: true, showPlaytime: true, showRegion: true,
+                    showTotal: true, showPoints: true));
+        }
+
+        [TestMethod]
+        public void BuildOverviewMetadataText_WithCounts_OmitsZeroAndDisabledCounts()
+        {
+            Assert.AreEqual(
+                "🏆 50",
+                PlayniteGameMetadataFormatter.BuildOverviewMetadataText(
+                    string.Empty, string.Empty, string.Empty, 50, 0,
+                    showPlatform: true, showPlaytime: true, showRegion: true,
+                    showTotal: true, showPoints: true));
+
+            Assert.AreEqual(
+                "300 pts",
+                PlayniteGameMetadataFormatter.BuildOverviewMetadataText(
+                    string.Empty, string.Empty, string.Empty, 50, 300,
+                    showPlatform: false, showPlaytime: false, showRegion: false,
+                    showTotal: false, showPoints: true));
+        }
+
+        [TestMethod]
+        public void BuildOverviewMetadataText_WithCounts_GroupsDigitsByFormattingCulture()
+        {
+            FormattingCulture.Initialize(() => "german");
+
+            Assert.AreEqual(
+                "🏆 1.234 • 12.500 pts",
+                PlayniteGameMetadataFormatter.BuildOverviewMetadataText(
+                    string.Empty, string.Empty, string.Empty, 1234, 12500,
+                    showPlatform: false, showPlaytime: false, showRegion: false,
+                    showTotal: true, showPoints: true));
+        }
+
+        [TestMethod]
+        public void BuildOverviewMetadataText_WithScoreTotals_AppendsCollectionThenPrestige()
+        {
+            Assert.AreEqual(
+                "🏆 50 • 1,250 pts • 3,400 Collection • 12,800 Prestige",
+                PlayniteGameMetadataFormatter.BuildOverviewMetadataText(
+                    string.Empty, string.Empty, string.Empty, 50, 1250, 3400, 12800,
+                    showPlatform: true, showPlaytime: true, showRegion: true,
+                    showTotal: true, showPoints: true, showCollection: true, showPrestige: true));
+        }
+
+        [TestMethod]
+        public void BuildOverviewMetadataText_WithScoreTotals_OmitsZeroAndDisabledTotals()
+        {
+            Assert.AreEqual(
+                "12,800 Prestige",
+                PlayniteGameMetadataFormatter.BuildOverviewMetadataText(
+                    string.Empty, string.Empty, string.Empty, 0, 0, 0, 12800,
+                    showPlatform: true, showPlaytime: true, showRegion: true,
+                    showTotal: true, showPoints: true, showCollection: true, showPrestige: true));
+
+            Assert.AreEqual(
+                "3,400 Collection",
+                PlayniteGameMetadataFormatter.BuildOverviewMetadataText(
+                    string.Empty, string.Empty, string.Empty, 50, 1250, 3400, 12800,
+                    showPlatform: false, showPlaytime: false, showRegion: false,
+                    showTotal: false, showPoints: false, showCollection: true, showPrestige: false));
         }
     }
 }

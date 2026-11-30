@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
@@ -73,6 +76,50 @@ namespace PlayniteAchievements.Providers.Local
         BottomLeft = 3,
         TopCenter = 4,
         BottomCenter = 5
+    }
+
+    /// <summary>How the official SAN template decides whether to show the rarity percentage.</summary>
+    public enum OfficialSanPercentMode
+    {
+        Theme = 0,
+        Always = 1,
+        Never = 2
+    }
+
+    /// <summary>
+    /// What the Xbox-style SAN themes show as the score in front of the title when the game has
+    /// no Xbox gamerscore of its own.
+    /// </summary>
+    public enum OfficialSanScoreFallback
+    {
+        Collection = 0,
+        Prestige = 1,
+        None = 2
+    }
+
+    /// <summary>How the right-hand achievement icon sits in its shape on the Xbox-style SAN themes.</summary>
+    public enum OfficialSanXboxIconFit
+    {
+        Fill = 0,
+        Balanced = 1,
+        Fit = 2
+    }
+
+    /// <summary>When the Xbox-style SAN themes draw a laurel around the emblem.</summary>
+    public enum OfficialSanXboxLaurelMode
+    {
+        Off = 0,
+        RareAndMythic = 1,
+        Always = 2
+    }
+
+    /// <summary>Which of PA's trophies the Xbox-style SAN themes show before "Achievement unlocked".</summary>
+    public enum OfficialSanXboxTrophyStyle
+    {
+        /// <summary>PA's rarity badge for the achievement's rarity tier.</summary>
+        Rarity = 0,
+        /// <summary>PA's Bronze / Silver / Gold / Platinum trophy from the achievement's PlayStation trophy metadata (rarity badge when it has none).</summary>
+        PlayStation = 1
     }
 
     public enum LocalOverlayCoverPosition
@@ -235,6 +282,19 @@ namespace PlayniteAchievements.Providers.Local
         public string Line6Template { get; set; } = string.Empty;
         public bool ShowLine4 { get; set; }
         public bool ShowLine5 { get; set; }
+        public ObservableCollection<NotificationProgressBarDefinition> ProgressBars { get; set; } = new ObservableCollection<NotificationProgressBarDefinition>();
+        public bool ShowProgressBar { get; set; } = false;
+        public double ProgressBarWidth { get; set; } = 0;
+        public double ProgressBarHeight { get; set; } = 6;
+        public double ProgressBarCornerRadius { get; set; } = 3;
+        public double ProgressBarSpacing { get; set; } = 6;
+        public string ProgressBarFillColor { get; set; } = "#A7E0FF";
+        public string ProgressBarTrackColor { get; set; } = "#30FFFFFF";
+        public bool ProgressBarShowLabel { get; set; } = false;
+        public string ProgressBarLabelColor { get; set; } = "#FFFFFF";
+        public double ProgressBarLabelFontSize { get; set; } = 11;
+        public double ProgressBarOffsetX { get; set; } = 0;
+        public double ProgressBarOffsetY { get; set; } = 0;
         public bool ShowLine6 { get; set; }
         public string Line4Color { get; set; } = "#BCD0E5";
         public string Line5Color { get; set; } = "#BCD0E5";
@@ -356,14 +416,16 @@ namespace PlayniteAchievements.Providers.Local
         public string CustomBannerImagePath { get; set; } = string.Empty;
     }
 
-    public class LocalSettings : ProviderSettingsBase
+    public partial class LocalSettings : ProviderSettingsBase
     {
+        // Runtime-only copy prepared for one notification, never part of a saved style.
+        [Newtonsoft.Json.JsonIgnore]
+        internal bool AchievementProgressPrepared { get; set; }
+
         public const int MinActiveGameMonitoringIntervalSeconds = 1;
         public const int MaxActiveGameMonitoringIntervalSeconds = 60;
         public const int MinMissingAchievementFilePollingIntervalSeconds = 1;
         public const int MaxMissingAchievementFilePollingIntervalSeconds = 300;
-        public const int MinScreenshotDelayMilliseconds = 0;
-        public const int MaxScreenshotDelayMilliseconds = 10000;
         public const double MinCustomOverlayHeight = 45;
         public const int ProviderIconMaxPixelSize = 64;
         public const string DefaultBundledUnlockSoundPath = @"Resources\Sounds\Steam.wav";
@@ -384,233 +446,8 @@ namespace PlayniteAchievements.Providers.Local
         private Dictionary<Guid, bool> _refreshOnGameCloseOverrides = new Dictionary<Guid, bool>();
         private string _steamUserdataPath = string.Empty;
         private bool _useSteamHuntersForCategories = true;
-        private bool _enableActiveGameMonitoring;
-        private bool _refreshAchievementsOnRealtimeUnlock;
         private bool _refreshAchievementsOnGameClose;
-        private int _activeGameMonitoringIntervalSeconds = 5;
         private int _missingAchievementFilePollingIntervalSeconds = 5;
-        private bool _enableUnlockScreenshots;
-        private string _screenshotSaveFolder = string.Empty;
-        private string _screenshotFilenameTemplate = DefaultScreenshotFilenameTemplate;
-        private int _screenshotDelayMilliseconds = 750;
-        private LocalUnlockScreenshotCaptureMode _screenshotCaptureMode = LocalUnlockScreenshotCaptureMode.FullDesktop;
-        private LocalUnlockScreenshotImageFormat _screenshotImageFormat = LocalUnlockScreenshotImageFormat.Png;
-        private RaritySelection _screenshotRarities = RaritySelection.All;
-        private bool _screenshotAlwaysCaptureCompletion = true;
-        private bool _screenshotClean;
-        private bool _screenshotWithNotification = true;
-        private bool _screenshotFramed;
-        private string _screenshotSuffixClean = "clean";
-        private string _screenshotSuffixWithNotification = "notification";
-        private string _screenshotSuffixFramed = "framed";
-        private SanScreenshotView _sanScreenshotView = SanScreenshotView.Automatic;
-        private int _sanScreenshotMillisecondsBeforeEnd = 500;
-        private RaritySelection _screenshotCleanRarities = RaritySelection.All;
-        private bool _screenshotCleanAlwaysCaptureCompletion = true;
-        private RaritySelection _screenshotWithNotificationRarities = RaritySelection.All;
-        private bool _screenshotWithNotificationAlwaysCaptureCompletion = true;
-        private RaritySelection _screenshotFramedRarities = RaritySelection.All;
-        private bool _screenshotFramedAlwaysCaptureCompletion = true;
-        private bool _enableUnlockRecordings;
-        private string _recordingSaveFolder = string.Empty;
-        private string _recordingFilenameTemplate = DefaultRecordingFilenameTemplate;
-        private int _recordingClipSeconds = 15;
-        private int _recordingFps = 30;
-        private RecordingResolution _recordingResolution = RecordingResolution.Native;
-        private bool _recordingIncludeAudio;
-        private RecordingAudioSource _recordingAudioSource = RecordingAudioSource.FullSystem;
-        private bool _recordingIncludeMicrophone;
-        private RaritySelection _recordingRarities = RaritySelection.All;
-        private bool _recordingAlwaysCaptureCompletion = true;
-        private LocalUnlockNotificationDeliveryMode _unlockNotificationDeliveryMode = LocalUnlockNotificationDeliveryMode.Hybrid;
-        private LocalUnlockOverlayPosition _unlockOverlayPosition = LocalUnlockOverlayPosition.TopRight;
-        private bool _showOverlayOnActiveGameMonitor = false;
-        private bool _enableOverlayDebugLogging;
-        private int _unlockOverlayDurationMilliseconds = 3400;
-        private int _unlockOverlayFadeInMilliseconds = 180;
-        private int _unlockOverlayFadeOutMilliseconds = 280;
-        private LocalUnlockOverlayTransitionStyle _unlockOverlayTransitionStyle = LocalUnlockOverlayTransitionStyle.Fade;
-        private int _unlockOverlaySlideDistance = 72;
-        private int _unlockSoundLeadMilliseconds;
-        private double _overlaySteamOpacity = 0.96;
-        private double _overlayPlayStationOpacity = 0.96;
-        private double _overlayXboxOpacity = 0.96;
-        private double _overlayMinimalOpacity = 0.96;
-        private double _overlaySteamScale = 1.00;
-        private double _overlayPlayStationScale = 1.05;
-        private double _overlayXboxScale = 1.00;
-        private double _overlayMinimalScale = 0.92;
-        private double _overlayCustomOpacity = 0.98;
-        private double _overlayCustomScale = 1.00;
-        private double _overlayCustomIconSize = 58;
-        private double _overlayCustomSecondaryIconSize = 58;
-        private double _overlayCustomIconCornerRadius = 10;
-        private double _overlayCustomSecondaryIconCornerRadius = 10;
-        private bool _overlayCustomShowIconBackground = true;
-        private bool _overlayCustomShowSecondaryIconBackground = true;
-        private string _overlayCustomIconBackgroundColor = "#24FFFFFF";
-        private string _overlayCustomSecondaryIconBackgroundColor = "#18FFFFFF";
-        private bool _overlayCustomShowCoverBackground = true;
-        private string _overlayCustomCoverBackgroundColor = "#1CFFFFFF";
-        private double _overlayCustomWidth = 460;
-        private double _overlayCustomHeight = 128;
-        private double _overlayCustomCornerRadius = 18;
-        private double _overlayCustomTitleFontSize = 17;
-        private double _overlayCustomDetailFontSize = 13;
-        private double _overlayCustomMetaFontSize = 11;
-        private double _overlayCustomLine4FontSize = 11;
-        private double _overlayCustomLine5FontSize = 11;
-        private double _overlayCustomLine6FontSize = 11;
-        private string _overlayCustomLine1FontFamily = "Default";
-        private string _overlayCustomLine2FontFamily = "Default";
-        private string _overlayCustomLine3FontFamily = "Default";
-        private string _overlayCustomLine4FontFamily = "Default";
-        private string _overlayCustomLine5FontFamily = "Default";
-        private string _overlayCustomLine6FontFamily = "Default";
-        private LocalOverlayTextFormattingMode _overlayCustomTextFormattingMode = LocalOverlayTextFormattingMode.Auto;
-        private bool _overlayCustomAutoResizeToContent;
-        private bool _overlayCustomWrapAllText;
-        private bool _overlayCustomShowLine1 = true;
-        private bool _overlayCustomShowBorder = true;
-        private double _overlayCustomBorderWidth = 1.5;
-        private bool _overlayCustomShowGameName;
-        private bool _overlayCustomShowMeta;
-        private string _overlayCustomBackgroundColor = "#1E2430";
-        private string _overlayCustomBorderColor = "#6FA3D8";
-        private string _overlayCustomAccentColor = "#A7E0FF";
-        private string _overlayCustomTitleColor = "#FFFFFF";
-        private string _overlayCustomDetailColor = "#E7EEF7";
-        private string _overlayCustomMetaColor = "#BCD0E5";
-        private string _overlayCustomBackgroundImagePath = string.Empty;
-        private string _overlayCustomTitleTemplate = "Achievement unlocked";
-        private string _overlayCustomGameNameTemplate = "<gameName>";
-        private string _overlayCustomAchievementTemplate = "Unlocked: <achievementName>";
-        private string _overlayCustomMetaTemplate = "<provider> / Custom";
-        private string _overlayCustomLine4Template = string.Empty;
-        private string _overlayCustomLine5Template = string.Empty;
-        private string _overlayCustomLine6Template = string.Empty;
-        private bool _overlayCustomShowLine4;
-        private bool _overlayCustomShowLine5;
-        private bool _overlayCustomShowLine6;
-        private string _overlayCustomLine4Color = "#BCD0E5";
-        private string _overlayCustomLine5Color = "#BCD0E5";
-        private string _overlayCustomLine6Color = "#BCD0E5";
-        private string _overlayCustomLine1OutlineColor = "transparent";
-        private string _overlayCustomLine2OutlineColor = "transparent";
-        private string _overlayCustomLine3OutlineColor = "transparent";
-        private string _overlayCustomLine4OutlineColor = "transparent";
-        private string _overlayCustomLine5OutlineColor = "transparent";
-        private string _overlayCustomLine6OutlineColor = "transparent";
-        private string _overlayCustomLine1ShadowColor = "transparent";
-        private string _overlayCustomLine2ShadowColor = "transparent";
-        private string _overlayCustomLine3ShadowColor = "transparent";
-        private string _overlayCustomLine4ShadowColor = "transparent";
-        private string _overlayCustomLine5ShadowColor = "transparent";
-        private string _overlayCustomLine6ShadowColor = "transparent";
-        private double _overlayCustomOutlineSize = 0.6;
-        private double _overlayCustomShadowSize = 2;
-        private double _overlayCustomLine1OutlineSize = 0.6;
-        private double _overlayCustomLine2OutlineSize = 0.6;
-        private double _overlayCustomLine3OutlineSize = 0.6;
-        private double _overlayCustomLine4OutlineSize = 0.6;
-        private double _overlayCustomLine5OutlineSize = 0.6;
-        private double _overlayCustomLine6OutlineSize = 0.6;
-        private double _overlayCustomLine1ShadowSize = 2;
-        private double _overlayCustomLine2ShadowSize = 2;
-        private double _overlayCustomLine3ShadowSize = 2;
-        private double _overlayCustomLine4ShadowSize = 2;
-        private double _overlayCustomLine5ShadowSize = 2;
-        private double _overlayCustomLine6ShadowSize = 2;
-        private bool _overlayCustomLine1OutlineEnabled;
-        private bool _overlayCustomLine2OutlineEnabled;
-        private bool _overlayCustomLine3OutlineEnabled;
-        private bool _overlayCustomLine4OutlineEnabled;
-        private bool _overlayCustomLine5OutlineEnabled;
-        private bool _overlayCustomLine6OutlineEnabled;
-        private bool _overlayCustomLine1ShadowEnabled;
-        private bool _overlayCustomLine2ShadowEnabled;
-        private bool _overlayCustomLine3ShadowEnabled;
-        private bool _overlayCustomLine4ShadowEnabled;
-        private bool _overlayCustomLine5ShadowEnabled;
-        private bool _overlayCustomLine6ShadowEnabled;
-        private double _overlayCustomLineSpacing = 3;
-        private double _overlayCustomLine1Spacing = 3;
-        private double _overlayCustomLine2Spacing = 3;
-        private double _overlayCustomLine3Spacing = 3;
-        private double _overlayCustomLine4Spacing = 3;
-        private double _overlayCustomLine5Spacing = 3;
-        private double _overlayCustomLine6Spacing = 3;
-        private LocalSanTextViewTarget _overlayCustomLine1View = LocalSanTextViewTarget.View1;
-        private LocalSanTextViewTarget _overlayCustomLine2View = LocalSanTextViewTarget.View2;
-        private LocalSanTextViewTarget _overlayCustomLine3View = LocalSanTextViewTarget.View2;
-        private LocalSanTextViewTarget _overlayCustomLine4View = LocalSanTextViewTarget.View2;
-        private LocalSanTextViewTarget _overlayCustomLine5View = LocalSanTextViewTarget.View2;
-        private LocalSanTextViewTarget _overlayCustomLine6View = LocalSanTextViewTarget.View2;
-        private int _overlayCustomLine1Order = 1;
-        private int _overlayCustomLine2Order = 2;
-        private int _overlayCustomLine3Order = 3;
-        private int _overlayCustomLine4Order = 3;
-        private int _overlayCustomLine5Order = 4;
-        private int _overlayCustomLine6Order = 5;
-        private LocalCustomOverlayLayoutStyle _overlayCustomLayoutStyle = LocalCustomOverlayLayoutStyle.Standard;
-        private LocalCustomOverlayAnimationStyle _overlayCustomAnimationStyle = LocalCustomOverlayAnimationStyle.Standard;
-        private LocalOverlayIconSource _overlayCustomSecondaryIconSource = LocalOverlayIconSource.None;
-        private bool _overlayCustomShowSecondaryIcon;
-                private bool _overlayCustomSecondaryIconNextToPrimary;
-        private string _overlayCustomSanElementPresetId = string.Empty;
-        private LocalSanElementPosition _overlayCustomSanElementPosition = LocalSanElementPosition.Left;
-        private LocalSanProviderLogoSource _overlayCustomSanProviderLogoSource = LocalSanProviderLogoSource.ExtensionIcon;
-        private string _overlayCustomSanPresetId = string.Empty;
-        private string _overlayCustomSanPresetHtml = string.Empty;
-        private string _overlayCustomSanPresetCss = string.Empty;
-        private string _overlayCustomSanBaseCss = string.Empty;
-        private string _overlayCustomSanBaseAnimCss = string.Empty;
-        private string _overlayCustomSanAssetRootPath = string.Empty;
-        private string _overlayCustomSanThemeJson = string.Empty;
-        private string _overlayCustomSanThemeDirectory = string.Empty;
-        private string _overlayCustomManualElementCss = string.Empty;
-        private string _overlayCustomElementAnchorsJson = string.Empty;
-        private int _overlayCustomSanView1DurationMilliseconds = 5000;
-        private int _overlayCustomSanView2DurationMilliseconds = 5000;
-        private bool _overlayCustomTitleBold = true;
-        private bool _overlayCustomTitleItalic;
-        private bool _overlayCustomTitleUnderline;
-        private bool _overlayCustomTitleStrikethrough;
-        private bool _overlayCustomDetailBold;
-        private bool _overlayCustomDetailItalic;
-        private bool _overlayCustomDetailUnderline;
-        private bool _overlayCustomDetailStrikethrough;
-        private bool _overlayCustomMetaBold = true;
-        private bool _overlayCustomMetaItalic;
-        private bool _overlayCustomMetaUnderline;
-        private bool _overlayCustomMetaStrikethrough;
-        private bool _overlayCustomLine4Bold;
-        private bool _overlayCustomLine4Italic;
-        private bool _overlayCustomLine4Underline;
-        private bool _overlayCustomLine4Strikethrough;
-        private bool _overlayCustomLine5Bold;
-        private bool _overlayCustomLine5Italic;
-        private bool _overlayCustomLine5Underline;
-        private bool _overlayCustomLine5Strikethrough;
-        private bool _overlayCustomLine6Bold;
-        private bool _overlayCustomLine6Italic;
-        private bool _overlayCustomLine6Underline;
-        private bool _overlayCustomLine6Strikethrough;
-        private LocalOverlayIconSource _overlayCustomIconSource = LocalOverlayIconSource.AchievementIcon;
-        private string _overlayCustomIconPath = string.Empty;
-        private string _overlayCustomSecondaryIconPath = string.Empty;
-        private string _overlayCustomIconLibraryPaths = string.Empty;
-        private bool _overlayCustomShowIconRarityGlow;
-        private bool _overlayCustomShowSecondaryIconRarityGlow;
-        private string _overlayCustomCoverImagePath = string.Empty;
-        private string _overlayCustomBannerImagePath = string.Empty;
-        private int _selectedCustomStyleSlot = 1;
-        private List<LocalCustomOverlayStyleSlot> _customOverlayStyleSlots = CreateDefaultCustomOverlayStyleSlots();
-        private bool _enableInAppUnlockNotifications = true;
-        private bool _enableWindowsToastNotifications = true;
-        private string _bundledUnlockSoundPath = string.Empty;
-        private string _customUnlockSoundPath = string.Empty;
-        private string _extraUnlockSoundPaths = string.Empty;
         private ScoreProgressNotificationSettings _collectionProgressNotifications = new ScoreProgressNotificationSettings();
         private ScoreProgressNotificationSettings _prestigeProgressNotifications = new ScoreProgressNotificationSettings();
         private LocalSteamSchemaPreference _steamSchemaPreference = LocalSteamSchemaPreference.PreferSteam;
@@ -631,13 +468,6 @@ namespace PlayniteAchievements.Providers.Local
         private string _customProviderIconPath = string.Empty;
         private string _borrowedProviderIconKey = string.Empty;
         private bool _warnOnAmbiguousLocalFolder = true;
-        private bool _enableGameCoverInOverlay = false;
-        private LocalOverlayCoverPosition _gameCoverPosition = LocalOverlayCoverPosition.Right;
-        private double _gameCoverWidth = 80;
-        private bool _centerGameCoverVertically;
-        private bool _enableGameBannerAsBackground = false;
-        private double _gameBannerOpacity = 0.3;
-        private int _gameBannerBlurRadius = 8;
 
         public override string ProviderKey => "Local";
 
@@ -645,1296 +475,153 @@ namespace PlayniteAchievements.Providers.Local
 
         public string ExcludedLocalPaths { get; set; } = string.Empty;
 
-        public bool EnableActiveGameMonitoring
-        {
-            get => _enableActiveGameMonitoring;
-            set => SetValue(ref _enableActiveGameMonitoring, value);
-        }
+        private bool _useUpstreamNotificationTemplate;
 
-        public bool RefreshAchievementsOnRealtimeUnlock
+        public bool UseUpstreamNotificationTemplate
         {
-            get => _refreshAchievementsOnRealtimeUnlock;
-            set => SetValue(ref _refreshAchievementsOnRealtimeUnlock, value);
-        }
-
-        public int ActiveGameMonitoringIntervalSeconds
-        {
-            get => _activeGameMonitoringIntervalSeconds;
-            set => SetValue(
-                ref _activeGameMonitoringIntervalSeconds,
-                Math.Max(MinActiveGameMonitoringIntervalSeconds, Math.Min(MaxActiveGameMonitoringIntervalSeconds, value)));
-        }
-
-        public int MissingAchievementFilePollingIntervalSeconds
-        {
-            get => _missingAchievementFilePollingIntervalSeconds;
-            set => SetValue(
-                ref _missingAchievementFilePollingIntervalSeconds,
-                Math.Max(
-                    MinMissingAchievementFilePollingIntervalSeconds,
-                    Math.Min(MaxMissingAchievementFilePollingIntervalSeconds, value)));
-        }
-
-        public bool EnableUnlockScreenshots
-        {
-            get => _enableUnlockScreenshots;
-            set => SetValue(ref _enableUnlockScreenshots, value);
-        }
-
-        public string ScreenshotSaveFolder
-        {
-            get => _screenshotSaveFolder;
+            get => _useUpstreamNotificationTemplate;
             set
             {
-                if (SetValue(ref _screenshotSaveFolder, value ?? string.Empty))
+                if (SetValue(ref _useUpstreamNotificationTemplate, value) && value && _useOfficialSanTemplate)
                 {
-                    OnPropertyChanged(nameof(EffectiveScreenshotSaveFolder));
+                    UseOfficialSanTemplate = false;
                 }
             }
         }
 
-        [JsonIgnore]
-        public string EffectiveScreenshotSaveFolder => GetEffectiveScreenshotSaveFolder();
+        // ---- Official Steam Achievement Notifier (.san) template -------------------------------
+        // A third notification template next to the Santodan-fork template and the upstream one.
+        // It renders an imported .san theme exactly as Steam Achievement Notifier does, filled with
+        // Playnite Achievements' own data (rarity tiers, custom trophy icons, hidden state ...).
+        // Every option below belongs to this template only; it does not read the upstream or the
+        // Santodan template settings.
+        private bool _useOfficialSanTemplate;
+        private Models.Settings.OfficialSanProfiles _officialSanProfiles = new Models.Settings.OfficialSanProfiles();
+        private bool _officialSanShowOnActiveGameMonitor;
+        private int _officialSanScalePercent = 100;
+        private OfficialSanPercentMode _officialSanPercentMode = OfficialSanPercentMode.Theme;
+        private bool _officialSanUseCustomRarityIcons = true;
+        private bool _officialSanShowHiddenAsLocked = true;
+        private bool _officialSanApplyUpstreamElements;
+        private bool _officialSanXboxKeepThemePercent = true;
+        private bool _officialSanXboxInlineTrophy = true;
+        private bool _officialSanXboxTintEmblem = true;
+        private bool _officialSanXboxRarityText = true;
+        private OfficialSanXboxIconFit _officialSanXboxIconFit = OfficialSanXboxIconFit.Balanced;
+        private bool _officialSanXboxLaurelPercent;
+        private bool _officialSanXboxLaurelRim;
+        private bool _officialSanXboxTrophyWord;
+        private OfficialSanXboxLaurelMode _officialSanXboxLaurel = OfficialSanXboxLaurelMode.RareAndMythic;
+        private OfficialSanXboxTrophyStyle _officialSanXboxTrophyStyle = OfficialSanXboxTrophyStyle.Rarity;
+        private int _unlockSoundLeadMilliseconds;
+        private string _extraUnlockSoundPaths = string.Empty;
+        private string _bundledUnlockSoundPath = string.Empty;
+        private string _customUnlockSoundPath = string.Empty;
+        private bool _enableActiveGameMonitoring;
+        private bool _showOverlayOnActiveGameMonitor = false;
+        private bool _enableOverlayDebugLogging;
+        private bool _enablePollingDebugLogging;
+        private bool _useCustomLocalPolling;
+        private bool _useStaticWpfArtwork;
+        private int _animationCacheBudgetMb = 128;
+        private bool _reduceForkNotificationEffects;
+        private int _decodedSoundCacheSeconds = 60;
+        private bool _buildOverviewOnDemand;
+        private bool _preloadSteamUserMenu = true;
+        private bool _watchExternalCaptureChanges = true;
+        private bool _deferScheduledRefreshesDuringGameplay;
+        private bool _deferSteamCefCookieLoading;
+        private bool _preloadForkNotificationBrowser = true;
+        private bool _reuseCustomPollingStartupBaseline;
+        private bool _useLightweightCustomStartup;
+        private bool _sampleProcessCpuThreads;
+        private bool _useCustomPollingDirectoryCache = true;
+        private bool _useCustomPollingMetadataCache = true;
+        private bool _suppressCustomPollingOverviewWarm = true;
+        private bool _useForkThemeMigrationCache;
+        private bool _restrictCustomPollingAuthentication;
+        private bool _checkCustomPollingSourcesWhileWaiting;
+        private bool _reuseCustomPollingDiscoveryWithinPoll;
+        private OfficialSanScoreFallback _officialSanXboxScoreFallback = OfficialSanScoreFallback.Collection;
 
-        public string ScreenshotFilenameTemplate
+        public bool UseOfficialSanTemplate
         {
-            get => _screenshotFilenameTemplate;
-            set => SetValue(
-                ref _screenshotFilenameTemplate,
-                string.IsNullOrWhiteSpace(value) ? DefaultScreenshotFilenameTemplate : value);
-        }
-
-        public int ScreenshotDelayMilliseconds
-        {
-            get => _screenshotDelayMilliseconds;
-            set => SetValue(
-                ref _screenshotDelayMilliseconds,
-                Math.Max(MinScreenshotDelayMilliseconds, Math.Min(MaxScreenshotDelayMilliseconds, value)));
-        }
-
-        public LocalUnlockScreenshotCaptureMode ScreenshotCaptureMode
-        {
-            get => _screenshotCaptureMode;
-            set => SetValue(ref _screenshotCaptureMode, value);
-        }
-
-        public LocalUnlockScreenshotImageFormat ScreenshotImageFormat
-        {
-            get => _screenshotImageFormat;
-            set => SetValue(ref _screenshotImageFormat, value);
-        }
-
-        public RaritySelection ScreenshotRarities
-        {
-            get => _screenshotRarities;
+            get => _useOfficialSanTemplate;
             set
             {
-                if (SetValue(ref _screenshotRarities, value))
+                if (SetValue(ref _useOfficialSanTemplate, value) && value && _useUpstreamNotificationTemplate)
                 {
-                    OnPropertyChanged(nameof(ScreenshotCaptureCommon));
-                    OnPropertyChanged(nameof(ScreenshotCaptureUncommon));
-                    OnPropertyChanged(nameof(ScreenshotCaptureRare));
-                    OnPropertyChanged(nameof(ScreenshotCaptureUltraRare));
+                    UseUpstreamNotificationTemplate = false;
                 }
             }
         }
 
-        public bool ScreenshotAlwaysCaptureCompletion
+        /// <summary>Per-rarity, capstone and completion notification setups (theme, position, sound, volume, time, second theme).</summary>
+        public Models.Settings.OfficialSanProfiles OfficialSanProfiles
         {
-            get => _screenshotAlwaysCaptureCompletion;
-            set => SetValue(ref _screenshotAlwaysCaptureCompletion, value);
+            get => _officialSanProfiles;
+            set => SetValue(ref _officialSanProfiles, value ?? new Models.Settings.OfficialSanProfiles());
         }
 
-        public bool ScreenshotClean { get => _screenshotClean; set => SetValue(ref _screenshotClean, value); }
-        public bool ScreenshotWithNotification { get => _screenshotWithNotification; set => SetValue(ref _screenshotWithNotification, value); }
-        public bool ScreenshotFramed { get => _screenshotFramed; set => SetValue(ref _screenshotFramed, value); }
-        public string ScreenshotSuffixClean { get => _screenshotSuffixClean; set => SetValue(ref _screenshotSuffixClean, value ?? string.Empty); }
-        public string ScreenshotSuffixWithNotification { get => _screenshotSuffixWithNotification; set => SetValue(ref _screenshotSuffixWithNotification, value ?? string.Empty); }
-        public string ScreenshotSuffixFramed { get => _screenshotSuffixFramed; set => SetValue(ref _screenshotSuffixFramed, value ?? string.Empty); }
-        public SanScreenshotView SanScreenshotView { get => _sanScreenshotView; set => SetValue(ref _sanScreenshotView, value); }
-        public int SanScreenshotMillisecondsBeforeEnd
-        {
-            get => _sanScreenshotMillisecondsBeforeEnd;
-            set => SetValue(ref _sanScreenshotMillisecondsBeforeEnd, Math.Max(0, Math.Min(30000, value)));
-        }
-        public RaritySelection ScreenshotCleanRarities { get => _screenshotCleanRarities; set => SetValue(ref _screenshotCleanRarities, value); }
-        public bool ScreenshotCleanAlwaysCaptureCompletion { get => _screenshotCleanAlwaysCaptureCompletion; set => SetValue(ref _screenshotCleanAlwaysCaptureCompletion, value); }
-        public RaritySelection ScreenshotWithNotificationRarities { get => _screenshotWithNotificationRarities; set => SetValue(ref _screenshotWithNotificationRarities, value); }
-        public bool ScreenshotWithNotificationAlwaysCaptureCompletion { get => _screenshotWithNotificationAlwaysCaptureCompletion; set => SetValue(ref _screenshotWithNotificationAlwaysCaptureCompletion, value); }
-        public RaritySelection ScreenshotFramedRarities { get => _screenshotFramedRarities; set => SetValue(ref _screenshotFramedRarities, value); }
-        public bool ScreenshotFramedAlwaysCaptureCompletion { get => _screenshotFramedAlwaysCaptureCompletion; set => SetValue(ref _screenshotFramedAlwaysCaptureCompletion, value); }
-
-        [JsonIgnore]
-        public bool ScreenshotCaptureCommon { get => ScreenshotRarities.Contains(RarityTier.Common); set => SetScreenshotRarity(RaritySelection.Common, value); }
-        [JsonIgnore]
-        public bool ScreenshotCaptureUncommon { get => ScreenshotRarities.Contains(RarityTier.Uncommon); set => SetScreenshotRarity(RaritySelection.Uncommon, value); }
-        [JsonIgnore]
-        public bool ScreenshotCaptureRare { get => ScreenshotRarities.Contains(RarityTier.Rare); set => SetScreenshotRarity(RaritySelection.Rare, value); }
-        [JsonIgnore]
-        public bool ScreenshotCaptureUltraRare { get => ScreenshotRarities.Contains(RarityTier.UltraRare); set => SetScreenshotRarity(RaritySelection.UltraRare, value); }
-
-        public LocalUnlockNotificationDeliveryMode UnlockNotificationDeliveryMode
-        {
-            get => _unlockNotificationDeliveryMode;
-            set => SetValue(ref _unlockNotificationDeliveryMode, value);
-        }
-
-        public LocalUnlockOverlayPosition UnlockOverlayPosition
-        {
-            get => _unlockOverlayPosition;
-            set => SetValue(ref _unlockOverlayPosition, value);
-        }
-
-        public bool EnableUnlockRecordings
-        {
-            get => _enableUnlockRecordings;
-            set => SetValue(ref _enableUnlockRecordings, value);
-        }
-
-        public string RecordingSaveFolder
-        {
-            get => _recordingSaveFolder;
-            set => SetValue(ref _recordingSaveFolder, value ?? string.Empty);
-        }
-
-        public string RecordingFilenameTemplate
-        {
-            get => _recordingFilenameTemplate;
-            set => SetValue(
-                ref _recordingFilenameTemplate,
-                string.IsNullOrWhiteSpace(value) ? DefaultRecordingFilenameTemplate : value);
-        }
-
-        public int RecordingClipSeconds
-        {
-            get => _recordingClipSeconds;
-            set => SetValue(ref _recordingClipSeconds, Math.Min(60, Math.Max(5, value)));
-        }
-
-        public int RecordingFps
-        {
-            get => _recordingFps;
-            set => SetValue(ref _recordingFps, Math.Min(60, Math.Max(10, value)));
-        }
-
-        public RecordingResolution RecordingResolution
-        {
-            get => _recordingResolution;
-            set => SetValue(ref _recordingResolution, value);
-        }
-
-        public bool RecordingIncludeAudio
-        {
-            get => _recordingIncludeAudio;
-            set => SetValue(ref _recordingIncludeAudio, value);
-        }
-
-        public RecordingAudioSource RecordingAudioSource
-        {
-            get => _recordingAudioSource;
-            set => SetValue(ref _recordingAudioSource, value);
-        }
-
-        public bool RecordingIncludeMicrophone
-        {
-            get => _recordingIncludeMicrophone;
-            set => SetValue(ref _recordingIncludeMicrophone, value);
-        }
-
-        public RaritySelection RecordingRarities
-        {
-            get => _recordingRarities;
-            set
-            {
-                if (SetValue(ref _recordingRarities, value))
-                {
-                    OnPropertyChanged(nameof(RecordingCaptureCommon));
-                    OnPropertyChanged(nameof(RecordingCaptureUncommon));
-                    OnPropertyChanged(nameof(RecordingCaptureRare));
-                    OnPropertyChanged(nameof(RecordingCaptureUltraRare));
-                }
-            }
-        }
-
-        public bool RecordingAlwaysCaptureCompletion
-        {
-            get => _recordingAlwaysCaptureCompletion;
-            set => SetValue(ref _recordingAlwaysCaptureCompletion, value);
-        }
-
-        [JsonIgnore]
-        public bool RecordingCaptureCommon { get => RecordingRarities.Contains(RarityTier.Common); set => SetRecordingRarity(RaritySelection.Common, value); }
-        [JsonIgnore]
-        public bool RecordingCaptureUncommon { get => RecordingRarities.Contains(RarityTier.Uncommon); set => SetRecordingRarity(RaritySelection.Uncommon, value); }
-        [JsonIgnore]
-        public bool RecordingCaptureRare { get => RecordingRarities.Contains(RarityTier.Rare); set => SetRecordingRarity(RaritySelection.Rare, value); }
-        [JsonIgnore]
-        public bool RecordingCaptureUltraRare { get => RecordingRarities.Contains(RarityTier.UltraRare); set => SetRecordingRarity(RaritySelection.UltraRare, value); }
-
-        private void SetScreenshotRarity(RaritySelection rarity, bool enabled)
-        {
-            ScreenshotRarities = enabled ? ScreenshotRarities | rarity : ScreenshotRarities & ~rarity;
-        }
-
-        private void SetRecordingRarity(RaritySelection rarity, bool enabled)
-        {
-            RecordingRarities = enabled ? RecordingRarities | rarity : RecordingRarities & ~rarity;
-        }
-
-        public bool ShowOverlayOnActiveGameMonitor
-        {
-            get => _showOverlayOnActiveGameMonitor;
-            set => SetValue(ref _showOverlayOnActiveGameMonitor, value);
-        }
-
-        public bool EnableOverlayDebugLogging
-        {
-            get => _enableOverlayDebugLogging;
-            set => SetValue(ref _enableOverlayDebugLogging, value);
-        }
-
-        public int UnlockOverlayDurationMilliseconds
-        {
-            get => _unlockOverlayDurationMilliseconds;
-            set => SetValue(ref _unlockOverlayDurationMilliseconds, Math.Max(1000, Math.Min(15000, value)));
-        }
-
-        public int UnlockOverlayFadeInMilliseconds
-        {
-            get => _unlockOverlayFadeInMilliseconds;
-            set => SetValue(ref _unlockOverlayFadeInMilliseconds, Math.Max(0, Math.Min(4000, value)));
-        }
-
-        public int UnlockOverlayFadeOutMilliseconds
-        {
-            get => _unlockOverlayFadeOutMilliseconds;
-            set => SetValue(ref _unlockOverlayFadeOutMilliseconds, Math.Max(0, Math.Min(4000, value)));
-        }
-
-        public LocalUnlockOverlayTransitionStyle UnlockOverlayTransitionStyle
-        {
-            get => _unlockOverlayTransitionStyle;
-            set
-            {
-                if (SetValue(ref _unlockOverlayTransitionStyle, value))
-                {
-                    OnPropertyChanged(nameof(HasSanScreenshotTiming));
-                }
-            }
-        }
-
-        public int UnlockOverlaySlideDistance
-        {
-            get => _unlockOverlaySlideDistance;
-            set => SetValue(ref _unlockOverlaySlideDistance, Math.Max(0, Math.Min(450, value)));
-        }
-
-        public int UnlockSoundLeadMilliseconds
-        {
-            get => _unlockSoundLeadMilliseconds;
-            set => SetValue(ref _unlockSoundLeadMilliseconds, value);
-        }
-
-        public double OverlaySteamOpacity
-        {
-            get => _overlaySteamOpacity;
-            set => SetValue(ref _overlaySteamOpacity, Math.Max(0.35, Math.Min(1.0, value)));
-        }
-
-        public double OverlayPlayStationOpacity
-        {
-            get => _overlayPlayStationOpacity;
-            set => SetValue(ref _overlayPlayStationOpacity, Math.Max(0.35, Math.Min(1.0, value)));
-        }
-
-        public double OverlayXboxOpacity
-        {
-            get => _overlayXboxOpacity;
-            set => SetValue(ref _overlayXboxOpacity, Math.Max(0.35, Math.Min(1.0, value)));
-        }
-
-        public double OverlayMinimalOpacity
-        {
-            get => _overlayMinimalOpacity;
-            set => SetValue(ref _overlayMinimalOpacity, Math.Max(0.35, Math.Min(1.0, value)));
-        }
-
-        public double OverlaySteamScale
-        {
-            get => _overlaySteamScale;
-            set => SetValue(ref _overlaySteamScale, Math.Max(0.70, Math.Min(1.60, value)));
-        }
-
-        public double OverlayPlayStationScale
-        {
-            get => _overlayPlayStationScale;
-            set => SetValue(ref _overlayPlayStationScale, Math.Max(0.70, Math.Min(1.60, value)));
-        }
-
-        public double OverlayXboxScale
-        {
-            get => _overlayXboxScale;
-            set => SetValue(ref _overlayXboxScale, Math.Max(0.70, Math.Min(1.60, value)));
-        }
-
-        public double OverlayMinimalScale
-        {
-            get => _overlayMinimalScale;
-            set => SetValue(ref _overlayMinimalScale, Math.Max(0.70, Math.Min(1.60, value)));
-        }
-
-        public double OverlayCustomOpacity
-        {
-            get => _overlayCustomOpacity;
-            set => SetValue(ref _overlayCustomOpacity, Math.Max(0.35, Math.Min(1.0, value)));
-        }
-
-        public double OverlayCustomScale
-        {
-            get => _overlayCustomScale;
-            set => SetValue(ref _overlayCustomScale, Math.Max(0.70, Math.Min(1.60, value)));
-        }
-
-        public double OverlayCustomIconSize
-        {
-            get => _overlayCustomIconSize;
-            set => SetValue(ref _overlayCustomIconSize, Math.Max(24, Math.Min(220, value)));
-        }
-
-        public double OverlayCustomSecondaryIconSize
-        {
-            get => _overlayCustomSecondaryIconSize;
-            set => SetValue(ref _overlayCustomSecondaryIconSize, Math.Max(24, Math.Min(220, value)));
-        }
-
-        public double OverlayCustomWidth
-        {
-            get => _overlayCustomWidth;
-            set => SetValue(ref _overlayCustomWidth, Math.Max(280, Math.Min(900, value)));
-        }
-
-        public double OverlayCustomHeight
-        {
-            get => _overlayCustomHeight;
-            set => SetValue(ref _overlayCustomHeight, Math.Max(MinCustomOverlayHeight, Math.Min(320, value)));
-        }
-
-        public double OverlayCustomCornerRadius
-        {
-            get => _overlayCustomCornerRadius;
-            set => SetValue(ref _overlayCustomCornerRadius, Math.Max(0, Math.Min(60, value)));
-        }
-
-        public double OverlayCustomTitleFontSize
-        {
-            get => _overlayCustomTitleFontSize;
-            set => SetValue(ref _overlayCustomTitleFontSize, Math.Max(8, Math.Min(56, value)));
-        }
-
-        public double OverlayCustomDetailFontSize
-        {
-            get => _overlayCustomDetailFontSize;
-            set => SetValue(ref _overlayCustomDetailFontSize, Math.Max(8, Math.Min(56, value)));
-        }
-
-        public double OverlayCustomMetaFontSize
-        {
-            get => _overlayCustomMetaFontSize;
-            set => SetValue(ref _overlayCustomMetaFontSize, Math.Max(8, Math.Min(56, value)));
-        }
-
-        public double OverlayCustomLine4FontSize
-        {
-            get => _overlayCustomLine4FontSize;
-            set => SetValue(ref _overlayCustomLine4FontSize, Math.Max(8, Math.Min(56, value)));
-        }
-
-        public double OverlayCustomLine5FontSize
-        {
-            get => _overlayCustomLine5FontSize;
-            set => SetValue(ref _overlayCustomLine5FontSize, Math.Max(8, Math.Min(56, value)));
-        }
-
-        public double OverlayCustomLine6FontSize
-        {
-            get => _overlayCustomLine6FontSize;
-            set => SetValue(ref _overlayCustomLine6FontSize, Math.Max(8, Math.Min(56, value)));
-        }
-
-        public string OverlayCustomLine1FontFamily
-        {
-            get => _overlayCustomLine1FontFamily;
-            set => SetValue(ref _overlayCustomLine1FontFamily, NormalizeFontFamilySetting(value));
-        }
-
-        public string OverlayCustomLine2FontFamily
-        {
-            get => _overlayCustomLine2FontFamily;
-            set => SetValue(ref _overlayCustomLine2FontFamily, NormalizeFontFamilySetting(value));
-        }
-
-        public string OverlayCustomLine3FontFamily
-        {
-            get => _overlayCustomLine3FontFamily;
-            set => SetValue(ref _overlayCustomLine3FontFamily, NormalizeFontFamilySetting(value));
-        }
-
-        public string OverlayCustomLine4FontFamily
-        {
-            get => _overlayCustomLine4FontFamily;
-            set => SetValue(ref _overlayCustomLine4FontFamily, NormalizeFontFamilySetting(value));
-        }
-
-        public string OverlayCustomLine5FontFamily
-        {
-            get => _overlayCustomLine5FontFamily;
-            set => SetValue(ref _overlayCustomLine5FontFamily, NormalizeFontFamilySetting(value));
-        }
-
-        public string OverlayCustomLine6FontFamily
-        {
-            get => _overlayCustomLine6FontFamily;
-            set => SetValue(ref _overlayCustomLine6FontFamily, NormalizeFontFamilySetting(value));
-        }
-
-        public LocalOverlayTextFormattingMode OverlayCustomTextFormattingMode
-        {
-            get => _overlayCustomTextFormattingMode;
-            set => SetValue(ref _overlayCustomTextFormattingMode, value);
-        }
-
-        public bool OverlayCustomAutoResizeToContent
-        {
-            get => _overlayCustomAutoResizeToContent;
-            set => SetValue(ref _overlayCustomAutoResizeToContent, value);
-        }
-
-        public bool OverlayCustomWrapAllText
-        {
-            get => _overlayCustomWrapAllText;
-            set => SetValue(ref _overlayCustomWrapAllText, value);
-        }
-
-        public bool OverlayCustomShowLine1
-        {
-            get => _overlayCustomShowLine1;
-            set => SetValue(ref _overlayCustomShowLine1, value);
-        }
-
-        public bool OverlayCustomShowBorder
-        {
-            get => _overlayCustomShowBorder;
-            set => SetValue(ref _overlayCustomShowBorder, value);
-        }
-
-        public double OverlayCustomBorderWidth
-        {
-            get => _overlayCustomBorderWidth;
-            set => SetValue(ref _overlayCustomBorderWidth, Math.Max(0.5, Math.Min(12, value)));
-        }
-
-        public bool OverlayCustomShowGameName
-        {
-            get => _overlayCustomShowGameName;
-            set => SetValue(ref _overlayCustomShowGameName, value);
-        }
-
-        public bool OverlayCustomShowMeta
-        {
-            get => _overlayCustomShowMeta;
-            set => SetValue(ref _overlayCustomShowMeta, value);
-        }
-
-        public string OverlayCustomBackgroundColor
-        {
-            get => _overlayCustomBackgroundColor;
-            set => SetValue(ref _overlayCustomBackgroundColor, NormalizeColorSetting(value, "#1E2430"));
-        }
-
-        public string OverlayCustomBorderColor
-        {
-            get => _overlayCustomBorderColor;
-            set => SetValue(ref _overlayCustomBorderColor, NormalizeColorSetting(value, "#6FA3D8"));
-        }
-
-        public string OverlayCustomAccentColor
-        {
-            get => _overlayCustomAccentColor;
-            set => SetValue(ref _overlayCustomAccentColor, NormalizeColorSetting(value, "#A7E0FF"));
-        }
-
-        public string OverlayCustomTitleColor
-        {
-            get => _overlayCustomTitleColor;
-            set => SetValue(ref _overlayCustomTitleColor, NormalizeColorSetting(value, "#FFFFFF"));
-        }
-
-        public string OverlayCustomDetailColor
-        {
-            get => _overlayCustomDetailColor;
-            set => SetValue(ref _overlayCustomDetailColor, NormalizeColorSetting(value, "#E7EEF7"));
-        }
-
-        public string OverlayCustomMetaColor
-        {
-            get => _overlayCustomMetaColor;
-            set => SetValue(ref _overlayCustomMetaColor, NormalizeColorSetting(value, "#BCD0E5"));
-        }
-
-        public string OverlayCustomBackgroundImagePath
-        {
-            get => _overlayCustomBackgroundImagePath;
-            set => SetValue(ref _overlayCustomBackgroundImagePath, value ?? string.Empty);
-        }
-
-        public string OverlayCustomTitleTemplate
-        {
-            get => _overlayCustomTitleTemplate;
-            set => SetValue(ref _overlayCustomTitleTemplate, value ?? string.Empty);
-        }
-
-        public string OverlayCustomGameNameTemplate
-        {
-            get => _overlayCustomGameNameTemplate;
-            set => SetValue(ref _overlayCustomGameNameTemplate, value ?? string.Empty);
-        }
-
-        public string OverlayCustomAchievementTemplate
-        {
-            get => _overlayCustomAchievementTemplate;
-            set => SetValue(ref _overlayCustomAchievementTemplate, value ?? string.Empty);
-        }
-
-        public string OverlayCustomMetaTemplate
-        {
-            get => _overlayCustomMetaTemplate;
-            set => SetValue(ref _overlayCustomMetaTemplate, value ?? string.Empty);
-        }
-
-        public string OverlayCustomLine4Template
-        {
-            get => _overlayCustomLine4Template;
-            set => SetValue(ref _overlayCustomLine4Template, value ?? string.Empty);
-        }
-
-        public string OverlayCustomLine5Template
-        {
-            get => _overlayCustomLine5Template;
-            set => SetValue(ref _overlayCustomLine5Template, value ?? string.Empty);
-        }
-
-        public string OverlayCustomLine6Template
-        {
-            get => _overlayCustomLine6Template;
-            set => SetValue(ref _overlayCustomLine6Template, value ?? string.Empty);
-        }
-
-        public bool OverlayCustomShowLine4
-        {
-            get => _overlayCustomShowLine4;
-            set => SetValue(ref _overlayCustomShowLine4, value);
-        }
-
-        public bool OverlayCustomShowLine5
-        {
-            get => _overlayCustomShowLine5;
-            set => SetValue(ref _overlayCustomShowLine5, value);
-        }
-
-        public bool OverlayCustomShowLine6
-        {
-            get => _overlayCustomShowLine6;
-            set => SetValue(ref _overlayCustomShowLine6, value);
-        }
-
-        public string OverlayCustomLine4Color
-        {
-            get => _overlayCustomLine4Color;
-            set => SetValue(ref _overlayCustomLine4Color, NormalizeColorSetting(value, "#BCD0E5"));
-        }
-
-        public string OverlayCustomLine5Color
-        {
-            get => _overlayCustomLine5Color;
-            set => SetValue(ref _overlayCustomLine5Color, NormalizeColorSetting(value, "#BCD0E5"));
-        }
-
-        public string OverlayCustomLine6Color
-        {
-            get => _overlayCustomLine6Color;
-            set => SetValue(ref _overlayCustomLine6Color, NormalizeColorSetting(value, "#BCD0E5"));
-        }
-
-        public string OverlayCustomLine1OutlineColor
-        {
-            get => _overlayCustomLine1OutlineColor;
-            set => SetValue(ref _overlayCustomLine1OutlineColor, NormalizeColorSetting(value, "transparent"));
-        }
-
-        public string OverlayCustomLine2OutlineColor
-        {
-            get => _overlayCustomLine2OutlineColor;
-            set => SetValue(ref _overlayCustomLine2OutlineColor, NormalizeColorSetting(value, "transparent"));
-        }
-
-        public string OverlayCustomLine3OutlineColor
-        {
-            get => _overlayCustomLine3OutlineColor;
-            set => SetValue(ref _overlayCustomLine3OutlineColor, NormalizeColorSetting(value, "transparent"));
-        }
-
-        public string OverlayCustomLine4OutlineColor
-        {
-            get => _overlayCustomLine4OutlineColor;
-            set => SetValue(ref _overlayCustomLine4OutlineColor, NormalizeColorSetting(value, "transparent"));
-        }
-
-        public string OverlayCustomLine5OutlineColor
-        {
-            get => _overlayCustomLine5OutlineColor;
-            set => SetValue(ref _overlayCustomLine5OutlineColor, NormalizeColorSetting(value, "transparent"));
-        }
-
-        public string OverlayCustomLine6OutlineColor
-        {
-            get => _overlayCustomLine6OutlineColor;
-            set => SetValue(ref _overlayCustomLine6OutlineColor, NormalizeColorSetting(value, "transparent"));
-        }
-
-        public string OverlayCustomLine1ShadowColor
-        {
-            get => _overlayCustomLine1ShadowColor;
-            set => SetValue(ref _overlayCustomLine1ShadowColor, NormalizeColorSetting(value, "transparent"));
-        }
-
-        public string OverlayCustomLine2ShadowColor
-        {
-            get => _overlayCustomLine2ShadowColor;
-            set => SetValue(ref _overlayCustomLine2ShadowColor, NormalizeColorSetting(value, "transparent"));
-        }
-
-        public string OverlayCustomLine3ShadowColor
-        {
-            get => _overlayCustomLine3ShadowColor;
-            set => SetValue(ref _overlayCustomLine3ShadowColor, NormalizeColorSetting(value, "transparent"));
-        }
-
-        public string OverlayCustomLine4ShadowColor
-        {
-            get => _overlayCustomLine4ShadowColor;
-            set => SetValue(ref _overlayCustomLine4ShadowColor, NormalizeColorSetting(value, "transparent"));
-        }
-
-        public string OverlayCustomLine5ShadowColor
-        {
-            get => _overlayCustomLine5ShadowColor;
-            set => SetValue(ref _overlayCustomLine5ShadowColor, NormalizeColorSetting(value, "transparent"));
-        }
+        public bool OfficialSanShowOnActiveGameMonitor { get => _officialSanShowOnActiveGameMonitor; set => SetValue(ref _officialSanShowOnActiveGameMonitor, value); }
 
-        public string OverlayCustomLine6ShadowColor
+        /// <summary>Extra scale on top of the theme's own scale (100 = as authored).</summary>
+        public int OfficialSanScalePercent
         {
-            get => _overlayCustomLine6ShadowColor;
-            set => SetValue(ref _overlayCustomLine6ShadowColor, NormalizeColorSetting(value, "transparent"));
+            get => _officialSanScalePercent;
+            set => SetValue(ref _officialSanScalePercent, Math.Max(25, Math.Min(400, value)));
         }
 
-        public bool OverlayCustomLine1OutlineEnabled
-        {
-            get => _overlayCustomLine1OutlineEnabled;
-            set => SetValue(ref _overlayCustomLine1OutlineEnabled, value);
-        }
-
-        public double OverlayCustomOutlineSize
-        {
-            get => _overlayCustomOutlineSize;
-            set => SetValue(ref _overlayCustomOutlineSize, Math.Max(0, Math.Min(8, value)));
-        }
-
-        public double OverlayCustomShadowSize
-        {
-            get => _overlayCustomShadowSize;
-            set => SetValue(ref _overlayCustomShadowSize, Math.Max(0, Math.Min(24, value)));
-        }
-
-        public double OverlayCustomLine1OutlineSize { get => _overlayCustomLine1OutlineSize; set => SetValue(ref _overlayCustomLine1OutlineSize, Math.Max(0, Math.Min(8, value))); }
-        public double OverlayCustomLine2OutlineSize { get => _overlayCustomLine2OutlineSize; set => SetValue(ref _overlayCustomLine2OutlineSize, Math.Max(0, Math.Min(8, value))); }
-        public double OverlayCustomLine3OutlineSize { get => _overlayCustomLine3OutlineSize; set => SetValue(ref _overlayCustomLine3OutlineSize, Math.Max(0, Math.Min(8, value))); }
-        public double OverlayCustomLine4OutlineSize { get => _overlayCustomLine4OutlineSize; set => SetValue(ref _overlayCustomLine4OutlineSize, Math.Max(0, Math.Min(8, value))); }
-        public double OverlayCustomLine5OutlineSize { get => _overlayCustomLine5OutlineSize; set => SetValue(ref _overlayCustomLine5OutlineSize, Math.Max(0, Math.Min(8, value))); }
-        public double OverlayCustomLine6OutlineSize { get => _overlayCustomLine6OutlineSize; set => SetValue(ref _overlayCustomLine6OutlineSize, Math.Max(0, Math.Min(8, value))); }
-        public double OverlayCustomLine1ShadowSize { get => _overlayCustomLine1ShadowSize; set => SetValue(ref _overlayCustomLine1ShadowSize, Math.Max(0, Math.Min(24, value))); }
-        public double OverlayCustomLine2ShadowSize { get => _overlayCustomLine2ShadowSize; set => SetValue(ref _overlayCustomLine2ShadowSize, Math.Max(0, Math.Min(24, value))); }
-        public double OverlayCustomLine3ShadowSize { get => _overlayCustomLine3ShadowSize; set => SetValue(ref _overlayCustomLine3ShadowSize, Math.Max(0, Math.Min(24, value))); }
-        public double OverlayCustomLine4ShadowSize { get => _overlayCustomLine4ShadowSize; set => SetValue(ref _overlayCustomLine4ShadowSize, Math.Max(0, Math.Min(24, value))); }
-        public double OverlayCustomLine5ShadowSize { get => _overlayCustomLine5ShadowSize; set => SetValue(ref _overlayCustomLine5ShadowSize, Math.Max(0, Math.Min(24, value))); }
-        public double OverlayCustomLine6ShadowSize { get => _overlayCustomLine6ShadowSize; set => SetValue(ref _overlayCustomLine6ShadowSize, Math.Max(0, Math.Min(24, value))); }
-
-        public bool OverlayCustomLine2OutlineEnabled
-        {
-            get => _overlayCustomLine2OutlineEnabled;
-            set => SetValue(ref _overlayCustomLine2OutlineEnabled, value);
-        }
-
-        public bool OverlayCustomLine3OutlineEnabled
-        {
-            get => _overlayCustomLine3OutlineEnabled;
-            set => SetValue(ref _overlayCustomLine3OutlineEnabled, value);
-        }
-
-        public bool OverlayCustomLine4OutlineEnabled
-        {
-            get => _overlayCustomLine4OutlineEnabled;
-            set => SetValue(ref _overlayCustomLine4OutlineEnabled, value);
-        }
-
-        public bool OverlayCustomLine5OutlineEnabled
-        {
-            get => _overlayCustomLine5OutlineEnabled;
-            set => SetValue(ref _overlayCustomLine5OutlineEnabled, value);
-        }
-
-        public bool OverlayCustomLine6OutlineEnabled
-        {
-            get => _overlayCustomLine6OutlineEnabled;
-            set => SetValue(ref _overlayCustomLine6OutlineEnabled, value);
-        }
-
-        public bool OverlayCustomLine1ShadowEnabled
-        {
-            get => _overlayCustomLine1ShadowEnabled;
-            set => SetValue(ref _overlayCustomLine1ShadowEnabled, value);
-        }
-
-        public bool OverlayCustomLine2ShadowEnabled
-        {
-            get => _overlayCustomLine2ShadowEnabled;
-            set => SetValue(ref _overlayCustomLine2ShadowEnabled, value);
-        }
-
-        public bool OverlayCustomLine3ShadowEnabled
-        {
-            get => _overlayCustomLine3ShadowEnabled;
-            set => SetValue(ref _overlayCustomLine3ShadowEnabled, value);
-        }
-
-        public bool OverlayCustomLine4ShadowEnabled
-        {
-            get => _overlayCustomLine4ShadowEnabled;
-            set => SetValue(ref _overlayCustomLine4ShadowEnabled, value);
-        }
-
-        public bool OverlayCustomLine5ShadowEnabled
-        {
-            get => _overlayCustomLine5ShadowEnabled;
-            set => SetValue(ref _overlayCustomLine5ShadowEnabled, value);
-        }
-
-        public bool OverlayCustomLine6ShadowEnabled
-        {
-            get => _overlayCustomLine6ShadowEnabled;
-            set => SetValue(ref _overlayCustomLine6ShadowEnabled, value);
-        }
-
-        public double OverlayCustomLineSpacing
-        {
-            get => _overlayCustomLineSpacing;
-            set => SetValue(ref _overlayCustomLineSpacing, Math.Max(0, Math.Min(24, value)));
-        }
-
-        public double OverlayCustomLine1Spacing
-        {
-            get => _overlayCustomLine1Spacing;
-            set => SetValue(ref _overlayCustomLine1Spacing, Math.Max(0, Math.Min(48, value)));
-        }
-
-        public double OverlayCustomLine2Spacing
-        {
-            get => _overlayCustomLine2Spacing;
-            set => SetValue(ref _overlayCustomLine2Spacing, Math.Max(0, Math.Min(48, value)));
-        }
-
-        public double OverlayCustomLine3Spacing
-        {
-            get => _overlayCustomLine3Spacing;
-            set => SetValue(ref _overlayCustomLine3Spacing, Math.Max(0, Math.Min(48, value)));
-        }
-
-        public double OverlayCustomLine4Spacing
-        {
-            get => _overlayCustomLine4Spacing;
-            set => SetValue(ref _overlayCustomLine4Spacing, Math.Max(0, Math.Min(48, value)));
-        }
-
-        public double OverlayCustomLine5Spacing
-        {
-            get => _overlayCustomLine5Spacing;
-            set => SetValue(ref _overlayCustomLine5Spacing, Math.Max(0, Math.Min(48, value)));
-        }
-
-        public double OverlayCustomLine6Spacing
-        {
-            get => _overlayCustomLine6Spacing;
-            set => SetValue(ref _overlayCustomLine6Spacing, Math.Max(0, Math.Min(48, value)));
-        }
-
-        public LocalSanTextViewTarget OverlayCustomLine1View
-        {
-            get => _overlayCustomLine1View;
-            set => SetValue(ref _overlayCustomLine1View, value);
-        }
-
-        public LocalSanTextViewTarget OverlayCustomLine2View
-        {
-            get => _overlayCustomLine2View;
-            set => SetValue(ref _overlayCustomLine2View, value);
-        }
-
-        public LocalSanTextViewTarget OverlayCustomLine3View
-        {
-            get => _overlayCustomLine3View;
-            set => SetValue(ref _overlayCustomLine3View, value);
-        }
-
-        public LocalSanTextViewTarget OverlayCustomLine4View
-        {
-            get => _overlayCustomLine4View;
-            set => SetValue(ref _overlayCustomLine4View, value);
-        }
-
-        public LocalSanTextViewTarget OverlayCustomLine5View
-        {
-            get => _overlayCustomLine5View;
-            set => SetValue(ref _overlayCustomLine5View, value);
-        }
-
-        public LocalSanTextViewTarget OverlayCustomLine6View
-        {
-            get => _overlayCustomLine6View;
-            set => SetValue(ref _overlayCustomLine6View, value);
-        }
-
-        public int OverlayCustomLine1Order
-        {
-            get => _overlayCustomLine1Order;
-            set => SetValue(ref _overlayCustomLine1Order, Math.Max(1, Math.Min(6, value)));
-        }
-
-        public int OverlayCustomLine2Order
-        {
-            get => _overlayCustomLine2Order;
-            set => SetValue(ref _overlayCustomLine2Order, Math.Max(1, Math.Min(6, value)));
-        }
-
-        public int OverlayCustomLine3Order
-        {
-            get => _overlayCustomLine3Order;
-            set => SetValue(ref _overlayCustomLine3Order, Math.Max(1, Math.Min(6, value)));
-        }
-
-        public int OverlayCustomLine4Order
-        {
-            get => _overlayCustomLine4Order;
-            set => SetValue(ref _overlayCustomLine4Order, Math.Max(1, Math.Min(6, value)));
-        }
-
-        public int OverlayCustomLine5Order
-        {
-            get => _overlayCustomLine5Order;
-            set => SetValue(ref _overlayCustomLine5Order, Math.Max(1, Math.Min(6, value)));
-        }
-
-        public int OverlayCustomLine6Order
-        {
-            get => _overlayCustomLine6Order;
-            set => SetValue(ref _overlayCustomLine6Order, Math.Max(1, Math.Min(6, value)));
-        }
-
-        public LocalCustomOverlayLayoutStyle OverlayCustomLayoutStyle
-        {
-            get => _overlayCustomLayoutStyle;
-            set => SetValue(ref _overlayCustomLayoutStyle, value);
-        }
-
-        public LocalCustomOverlayAnimationStyle OverlayCustomAnimationStyle
-        {
-            get => _overlayCustomAnimationStyle;
-            set => SetValue(ref _overlayCustomAnimationStyle, value);
-        }
-
-        public LocalOverlayIconSource OverlayCustomSecondaryIconSource
-        {
-            get => _overlayCustomShowSecondaryIcon ? _overlayCustomSecondaryIconSource : LocalOverlayIconSource.None;
-            set
-            {
-                var source = value;
-                if (source == LocalOverlayIconSource.None)
-                {
-                    SetValue(ref _overlayCustomSecondaryIconSource, LocalOverlayIconSource.None);
-                    SetValue(ref _overlayCustomShowSecondaryIcon, false);
-                    OnPropertyChanged(nameof(OverlayCustomShowSecondaryIcon));
-                    return;
-                }
-
-                SetValue(ref _overlayCustomShowSecondaryIcon, true);
-                SetValue(ref _overlayCustomSecondaryIconSource, source);
-                OnPropertyChanged(nameof(OverlayCustomShowSecondaryIcon));
-            }
-        }
-
-        public bool OverlayCustomShowSecondaryIcon
-        {
-            get => _overlayCustomShowSecondaryIcon && _overlayCustomSecondaryIconSource != LocalOverlayIconSource.None;
-            set
-            {
-                if (!value)
-                {
-                    OverlayCustomSecondaryIconSource = LocalOverlayIconSource.None;
-                    return;
-                }
-
-                if (_overlayCustomSecondaryIconSource == LocalOverlayIconSource.None)
-                {
-                    SetValue(ref _overlayCustomSecondaryIconSource, LocalOverlayIconSource.AchievementIcon);
-                }
-
-                if (SetValue(ref _overlayCustomShowSecondaryIcon, true))
-                {
-                    OnPropertyChanged(nameof(OverlayCustomSecondaryIconSource));
-                }
-            }
-        }
-
-        public bool OverlayCustomSecondaryIconNextToPrimary
-        {
-            get => _overlayCustomSecondaryIconNextToPrimary;
-            set => SetValue(ref _overlayCustomSecondaryIconNextToPrimary, value);
-        }
-
-        public string OverlayCustomSanElementPresetId
-        {
-            get => _overlayCustomSanElementPresetId;
-            set
-            {
-                if (SetValue(ref _overlayCustomSanElementPresetId, value ?? string.Empty))
-                {
-                    OnPropertyChanged(nameof(HasSanScreenshotTiming));
-                }
-            }
-        }
-
-        [JsonIgnore]
-        public bool HasSanScreenshotTiming =>
-            UnlockOverlayTransitionStyle.ToString().StartsWith("San", StringComparison.Ordinal) ||
-            !string.IsNullOrWhiteSpace(OverlayCustomSanElementPresetId);
-
-        public LocalSanElementPosition OverlayCustomSanElementPosition
-        {
-            get => _overlayCustomSanElementPosition;
-            set => SetValue(ref _overlayCustomSanElementPosition, value);
-        }
-
-        public LocalSanProviderLogoSource OverlayCustomSanProviderLogoSource
-        {
-            get => _overlayCustomSanProviderLogoSource;
-            set => SetValue(ref _overlayCustomSanProviderLogoSource, value);
-        }
-
-        public string OverlayCustomSanPresetId
-        {
-            get => _overlayCustomSanPresetId;
-            set => SetValue(ref _overlayCustomSanPresetId, value ?? string.Empty);
-        }
-
-        public string OverlayCustomSanPresetHtml
-        {
-            get => _overlayCustomSanPresetHtml;
-            set => SetValue(ref _overlayCustomSanPresetHtml, value ?? string.Empty);
-        }
-
-        public string OverlayCustomSanPresetCss
-        {
-            get => _overlayCustomSanPresetCss;
-            set => SetValue(ref _overlayCustomSanPresetCss, value ?? string.Empty);
-        }
-
-        public string OverlayCustomSanBaseCss
-        {
-            get => _overlayCustomSanBaseCss;
-            set => SetValue(ref _overlayCustomSanBaseCss, value ?? string.Empty);
-        }
-
-        public string OverlayCustomSanBaseAnimCss
-        {
-            get => _overlayCustomSanBaseAnimCss;
-            set => SetValue(ref _overlayCustomSanBaseAnimCss, value ?? string.Empty);
-        }
-
-        public string OverlayCustomSanAssetRootPath
-        {
-            get => _overlayCustomSanAssetRootPath;
-            set => SetValue(ref _overlayCustomSanAssetRootPath, value ?? string.Empty);
-        }
-
-        public string OverlayCustomSanThemeJson
-        {
-            get => _overlayCustomSanThemeJson;
-            set => SetValue(ref _overlayCustomSanThemeJson, value ?? string.Empty);
-        }
-
-        public string OverlayCustomSanThemeDirectory
-        {
-            get => _overlayCustomSanThemeDirectory;
-            set => SetValue(ref _overlayCustomSanThemeDirectory, value ?? string.Empty);
-        }
-
-        public string OverlayCustomManualElementCss
-        {
-            get => _overlayCustomManualElementCss;
-            set => SetValue(ref _overlayCustomManualElementCss, value ?? string.Empty);
-        }
-
-        public string OverlayCustomElementAnchorsJson
-        {
-            get => _overlayCustomElementAnchorsJson;
-            set => SetValue(ref _overlayCustomElementAnchorsJson, value ?? string.Empty);
-        }
-
-        public int OverlayCustomSanView1DurationMilliseconds
-        {
-            get => _overlayCustomSanView1DurationMilliseconds;
-            set => SetValue(ref _overlayCustomSanView1DurationMilliseconds, Math.Max(500, Math.Min(30000, value)));
-        }
-
-        public int OverlayCustomSanView2DurationMilliseconds
-        {
-            get => _overlayCustomSanView2DurationMilliseconds;
-            set => SetValue(ref _overlayCustomSanView2DurationMilliseconds, Math.Max(500, Math.Min(30000, value)));
-        }
-
-        public bool OverlayCustomTitleBold
-        {
-            get => _overlayCustomTitleBold;
-            set => SetValue(ref _overlayCustomTitleBold, value);
-        }
-
-        public bool OverlayCustomTitleItalic
-        {
-            get => _overlayCustomTitleItalic;
-            set => SetValue(ref _overlayCustomTitleItalic, value);
-        }
-
-        public bool OverlayCustomTitleUnderline
-        {
-            get => _overlayCustomTitleUnderline;
-            set => SetValue(ref _overlayCustomTitleUnderline, value);
-        }
-
-        public bool OverlayCustomTitleStrikethrough
-        {
-            get => _overlayCustomTitleStrikethrough;
-            set => SetValue(ref _overlayCustomTitleStrikethrough, value);
-        }
-
-        public bool OverlayCustomDetailBold
-        {
-            get => _overlayCustomDetailBold;
-            set => SetValue(ref _overlayCustomDetailBold, value);
-        }
-
-        public bool OverlayCustomDetailItalic
-        {
-            get => _overlayCustomDetailItalic;
-            set => SetValue(ref _overlayCustomDetailItalic, value);
-        }
-
-        public bool OverlayCustomDetailUnderline
-        {
-            get => _overlayCustomDetailUnderline;
-            set => SetValue(ref _overlayCustomDetailUnderline, value);
-        }
-
-        public bool OverlayCustomDetailStrikethrough
-        {
-            get => _overlayCustomDetailStrikethrough;
-            set => SetValue(ref _overlayCustomDetailStrikethrough, value);
-        }
-
-        public bool OverlayCustomMetaBold
-        {
-            get => _overlayCustomMetaBold;
-            set => SetValue(ref _overlayCustomMetaBold, value);
-        }
-
-        public bool OverlayCustomMetaItalic
-        {
-            get => _overlayCustomMetaItalic;
-            set => SetValue(ref _overlayCustomMetaItalic, value);
-        }
-
-        public bool OverlayCustomMetaUnderline
-        {
-            get => _overlayCustomMetaUnderline;
-            set => SetValue(ref _overlayCustomMetaUnderline, value);
-        }
-
-        public bool OverlayCustomMetaStrikethrough
-        {
-            get => _overlayCustomMetaStrikethrough;
-            set => SetValue(ref _overlayCustomMetaStrikethrough, value);
-        }
-
-        public bool OverlayCustomLine4Bold
-        {
-            get => _overlayCustomLine4Bold;
-            set => SetValue(ref _overlayCustomLine4Bold, value);
-        }
-
-        public bool OverlayCustomLine4Italic
-        {
-            get => _overlayCustomLine4Italic;
-            set => SetValue(ref _overlayCustomLine4Italic, value);
-        }
-
-        public bool OverlayCustomLine4Underline
-        {
-            get => _overlayCustomLine4Underline;
-            set => SetValue(ref _overlayCustomLine4Underline, value);
-        }
+        public OfficialSanPercentMode OfficialSanPercentMode { get => _officialSanPercentMode; set => SetValue(ref _officialSanPercentMode, value); }
 
-        public bool OverlayCustomLine4Strikethrough
-        {
-            get => _overlayCustomLine4Strikethrough;
-            set => SetValue(ref _overlayCustomLine4Strikethrough, value);
-        }
-
-        public bool OverlayCustomLine5Bold
-        {
-            get => _overlayCustomLine5Bold;
-            set => SetValue(ref _overlayCustomLine5Bold, value);
-        }
-
-        public bool OverlayCustomLine5Italic
-        {
-            get => _overlayCustomLine5Italic;
-            set => SetValue(ref _overlayCustomLine5Italic, value);
-        }
+        /// <summary>Feeds the Display-settings custom rarity / trophy / capstone Platinum images into the theme.</summary>
+        public bool OfficialSanUseCustomRarityIcons { get => _officialSanUseCustomRarityIcons; set => SetValue(ref _officialSanUseCustomRarityIcons, value); }
 
-        public bool OverlayCustomLine5Underline
-        {
-            get => _overlayCustomLine5Underline;
-            set => SetValue(ref _overlayCustomLine5Underline, value);
-        }
-
-        public bool OverlayCustomLine5Strikethrough
-        {
-            get => _overlayCustomLine5Strikethrough;
-            set => SetValue(ref _overlayCustomLine5Strikethrough, value);
-        }
+        /// <summary>Marks hidden achievements so themes with a hidden-icon element show it.</summary>
+        public bool OfficialSanShowHiddenAsLocked { get => _officialSanShowHiddenAsLocked; set => SetValue(ref _officialSanShowHiddenAsLocked, value); }
 
-        public bool OverlayCustomLine6Bold
-        {
-            get => _overlayCustomLine6Bold;
-            set => SetValue(ref _overlayCustomLine6Bold, value);
-        }
 
-        public bool OverlayCustomLine6Italic
-        {
-            get => _overlayCustomLine6Italic;
-            set => SetValue(ref _overlayCustomLine6Italic, value);
-        }
 
-        public bool OverlayCustomLine6Underline
-        {
-            get => _overlayCustomLine6Underline;
-            set => SetValue(ref _overlayCustomLine6Underline, value);
-        }
 
-        public bool OverlayCustomLine6Strikethrough
-        {
-            get => _overlayCustomLine6Strikethrough;
-            set => SetValue(ref _overlayCustomLine6Strikethrough, value);
-        }
 
-        public LocalOverlayIconSource OverlayCustomIconSource
-        {
-            get => _overlayCustomIconSource;
-            set => SetValue(ref _overlayCustomIconSource, value);
-        }
 
-        public string OverlayCustomIconPath
-        {
-            get => _overlayCustomIconPath;
-            set => SetValue(ref _overlayCustomIconPath, value ?? string.Empty);
-        }
 
-        public string OverlayCustomSecondaryIconPath
-        {
-            get => _overlayCustomSecondaryIconPath;
-            set => SetValue(ref _overlayCustomSecondaryIconPath, value ?? string.Empty);
-        }
 
-        public string OverlayCustomIconLibraryPaths
-        {
-            get => _overlayCustomIconLibraryPaths;
-            set => SetValue(ref _overlayCustomIconLibraryPaths, value ?? string.Empty);
-        }
+        public bool OfficialSanApplyUpstreamElements { get => _officialSanApplyUpstreamElements; set => SetValue(ref _officialSanApplyUpstreamElements, value); }
 
-        public IEnumerable<string> GetOverlayCustomIconLibraryPathEntries()
-        {
-            return SplitCustomIconLibraryPaths(OverlayCustomIconLibraryPaths);
-        }
+        /// <summary>
+        /// Xbox-style SAN themes (the "XB Modern" preset with an animated emblem): keep the rarity
+        /// percentage where the theme itself puts it, and do not draw the plugin's rarity bubble
+        /// over the emblem. Off restores the bubble.
+        /// </summary>
+        public bool OfficialSanXboxKeepThemePercent { get => _officialSanXboxKeepThemePercent; set => SetValue(ref _officialSanXboxKeepThemePercent, value); }
 
-        public void SetOverlayCustomIconLibraryPathEntries(IEnumerable<string> paths)
-        {
-            OverlayCustomIconLibraryPaths = JoinCustomIconLibraryPaths(paths);
-        }
+        /// <summary>Xbox-style SAN themes: a rarity trophy inline, left of the "Achievement unlocked" text.</summary>
+        public bool OfficialSanXboxInlineTrophy { get => _officialSanXboxInlineTrophy; set => SetValue(ref _officialSanXboxInlineTrophy, value); }
 
-        public bool OverlayCustomShowIconRarityGlow
-        {
-            get => _overlayCustomShowIconRarityGlow;
-            set => SetValue(ref _overlayCustomShowIconRarityGlow, value);
-        }
+        /// <summary>Xbox-style SAN themes: recolour the animated emblem with the card's colours.</summary>
+        public bool OfficialSanXboxTintEmblem { get => _officialSanXboxTintEmblem; set => SetValue(ref _officialSanXboxTintEmblem, value); }
 
-        public bool OverlayCustomShowSecondaryIconRarityGlow
-        {
-            get => _overlayCustomShowSecondaryIconRarityGlow;
-            set => SetValue(ref _overlayCustomShowSecondaryIconRarityGlow, value);
-        }
+        /// <summary>Xbox-style SAN themes: Fill crops the icon art to the shape, Balanced and Fit scale it down to show more of it.</summary>
+        public OfficialSanXboxIconFit OfficialSanXboxIconFit { get => _officialSanXboxIconFit; set => SetValue(ref _officialSanXboxIconFit, value); }
 
-        public string OverlayCustomCoverImagePath
-        {
-            get => _overlayCustomCoverImagePath;
-            set => SetValue(ref _overlayCustomCoverImagePath, value ?? string.Empty);
-        }
+        /// <summary>Xbox-style SAN themes: "Rare Achievement unlocked" / "Ultra-Rare Achievement unlocked" by rarity.</summary>
+        public bool OfficialSanXboxRarityText { get => _officialSanXboxRarityText; set => SetValue(ref _officialSanXboxRarityText, value); }
 
-        public string OverlayCustomBannerImagePath
-        {
-            get => _overlayCustomBannerImagePath;
-            set => SetValue(ref _overlayCustomBannerImagePath, value ?? string.Empty);
-        }
+        /// <summary>Xbox-style SAN themes: a thin dark rim around the laurel leaves (off = the original look).</summary>
+        public bool OfficialSanXboxLaurelRim { get => _officialSanXboxLaurelRim; set => SetValue(ref _officialSanXboxLaurelRim, value); }
 
-        public int SelectedCustomStyleSlot
-        {
-            get => _selectedCustomStyleSlot;
-            set => SetValue(ref _selectedCustomStyleSlot, Math.Max(1, value));
-        }
+        /// <summary>Xbox-style SAN themes: show the rarity percentage in a bubble on the bottom edge of the emblem circle.</summary>
+        public bool OfficialSanXboxLaurelPercent { get => _officialSanXboxLaurelPercent; set => SetValue(ref _officialSanXboxLaurelPercent, value); }
 
-        public List<LocalCustomOverlayStyleSlot> CustomOverlayStyleSlots
-        {
-            get => _customOverlayStyleSlots;
-            set => SetValue(ref _customOverlayStyleSlots, NormalizeCustomOverlayStyleSlots(value));
-        }
+        /// <summary>Xbox-style SAN themes: say "Trophy" instead of "Achievement" in the unlock text.</summary>
+        public bool OfficialSanXboxTrophyWord { get => _officialSanXboxTrophyWord; set => SetValue(ref _officialSanXboxTrophyWord, value); }
 
-        public bool EnableWindowsToastNotifications
-        {
-            get => _enableWindowsToastNotifications;
-            set => SetValue(ref _enableWindowsToastNotifications, value);
-        }
+        /// <summary>Xbox-style SAN themes: laurel around the emblem (rare and mythic by default).</summary>
+        public OfficialSanXboxLaurelMode OfficialSanXboxLaurel { get => _officialSanXboxLaurel; set => SetValue(ref _officialSanXboxLaurel, value); }
 
-        public bool EnableInAppUnlockNotifications
-        {
-            get => _enableInAppUnlockNotifications;
-            set => SetValue(ref _enableInAppUnlockNotifications, value);
-        }
+        /// <summary>Xbox-style SAN themes: PA's rarity badge, or PA's PlayStation trophy, for the inline trophy.</summary>
+        public OfficialSanXboxTrophyStyle OfficialSanXboxTrophyStyle { get => _officialSanXboxTrophyStyle; set => SetValue(ref _officialSanXboxTrophyStyle, value); }
 
         public string ExtraUnlockSoundPaths
         {
@@ -1942,99 +629,10 @@ namespace PlayniteAchievements.Providers.Local
             set => SetValue(ref _extraUnlockSoundPaths, value ?? string.Empty);
         }
 
-        public double OverlayCustomIconCornerRadius
+        public int UnlockSoundLeadMilliseconds
         {
-            get => _overlayCustomIconCornerRadius;
-            set => SetValue(ref _overlayCustomIconCornerRadius, Math.Max(0, Math.Min(110, value)));
-        }
-
-        public double OverlayCustomSecondaryIconCornerRadius
-        {
-            get => _overlayCustomSecondaryIconCornerRadius;
-            set => SetValue(ref _overlayCustomSecondaryIconCornerRadius, Math.Max(0, Math.Min(110, value)));
-        }
-
-        public bool OverlayCustomShowIconBackground
-        {
-            get => _overlayCustomShowIconBackground;
-            set => SetValue(ref _overlayCustomShowIconBackground, value);
-        }
-
-        public bool OverlayCustomShowSecondaryIconBackground
-        {
-            get => _overlayCustomShowSecondaryIconBackground;
-            set => SetValue(ref _overlayCustomShowSecondaryIconBackground, value);
-        }
-
-        public string OverlayCustomIconBackgroundColor
-        {
-            get => _overlayCustomIconBackgroundColor;
-            set => SetValue(ref _overlayCustomIconBackgroundColor, string.IsNullOrWhiteSpace(value) ? "#24FFFFFF" : value.Trim());
-        }
-
-        public string OverlayCustomSecondaryIconBackgroundColor
-        {
-            get => _overlayCustomSecondaryIconBackgroundColor;
-            set => SetValue(ref _overlayCustomSecondaryIconBackgroundColor, string.IsNullOrWhiteSpace(value) ? "#18FFFFFF" : value.Trim());
-        }
-
-        public bool OverlayCustomShowCoverBackground
-        {
-            get => _overlayCustomShowCoverBackground;
-            set => SetValue(ref _overlayCustomShowCoverBackground, value);
-        }
-
-        public string OverlayCustomCoverBackgroundColor
-        {
-            get => _overlayCustomCoverBackgroundColor;
-            set => SetValue(ref _overlayCustomCoverBackgroundColor, string.IsNullOrWhiteSpace(value) ? "#1CFFFFFF" : value.Trim());
-        }
-
-        public ScoreProgressNotificationSettings CollectionProgressNotifications
-        {
-            get => _collectionProgressNotifications ?? (_collectionProgressNotifications = new ScoreProgressNotificationSettings());
-            set => SetValue(ref _collectionProgressNotifications, value ?? new ScoreProgressNotificationSettings());
-        }
-
-        public ScoreProgressNotificationSettings PrestigeProgressNotifications
-        {
-            get => _prestigeProgressNotifications ?? (_prestigeProgressNotifications = new ScoreProgressNotificationSettings());
-            set => SetValue(ref _prestigeProgressNotifications, value ?? new ScoreProgressNotificationSettings());
-        }
-
-        public LocalSettings CreateProgressNotificationCopy(ScoreProgressNotificationSettings notification)
-        {
-            var copy = (LocalSettings)Clone();
-            var slots = copy.CustomOverlayStyleSlots;
-            if (slots == null || slots.Count == 0)
-            {
-                return copy;
-            }
-
-            var index = Math.Max(0, Math.Min(slots.Count - 1, notification?.CustomStyleSlotIndex ?? 0));
-            ApplyCustomStyleSlot(copy, slots[index]);
-            return copy;
-        }
-
-        public static void ApplyCustomStyleSlot(LocalSettings target, LocalCustomOverlayStyleSlot slot)
-        {
-            if (target == null || slot == null) return;
-            foreach (var sourceProperty in typeof(LocalCustomOverlayStyleSlot).GetProperties())
-            {
-                if (!sourceProperty.CanRead || sourceProperty.Name == nameof(LocalCustomOverlayStyleSlot.Name)) continue;
-                var targetName = "OverlayCustom" + sourceProperty.Name;
-                if (sourceProperty.Name == nameof(LocalCustomOverlayStyleSlot.TransitionStyle)) targetName = nameof(UnlockOverlayTransitionStyle);
-                else if (sourceProperty.Name == nameof(LocalCustomOverlayStyleSlot.CustomIconPath)) targetName = nameof(OverlayCustomIconPath);
-                else if (sourceProperty.Name == nameof(LocalCustomOverlayStyleSlot.SecondaryCustomIconPath)) targetName = nameof(OverlayCustomSecondaryIconPath);
-                else if (sourceProperty.Name == nameof(LocalCustomOverlayStyleSlot.CustomCoverImagePath)) targetName = nameof(OverlayCustomCoverImagePath);
-                else if (sourceProperty.Name == nameof(LocalCustomOverlayStyleSlot.CustomBannerImagePath)) targetName = nameof(OverlayCustomBannerImagePath);
-
-                var targetProperty = typeof(LocalSettings).GetProperty(targetName) ?? typeof(LocalSettings).GetProperty(sourceProperty.Name);
-                if (targetProperty?.CanWrite == true && targetProperty.PropertyType == sourceProperty.PropertyType)
-                {
-                    targetProperty.SetValue(target, sourceProperty.GetValue(slot));
-                }
-            }
+            get => _unlockSoundLeadMilliseconds;
+            set => SetValue(ref _unlockSoundLeadMilliseconds, value);
         }
 
         public string BundledUnlockSoundPath
@@ -2072,27 +670,374 @@ namespace PlayniteAchievements.Providers.Local
         [JsonIgnore]
         public string EffectiveBundledUnlockSoundPath => GetEffectiveBundledUnlockSoundPath();
 
-        [JsonProperty("UnlockSoundPath", NullValueHandling = NullValueHandling.Ignore)]
-        public string LegacyUnlockSoundPath
+        public bool EnableActiveGameMonitoring
         {
-            get => null;
-            set
-            {
-                if (string.IsNullOrWhiteSpace(value))
-                {
-                    return;
-                }
-
-                if (Path.IsPathRooted(value))
-                {
-                    CustomUnlockSoundPath = value;
-                }
-                else
-                {
-                    BundledUnlockSoundPath = value;
-                }
-            }
+            get => _enableActiveGameMonitoring;
+            set => SetValue(ref _enableActiveGameMonitoring, value);
         }
+
+        public bool ShowOverlayOnActiveGameMonitor
+        {
+            get => _showOverlayOnActiveGameMonitor;
+            set => SetValue(ref _showOverlayOnActiveGameMonitor, value);
+        }
+
+        public bool EnableOverlayDebugLogging
+        {
+            get => _enableOverlayDebugLogging;
+            set => SetValue(ref _enableOverlayDebugLogging, value);
+        }
+
+        public bool EnablePollingDebugLogging
+        {
+            get => _enablePollingDebugLogging;
+            set => SetValue(ref _enablePollingDebugLogging, value);
+        }
+
+        public bool UseStaticWpfArtwork { get => _useStaticWpfArtwork; set => SetValue(ref _useStaticWpfArtwork, value); }
+        public bool ReduceForkNotificationEffects { get => _reduceForkNotificationEffects; set => SetValue(ref _reduceForkNotificationEffects, value); }
+        public int AnimationCacheBudgetMb { get => _animationCacheBudgetMb; set => SetValue(ref _animationCacheBudgetMb, Math.Max(8, Math.Min(128, value))); }
+        public int DecodedSoundCacheSeconds { get => _decodedSoundCacheSeconds; set => SetValue(ref _decodedSoundCacheSeconds, Math.Max(0, Math.Min(60, value))); }
+        public bool BuildOverviewOnDemand { get => _buildOverviewOnDemand; set => SetValue(ref _buildOverviewOnDemand, value); }
+        public bool PreloadSteamUserMenu { get => _preloadSteamUserMenu; set => SetValue(ref _preloadSteamUserMenu, value); }
+        public bool WatchExternalCaptureChanges { get => _watchExternalCaptureChanges; set => SetValue(ref _watchExternalCaptureChanges, value); }
+        public bool DeferScheduledRefreshesDuringGameplay { get => _deferScheduledRefreshesDuringGameplay; set => SetValue(ref _deferScheduledRefreshesDuringGameplay, value); }
+        public bool DeferSteamCefCookieLoading { get => _deferSteamCefCookieLoading; set => SetValue(ref _deferSteamCefCookieLoading, value); }
+        public bool PreloadForkNotificationBrowser { get => _preloadForkNotificationBrowser; set => SetValue(ref _preloadForkNotificationBrowser, value); }
+
+        public bool UseCustomLocalPolling
+        {
+            get => _useCustomLocalPolling;
+            set => SetValue(ref _useCustomLocalPolling, value);
+        }
+
+        public bool RestrictCustomPollingAuthentication
+        {
+            get => _restrictCustomPollingAuthentication;
+            set => SetValue(ref _restrictCustomPollingAuthentication, value);
+        }
+
+        public bool CheckCustomPollingSourcesWhileWaiting
+        {
+            get => _checkCustomPollingSourcesWhileWaiting;
+            set => SetValue(ref _checkCustomPollingSourcesWhileWaiting, value);
+        }
+
+        public bool ReuseCustomPollingDiscoveryWithinPoll
+        {
+            get => _reuseCustomPollingDiscoveryWithinPoll;
+            set => SetValue(ref _reuseCustomPollingDiscoveryWithinPoll, value);
+        }
+
+        public bool ReuseCustomPollingStartupBaseline
+        {
+            get => _reuseCustomPollingStartupBaseline;
+            set => SetValue(ref _reuseCustomPollingStartupBaseline, value);
+        }
+
+        public bool UseLightweightCustomStartup
+        {
+            get => _useLightweightCustomStartup;
+            set => SetValue(ref _useLightweightCustomStartup, value);
+        }
+
+        public bool SampleProcessCpuThreads
+        {
+            get => _sampleProcessCpuThreads;
+            set => SetValue(ref _sampleProcessCpuThreads, value);
+        }
+
+        public bool UseCustomPollingDirectoryCache
+        {
+            get => _useCustomPollingDirectoryCache;
+            set => SetValue(ref _useCustomPollingDirectoryCache, value);
+        }
+
+        public bool UseCustomPollingMetadataCache
+        {
+            get => _useCustomPollingMetadataCache;
+            set => SetValue(ref _useCustomPollingMetadataCache, value);
+        }
+
+        public bool SuppressCustomPollingOverviewWarm
+        {
+            get => _suppressCustomPollingOverviewWarm;
+            set => SetValue(ref _suppressCustomPollingOverviewWarm, value);
+        }
+
+        public bool UseForkThemeMigrationCache
+        {
+            get => _useForkThemeMigrationCache;
+            set => SetValue(ref _useForkThemeMigrationCache, value);
+        }
+
+        /// <summary>
+        /// Xbox-style SAN themes show the achievement's Xbox gamerscore when the game has one;
+        /// otherwise this picks the score shown instead.
+        /// </summary>
+        public OfficialSanScoreFallback OfficialSanXboxScoreFallback { get => _officialSanXboxScoreFallback; set => SetValue(ref _officialSanXboxScoreFallback, value); }
+
+
+
+
+        public int MissingAchievementFilePollingIntervalSeconds
+        {
+            get => _missingAchievementFilePollingIntervalSeconds;
+            set => SetValue(
+                ref _missingAchievementFilePollingIntervalSeconds,
+                Math.Max(
+                    MinMissingAchievementFilePollingIntervalSeconds,
+                    Math.Min(MaxMissingAchievementFilePollingIntervalSeconds, value)));
+        }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+        public static ObservableCollection<NotificationProgressBarDefinition> CloneProgressBars(IEnumerable<NotificationProgressBarDefinition> bars)
+        {
+            var copy=new ObservableCollection<NotificationProgressBarDefinition>((bars ?? Enumerable.Empty<NotificationProgressBarDefinition>()).Where(bar=>bar!=null).Select(bar=>bar.Clone()));
+            NotificationBarLayout.Migrate(copy);
+            return copy;
+        }
+
+
+
+
+
+
+
+
+
+
+
+
+
+        private bool _previewShowProgress = true;
+
+        [JsonIgnore]
+        internal int? AchievementProgressCurrent { get; set; }
+        [JsonIgnore]
+        internal int? AchievementProgressMaximum { get; set; }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+        public ScoreProgressNotificationSettings CollectionProgressNotifications
+        {
+            get => _collectionProgressNotifications ?? (_collectionProgressNotifications = new ScoreProgressNotificationSettings());
+            set => SetValue(ref _collectionProgressNotifications, value ?? new ScoreProgressNotificationSettings());
+        }
+
+        public ScoreProgressNotificationSettings PrestigeProgressNotifications
+        {
+            get => _prestigeProgressNotifications ?? (_prestigeProgressNotifications = new ScoreProgressNotificationSettings());
+            set => SetValue(ref _prestigeProgressNotifications, value ?? new ScoreProgressNotificationSettings());
+        }
+
+
+
+
+
+
+
 
         public string SteamUserdataPath
         {
@@ -2128,6 +1073,20 @@ namespace PlayniteAchievements.Providers.Local
         {
             get => _steamSchemaPreference;
             set => SetValue(ref _steamSchemaPreference, value);
+        }
+
+        private bool _useOfflineCachedSchemas = true;
+        public bool UseOfflineCachedSchemas
+        {
+            get => _useOfflineCachedSchemas;
+            set => SetValue(ref _useOfflineCachedSchemas, value);
+        }
+
+        private bool _skipUnavailableSchemaNetwork = true;
+        public bool SkipUnavailableSchemaNetwork
+        {
+            get => _skipUnavailableSchemaNetwork;
+            set => SetValue(ref _skipUnavailableSchemaNetwork, value);
         }
 
         public LocalImportedGameLibraryTarget ImportedGameLibraryTarget
@@ -2241,47 +1200,12 @@ namespace PlayniteAchievements.Providers.Local
             set => SetValue(ref _warnOnAmbiguousLocalFolder, value);
         }
 
-        public bool EnableGameCoverInOverlay
-        {
-            get => _enableGameCoverInOverlay;
-            set => SetValue(ref _enableGameCoverInOverlay, value);
-        }
 
-        public LocalOverlayCoverPosition GameCoverPosition
-        {
-            get => _gameCoverPosition;
-            set => SetValue(ref _gameCoverPosition, value);
-        }
 
-        public double GameCoverWidth
-        {
-            get => _gameCoverWidth;
-            set => SetValue(ref _gameCoverWidth, Math.Max(40, Math.Min(200, value)));
-        }
 
-        public bool CenterGameCoverVertically
-        {
-            get => _centerGameCoverVertically;
-            set => SetValue(ref _centerGameCoverVertically, value);
-        }
 
-        public bool EnableGameBannerAsBackground
-        {
-            get => _enableGameBannerAsBackground;
-            set => SetValue(ref _enableGameBannerAsBackground, value);
-        }
 
-        public double GameBannerOpacity
-        {
-            get => _gameBannerOpacity;
-            set => SetValue(ref _gameBannerOpacity, Math.Max(0.1, Math.Min(1.0, value)));
-        }
 
-        public int GameBannerBlurRadius
-        {
-            get => _gameBannerBlurRadius;
-            set => SetValue(ref _gameBannerBlurRadius, Math.Max(0, Math.Min(50, value)));
-        }
 
         public Dictionary<Guid, int> SteamAppIdOverrides
         {
@@ -2432,10 +1356,6 @@ namespace PlayniteAchievements.Providers.Local
             return NormalizeCustomIconLibraryPaths(rawPaths.Split(new[] { ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
         }
 
-        public static string JoinCustomIconLibraryPaths(IEnumerable<string> paths)
-        {
-            return string.Join(";", NormalizeCustomIconLibraryPaths(paths));
-        }
 
         public static IEnumerable<string> SplitListSetting(string rawValue)
         {
@@ -2542,18 +1462,6 @@ namespace PlayniteAchievements.Providers.Local
                 : BundledUnlockSoundPath;
         }
 
-        private string GetEffectiveScreenshotSaveFolder()
-        {
-            if (!string.IsNullOrWhiteSpace(ScreenshotSaveFolder))
-            {
-                return ScreenshotSaveFolder;
-            }
-
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-                "PlayniteAchievements",
-                "UnlockScreenshots");
-        }
 
         private static string NormalizeColorSetting(string value, string fallback)
         {
@@ -2641,6 +1549,19 @@ namespace PlayniteAchievements.Providers.Local
                     ShowLine4 = slot.ShowLine4,
                     ShowLine5 = slot.ShowLine5,
                     ShowLine6 = slot.ShowLine6,
+                    ProgressBars = CloneProgressBars(slot.ProgressBars),
+                    ShowProgressBar = slot.ShowProgressBar,
+                    ProgressBarWidth = slot.ProgressBarWidth,
+                    ProgressBarHeight = slot.ProgressBarHeight,
+                    ProgressBarCornerRadius = slot.ProgressBarCornerRadius,
+                    ProgressBarSpacing = slot.ProgressBarSpacing,
+                    ProgressBarFillColor = slot.ProgressBarFillColor,
+                    ProgressBarTrackColor = slot.ProgressBarTrackColor,
+                    ProgressBarShowLabel = slot.ProgressBarShowLabel,
+                    ProgressBarLabelColor = slot.ProgressBarLabelColor,
+                    ProgressBarLabelFontSize = slot.ProgressBarLabelFontSize,
+                    ProgressBarOffsetX = slot.ProgressBarOffsetX,
+                    ProgressBarOffsetY = slot.ProgressBarOffsetY,
                     Line4Color = NormalizeColorSetting(slot.Line4Color, "#BCD0E5"),
                     Line5Color = NormalizeColorSetting(slot.Line5Color, "#BCD0E5"),
                     Line6Color = NormalizeColorSetting(slot.Line6Color, "#BCD0E5"),

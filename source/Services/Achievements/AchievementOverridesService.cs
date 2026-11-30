@@ -5,6 +5,7 @@ using PlayniteAchievements.Providers;
 using PlayniteAchievements.Providers.Manual;
 using PlayniteAchievements.Services.Cache;
 using PlayniteAchievements.Services.GameCustomData;
+using PlayniteAchievements.Services.Rules;
 using Playnite.SDK;
 using System;
 using System.Collections.Generic;
@@ -13,7 +14,7 @@ using System.Threading.Tasks;
 
 namespace PlayniteAchievements.Services.Achievements
 {
-    public sealed class AchievementOverridesService
+    public sealed class AchievementOverridesService : ICategoryMetadataWriter
     {
         private readonly GameCustomDataStore _gameCustomDataStore;
         private readonly ICacheManager _cacheService;
@@ -114,11 +115,7 @@ namespace PlayniteAchievements.Services.Achievements
                         customData.CapstonesMaterialized = true;
                         customData.Capstones = next;
                     },
-                    affectsSummaryData,
-                    // Capstones are not in the override mirror, which carries only the filtered
-                    // ApiNames and the user-editable points and trophy type, so resyncing it here
-                    // would clone the record and take the write connection for nothing.
-                    affectsOverrideMirror: false);
+                    affectsSummaryData);
 
                 return CacheWriteResult.CreateSuccess(playniteGameId.ToString(), DateTime.UtcNow);
             }
@@ -221,7 +218,7 @@ namespace PlayniteAchievements.Services.Achievements
                         string.Equals(
                             ResolveCategory(byApiName, categoryOverrides, assignment.ApiName),
                             category,
-                            StringComparison.OrdinalIgnoreCase))
+                            CategoryPathHelper.LabelComparison))
                     {
                         continue;
                     }
@@ -259,11 +256,11 @@ namespace PlayniteAchievements.Services.Achievements
                 categoryOverrides.TryGetValue(trimmed, out var userOverride) &&
                 !string.IsNullOrWhiteSpace(userOverride?.Category))
             {
-                return AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(userOverride.Category);
+                return AchievementCategoryHelper.NormalizeCategoryOrDefault(userOverride.Category);
             }
 
             byApiName.TryGetValue(trimmed, out var match);
-            return AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(
+            return AchievementCategoryHelper.NormalizeCategoryOrDefault(
                 match?.ProviderCategory ?? match?.Category);
         }
 
@@ -521,7 +518,66 @@ namespace PlayniteAchievements.Services.Achievements
         // library rollup reads - the game's counts, filters and summary art are all unchanged by
         // it - so these writes are scoped out of the library-wide summary and projection passes.
         // Callers repaint their own rows in place, which is what keeps the edit visible.
-        public void SetAchievementCategoryOverrides(Guid gameId, IReadOnlyDictionary<string, string> categoryOverrides)
+        //
+        // Each returns true when the write moved an auto capstone into or out of the default
+        // category and so changed what it stands for; the caller re-derives it.
+        public bool SetAchievementCategoryOverrides(Guid gameId, IReadOnlyDictionary<string, string> categoryOverrides)
+        {
+            if (gameId == Guid.Empty)
+            {
+                return false;
+            }
+
+            var rescoped = false;
+            _gameCustomDataStore.Update(
+                gameId,
+                customData =>
+                {
+                    rescoped = ReplaceCategoryRescopingAutoCapstones(customData, categoryOverrides);
+                },
+                affectsSummaryData: false);
+            return rescoped;
+        }
+
+        /// <summary>
+        /// Adds a tag named <paramref name="name"/> to the game's own list and returns its key; the
+        /// key of the available tag already named that, when there is one.
+        /// </summary>
+        public string CreateGameTag(Guid gameId, string name)
+        {
+            var trimmed = name?.Trim();
+            if (gameId == Guid.Empty || string.IsNullOrWhiteSpace(trimmed))
+            {
+                return null;
+            }
+
+            var existing = AchievementTagRegistry.GetAvailable(gameId)
+                .FirstOrDefault(definition => string.Equals(
+                    AchievementTagRegistry.GetName(definition), trimmed, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+            {
+                return existing.Key;
+            }
+
+            var key = AchievementTagHelper.NewUserKey();
+            _gameCustomDataStore.Update(
+                gameId,
+                customData =>
+                {
+                    var tags = customData.AchievementTags?.Select(definition => definition.Clone()).ToList()
+                        ?? new List<AchievementTagDefinition>();
+                    tags.Add(new AchievementTagDefinition { Key = key, Name = trimmed });
+                    customData.AchievementTags = tags;
+                },
+                affectsSummaryData: false);
+            return key;
+        }
+
+        /// <summary>
+        /// Replaces every achievement's tag override: an ApiName absent from
+        /// <paramref name="tagOverrides"/> takes the provider's tags, "" removes every tag.
+        /// </summary>
+        public void SetAchievementTagOverrides(Guid gameId, IReadOnlyDictionary<string, string> tagOverrides)
         {
             if (gameId == Guid.Empty)
             {
@@ -532,45 +588,56 @@ namespace PlayniteAchievements.Services.Achievements
                 gameId,
                 customData =>
                 {
-                    ReplaceOverrideField(customData, categoryOverrides, (entry, value) => entry.Category = value);
+                    ReplaceTagOverrides(customData, tagOverrides);
                 },
                 affectsSummaryData: false);
         }
 
-        public void SetAchievementCategoryTypeOverrides(Guid gameId, IReadOnlyDictionary<string, string> categoryTypeOverrides)
-        {
-            if (gameId == Guid.Empty)
-            {
-                return;
-            }
-
-            _gameCustomDataStore.Update(
-                gameId,
-                customData =>
-                {
-                    ReplaceOverrideField(customData, categoryTypeOverrides, (entry, value) => entry.CategoryType = value);
-                },
-                affectsSummaryData: false);
-        }
-
-        public void SetAchievementCategoryOverrides(
+        public bool SetAchievementCategoryOverrides(
             Guid gameId,
             IReadOnlyDictionary<string, string> categoryOverrides,
-            IReadOnlyDictionary<string, string> categoryTypeOverrides)
+            IReadOnlyDictionary<string, string> tagOverrides)
         {
             if (gameId == Guid.Empty)
             {
-                return;
+                return false;
             }
 
+            var rescoped = false;
             _gameCustomDataStore.Update(
                 gameId,
                 customData =>
                 {
-                    ReplaceOverrideField(customData, categoryOverrides, (entry, value) => entry.Category = value);
-                    ReplaceOverrideField(customData, categoryTypeOverrides, (entry, value) => entry.CategoryType = value);
+                    rescoped = ReplaceCategoryRescopingAutoCapstones(customData, categoryOverrides);
+                    ReplaceTagOverrides(customData, tagOverrides);
                 },
                 affectsSummaryData: false);
+            return rescoped;
+        }
+
+        /// <summary>
+        /// Replaces the category labels and re-scopes any auto capstone the replacement moved, see
+        /// <see cref="AutoCapstoneScope.Rescope"/>. True when one changed scope.
+        /// </summary>
+        private static bool ReplaceCategoryRescopingAutoCapstones(
+            GameCustomDataFile customData,
+            IReadOnlyDictionary<string, string> categoryOverrides)
+        {
+            var before = CloneOverrides(customData);
+            ReplaceOverrideField(customData, categoryOverrides, (entry, value) => entry.Category = value);
+            var after = customData.AchievementOverrides;
+
+            var rescoped = AutoCapstoneScope.Rescope(
+                customData.CustomAchievements,
+                apiName => before.TryGetValue(apiName, out var entry) ? entry?.Category : null,
+                apiName => after != null && after.TryGetValue(apiName, out var entry) ? entry?.Category : null);
+            if (rescoped == null)
+            {
+                return false;
+            }
+
+            customData.CustomAchievements = rescoped;
+            return true;
         }
 
         /// <summary>
@@ -583,29 +650,50 @@ namespace PlayniteAchievements.Services.Achievements
         /// queue a library-wide overview recompute per click for nothing. Pass true only when the
         /// game-summary category selection actually changed, since that does drive the game's row.
         /// </param>
-        public void SetAchievementCategoryAssignmentAndMetadata(
+        /// <param name="rescopeAutoCapstones">
+        /// True when the write files achievements somewhere new, so a moved auto capstone takes the
+        /// scope of where it went. False for a rename or a re-nesting, which carries the members
+        /// along and leaves what each capstone stands for alone.
+        /// </param>
+        public bool SetAchievementCategoryAssignmentAndMetadata(
             Guid gameId,
             IReadOnlyDictionary<string, string> categoryOverrides,
-            IReadOnlyDictionary<string, string> categoryTypeOverrides,
+            IReadOnlyDictionary<string, string> categoryKinds,
             IReadOnlyList<string> categoryOrder,
             IReadOnlyDictionary<string, CategoryImageOverrideData> categoryImageOverrides,
             GameSummaryCategoryData gameSummaryCategory,
-            bool affectsSummaryData = true)
+            bool affectsSummaryData = true,
+            bool rescopeAutoCapstones = false)
         {
             if (gameId == Guid.Empty)
             {
-                return;
+                return false;
             }
 
+            var rescoped = false;
             _gameCustomDataStore.Update(gameId, customData =>
             {
-                ReplaceOverrideField(customData, categoryOverrides, (entry, value) => entry.Category = value);
-                ReplaceOverrideField(customData, categoryTypeOverrides, (entry, value) => entry.CategoryType = value);
+                if (rescopeAutoCapstones)
+                {
+                    rescoped = ReplaceCategoryRescopingAutoCapstones(customData, categoryOverrides);
+                }
+                else
+                {
+                    ReplaceOverrideField(customData, categoryOverrides, (entry, value) => entry.Category = value);
+                }
+
+                // Null leaves the stored kinds alone; a rename passes the whole rewritten map.
+                if (categoryKinds != null)
+                {
+                    customData.AchievementCategoryKinds = GameCustomDataFile.CloneCategoryKindMap(categoryKinds);
+                }
+
                 customData.AchievementCategoryOrder = CopyCategoryOrder(categoryOrder);
                 customData.AchievementCategoryImageOverrides = CopyCategoryImageOverrides(categoryImageOverrides);
                 customData.GameSummaryCategory = GameCustomDataNormalizer.NormalizeGameSummaryCategory(gameSummaryCategory);
             },
             affectsSummaryData);
+            return rescoped;
         }
 
         /// <param name="affectsSummaryData">
@@ -651,6 +739,138 @@ namespace PlayniteAchievements.Services.Achievements
             });
         }
 
+        /// <summary>
+        /// Sets the category and tag overrides of the named achievements and keeps every other
+        /// achievement's as stored, for the library editor, which lists only some of a game's
+        /// rows. A null or empty map leaves that facet alone. True when the write moved an auto
+        /// capstone into or out of the default category.
+        /// </summary>
+        public bool PatchAchievementAssignments(
+            Guid gameId,
+            IReadOnlyDictionary<string, string> categoryOverrides,
+            IReadOnlyDictionary<string, string> tagOverrides)
+        {
+            if (gameId == Guid.Empty)
+            {
+                return false;
+            }
+
+            var rescoped = false;
+            _gameCustomDataStore.Update(
+                gameId,
+                customData =>
+                {
+                    if (categoryOverrides?.Count > 0)
+                    {
+                        var before = CloneOverrides(customData);
+                        GameCustomDataPatches.SetOverrideField(customData, categoryOverrides, (entry, value) => entry.Category = value);
+                        var after = customData.AchievementOverrides;
+                        var moved = AutoCapstoneScope.Rescope(
+                            customData.CustomAchievements,
+                            apiName => before.TryGetValue(apiName, out var entry) ? entry?.Category : null,
+                            apiName => after != null && after.TryGetValue(apiName, out var entry) ? entry?.Category : null);
+                        if (moved != null)
+                        {
+                            customData.CustomAchievements = moved;
+                            rescoped = true;
+                        }
+                    }
+
+                    GameCustomDataPatches.SetTagOverrides(customData, tagOverrides);
+                },
+                affectsSummaryData: false);
+            return rescoped;
+        }
+
+        /// <summary>
+        /// Adds the named achievements to the filter lists or takes them out, keeping every other
+        /// achievement's place, for the library editor. A null or empty map leaves that list alone.
+        /// </summary>
+        public void PatchAchievementFilters(
+            Guid gameId,
+            IReadOnlyDictionary<string, bool> filtered,
+            IReadOnlyDictionary<string, bool> summaryFiltered)
+        {
+            if (gameId == Guid.Empty)
+            {
+                return;
+            }
+
+            _gameCustomDataStore.Update(gameId, customData =>
+            {
+                if (filtered?.Count > 0)
+                {
+                    customData.FilteredAchievementApiNames =
+                        GameCustomDataPatches.SetMembership(customData.FilteredAchievementApiNames, filtered);
+                }
+
+                if (summaryFiltered?.Count > 0)
+                {
+                    customData.SummaryFilteredAchievementApiNames =
+                        GameCustomDataPatches.SetMembership(customData.SummaryFilteredAchievementApiNames, summaryFiltered);
+                }
+            });
+        }
+
+        /// <summary>
+        /// Sets the named achievements' icon overrides and keeps every other achievement's, for the
+        /// library editor. A null path removes that override.
+        /// </summary>
+        public void PatchIconOverrides(
+            Guid gameId,
+            IReadOnlyDictionary<string, string> unlockedIconOverrides,
+            IReadOnlyDictionary<string, string> lockedIconOverrides)
+        {
+            if (gameId == Guid.Empty)
+            {
+                return;
+            }
+
+            _gameCustomDataStore.Update(gameId, customData =>
+            {
+                GameCustomDataPatches.SetOverrideField(customData, unlockedIconOverrides, (entry, value) => entry.UnlockedIconPath = value);
+                GameCustomDataPatches.SetOverrideField(customData, lockedIconOverrides, (entry, value) => entry.LockedIconPath = value);
+            });
+        }
+
+        /// <summary>
+        /// Reverts the named achievements to the provider's values in one store update: drops
+        /// their override records, which carry their fields, category, tags, note and icons, and
+        /// takes them out of the filter lists and the goals. The library editor's revert; the
+        /// game's order and capstones are left as stored.
+        /// </summary>
+        public void RevertAchievements(Guid gameId, IEnumerable<string> achievementApiNames)
+        {
+            var removed = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in achievementApiNames ?? Array.Empty<string>())
+            {
+                var apiName = AchievementNoteHelper.NormalizeApiName(name);
+                if (!string.IsNullOrWhiteSpace(apiName))
+                {
+                    removed[apiName] = false;
+                }
+            }
+
+            if (gameId == Guid.Empty || removed.Count == 0)
+            {
+                return;
+            }
+
+            _gameCustomDataStore.Update(
+                gameId,
+                customData =>
+                {
+                    GameCustomDataPatches.RemoveOverrides(customData, removed.Keys);
+                    customData.FilteredAchievementApiNames =
+                        GameCustomDataPatches.SetMembership(customData.FilteredAchievementApiNames, removed);
+                    customData.SummaryFilteredAchievementApiNames =
+                        GameCustomDataPatches.SetMembership(customData.SummaryFilteredAchievementApiNames, removed);
+                    customData.GoalAchievementApiNames =
+                        GameCustomDataPatches.SetMembership(customData.GoalAchievementApiNames, removed);
+                },
+                affectsSummaryData: true);
+        }
+
         private static Dictionary<string, AchievementOverride> CloneOverrides(GameCustomDataFile customData)
         {
             var clone = new Dictionary<string, AchievementOverride>(StringComparer.OrdinalIgnoreCase);
@@ -684,22 +904,6 @@ namespace PlayniteAchievements.Services.Achievements
             }
 
             customData.AchievementOverrides = pruned.Count > 0 ? pruned : null;
-
-            // The legacy mirror maps are dropped, not left as they were.
-            //
-            // Normalization republishes them from this record, which is what makes the record
-            // authoritative - but it merges them INTO the record first, so that only holds for a
-            // value the record still carries. A value cleared here stayed in its mirror and the
-            // next save folded it straight back, which is why clearing an icon override never
-            // stuck: the write reported no entries and the old path reappeared on reload.
-            //
-            // Safe to drop because nothing writes a mirror on its own; the only other place that
-            // touches them rewrites their keys alongside the record during an ApiName migration.
-            customData.AchievementCategoryOverrides = null;
-            customData.AchievementCategoryTypeOverrides = null;
-            customData.AchievementNotes = null;
-            customData.AchievementUnlockedIconOverrides = null;
-            customData.AchievementLockedIconOverrides = null;
         }
 
         /// <summary>
@@ -811,6 +1015,79 @@ namespace PlayniteAchievements.Services.Achievements
         /// cleared on rows absent from <paramref name="values"/>, matching the replace semantics the
         /// legacy map writes had.
         /// </summary>
+        /// <summary>
+        /// Replaces every record's tag override from <paramref name="values"/>: "" (or only derived
+        /// keys) removes every tag, an ApiName absent from the map takes the provider's tags.
+        /// </summary>
+        private static void ReplaceTagOverrides(
+            GameCustomDataFile customData,
+            IReadOnlyDictionary<string, string> values)
+        {
+            var overrides = CloneOverrides(customData);
+            foreach (var entry in overrides.Values)
+            {
+                entry.Tags = null;
+                entry.ClearTags = false;
+            }
+
+            if (values != null)
+            {
+                foreach (var pair in values)
+                {
+                    var apiName = (pair.Key ?? string.Empty).Trim();
+                    if (string.IsNullOrWhiteSpace(apiName) || pair.Value == null)
+                    {
+                        continue;
+                    }
+
+                    if (!overrides.TryGetValue(apiName, out var entry) || entry == null)
+                    {
+                        entry = new AchievementOverride();
+                        overrides[apiName] = entry;
+                    }
+
+                    var tags = AchievementTagHelper.StripDerived(pair.Value);
+                    entry.Tags = tags;
+                    entry.ClearTags = tags == null;
+                }
+            }
+
+            StoreOverrides(customData, overrides);
+        }
+
+        /// <summary>
+        /// Sets the kind stored for <paramref name="categoryPath"/>: a kind,
+        /// <see cref="CategoryKindHelper.None"/> for none, or null to let the providers decide.
+        /// </summary>
+        public void SetCategoryKind(Guid gameId, string categoryPath, string kind)
+        {
+            var key = CategoryPathHelper.NormalizePath(categoryPath);
+            if (gameId == Guid.Empty || key == null)
+            {
+                return;
+            }
+
+            _gameCustomDataStore.Update(
+                gameId,
+                customData =>
+                {
+                    var kinds = GameCustomDataFile.CloneCategoryKindMap(customData.AchievementCategoryKinds) ??
+                        new Dictionary<string, string>(CategoryPathHelper.LabelComparer);
+                    var stored = CategoryKindHelper.NormalizeStored(kind);
+                    if (stored == null)
+                    {
+                        kinds.Remove(key);
+                    }
+                    else
+                    {
+                        kinds[key] = stored;
+                    }
+
+                    customData.AchievementCategoryKinds = kinds.Count > 0 ? kinds : null;
+                },
+                affectsSummaryData: false);
+        }
+
         private static void ReplaceOverrideField(
             GameCustomDataFile customData,
             IReadOnlyDictionary<string, string> values,
@@ -870,8 +1147,8 @@ namespace PlayniteAchievements.Services.Achievements
         /// </summary>
         /// <remarks>
         /// The per-achievement form costs a whole store write -- several deep clones of the
-        /// game's record, three normalizations, a serialize, a SQLite open and close, and for a
-        /// mirrored field a delete and re-insert of every override row. Applying a value across a
+        /// game's record, three normalizations, a serialize, and a SQLite open and close. Applying
+        /// a value across a
         /// selection by calling it in a loop paid all of that once per row. This batches the same
         /// edit into one write, matching the shape ClearCustomizations already uses.
         ///
@@ -905,25 +1182,16 @@ namespace PlayniteAchievements.Services.Achievements
                 return;
             }
 
-            // This flag gates two things: the summary memo, and the Overview's per-game delta. So
-            // it has to be true for any field a displayed row shows, not just the ones a summary
-            // aggregate sums -- otherwise the edit lands in the store and nothing on screen
-            // re-reads it, which is what left a hidden edit visible only inside the editor.
-            //
-            // Points and trophy type additionally move SQL-resolved aggregates, via the override
-            // mirror. The rest are applied in code over the rows, so they need the re-read but not
-            // the mirror. That includes the unlock time: summary rows show the overridden date, and
-            // the summary's unlock-date counts follow it (ApplyAchievementSummaryCustomization).
+            // This flag gates the Overview's per-game delta. So it has to be true for any field a
+            // displayed row shows, not just the ones a summary aggregate sums -- otherwise the
+            // edit lands in the store and nothing on screen re-reads it, which is what left a
+            // hidden edit visible only inside the editor.
             const bool affectsSummaryData = true;
-            var affectsOverrideMirror =
-                field == AchievementEditableField.Points ||
-                field == AchievementEditableField.TrophyType;
 
             _gameCustomDataStore.Update(
                 gameId,
                 customData => MutateOverrides(customData, targets, entry => ApplyFieldToEntry(entry, field, value)),
-                affectsSummaryData,
-                affectsOverrideMirror);
+                affectsSummaryData);
         }
 
         /// <summary>
@@ -975,19 +1243,6 @@ namespace PlayniteAchievements.Services.Achievements
                 return;
             }
 
-            // The flags are the union over the fields written, for the reasons the single-value
-            // overload documents: a mirrored field anywhere in the batch means the batch moves
-            // the mirror.
-            // Every editable field is displayed on summary rows, so any write affects the summary.
-            var affectsSummary = true;
-            var affectsMirror = false;
-            foreach (var write in resolved)
-            {
-                affectsMirror |=
-                    write.Field == AchievementEditableField.Points ||
-                    write.Field == AchievementEditableField.TrophyType;
-            }
-
             _gameCustomDataStore.Update(
                 gameId,
                 customData =>
@@ -1013,8 +1268,8 @@ namespace PlayniteAchievements.Services.Achievements
 
                     StoreOverrides(customData, overrides);
                 },
-                affectsSummary,
-                affectsMirror);
+                // Every editable field is displayed on summary rows.
+                affectsSummaryData: true);
         }
 
         private static void ApplyFieldToEntry(
@@ -1029,14 +1284,19 @@ namespace PlayniteAchievements.Services.Achievements
                         case AchievementEditableField.DisplayName:
                             entry.DisplayName = NormalizeText(value as string);
                             break;
+                        // An emptied description or a None trophy is an explicit clear, for the
+                        // same reason as the unlock timestamp below: a null alone falls back to
+                        // the provider's value.
                         case AchievementEditableField.Description:
                             entry.Description = NormalizeText(value as string);
+                            entry.ClearDescription = entry.Description == null;
                             break;
                         case AchievementEditableField.Points:
                             entry.Points = value as int?;
                             break;
                         case AchievementEditableField.TrophyType:
                             entry.TrophyType = NormalizeText(value as string);
+                            entry.ClearTrophyType = entry.TrophyType == null;
                             break;
                         case AchievementEditableField.UnlockTimeUtc:
                             // A null timestamp is an explicit clear, not "no customization":
@@ -1087,7 +1347,7 @@ namespace PlayniteAchievements.Services.Achievements
             Guid gameId,
             IEnumerable<string> achievementApiNames,
             IReadOnlyDictionary<string, string> categoryOverrides,
-            IReadOnlyDictionary<string, string> categoryTypeOverrides,
+            IReadOnlyDictionary<string, string> tagOverrides,
             IEnumerable<string> filteredAchievementApiNames,
             IEnumerable<string> summaryFilteredAchievementApiNames,
             IReadOnlyList<string> goalApiNames,
@@ -1111,8 +1371,6 @@ namespace PlayniteAchievements.Services.Achievements
 
             var normalizedGoals = AchievementOrderHelper.NormalizeApiNames(goalApiNames);
 
-            // A dropped record may have carried a points or trophy-type override, both of which
-            // the summary SQL resolves through the mirror, so the rebuild is warranted.
             _gameCustomDataStore.Update(
                 gameId,
                 customData =>
@@ -1129,7 +1387,7 @@ namespace PlayniteAchievements.Services.Achievements
                     }
 
                     ReplaceOverrideField(customData, categoryOverrides, (entry, value) => entry.Category = value);
-                    ReplaceOverrideField(customData, categoryTypeOverrides, (entry, value) => entry.CategoryType = value);
+                    ReplaceTagOverrides(customData, tagOverrides);
 
                     customData.FilteredAchievementApiNames = CopyApiNames(filteredAchievementApiNames);
                     customData.SummaryFilteredAchievementApiNames = CopyApiNames(summaryFilteredAchievementApiNames);
@@ -1237,10 +1495,17 @@ namespace PlayniteAchievements.Services.Achievements
         /// Replaces the achievements authored by the user and keeps every ApiName-keyed
         /// customization attached when an edited custom ID changes.
         /// </summary>
+        /// <param name="categoryFilings">
+        /// Categories to file authored achievements in, by ApiName, in the same store update. Filed
+        /// as authoring files them, so what an auto capstone stands for is left alone.
+        /// </param>
+        /// <param name="placeFirst">ApiNames to lead the achievement order, as authoring places them.</param>
         public void SetCustomAchievements(
             Guid gameId,
             IReadOnlyList<CustomAchievementDefinition> definitions,
-            IReadOnlyDictionary<string, string> renamedApiNames = null)
+            IReadOnlyDictionary<string, string> renamedApiNames = null,
+            IReadOnlyDictionary<string, string> categoryFilings = null,
+            IReadOnlyList<string> placeFirst = null)
         {
             if (gameId == Guid.Empty)
             {
@@ -1257,7 +1522,78 @@ namespace PlayniteAchievements.Services.Achievements
                 customData.CustomAchievements = definitions != null
                     ? definitions.Select(definition => definition?.Clone()).Where(definition => definition != null).ToList()
                     : null;
+
+                foreach (var filing in categoryFilings ?? new Dictionary<string, string>())
+                {
+                    FileInCategory(customData, filing.Key, filing.Value);
+                }
+
+                if (placeFirst != null && placeFirst.Count > 0)
+                {
+                    PlaceFirst(customData, placeFirst);
+                }
             });
+        }
+
+        /// <summary>
+        /// Replaces the stored authored achievement with the id of <paramref name="definition"/>,
+        /// keeping its place in the list and every other definition as stored; adds it at the end
+        /// when the game has none with that id. For an editor that holds only some of a game's
+        /// achievements, where <see cref="SetCustomAchievements"/> would drop the rest.
+        /// </summary>
+        public void UpsertCustomAchievement(Guid gameId, CustomAchievementDefinition definition)
+        {
+            var id = definition?.Id?.Trim();
+            if (gameId == Guid.Empty || string.IsNullOrWhiteSpace(id))
+            {
+                return;
+            }
+
+            _gameCustomDataStore.Update(gameId, customData =>
+            {
+                var definitions = customData.CustomAchievements ?? new List<CustomAchievementDefinition>();
+                var index = definitions.FindIndex(existing =>
+                    string.Equals(existing?.Id?.Trim(), id, StringComparison.OrdinalIgnoreCase));
+                if (index >= 0)
+                {
+                    definitions[index] = definition.Clone();
+                }
+                else
+                {
+                    definitions.Add(definition.Clone());
+                }
+
+                customData.CustomAchievements = definitions;
+            });
+        }
+
+        /// <summary>
+        /// Puts <paramref name="apiNames"/> at the head of the order. Everything else keeps its order
+        /// behind them: entries the order does not name follow those it does, in their own order.
+        /// </summary>
+        private static void PlaceFirst(GameCustomDataFile customData, IEnumerable<string> apiNames)
+        {
+            customData.AchievementOrder = AchievementOrderHelper.NormalizeApiNames(
+                apiNames.Concat(customData.AchievementOrder ?? new List<string>()));
+        }
+
+        private static void FileInCategory(GameCustomDataFile customData, string apiName, string category)
+        {
+            var normalizedCategory = AchievementCategoryHelper.NormalizeCategory(category);
+            if (string.IsNullOrWhiteSpace(apiName) || string.IsNullOrWhiteSpace(normalizedCategory))
+            {
+                return;
+            }
+
+            var overrides = CloneOverrides(customData);
+            if (!overrides.TryGetValue(apiName, out var entry) || entry == null)
+            {
+                entry = new AchievementOverride();
+                overrides[apiName] = entry;
+            }
+
+            entry.Category = normalizedCategory;
+            StoreOverrides(customData, overrides);
         }
 
         /// <summary>
@@ -1278,33 +1614,11 @@ namespace PlayniteAchievements.Services.Achievements
             {
                 _gameCustomDataStore.Update(gameId, customData =>
                 {
-                    var merged = (customData.CustomAchievements ?? new List<CustomAchievementDefinition>())
-                        .Where(definition => definition != null)
-                        .ToList();
-                    foreach (var definition in imported.Where(definition => definition != null))
-                    {
-                        var id = CustomAchievementProjectionService.NormalizeId(definition.Id);
-                        var index = string.IsNullOrWhiteSpace(id)
-                            ? -1
-                            : merged.FindIndex(existing => string.Equals(
-                                CustomAchievementProjectionService.NormalizeId(existing.Id),
-                                id,
-                                StringComparison.OrdinalIgnoreCase));
-                        if (index >= 0)
-                        {
-                            var replacement = definition.Clone();
-                            PortablePersonalState.CarryLocal(merged[index], replacement);
-                            merged[index] = replacement;
-                            updatedCount++;
-                        }
-                        else
-                        {
-                            merged.Add(definition.Clone());
-                            addedCount++;
-                        }
-                    }
-
-                    customData.CustomAchievements = merged;
+                    customData.CustomAchievements = CustomAchievementProjectionService.MergeDefinitionsById(
+                        customData.CustomAchievements,
+                        imported,
+                        out addedCount,
+                        out updatedCount);
                 });
             }
 
@@ -1342,29 +1656,16 @@ namespace PlayniteAchievements.Services.Achievements
                 customData.CustomAchievements = definitions;
 
                 // Placed first, so the capstone leads the list, and its category's group when it
-                // stands for one. Everything else keeps its order behind it: entries the order
-                // does not name follow those it does, in their own order.
+                // stands for one.
                 var apiName = CustomAchievementProjectionService.BuildApiName(definition.Id);
-                customData.AchievementOrder = AchievementOrderHelper.NormalizeApiNames(
-                    new[] { apiName }.Concat(customData.AchievementOrder ?? new List<string>()));
+                PlaceFirst(customData, new[] { apiName });
 
-                var normalizedCategory = AchievementCategoryTypeHelper.NormalizeCategory(category);
-                if (!string.IsNullOrWhiteSpace(normalizedCategory))
-                {
-                    var overrides = CloneOverrides(customData);
-                    if (!overrides.TryGetValue(apiName, out var entry) || entry == null)
-                    {
-                        entry = new AchievementOverride();
-                        overrides[apiName] = entry;
-                    }
-
-                    entry.Category = normalizedCategory;
-                    StoreOverrides(customData, overrides);
-                }
+                FileInCategory(customData, apiName, category);
 
                 customData.AutoCapstoneGenerated = true;
             });
         }
+
 
         /// <summary>
         /// Removes a game's auto capstones and clears its generation marker, so generation handles
@@ -1432,8 +1733,7 @@ namespace PlayniteAchievements.Services.Achievements
             _gameCustomDataStore.Update(
                 gameId,
                 customData => customData.AutoCapstoneGenerated = true,
-                affectsSummaryData: false,
-                affectsOverrideMirror: false);
+                affectsSummaryData: false);
         }
 
         public void SetSeparateLockedIconOverride(Guid gameId, bool enabled)
@@ -1492,19 +1792,6 @@ namespace PlayniteAchievements.Services.Achievements
             });
         }
 
-        public void SetExophaseEnrichmentSlugOverride(Guid gameId, string slug)
-        {
-            if (gameId == Guid.Empty)
-            {
-                return;
-            }
-
-            _gameCustomDataStore.Update(gameId, customData =>
-            {
-                customData.ExophaseEnrichmentSlugOverride = string.IsNullOrWhiteSpace(slug) ? null : slug.Trim();
-            });
-        }
-
         public void SetExcludedByUser(Guid playniteGameId, bool excluded, bool clearCachedDataWhenExcluding)
         {
             if (playniteGameId == Guid.Empty)
@@ -1535,6 +1822,7 @@ namespace PlayniteAchievements.Services.Achievements
             _gameCustomDataStore.Update(playniteGameId, customData =>
             {
                 customData.ExcludedFromSummaries = excluded ? true : (bool?)null;
+                RuleReconciler.RecordUserWrite(customData, RuleFields.ExcludedFromSummaries);
             });
         }
 
@@ -1775,6 +2063,120 @@ namespace PlayniteAchievements.Services.Achievements
             return ManualUnlockWriteResult.Manual;
         }
 
+        /// <summary>
+        /// Records a running game's observed unlocks and progress on the achievements the user
+        /// owns, in at most one store write per kind: custom achievements on their definitions,
+        /// linked-definition achievements in the manual link. Never locks anything; a file that
+        /// locks an achievement is reconciled by the next full read. Returns the API names that
+        /// became unlocked.
+        /// </summary>
+        internal IReadOnlyList<string> ApplyUserOwnedObservations(
+            Guid playniteGameId,
+            IReadOnlyList<AchievementProgressObservation> observations)
+        {
+            var newlyUnlocked = new List<string>();
+            if (playniteGameId == Guid.Empty || observations == null || observations.Count == 0 ||
+                !_gameCustomDataStore.TryLoad(playniteGameId, out var probe) || probe == null)
+            {
+                return newlyUnlocked;
+            }
+
+            var byApiName = new Dictionary<string, AchievementProgressObservation>(StringComparer.OrdinalIgnoreCase);
+            foreach (var observation in observations)
+            {
+                var apiName = AchievementNoteHelper.NormalizeApiName(observation?.ApiName);
+                if (!string.IsNullOrWhiteSpace(apiName))
+                {
+                    byApiName[apiName] = observation;
+                }
+            }
+
+            var now = DateTime.UtcNow;
+            if (probe.CustomAchievements != null &&
+                byApiName.Keys.Any(CustomAchievementProjectionService.IsCustomApiName))
+            {
+                var changed = false;
+                var updated = new List<CustomAchievementDefinition>();
+                foreach (var definition in probe.CustomAchievements)
+                {
+                    var clone = definition?.Clone();
+                    if (clone == null)
+                    {
+                        continue;
+                    }
+
+                    var apiName = CustomAchievementProjectionService.BuildApiName(clone.Id);
+                    if (apiName != null && byApiName.TryGetValue(apiName, out var observation))
+                    {
+                        if (observation.Unlocked && !clone.Unlocked)
+                        {
+                            clone.Unlocked = true;
+                            clone.UnlockTimeUtc = observation.UnlockTimeUtc ?? now;
+                            newlyUnlocked.Add(apiName);
+                            changed = true;
+                        }
+
+                        if (observation.ProgressNum.HasValue && (!clone.ProgressNum.HasValue || observation.ProgressNum.Value > clone.ProgressNum.Value))
+                        {
+                            clone.ProgressNum = observation.ProgressNum;
+                            changed = true;
+                        }
+
+                        if (observation.ProgressDenom.HasValue && clone.ProgressDenom != observation.ProgressDenom)
+                        {
+                            clone.ProgressDenom = observation.ProgressDenom;
+                            changed = true;
+                        }
+                    }
+
+                    updated.Add(clone);
+                }
+
+                if (changed)
+                {
+                    SetCustomAchievements(playniteGameId, updated);
+                }
+            }
+
+            if (probe.ManualLink != null)
+            {
+                var states = probe.ManualLink.UnlockStates ?? new Dictionary<string, bool>();
+                var toUnlock = byApiName
+                    .Where(pair => !CustomAchievementProjectionService.IsCustomApiName(pair.Key) &&
+                                   pair.Value.Unlocked &&
+                                   !(states.TryGetValue(pair.Key, out var already) && already))
+                    .ToList();
+                if (toUnlock.Count > 0)
+                {
+                    _gameCustomDataStore.Update(
+                        playniteGameId,
+                        customData =>
+                        {
+                            if (customData.ManualLink == null)
+                            {
+                                return;
+                            }
+
+                            customData.ManualLink.UnlockStates ??= new Dictionary<string, bool>();
+                            customData.ManualLink.UnlockTimes ??= new Dictionary<string, DateTime?>();
+                            foreach (var pair in toUnlock)
+                            {
+                                customData.ManualLink.UnlockStates[pair.Key] = true;
+                                customData.ManualLink.UnlockTimes[pair.Key] = pair.Value.UnlockTimeUtc ?? now;
+                            }
+
+                            customData.ManualLink.LastModifiedUtc = now;
+                        },
+                        // The caller writes the same unlocks to the cache, which raises its own
+                        // invalidation, as TryUnlockUserOwnedAchievement does.
+                        affectsSummaryData: false);
+                    newlyUnlocked.AddRange(toUnlock.Select(pair => pair.Key));
+                }
+            }
+
+            return newlyUnlocked;
+        }
+
         private bool RemoveManualTrackingLink(Guid playniteGameId, string gameName)
         {
             var removedFromStore = false;
@@ -1820,23 +2222,8 @@ namespace PlayniteAchievements.Services.Achievements
             _gameCustomDataStore.Update(playniteGameId, customData =>
             {
                 customData.ExcludedFromRefreshes = excluded ? true : (bool?)null;
+                RuleReconciler.RecordUserWrite(customData, RuleFields.ExcludedFromRefreshes);
             });
-        }
-
-        private static Dictionary<string, string> CopyStringOverrides(IReadOnlyDictionary<string, string> values)
-        {
-            if (values == null)
-            {
-                return null;
-            }
-
-            var copy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var pair in values)
-            {
-                copy[pair.Key] = pair.Value;
-            }
-
-            return copy;
         }
 
         private static List<string> CopyApiNames(IEnumerable<string> values)
@@ -1870,10 +2257,10 @@ namespace PlayniteAchievements.Services.Achievements
             }
 
             var result = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(CategoryPathHelper.LabelComparer);
             foreach (var value in values)
             {
-                var normalized = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(value);
+                var normalized = AchievementCategoryHelper.NormalizeCategoryOrDefault(value);
                 if (string.IsNullOrWhiteSpace(normalized) || !seen.Add(normalized))
                 {
                     continue;
@@ -1907,13 +2294,6 @@ namespace PlayniteAchievements.Services.Achievements
             customData.FilteredAchievementApiNames = MigrateApiNameList(customData.FilteredAchievementApiNames, renamedApiNames);
             customData.SummaryFilteredAchievementApiNames = MigrateApiNameList(customData.SummaryFilteredAchievementApiNames, renamedApiNames);
             customData.GoalAchievementApiNames = MigrateApiNameList(customData.GoalAchievementApiNames, renamedApiNames);
-            customData.AchievementCategoryOverrides = MigrateApiNameMap(customData.AchievementCategoryOverrides, renamedApiNames);
-            customData.AchievementCategoryTypeOverrides = MigrateApiNameMap(customData.AchievementCategoryTypeOverrides, renamedApiNames);
-            customData.AchievementUnlockedIconOverrides = MigrateApiNameMap(customData.AchievementUnlockedIconOverrides, renamedApiNames);
-            customData.AchievementLockedIconOverrides = MigrateApiNameMap(customData.AchievementLockedIconOverrides, renamedApiNames);
-            customData.AchievementNotes = MigrateApiNameMap(customData.AchievementNotes, renamedApiNames);
-            // The record is authoritative, so its keys must follow the rename or the customization
-            // is orphaned and normalization republishes the old keys into the mirror maps.
             customData.AchievementOverrides = MigrateApiNameMap(customData.AchievementOverrides, renamedApiNames);
         }
 
@@ -1986,10 +2366,10 @@ namespace PlayniteAchievements.Services.Achievements
                 return null;
             }
 
-            var copy = new Dictionary<string, CategoryImageOverrideData>(StringComparer.OrdinalIgnoreCase);
+            var copy = new Dictionary<string, CategoryImageOverrideData>(CategoryPathHelper.LabelComparer);
             foreach (var pair in values)
             {
-                var key = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(pair.Key);
+                var key = AchievementCategoryHelper.NormalizeCategoryOrDefault(pair.Key);
                 var art = NormalizeText(pair.Value?.Art);
                 if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(art))
                 {

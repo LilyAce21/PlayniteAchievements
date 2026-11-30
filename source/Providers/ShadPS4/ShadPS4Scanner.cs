@@ -28,6 +28,10 @@ namespace PlayniteAchievements.Providers.ShadPS4
         private readonly IPlayniteAPI _playniteApi;
         private readonly string _pluginUserDataPath;
 
+        // Each parsed game's trophy-set title, held from parse until its rarity enrichment.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, string> _trophySetTitles =
+            new System.Collections.Concurrent.ConcurrentDictionary<Guid, string>();
+
         // PS4's RTC epoch is January 1, 2008 00:00:00 UTC
         private static readonly DateTime Ps4Epoch = new DateTime(2008, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         private const long UnixTimestampMaxReasonableSeconds = 4102444800; // 2100-01-01 00:00:00 UTC
@@ -84,59 +88,54 @@ namespace PlayniteAchievements.Providers.ShadPS4
             if (hasNewData)
                 _logger?.Info($"[ShadPS4] Found {npCommIdCache.Count} titles in new AppData format.");
 
-            var rarityEnricher = await CreateRarityEnricherAsync(cancel).ConfigureAwait(false);
+            return await ProviderRefreshExecutor.RunProviderGamesAsync(
+                gamesToRefresh,
+                onGameStarting,
+                async (game, token) =>
+                {
+                    var data = await FetchGameDataAsync(game, titleCache, npCommIdCache, token).ConfigureAwait(false);
+                    SetMetadataHints(game, data);
+                    return new ProviderRefreshExecutor.ProviderGameResult { Data = data };
+                },
+                onGameCompleted,
+                isAuthRequiredException: _ => false,
+                onGameError: (game, ex, consecutiveErrors) =>
+                    _logger?.Error(ex, $"[ShadPS4] Error processing game '{game?.Name}'"),
+                delayBetweenGamesAsync: null,
+                delayAfterErrorAsync: null,
+                cancel).ConfigureAwait(false);
+        }
 
-            try
+        /// <summary>
+        /// The trophy set's title, searched before the Playnite name, and the region of the
+        /// installed release, for the metadata sources that find the game's page.
+        /// </summary>
+        private void SetMetadataHints(Game game, GameAchievementData data)
+        {
+            string trophySetTitle = null;
+            if (game != null)
             {
-                return await ProviderRefreshExecutor.RunProviderGamesAsync(
-                    gamesToRefresh,
-                    onGameStarting,
-                    async (game, token) =>
-                    {
-                        var data = await FetchGameDataAsync(game, titleCache, npCommIdCache, token).ConfigureAwait(false);
-                        await EnrichRarityAsync(game, data, rarityEnricher, token).ConfigureAwait(false);
-                        return new ProviderRefreshExecutor.ProviderGameResult { Data = data };
-                    },
-                    onGameCompleted,
-                    isAuthRequiredException: _ => false,
-                    onGameError: (game, ex, consecutiveErrors) =>
-                        _logger?.Error(ex, $"[ShadPS4] Error processing game '{game?.Name}'"),
-                    delayBetweenGamesAsync: null,
-                    delayAfterErrorAsync: null,
-                    cancel).ConfigureAwait(false);
+                _trophySetTitles.TryRemove(game.Id, out trophySetTitle);
             }
-            finally
+
+            if (data != null)
             {
-                rarityEnricher?.Dispose();
+                data.MetadataHints = new MetadataHints
+                {
+                    SearchName = trophySetTitle,
+                    RegionHint = _provider?.ResolveRegionHintForGame(game)
+                };
             }
         }
 
-        private async Task<ExophaseMetadataEnricher> CreateRarityEnricherAsync(CancellationToken cancel)
+        /// <summary>
+        /// The trophy set's base-language title from a TROP.XML-style document's root
+        /// &lt;title-name&gt;, or null when absent.
+        /// </summary>
+        internal static string ReadTrophySetTitle(XDocument document)
         {
-            if (_providerSettings?.UseExophaseForRarity != true)
-            {
-                return null;
-            }
-
-            var enricher = new ExophaseMetadataEnricher(_playniteApi, _logger, _settings, _pluginUserDataPath);
-            await enricher.InitializeAsync(cancel).ConfigureAwait(false);
-            return enricher;
-        }
-
-        private async Task EnrichRarityAsync(
-            Game game,
-            GameAchievementData data,
-            ExophaseMetadataEnricher rarityEnricher,
-            CancellationToken cancel)
-        {
-            if (rarityEnricher == null || data?.Achievements == null || data.Achievements.Count == 0)
-            {
-                return;
-            }
-
-            await rarityEnricher
-                .EnrichAsync(game, data.Achievements, "ps4", "PSN", cancel, regionHint: _provider?.ResolveRegionHintForGame(game))
-                .ConfigureAwait(false);
+            var title = document?.Root?.Element("title-name")?.Value?.Trim();
+            return string.IsNullOrWhiteSpace(title) ? null : title;
         }
 
         private async Task<Dictionary<string, string>> BuildTitleIdCacheAsync(CancellationToken cancel)
@@ -183,81 +182,194 @@ namespace PlayniteAchievements.Providers.ShadPS4
             Dictionary<string, string> npCommIdCache,
             CancellationToken cancel)
         {
+            // A null result means "trophy data not located"; the refresh pipeline skips
+            // persistence for null results so previously cached achievements are preserved.
+            if (TryResolveTrophyXml(game, titleCache, npCommIdCache, out var xmlPath, out var format, out var npcommid))
+            {
+                return ParseTrophyXml(game, xmlPath, format, npcommid, cancel);
+            }
+
+            LogUnmatchedGame(game, npCommIdCache);
+            return Task.FromResult<GameAchievementData>(null);
+        }
+
+        /// <summary>
+        /// One line naming what each lookup step found for a game with no trophy data.
+        /// </summary>
+        private void LogUnmatchedGame(Game game, Dictionary<string, string> npCommIdCache)
+        {
+            if (_logger == null || game == null)
+            {
+                return;
+            }
+
+            string npcommid = null;
+            string npbindSource = null;
+            if (_provider != null && _provider.TryReadNpbind(game, out var npbind, out npbindSource))
+            {
+                npcommid = ShadPS4DataProvider.ExtractNpCommIdFromNpbind(npbind);
+            }
+
+            GameCustomDataLookup.TryGetShadPS4MatchIdOverride(game.Id, out var overrideMatchId);
+            var hasPerUserFile = npcommid != null && npCommIdCache != null && npCommIdCache.ContainsKey(npcommid);
+            _logger.Info(
+                $"[ShadPS4] No trophy data for '{game.Name}': " +
+                $"npcommid={npcommid ?? "none"} (npbind {npbindSource ?? "not found"}, per-user file {(hasPerUserFile ? "found" : "missing")}), " +
+                $"titleId={ExtractTitleIdFromGame(game) ?? "none"}, override={overrideMatchId ?? "none"}.");
+        }
+
+        /// <summary>
+        /// The game's trophy XML: a match id override first, then the new format's npcommid
+        /// from npbind.dat, then the old format's title id lookup.
+        /// </summary>
+        private bool TryResolveTrophyXml(
+            Game game,
+            Dictionary<string, string> titleCache,
+            Dictionary<string, string> npCommIdCache,
+            out string xmlPath,
+            out TrophyFormat format,
+            out string npcommid)
+        {
+            xmlPath = null;
+            format = TrophyFormat.Old;
+            npcommid = null;
+
             if (game == null)
-                return Task.FromResult<GameAchievementData>(null);
+                return false;
 
             if (GameCustomDataLookup.TryGetShadPS4MatchIdOverride(game.Id, out var overrideMatchId))
             {
-                return ResolveOverrideGameData(game, overrideMatchId, titleCache, npCommIdCache, cancel);
+                if (TryResolveOverrideTrophyXml(overrideMatchId, titleCache, npCommIdCache, out xmlPath, out format, out npcommid))
+                {
+                    return true;
+                }
+
+                // Title ids only key the legacy layout; on a miss the game resolves as if no
+                // override were set.
+                if (ShadPS4MatchIdHelper.GetKind(overrideMatchId) != ShadPS4MatchIdKind.TitleId)
+                {
+                    return false;
+                }
             }
 
             if ((titleCache?.Count ?? 0) <= 0 && (npCommIdCache?.Count ?? 0) <= 0)
             {
-                return Task.FromResult<GameAchievementData>(null);
+                return false;
             }
 
             // Try new format: resolve npcommid from npbind.dat
             if (npCommIdCache?.Count > 0)
             {
-                var npcommid = _provider?.ResolveNpCommIdForGame(game);
-                if (!string.IsNullOrWhiteSpace(npcommid) &&
-                    npCommIdCache.TryGetValue(npcommid, out var perUserXmlPath))
+                var resolvedNpCommId = _provider?.ResolveNpCommIdForGame(game);
+                if (!string.IsNullOrWhiteSpace(resolvedNpCommId) &&
+                    npCommIdCache.TryGetValue(resolvedNpCommId, out var perUserXmlPath))
                 {
-                    return ParseTrophyXml(game, perUserXmlPath, TrophyFormat.New, npcommid, cancel);
+                    xmlPath = perUserXmlPath;
+                    format = TrophyFormat.New;
+                    npcommid = resolvedNpCommId;
+                    return true;
                 }
             }
 
             // Fall back to old format: title ID lookup.
-            // A null result means "trophy data not located"; the refresh pipeline skips
-            // persistence for null results so previously cached achievements are preserved.
             var titleId = ExtractTitleIdFromGame(game);
             if (string.IsNullOrWhiteSpace(titleId) || titleCache == null ||
                 !titleCache.TryGetValue(titleId, out var trophyDataPath))
             {
-                return Task.FromResult<GameAchievementData>(null);
+                return false;
             }
 
-            var xmlPath = Path.Combine(trophyDataPath, "trophyfiles", "trophy00", "Xml", "TROP.XML");
-            if (!File.Exists(xmlPath))
-                return Task.FromResult<GameAchievementData>(null);
-
-            return ParseTrophyXml(game, xmlPath, TrophyFormat.Old, null, cancel);
+            xmlPath = Path.Combine(trophyDataPath, "trophyfiles", "trophy00", "Xml", "TROP.XML");
+            return File.Exists(xmlPath);
         }
 
-        private Task<GameAchievementData> ResolveOverrideGameData(
-            Game game,
+        private static bool TryResolveOverrideTrophyXml(
             string overrideMatchId,
             Dictionary<string, string> titleCache,
             Dictionary<string, string> npCommIdCache,
-            CancellationToken cancel)
+            out string xmlPath,
+            out TrophyFormat format,
+            out string npcommid)
         {
+            xmlPath = null;
+            format = TrophyFormat.Old;
+            npcommid = null;
+
             switch (ShadPS4MatchIdHelper.GetKind(overrideMatchId))
             {
                 case ShadPS4MatchIdKind.NpCommId:
                     if (npCommIdCache != null &&
                         npCommIdCache.TryGetValue(overrideMatchId, out var perUserXmlPath))
                     {
-                        return ParseTrophyXml(game, perUserXmlPath, TrophyFormat.New, overrideMatchId, cancel);
+                        xmlPath = perUserXmlPath;
+                        format = TrophyFormat.New;
+                        npcommid = overrideMatchId;
+                        return true;
                     }
 
-                    return Task.FromResult<GameAchievementData>(null);
+                    return false;
 
                 case ShadPS4MatchIdKind.TitleId:
                     if (titleCache != null &&
                         titleCache.TryGetValue(overrideMatchId, out var trophyDataPath))
                     {
-                        var xmlPath = Path.Combine(trophyDataPath, "trophyfiles", "trophy00", "Xml", "TROP.XML");
-                        if (File.Exists(xmlPath))
-                        {
-                            return ParseTrophyXml(game, xmlPath, TrophyFormat.Old, null, cancel);
-                        }
+                        xmlPath = Path.Combine(trophyDataPath, "trophyfiles", "trophy00", "Xml", "TROP.XML");
+                        return File.Exists(xmlPath);
                     }
 
-                    return Task.FromResult<GameAchievementData>(null);
+                    return false;
 
                 default:
-                    return Task.FromResult<GameAchievementData>(null);
+                    return false;
             }
+        }
+
+        /// <summary>
+        /// The game's trophies with text from the English TROP_01.XML beside its trophy XML,
+        /// keyed by the same trophy ids as a refresh. Null when the trophy XML cannot be
+        /// resolved or TROP_01.XML is absent; the language-neutral TROP.XML is never used.
+        /// </summary>
+        internal IList<AchievementDetail> ReadEnglishTitles(Game game, CancellationToken cancel)
+        {
+            var titleCache = _provider?.GetOrBuildTitleCache();
+            var npCommIdCache = _provider?.GetOrBuildNpCommIdCache();
+            if (!TryResolveTrophyXml(game, titleCache, npCommIdCache, out var xmlPath, out var format, out var npcommid))
+            {
+                return null;
+            }
+
+            var doc = TryLoadXmlDocument(xmlPath, cancel);
+            string englishXmlFolder;
+            if (format == TrophyFormat.New)
+            {
+                TryLoadSharedMetadataDocument(npcommid, xmlPath, cancel, out englishXmlFolder);
+            }
+            else
+            {
+                englishXmlFolder = Path.GetDirectoryName(xmlPath);
+            }
+
+            var englishDoc = TryLoadLocalizedDocument(englishXmlFolder, "en", cancel);
+            if (doc == null || englishDoc == null)
+            {
+                return null;
+            }
+
+            var englishById = BuildTrophyElementDictionary(englishDoc);
+            var rows = new List<AchievementDetail>();
+            foreach (var trophyElement in doc.Descendants("trophy"))
+            {
+                var trophyId = trophyElement.Attribute("id")?.Value;
+                englishById.TryGetValue(NormalizeTrophyIdKey(trophyId) ?? string.Empty, out var englishElement);
+                rows.Add(new AchievementDetail
+                {
+                    ApiName = trophyId,
+                    DisplayName = GetLocalizedElement(englishElement, "name", "en")?.Trim(),
+                    Description = GetLocalizedElement(englishElement, "detail", "en")?.Trim()
+                });
+            }
+
+            return rows;
         }
 
         /// <summary>
@@ -299,6 +411,13 @@ namespace PlayniteAchievements.Providers.ShadPS4
 
                 var localizedDoc = TryLoadLocalizedDocument(localizedXmlFolder, ps4Locale, cancel);
 
+                // Base-language title (the localized TROP_XX.XML would give a translated one).
+                var trophySetTitle = ReadTrophySetTitle(metadataDoc) ?? ReadTrophySetTitle(doc);
+                if (game != null && trophySetTitle != null)
+                {
+                    _trophySetTitles[game.Id] = trophySetTitle;
+                }
+
                 var metadataById = BuildTrophyElementDictionary(metadataDoc);
                 var localizedById = BuildTrophyElementDictionary(localizedDoc);
                 var groupNamesById = BuildGroupNamesDictionary(doc, ps4Locale);
@@ -306,7 +425,7 @@ namespace PlayniteAchievements.Providers.ShadPS4
                 var localizedGroupNamesById = BuildGroupNamesDictionary(localizedDoc, ps4Locale);
 
                 // Category label -> trophy group id, first group to use a label wins.
-                var groupIdsByLabel = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var groupIdsByLabel = new Dictionary<string, string>(CategoryPathHelper.LabelComparer);
 
                 foreach (var trophyElement in doc.Descendants("trophy"))
                 {
@@ -395,7 +514,7 @@ namespace PlayniteAchievements.Providers.ShadPS4
                         Rarity = GetRarityFromTrophyType(trophyTypeNormalized),
                         TrophyType = trophyTypeNormalized,
                         IsCapstone = trophyType?.ToUpperInvariant() == "P",
-                        CategoryType = MapGroupIdToCategoryType(groupId),
+                        CategoryKind = MapGroupIdToCategoryKind(groupId),
                         Category = string.IsNullOrWhiteSpace(groupName) ? null : groupName.Trim()
                     });
                 }
@@ -408,6 +527,7 @@ namespace PlayniteAchievements.Providers.ShadPS4
                 return Task.FromResult(new GameAchievementData
                 {
                     ProviderKey = "ShadPS4",
+                    RaritySource = RaritySource.Tier,
                     LibrarySourceName = game?.Source?.Name,
                     GameName = game?.Name,
                     PlayniteGameId = game?.Id,
@@ -763,8 +883,8 @@ namespace PlayniteAchievements.Providers.ShadPS4
             var gameIdText = game.Id.ToString("D");
             foreach (var entry in groupIdsByLabel)
             {
-                var label = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(entry.Key);
-                if (string.Equals(label, AchievementCategoryTypeHelper.DefaultCategoryLabel, StringComparison.OrdinalIgnoreCase))
+                var label = AchievementCategoryHelper.NormalizeCategoryOrDefault(entry.Key);
+                if (string.Equals(label, AchievementCategoryHelper.DefaultCategoryLabel, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -786,7 +906,7 @@ namespace PlayniteAchievements.Providers.ShadPS4
 
         private static string GetTrophyGroupIconPath(string iconsFolder, string groupId)
         {
-            var fileName = string.Equals(MapGroupIdToCategoryType(groupId), "Base", StringComparison.Ordinal)
+            var fileName = string.Equals(MapGroupIdToCategoryKind(groupId), "Base", StringComparison.Ordinal)
                 ? "ICON0.PNG"
                 : int.TryParse(groupId?.Trim(), out var number) && number > 0
                     ? $"GR{number:D3}.PNG"
@@ -831,7 +951,7 @@ namespace PlayniteAchievements.Providers.ShadPS4
             }
         }
 
-        private static string MapGroupIdToCategoryType(string groupId)
+        private static string MapGroupIdToCategoryKind(string groupId)
         {
             var n = (groupId ?? string.Empty).Trim();
             return string.IsNullOrWhiteSpace(n) ||
@@ -848,6 +968,11 @@ namespace PlayniteAchievements.Providers.ShadPS4
 
         private string ExtractTitleIdFromGame(Game game)
         {
+            if (_provider != null)
+            {
+                return _provider.ExtractTitleIdFromGame(game);
+            }
+
             var installDir = ExpandGamePath(game, game?.InstallDirectory);
 
             // Uninstalled EmuLibrary games carry no install directory; recover the

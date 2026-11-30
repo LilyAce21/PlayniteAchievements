@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
@@ -13,6 +14,7 @@ using PlayniteAchievements.Services;
 using PlayniteAchievements.Services.Achievements;
 using PlayniteAchievements.Services.GameCustomData;
 using PlayniteAchievements.Services.Images;
+using PlayniteAchievements.ViewModels.Tags;
 using Playnite.SDK;
 
 using ObservableObject = PlayniteAchievements.Common.ObservableObject;
@@ -36,7 +38,7 @@ namespace PlayniteAchievements.ViewModels.Items
 
             public bool ShowLockedIcon { get; set; }
 
-            // These six default to "reveal", matching their persisted defaults, so a
+            // These eight default to "reveal", matching their persisted defaults, so a
             // default-constructed snapshot never masks a field that the settings leave visible.
             public bool ShowLockedTitle { get; set; } = true;
 
@@ -49,6 +51,10 @@ namespace PlayniteAchievements.ViewModels.Items
             public bool ShowLockedTrophy { get; set; } = true;
 
             public bool ShowLockedPoints { get; set; } = true;
+
+            public bool ShowHiddenRarity { get; set; } = true;
+
+            public bool ShowLockedRarity { get; set; } = true;
 
             public bool UseSeparateLockedIconsWhenAvailable { get; set; }
 
@@ -81,6 +87,8 @@ namespace PlayniteAchievements.ViewModels.Items
                     ShowHiddenPoints = ShowHiddenPoints,
                     ShowLockedTrophy = ShowLockedTrophy,
                     ShowLockedPoints = ShowLockedPoints,
+                    ShowHiddenRarity = ShowHiddenRarity,
+                    ShowLockedRarity = ShowLockedRarity,
                     UseSeparateLockedIconsWhenAvailable = useSeparateLockedIcons,
                     ShowRarityBar = ShowRarityBar,
                     ShowFriendSpoilers = ShowFriendSpoilers
@@ -107,7 +115,8 @@ namespace PlayniteAchievements.ViewModels.Items
         private string _friendAvatarPath;
         private bool _friendIsFavorite;
         private int? _pointsValue;
-        private string _categoryType;
+        private string _tags;
+        private string _categoryKind;
         private string _categoryLabel;
         private string _gameIconPath;
         private string _gameCoverPath;
@@ -136,7 +145,18 @@ namespace PlayniteAchievements.ViewModels.Items
 
         public string SortingName { get => _sortingName; set => SetValue(ref _sortingName, value); }
 
-        public Guid? PlayniteGameId { get => _playniteGameId; set => SetValue(ref _playniteGameId, value); }
+        // Tag names and colors resolve per game, so a row reused for another game re-reads them.
+        public Guid? PlayniteGameId
+        {
+            get => _playniteGameId;
+            set
+            {
+                if (SetValueAndReturn(ref _playniteGameId, value))
+                {
+                    NotifyTagsChanged();
+                }
+            }
+        }
 
         public string ProviderKey
         {
@@ -226,6 +246,18 @@ namespace PlayniteAchievements.ViewModels.Items
             set => SetValue(ref _friendIsFavorite, value);
         }
 
+        private bool _isPlaceholder;
+
+        /// <summary>
+        /// Stands in for a row a paged list has not loaded yet; the cell style draws a shape in
+        /// each cell. Cleared when the row's read fills it in place.
+        /// </summary>
+        public bool IsPlaceholder
+        {
+            get => _isPlaceholder;
+            set => SetValue(ref _isPlaceholder, value);
+        }
+
         // --- Friend comparison (session-only; set by the hosting view model when a
         //     compare friend is selected, cleared when the selection changes) ---
 
@@ -236,6 +268,23 @@ namespace PlayniteAchievements.ViewModels.Items
         private string _comparisonOwnerAvatarPath;
         private DateTime? _comparisonUnlockTimeUtc;
         private bool _comparisonUnlocked;
+        private bool _comparisonApplicable;
+
+        // Whether the compare side has data for this row's game. False renders "N/A" beside
+        // their avatar instead of an unlock date or Locked.
+        [DontSerialize]
+        [IgnoreDataMember]
+        public bool ComparisonApplicable
+        {
+            get => _comparisonApplicable;
+            private set
+            {
+                if (SetValueAndReturn(ref _comparisonApplicable, value))
+                {
+                    OnPropertyChanged(nameof(ComparisonToolTip));
+                }
+            }
+        }
 
         [DontSerialize]
         [IgnoreDataMember]
@@ -269,8 +318,8 @@ namespace PlayniteAchievements.ViewModels.Items
 
         // The identity of the row's own side of the comparison: the signed-in user on the self
         // achievement grids, and the selected friend in the friends-overview pair view. Null when
-        // the row's provider has no cached avatar, which renders as an empty circle so both sides
-        // stay aligned.
+        // the row's provider has no cached avatar, which renders as a placeholder glyph in the
+        // avatar circle so both sides stay aligned.
         [DontSerialize]
         [IgnoreDataMember]
         public string ComparisonOwnerName
@@ -303,6 +352,7 @@ namespace PlayniteAchievements.ViewModels.Items
                 if (SetValueAndReturn(ref _comparisonUnlockTimeUtc, value))
                 {
                     OnPropertyChanged(nameof(ComparisonUnlockTimeLocal));
+                    OnPropertyChanged(nameof(ComparisonUnlockedWithoutDate));
                     OnPropertyChanged(nameof(ComparisonToolTip));
                 }
             }
@@ -317,10 +367,18 @@ namespace PlayniteAchievements.ViewModels.Items
             {
                 if (SetValueAndReturn(ref _comparisonUnlocked, value))
                 {
+                    OnPropertyChanged(nameof(ComparisonUnlockedWithoutDate));
                     OnPropertyChanged(nameof(ComparisonToolTip));
                 }
             }
         }
+
+        // The compare side has the achievement with no unlock time on record (a manual unlock
+        // without a date); the cell then reads Unlocked where the date would be.
+        [DontSerialize]
+        [IgnoreDataMember]
+        public bool ComparisonUnlockedWithoutDate =>
+            _comparisonUnlocked && !_comparisonUnlockTimeUtc.HasValue;
 
         [DontSerialize]
         [IgnoreDataMember]
@@ -340,10 +398,12 @@ namespace PlayniteAchievements.ViewModels.Items
                     return null;
                 }
 
-                var friendLine = FormatComparisonLine(
-                    _comparisonFriendName,
-                    _comparisonUnlocked,
-                    ComparisonUnlockTimeLocal);
+                var friendLine = _comparisonApplicable
+                    ? FormatComparisonLine(
+                        _comparisonFriendName,
+                        _comparisonUnlocked,
+                        ComparisonUnlockTimeLocal)
+                    : $"{_comparisonFriendName} · {ResourceProvider.GetString("LOCPlayAch_ManageAchievements_Value_NotAvailable")}";
                 if (string.IsNullOrWhiteSpace(_comparisonOwnerName))
                 {
                     return friendLine;
@@ -364,7 +424,7 @@ namespace PlayniteAchievements.ViewModels.Items
 
             return unlockTimeLocal.HasValue
                 ? $"{name} · {unlockTimeLocal.Value.ToString("G", FormattingCulture.Current)}"
-                : name;
+                : $"{name} · {ResourceProvider.GetString("LOCPlayAch_Common_Unlocked")}";
         }
 
         public void ApplyComparison(
@@ -373,12 +433,14 @@ namespace PlayniteAchievements.ViewModels.Items
             DateTime? unlockTimeUtc,
             bool unlocked,
             string ownerName = null,
-            string ownerAvatarPath = null)
+            string ownerAvatarPath = null,
+            bool applicable = true)
         {
             ComparisonFriendName = friendName;
             ComparisonFriendAvatarPath = friendAvatarPath;
-            ComparisonUnlockTimeUtc = unlockTimeUtc;
-            ComparisonUnlocked = unlocked;
+            ComparisonUnlockTimeUtc = applicable ? unlockTimeUtc : null;
+            ComparisonUnlocked = applicable && unlocked;
+            ComparisonApplicable = applicable;
             ComparisonOwnerName = ownerName;
             ComparisonOwnerAvatarPath = ownerAvatarPath;
             HasComparison = true;
@@ -391,6 +453,7 @@ namespace PlayniteAchievements.ViewModels.Items
             ComparisonFriendAvatarPath = null;
             ComparisonUnlockTimeUtc = null;
             ComparisonUnlocked = false;
+            ComparisonApplicable = false;
             ComparisonOwnerName = null;
             ComparisonOwnerAvatarPath = null;
         }
@@ -477,13 +540,7 @@ namespace PlayniteAchievements.ViewModels.Items
                     value,
                     nameof(UnlockTimeUtc)))
                 {
-                    OnPropertyChanged(nameof(UnlockTimeText));
-                    OnPropertyChanged(nameof(UnlockTimeOfDayText));
-                    OnPropertyChanged(nameof(UnlockTimeLocal));
-                    OnPropertyChanged(nameof(DateUnlocked));
-                    OnPropertyChanged(nameof(UnlockTime));
-                    OnPropertyChanged(nameof(ShowUnlockDate));
-                    OnPropertyChanged(nameof(ShowLockedProgress));
+                    NotifyUnlockTimeChanged();
                 }
             }
         }
@@ -502,6 +559,8 @@ namespace PlayniteAchievements.ViewModels.Items
                     OnPropertyChanged(nameof(HasRarityPercent));
                     OnPropertyChanged(nameof(GlobalPercentText));
                     OnPropertyChanged(nameof(RarityDetailText));
+                    NotifyRevealStateChanged();
+                    NotifyRarityDisplayChanged();
                     OnPropertyChanged(nameof(GlobalPercent));
                     OnPropertyChanged(nameof(RarityPercentValue));
                     OnPropertyChanged(nameof(Percent));
@@ -540,6 +599,7 @@ namespace PlayniteAchievements.ViewModels.Items
                 {
                     OnPropertyChanged(nameof(GlobalPercentText));
                     OnPropertyChanged(nameof(RarityDetailText));
+                    NotifyRarityDisplayChanged();
                     OnPropertyChanged(nameof(GamerScore));
                     OnPropertyChanged(nameof(RaritySortValue));
                     OnPropertyChanged(nameof(CollectionScore));
@@ -561,19 +621,20 @@ namespace PlayniteAchievements.ViewModels.Items
                     value,
                     nameof(Unlocked)))
                 {
-                    NotifyRevealStateChanged();
-                    NotifyIconDisplayChanged();
-                    NotifyTitleDisplayChanged();
-                    NotifyDescriptionDisplayChanged();
+                    NotifyMaskStateChanged();
                     OnPropertyChanged(nameof(ShowUnlockDate));
                     OnPropertyChanged(nameof(ShowLockedProgress));
+                    OnPropertyChanged(nameof(UnlockedWithoutDate));
                     OnPropertyChanged(nameof(IsUnlock));
-                    OnPropertyChanged(nameof(UnlockedForVisibility));
                 }
             }
         }
 
         public virtual bool ShowUnlockDate => Unlocked;
+
+        // Unlocked with no unlock time on record (a manual unlock without a date). In compare
+        // mode the cell reads Unlocked where the date would be.
+        public bool UnlockedWithoutDate => Unlocked && !UnlockTimeUtc.HasValue;
 
         public virtual bool ShowLockedProgress => !ShowUnlockDate;
 
@@ -643,10 +704,7 @@ namespace PlayniteAchievements.ViewModels.Items
                     value,
                     nameof(Hidden)))
                 {
-                    NotifyRevealStateChanged();
-                    NotifyIconDisplayChanged();
-                    NotifyTitleDisplayChanged();
-                    NotifyDescriptionDisplayChanged();
+                    NotifyMaskStateChanged();
                 }
             }
         }
@@ -846,6 +904,34 @@ namespace PlayniteAchievements.ViewModels.Items
             }
         }
 
+        private bool _showHiddenRarity = true;
+        public bool ShowHiddenRarity
+        {
+            get => _showHiddenRarity;
+            set
+            {
+                if (SetValueAndReturn(ref _showHiddenRarity, value))
+                {
+                    NotifyRevealStateChanged();
+                    NotifyRarityDisplayChanged();
+                }
+            }
+        }
+
+        private bool _showLockedRarity = true;
+        public bool ShowLockedRarity
+        {
+            get => _showLockedRarity;
+            set
+            {
+                if (SetValueAndReturn(ref _showLockedRarity, value))
+                {
+                    NotifyRevealStateChanged();
+                    NotifyRarityDisplayChanged();
+                }
+            }
+        }
+
         private bool _showFriendSpoilers;
         public bool ShowFriendSpoilers
         {
@@ -854,16 +940,7 @@ namespace PlayniteAchievements.ViewModels.Items
             {
                 if (SetValueAndReturn(ref _showFriendSpoilers, value))
                 {
-                    NotifyRevealStateChanged();
-                    OnPropertyChanged(nameof(IsIconHidden));
-                    OnPropertyChanged(nameof(IsLockedIconHidden));
-                    OnPropertyChanged(nameof(IsTitleHidden));
-                    OnPropertyChanged(nameof(IsDescriptionHidden));
-                    NotifyIconDisplayChanged();
-                    NotifyTitleDisplayChanged();
-                    NotifyDescriptionDisplayChanged();
-                    NotifyTrophyDisplayChanged();
-                    NotifyPointsDisplayChanged();
+                    NotifyMaskStateChanged();
                 }
             }
         }
@@ -897,31 +974,7 @@ namespace PlayniteAchievements.ViewModels.Items
             {
                 if (SetValueAndReturn(ref _isRevealed, value))
                 {
-                    NotifyRevealStateChanged();
-                    OnPropertyChanged(nameof(IsIconHidden));
-                    OnPropertyChanged(nameof(IsLockedIconHidden));
-                    OnPropertyChanged(nameof(IsTitleHidden));
-                    OnPropertyChanged(nameof(IsDescriptionHidden));
-                    if (!ShowHiddenIcon || !ShowLockedIcon)
-                    {
-                        NotifyIconDisplayChanged();
-                    }
-                    if (!ShowHiddenTitle || !ShowLockedTitle)
-                    {
-                        NotifyTitleDisplayChanged();
-                    }
-                    if (!ShowHiddenDescription || !ShowLockedDescription)
-                    {
-                        NotifyDescriptionDisplayChanged();
-                    }
-                    if (!ShowHiddenTrophy || !ShowLockedTrophy)
-                    {
-                        NotifyTrophyDisplayChanged();
-                    }
-                    if (!ShowHiddenPoints || !ShowLockedPoints)
-                    {
-                        NotifyPointsDisplayChanged();
-                    }
+                    NotifyMaskStateChanged();
                 }
             }
         }
@@ -984,42 +1037,114 @@ namespace PlayniteAchievements.ViewModels.Items
             }
         }
 
-        public string CategoryType
+        /// <summary>Pipe-joined tag keys, derived Softcore/Hardcore included.</summary>
+        public string Tags
         {
-            get => _categoryType;
+            get => _tags;
             set
             {
-                if (SetValueAndReturn(ref _categoryType, value))
+                if (SetValueAndReturn(ref _tags, value))
                 {
-                    OnPropertyChanged(nameof(CategoryTypeDisplay));
-                    OnPropertyChanged(nameof(IsHardcore));
-                    OnPropertyChanged(nameof(IsMissable));
-                    OnPropertyChanged(nameof(IsUnobtainable));                }
+                    NotifyTagsChanged();
+                }
             }
         }
 
-        public string CategoryTypeDisplay => AchievementCategoryTypeHelper.ToDisplayText(CategoryType);
+        /// <summary>The kind of the achievement's category (Base, DLC, ...); null for none.</summary>
+        public string CategoryKind
+        {
+            get => _categoryKind;
+            set
+            {
+                if (SetValueAndReturn(ref _categoryKind, value))
+                {
+                    OnPropertyChanged(nameof(CategoryKindDisplay));
+                    OnPropertyChanged(nameof(CategoryType));
+                    OnPropertyChanged(nameof(CategoryTypeDisplay));
+                }
+            }
+        }
+
+        /// <summary>Names of the visible tags, in the tag list's order.</summary>
+        public string TagsDisplay => AchievementTagHelper.ToDisplayText(Tags, PlayniteGameId);
+
+        public string CategoryKindDisplay => CategoryKindHelper.ToDisplayText(CategoryKind);
 
         /// <summary>
-        /// True when the achievement is classified as Hardcore (RetroAchievements unlock mode).
-        /// Drives the solid rarity border in place of the soft glow. Robust to category types
-        /// combined with other values.
+        /// Theme compatibility: the kind and tag keys joined, as the single type value themes bound
+        /// before kinds and tags split.
         /// </summary>
-        public bool IsHardcore =>
-            AchievementCategoryTypeHelper.ParseValues(CategoryType)
-                .Contains(AchievementCategoryTypeHelper.HardcoreCategoryType);
+        public string CategoryType => string.Join("|",
+            CategoryKindHelper.GetComponents(CategoryKind).Concat(AchievementTagHelper.GetComponents(Tags)));
+
+        /// <summary>Theme compatibility: kind and tag names joined.</summary>
+        public string CategoryTypeDisplay => string.Join(", ",
+            new[] { CategoryKindDisplay, TagsDisplay }.Where(text => !string.IsNullOrEmpty(text)));
 
         /// <summary>
-        /// True when the achievement's category type includes Missable. Drives the status
-        /// column's missable lock fill and tooltip.
+        /// True when the achievement was earned in RetroAchievements hardcore mode. Drives the solid
+        /// rarity border in place of the soft glow.
         /// </summary>
-        public bool IsMissable => AchievementCategoryTypeHelper.IsMissable(CategoryType);
+        public bool IsHardcore => AchievementTagHelper.IsHardcore(Tags);
+
+        /// <summary>True when tagged Missable. Drives the status column's lock fill and tooltip.</summary>
+        public bool IsMissable => AchievementTagHelper.IsMissable(Tags);
 
         /// <summary>
-        /// True when the achievement's category type includes Unobtainable (can no longer be
-        /// earned). Drives the status column's lock fill and tooltip alongside Missable.
+        /// True when tagged Unobtainable (can no longer be earned). Drives the status column's lock
+        /// fill and tooltip alongside Missable.
         /// </summary>
-        public bool IsUnobtainable => AchievementCategoryTypeHelper.IsUnobtainable(CategoryType);
+        public bool IsUnobtainable => AchievementTagHelper.IsUnobtainable(Tags);
+
+        /// <summary>The visible tags with their icons and colors, for the Tags column's icon and color modes.</summary>
+        public IReadOnlyList<AchievementTagChip> TagChips => AchievementTagPresentation.Resolve(Tags, PlayniteGameId);
+
+        /// <summary>
+        /// The color of the first visible tag that has one, in tag list order; null for none.
+        /// Colors the name under the Tag name color source, and a locked status glyph under All Tags.
+        /// </summary>
+        public System.Windows.Media.Brush TagBrush => AchievementTagPresentation.FirstColoredBrush(Tags, PlayniteGameId);
+
+        public bool HasTagBrush => TagBrush != null;
+
+        /// <summary>
+        /// Like <see cref="TagBrush"/> without Missable and Unobtainable, which color only a locked
+        /// glyph. Colors the unlocked status glyph under All Tags.
+        /// </summary>
+        public System.Windows.Media.Brush UnlockedStatusTagBrush =>
+            AchievementTagPresentation.FirstColoredBrush(Tags, PlayniteGameId, key => !AchievementTagHelper.IsSystemTag(key));
+
+        public bool HasUnlockedStatusTagBrush => UnlockedStatusTagBrush != null;
+
+        /// <summary>
+        /// The color of the achievement's Missable or Unobtainable tag, whichever comes first in tag
+        /// list order with a color; null when neither has one, where the lock uses the missable red.
+        /// </summary>
+        public System.Windows.Media.Brush MissableStatusBrush =>
+            AchievementTagPresentation.FirstColoredBrush(Tags, PlayniteGameId, AchievementTagHelper.IsSystemTag);
+
+        public bool HasMissableStatusBrush => MissableStatusBrush != null;
+
+        /// <summary>Re-reads tag names and colors after the tag lists change.</summary>
+        public void RefreshTagPresentation() => NotifyTagsChanged();
+
+        private void NotifyTagsChanged()
+        {
+            OnPropertyChanged(nameof(TagsDisplay));
+            OnPropertyChanged(nameof(TagChips));
+            OnPropertyChanged(nameof(TagBrush));
+            OnPropertyChanged(nameof(HasTagBrush));
+            OnPropertyChanged(nameof(UnlockedStatusTagBrush));
+            OnPropertyChanged(nameof(HasUnlockedStatusTagBrush));
+            OnPropertyChanged(nameof(MissableStatusBrush));
+            OnPropertyChanged(nameof(HasMissableStatusBrush));
+            OnPropertyChanged(nameof(CategoryType));
+            OnPropertyChanged(nameof(CategoryTypeDisplay));
+            OnPropertyChanged(nameof(IsHardcore));
+            OnPropertyChanged(nameof(IsMissable));
+            OnPropertyChanged(nameof(IsUnobtainable));
+        }
+
         public string CategoryLabel
         {
             get => _categoryLabel;
@@ -1028,14 +1153,20 @@ namespace PlayniteAchievements.ViewModels.Items
                 if (SetValueAndReturn(ref _categoryLabel, value))
                 {
                     OnPropertyChanged(nameof(CategoryLabelDisplay));
+                    OnPropertyChanged(nameof(CategoryLabelPathDisplay));
                 }
             }
         }
 
-        public string CategoryLabelDisplay => AchievementCategoryTypeHelper.ToCategoryLabelCellText(CategoryLabel);
+        public string CategoryLabelDisplay => AchievementCategoryHelper.ToCategoryLabelCellText(
+            CategoryLabel,
+            PlayniteAchievementsPlugin.Instance?.Settings?.Persisted?.CategoryColumnDisplay ?? CategoryColumnDisplay.Subcategory);
 
-        /// <summary>Full path for the category cell's tooltip; the cell itself shows the leaf.</summary>
-        public string CategoryLabelPathDisplay => AchievementCategoryTypeHelper.ToCategoryLabelCellPathText(CategoryLabel);
+        /// <summary>Re-reads <see cref="CategoryLabelDisplay"/> after the Category column display setting changes.</summary>
+        public void RefreshCategoryLabelDisplay() => OnPropertyChanged(nameof(CategoryLabelDisplay));
+
+        /// <summary>Full path for the category cell's tooltip; the cell itself shows the part the display setting picks.</summary>
+        public string CategoryLabelPathDisplay => AchievementCategoryHelper.ToCategoryLabelCellPathText(CategoryLabel);
 
         /// <summary>
         /// Path to the game's icon image.
@@ -1137,11 +1268,19 @@ namespace PlayniteAchievements.ViewModels.Items
         public double ProgressPercent => HasProgress ? (ProgressNum.Value * 100.0 / ProgressDenom.Value) : 0;
 
         /// <summary>
+        /// Treats the row as locked when deciding what to mask, whatever its unlock state says.
+        /// The published Workshop image sets it: every row there is stamped unlocked so the image
+        /// carries none of the sharer's progress, which would otherwise leave hidden achievements
+        /// unmasked. Set before the row is bound; it raises no change notification.
+        /// </summary>
+        public bool MaskAsLocked { get; set; }
+
+        /// <summary>
         /// Unlock state used for visibility/obscuring decisions.
         /// Subclasses may substitute a different unlock source (e.g. the current user's
         /// unlock state on friend items when spoiler protection is enabled).
         /// </summary>
-        public virtual bool UnlockedForVisibility => Unlocked;
+        public virtual bool UnlockedForVisibility => !MaskAsLocked && Unlocked;
 
         /// <summary>
         /// True if the achievement can be revealed (is locked and at least one hiding setting is enabled).
@@ -1152,6 +1291,7 @@ namespace PlayniteAchievements.ViewModels.Items
             || DescriptionMaskApplies
             || TrophyMaskApplies
             || PointsMaskApplies
+            || RarityMaskApplies
             || (Hidden && !ShowHiddenIcon));
 
         /// <summary>
@@ -1174,6 +1314,13 @@ namespace PlayniteAchievements.ViewModels.Items
 
         private bool PointsMaskApplies =>
             HasPoints && (!ShowLockedPoints || (Hidden && !ShowHiddenPoints));
+
+        /// <summary>
+        /// Rarity masks only when the row has a real percentage, for the same reason: a row
+        /// without rarity data has nothing to give away.
+        /// </summary>
+        private bool RarityMaskApplies =>
+            HasRarityPercent && (!ShowLockedRarity || (Hidden && !ShowHiddenRarity));
 
         /// <summary>
         /// True if the achievement details are currently hidden (can reveal and not yet revealed).
@@ -1210,6 +1357,18 @@ namespace PlayniteAchievements.ViewModels.Items
         /// </summary>
         public bool IsPointsHidden => IsHidden && PointsMaskApplies;
 
+        /// <summary>
+        /// True if the rarity is currently being hidden (for XAML styling triggers): the tier
+        /// badge shows the unknown-rarity badge and the percentage the placeholder.
+        /// </summary>
+        public bool IsRarityHidden => IsHidden && RarityMaskApplies;
+
+        /// <summary>
+        /// Rarity percentage for display, replaced by <see cref="MaskedValuePlaceholder"/> while
+        /// the rarity mask applies.
+        /// </summary>
+        public string GlobalPercentTextResolved => IsRarityHidden ? MaskedValuePlaceholder : GlobalPercentText;
+
         public string DisplayNameResolved
         {
             get
@@ -1228,9 +1387,9 @@ namespace PlayniteAchievements.ViewModels.Items
         }
 
         /// <summary>
-        /// Rarity-based foreground brush for the achievement name: the completed color for capstone
+        /// Rarity-based foreground brush for the achievement name: the completed gradient for capstone
         /// achievements (which takes precedence), otherwise the rarity tier brush. Computed unconditionally;
-        /// grids decide whether to use it via their per-grid ColorNamesByRarity toggle.
+        /// grids use it when their per-grid name color source is Rarity.
         /// </summary>
         public System.Windows.Media.Brush RarityNameBrush
         {
@@ -1238,10 +1397,23 @@ namespace PlayniteAchievements.ViewModels.Items
             {
                 var persisted = PlayniteAchievementsPlugin.Instance?.Settings?.Persisted;
                 return IsCapstone
-                    ? RarityAppearanceHelper.GetCompletedBrush(persisted)
+                    ? RarityAppearanceHelper.GetCompletedGradientBrush(persisted)
                     : RarityAppearanceHelper.GetBrush(Rarity, persisted);
             }
         }
+
+        /// <summary>
+        /// True when this is an auto / PSN capstone and the "capstones use Platinum" option is on.
+        /// Swaps only the rarity-tier icon for the Platinum trophy; the real rarity tier, colors,
+        /// glow and counts are untouched.
+        /// </summary>
+        public bool UseCapstonePlatinumIcon =>
+            _source?.IsAutoCapstone == true &&
+            PlayniteAchievementsPlugin.Instance?.Settings?.Persisted?.CapstonesUsePlatinumRarity == true;
+        /// <summary>Muted completed gradient for the locked capstone padlock.</summary>
+        public System.Windows.Media.Brush CapstoneLockBrush =>
+            RarityAppearanceHelper.GetMutedCompletedGradientBrush(
+                PlayniteAchievementsPlugin.Instance?.Settings?.Persisted);
 
         public System.Windows.Media.Brush RarityBrush
         {
@@ -1338,7 +1510,8 @@ namespace PlayniteAchievements.ViewModels.Items
             PlayniteGameId = playniteGameId;
             ApplyAppearanceSettings(appearance);
             PointsValue = source?.Points;
-            CategoryType = source?.CategoryType;
+            Tags = source?.Tags;
+            CategoryKind = source?.CategoryKind;
             CategoryLabel = source?.Category;
             var resolvedGameIconPath = gameIconPath ?? ResolveGameAssetPath(source?.Game?.Icon);
             var resolvedGameCoverPath = gameCoverPath ?? ResolveGameAssetPath(source?.Game?.CoverImage);
@@ -1376,7 +1549,8 @@ namespace PlayniteAchievements.ViewModels.Items
                 sourceItem.CategoryArtPath);
             ProviderKey = sourceItem.ProviderKey;
             PointsValue = sourceItem.PointsValue;
-            CategoryType = sourceItem.CategoryType;
+            Tags = sourceItem.Tags;
+            CategoryKind = sourceItem.CategoryKind;
             CategoryLabel = sourceItem.CategoryLabel;
             IsRevealed = sourceItem.IsRevealed;
             // The marker stamps items, not their Source details, so the detail-based
@@ -1385,6 +1559,20 @@ namespace PlayniteAchievements.ViewModels.Items
             NotificationCapturePath = sourceItem.NotificationCapturePath;
             FramedCapturePath = sourceItem.FramedCapturePath;
             VideoCapturePath = sourceItem.VideoCapturePath;
+            IsPlaceholder = sourceItem.IsPlaceholder;
+        }
+
+        /// <summary>
+        /// Brings this row up to date from a new read of the same achievement, keeping what the
+        /// read does not carry: the reveal, and the capture marks and comparison stamped later.
+        /// </summary>
+        public virtual void RefreshFrom(AchievementDisplayItem fresh)
+        {
+            var revealed = IsRevealed;
+            var captures = (CleanCapturePath, NotificationCapturePath, FramedCapturePath, VideoCapturePath);
+            UpdateFrom(fresh);
+            IsRevealed = revealed;
+            (CleanCapturePath, NotificationCapturePath, FramedCapturePath, VideoCapturePath) = captures;
         }
 
         public void ApplyAppearanceSettings(PlayniteAchievementsSettings settings, Guid? playniteGameId = null)
@@ -1409,11 +1597,15 @@ namespace PlayniteAchievements.ViewModels.Items
             ShowHiddenPoints = resolved.ShowHiddenPoints;
             ShowLockedTrophy = resolved.ShowLockedTrophy;
             ShowLockedPoints = resolved.ShowLockedPoints;
+            ShowHiddenRarity = resolved.ShowHiddenRarity;
+            ShowLockedRarity = resolved.ShowLockedRarity;
             UseSeparateLockedIconsWhenAvailable = resolved.UseSeparateLockedIconsWhenAvailable;
             ShowRarityBar = resolved.ShowRarityBar;
             ShowFriendSpoilers = resolved.ShowFriendSpoilers;
             OnPropertyChanged(nameof(RarityBrush));
             OnPropertyChanged(nameof(RarityNameBrush));
+            OnPropertyChanged(nameof(UseCapstonePlatinumIcon));
+            OnPropertyChanged(nameof(CapstoneLockBrush));
         }
 
         /// <summary>
@@ -1435,6 +1627,8 @@ namespace PlayniteAchievements.ViewModels.Items
                 ShowHiddenPoints = ShowHiddenPoints,
                 ShowLockedTrophy = ShowLockedTrophy,
                 ShowLockedPoints = ShowLockedPoints,
+                ShowHiddenRarity = ShowHiddenRarity,
+                ShowLockedRarity = ShowLockedRarity,
                 UseSeparateLockedIconsWhenAvailable = UseSeparateLockedIconsWhenAvailable,
                 ShowRarityBar = ShowRarityBar,
                 ShowFriendSpoilers = ShowFriendSpoilers
@@ -1472,6 +1666,8 @@ namespace PlayniteAchievements.ViewModels.Items
                 ShowHiddenPoints = persisted?.ShowHiddenPoints ?? true,
                 ShowLockedTrophy = persisted?.ShowLockedTrophy ?? true,
                 ShowLockedPoints = persisted?.ShowLockedPoints ?? true,
+                ShowHiddenRarity = persisted?.ShowHiddenRarity ?? true,
+                ShowLockedRarity = persisted?.ShowLockedRarity ?? true,
                 UseSeparateLockedIconsWhenAvailable = resolvedUseSeparateLockedIcons ??
                     GameCustomDataLookup.ShouldUseSeparateLockedIcons(resolvedGameId, persisted),
                 ShowRarityBar = persisted?.ShowCompactListRarityBar ?? true,
@@ -1508,14 +1704,39 @@ namespace PlayniteAchievements.ViewModels.Items
         public int DisplayOrder => _source?.DisplayOrder ?? 0;
 
         public string PointsText => HasPoints
-            ? PointsValue.Value.ToString("N0", FormattingCulture.Current)
+            ? (IsPointsEstimated ? EstimatedMarker : string.Empty) + PointsValue.Value.ToString("N0", FormattingCulture.Current)
             : string.Empty;
 
+        /// <summary>A subtle prefix on a value that is a generated estimate rather than native data.</summary>
+        public const string EstimatedMarker = "\u2248"; // ≈
+
+        /// <summary>True when the points are a generated estimate, not a native value.</summary>
+        public bool IsPointsEstimated => _source?.IsPointsEstimated == true;
+
+        /// <summary>True when the trophy type is a generated estimate, not a native value.</summary>
+        public bool IsTrophyTypeEstimated => _source?.IsTrophyTypeEstimated == true;
+
+        /// <summary>True when the trophy tooltip should say the grade is estimated. Never true while the grade is masked.</summary>
+        public bool HasEstimatedTrophyToolTip => IsTrophyTypeEstimated && !IsTrophyHidden && HasTrophyType;
+
+        /// <summary>The trophy name with an "(estimated)" note, for the tooltip of an estimated grade.</summary>
+        public string EstimatedTrophyToolTip
+        {
+            get
+            {
+                if (!HasEstimatedTrophyToolTip) return null;
+                var key = "LOCPlayAch_Trophy_" + char.ToUpperInvariant(TrophyType[0]) + TrophyType.Substring(1).ToLowerInvariant();
+                var name = Playnite.SDK.ResourceProvider.GetString(key);
+                if (string.IsNullOrWhiteSpace(name) || name == key) name = TrophyType;
+                return name + " (estimated)";
+            }
+        }
+
         /// <summary>
-        /// True when the achievement carries a point value worth rendering. A zero value already
-        /// renders blank, so it has nothing to mask.
+        /// True when the achievement carries a point value worth rendering. A native zero renders blank (providers
+        /// also store 0 for "no points"), but a generated 0 G is real data and shows a visible 0; no value stays empty.
         /// </summary>
-        public bool HasPoints => PointsValue.GetValueOrDefault() != 0;
+        public bool HasPoints => PointsValue.HasValue && (PointsValue.Value != 0 || IsPointsEstimated);
 
         public int CollectionScore => _source?.CollectionScore ?? 0;
 
@@ -1644,7 +1865,9 @@ namespace PlayniteAchievements.ViewModels.Items
             // reset any appearance setting that was added to the item but not added to the list,
             // and the grids clone before they render, so the reset is what the user sees.
             clone.ApplyAppearanceSettings(CaptureAppearanceSettings());
-            clone.CategoryType = _categoryType;
+            clone.MaskAsLocked = MaskAsLocked;
+            clone.Tags = _tags;
+            clone.CategoryKind = _categoryKind;
             clone.CategoryLabel = _categoryLabel;
             clone.GameIconPath = _gameIconPath;
             clone.GameCoverPath = _gameCoverPath;
@@ -1679,7 +1902,7 @@ namespace PlayniteAchievements.ViewModels.Items
             }
 
             private readonly Dictionary<string, Entry> _entries =
-                new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+                new Dictionary<string, Entry>(CategoryPathHelper.LabelComparer);
 
             /// <summary>
             /// Shares one art memo across the pass. The entry cache above is keyed per
@@ -1718,43 +1941,6 @@ namespace PlayniteAchievements.ViewModels.Items
             return item;
         }
 
-        public static AchievementDisplayItem CreateRecent(
-            GameAchievementData gameData,
-            AchievementDetail achievement,
-            PlayniteAchievementsSettings settings,
-            string gameIconPath,
-            string gameCoverPath,
-            AppearanceSettingsSnapshot appearanceSettings = null,
-            CategoryPresentationMemo categoryMemo = null)
-        {
-            if (achievement == null || !achievement.Unlocked || !achievement.UnlockTimeUtc.HasValue)
-            {
-                return null;
-            }
-
-            var item = CreateBaseItem(
-                gameData,
-                achievement,
-                gameData?.PlayniteGameId,
-                ResolvePoints(achievement, gameData),
-                categoryMemo);
-            item.GameIconPath = gameIconPath;
-            item.GameCoverPath = gameCoverPath;
-            ApplyCategoryPresentation(
-                item,
-                gameData,
-                item.CategoryLabel,
-                achievement.ProviderCategory,
-                gameData?.PlayniteGameId,
-                categoryMemo);
-            var resolvedAppearanceSettings = appearanceSettings ?? CreateAppearanceSettingsSnapshot(
-                settings,
-                gameData?.PlayniteGameId,
-                gameData?.UseSeparateLockedIconsWhenAvailable);
-            item.ApplyAppearanceSettings(resolvedAppearanceSettings);
-            return item;
-        }
-
         public static bool IsAppearanceSettingPropertyName(string propertyName)
         {
             switch (NormalizePersistedPropertyName(propertyName))
@@ -1766,9 +1952,9 @@ namespace PlayniteAchievements.ViewModels.Items
                 case nameof(PersistedSettings.ShowLockedIcon):
                 case nameof(PersistedSettings.UseSeparateLockedIconsWhenAvailable):
                 case nameof(PersistedSettings.ShowFriendSpoilers):
-                case nameof(PersistedSettings.SeparateLockedIconEnabledGameIds):
                 case nameof(PersistedSettings.UseUniformRarityBadges):
                 case nameof(PersistedSettings.RarityColors):
+                case nameof(PersistedSettings.CapstonesUsePlatinumRarity):
                 case nameof(PersistedSettings.LockedFallbackIconPath):
                 case nameof(PersistedSettings.HiddenFallbackIconPath):
                     return true;
@@ -1898,12 +2084,7 @@ namespace PlayniteAchievements.ViewModels.Items
             OnPropertyChanged(nameof(LockedIconPath));
             OnPropertyChanged(nameof(IconPath));
             OnPropertyChanged(nameof(UnlockTimeUtc));
-            OnPropertyChanged(nameof(UnlockTimeText));
-            OnPropertyChanged(nameof(UnlockTimeOfDayText));
-            OnPropertyChanged(nameof(DateUnlocked));
-            OnPropertyChanged(nameof(UnlockTime));
-            OnPropertyChanged(nameof(ShowUnlockDate));
-            OnPropertyChanged(nameof(ShowLockedProgress));
+            NotifyUnlockTimeChanged();
             OnPropertyChanged(nameof(GlobalPercentUnlocked));
             OnPropertyChanged(nameof(HasRarityPercent));
             OnPropertyChanged(nameof(GlobalPercentText));
@@ -1917,14 +2098,14 @@ namespace PlayniteAchievements.ViewModels.Items
             OnPropertyChanged(nameof(Rarity));
             OnPropertyChanged(nameof(GamerScore));
             OnPropertyChanged(nameof(Unlocked));
-            OnPropertyChanged(nameof(ShowUnlockDate));
-            OnPropertyChanged(nameof(ShowLockedProgress));
+            OnPropertyChanged(nameof(UnlockedWithoutDate));
             OnPropertyChanged(nameof(IsCapstone));
             OnPropertyChanged(nameof(IsGoal));
             OnPropertyChanged(nameof(GoalOrderIndex));
             OnPropertyChanged(nameof(DefaultOrderIndex));
             OnPropertyChanged(nameof(RarityBrush));
             OnPropertyChanged(nameof(RarityNameBrush));
+            OnPropertyChanged(nameof(CapstoneLockBrush));
             OnPropertyChanged(nameof(Hidden));
             OnPropertyChanged(nameof(IsUnlock));
             OnPropertyChanged(nameof(ApiName));
@@ -1938,14 +2119,45 @@ namespace PlayniteAchievements.ViewModels.Items
             OnPropertyChanged(nameof(ProgressPercent));
             OnPropertyChanged(nameof(TrophyType));
             OnPropertyChanged(nameof(HasTrophyType));
+            NotifyMaskStateChanged();
+            NotifyIconPathChanged();
+        }
+
+        /// <summary>
+        /// Raises every property derived from the unlock time. Shared by the setter and the
+        /// source swap so a reused row cannot keep the previous achievement's date.
+        /// </summary>
+        private void NotifyUnlockTimeChanged()
+        {
+            OnPropertyChanged(nameof(UnlockTimeText));
+            OnPropertyChanged(nameof(UnlockTimeOfDayText));
+            OnPropertyChanged(nameof(UnlockTimeLocal));
+            OnPropertyChanged(nameof(DateUnlocked));
+            OnPropertyChanged(nameof(UnlockTime));
+            OnPropertyChanged(nameof(ShowUnlockDate));
+            OnPropertyChanged(nameof(ShowLockedProgress));
+            OnPropertyChanged(nameof(UnlockedWithoutDate));
+        }
+
+        /// <summary>
+        /// Raises every property that depends on whether the row is masked. Called by each input
+        /// that can change the mask for all fields at once: unlock state, hidden flag, reveal,
+        /// friend spoilers, and a source swap.
+        /// </summary>
+        private void NotifyMaskStateChanged()
+        {
+            OnPropertyChanged(nameof(UnlockedForVisibility));
             NotifyRevealStateChanged();
             OnPropertyChanged(nameof(IsIconHidden));
             OnPropertyChanged(nameof(IsLockedIconHidden));
             OnPropertyChanged(nameof(IsTitleHidden));
             OnPropertyChanged(nameof(IsDescriptionHidden));
+            NotifyIconDisplayChanged();
             NotifyTitleDisplayChanged();
             NotifyDescriptionDisplayChanged();
-            NotifyIconPathChanged();
+            NotifyTrophyDisplayChanged();
+            NotifyPointsDisplayChanged();
+            NotifyRarityDisplayChanged();
         }
 
         private void NotifyIconPathChanged()
@@ -1984,12 +2196,20 @@ namespace PlayniteAchievements.ViewModels.Items
         {
             OnPropertyChanged(nameof(IsTrophyHidden));
             OnPropertyChanged(nameof(TrophyTypeResolved));
+            OnPropertyChanged(nameof(HasEstimatedTrophyToolTip));
+            OnPropertyChanged(nameof(EstimatedTrophyToolTip));
         }
 
         private void NotifyPointsDisplayChanged()
         {
             OnPropertyChanged(nameof(IsPointsHidden));
             OnPropertyChanged(nameof(PointsTextResolved));
+        }
+
+        private void NotifyRarityDisplayChanged()
+        {
+            OnPropertyChanged(nameof(IsRarityHidden));
+            OnPropertyChanged(nameof(GlobalPercentTextResolved));
         }
 
         private string GetLockedDisplayIcon()
@@ -2015,7 +2235,8 @@ namespace PlayniteAchievements.ViewModels.Items
                 return effectiveGameKey;
             }
 
-            return achievement.ProviderKey ?? effectiveGameKey ?? gameData?.ProviderKey;
+            return Services.CustomProviders.CustomProviderKeys.ToDisplayKey(
+                achievement.ProviderKey ?? effectiveGameKey ?? gameData?.ProviderKey);
         }
 
         private static AchievementDisplayItem CreateBaseItem(
@@ -2028,12 +2249,13 @@ namespace PlayniteAchievements.ViewModels.Items
             var item = new AchievementDisplayItem();
             item.SetSource(achievement, notifyChanges: false);
             item.ProviderKey = ResolveDisplayProviderKey(achievement, gameData);
-            item.GameName = gameData?.GameName ?? "Unknown";
+            item.GameName = gameData?.GameName ?? ResourceProvider.GetString("LOCPlayAch_Common_Unknown");
             item.SortingName = gameData?.SortingName ?? gameData?.GameName ?? "Unknown";
             item.PlayniteGameId = playniteGameId;
             item.PointsValue = pointsValue;
-            item.CategoryType = AchievementCategoryTypeHelper.NormalizeOrDefault(achievement.CategoryType);
-            item.CategoryLabel = AchievementCategoryTypeHelper.NormalizeCategoryOrDefault(achievement.Category);
+            item.Tags = AchievementTagHelper.Normalize(achievement.Tags);
+            item.CategoryKind = CategoryKindHelper.Normalize(achievement.CategoryKind);
+            item.CategoryLabel = AchievementCategoryHelper.NormalizeCategoryOrDefault(achievement.Category);
             item.GameIconPath = ResolveGameAssetPath(gameData?.Game?.Icon);
             item.GameCoverPath = ResolveGameAssetPath(gameData?.Game?.CoverImage);
             // Usually null on cache-hydrated details; the capture presence marker overwrites
