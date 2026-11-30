@@ -134,6 +134,12 @@ namespace PlayniteAchievements.Models.Achievements
 
     public sealed class AchievementDetail : IAchievementOverrideTarget
     {
+        public PlayniteAchievements.Models.Achievements.AchievementLayerValues EstimatedLayer { get; set; }
+
+        public bool IsPointsEstimated { get; set; }
+
+        public bool IsTrophyTypeEstimated { get; set; }
+
         public string ApiName { get; set; }
 
         public string DisplayName { get; set; }
