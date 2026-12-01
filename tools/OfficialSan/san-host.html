@@ -19,7 +19,10 @@
       }
 
       /* Xbox presets: the theme's own animation stays in the icon slot and the real
-         achievement icon is shown as a circle on the far right. */
+         achievement icon is shown in a circle on the far right. For the Xbox-emblem themes that circle mirrors
+         the emblem circle on the left: the same size (the full card height, so it sits concentric with the
+         card's rounded right end), the same kind of ring and tinted fill (see paStyleRightCircle), and the
+         achievement art inside it. It only shows once the card has opened, like the rest of the content. */
       #rightachicon { display: none; }
       body[rightachicon] .wrapper#achcont { grid-template-columns: auto 1fr auto; }
       body[rightachicon] #rightachicon {
@@ -38,6 +41,18 @@
           rightachicon-in calc(var(--transition) * 2) calc(var(--transition) * 8.5) forwards,
           rightachicon-out calc(var(--transition) * 2) calc(var(--displaytime) - (var(--transition) * 14)) forwards;
       }
+      /* Xbox-emblem themes: a mirror copy of the emblem circle (full card height, flush with the card's right end). */
+      body[pa-xbox][rightachicon] #rightachicon {
+        --rsize: var(--notifyheight);
+        --pa-ringw: max(2px, calc(var(--notifyheight) * 0.03));
+        box-sizing: border-box;
+        margin-inline: var(--pa-gap, calc(2px * var(--scale))) 0;
+        border-radius: 50%;
+        overflow: hidden;
+        border: var(--pa-ringw) solid var(--pa-ring, rgba(41, 170, 105, 0.95));
+        background: var(--pa-ringfill, rgba(40, 130, 95, 0.30));
+        box-shadow: 0 0 calc(var(--notifyheight) * 0.10) var(--pa-ringglow, rgba(41, 170, 105, 0.45));
+      }
       body[fastanim][rightachicon] #rightachicon {
         animation:
           rightachicon-in calc(var(--transition) * 2) calc(var(--transition) * 8.5) forwards,
@@ -54,6 +69,8 @@
          less or none of it is cut off by the circle. There is no backing behind the art: the card itself shows
          around it, so the colour matches and the card's gloss sweep passes behind it like the rest of the card. */
       body[pa-xbox][rightachicon] #rightachicon { place-items: center; }
+      /* Inside the ring the art sits on the circle's own fill; "fill" crops it to the ring's inner edge. */
+      body[pa-xbox][rightachicon] #rightachicon img { border-radius: 50%; }
       body[pa-iconfit="balanced"][rightachicon] #rightachicon img { width: 86%; height: 86%; border-radius: 0; object-fit: contain; }
       body[pa-iconfit="fit"][rightachicon] #rightachicon img { width: 72%; height: 72%; border-radius: 0; object-fit: contain; }
       @keyframes rightachicon-in { to { opacity: 1; } }
@@ -71,7 +88,13 @@
       }
       /* The theme sizes the "S" glyph as a share of the prefix's width, so a longer score text made
          it grow over the digits. Give it a fixed size instead. */
-      body[pa-xbox] #title[gs]::before { background-size: 1.15em auto !important; background-position: left center !important; }
+      body[pa-xbox] #title[gs]::before { background-size: 1.15em 1.15em !important; background-position: left center !important; }
+      /* The preset draws SAN's own "S" image in front of the score. The Xbox look is the Gamerscore "G" glyph (a
+         disc with a transparent G, white like the native one; also saved as Images/XboxG/xbox-g.svg). With the G
+         glyph in front, the Gamerscore number does not also need the letter G after it. */
+      body[pa-xbox] #title[gs] { --s: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIiB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiI+PHBhdGggZmlsbD0iI2ZmZiIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNMCA1MEE1MCA1MCAwIDEgMSAxMDAgNTBBNTAgNTAgMCAxIDEgMCA1MFpNNDcuNzggNDYuNzVINjcuOTZWNzEuNTZRNjQuMDYgNzIuODAgNTkuNjUgNzMuNTVRNTUuMjQgNzQuMjkgNDkuODcgNzQuMjlRNDIuNTEgNzQuMjkgMzcuMjcgNzEuNTRRMzIuMDQgNjguNzggMjkuMjYgNjMuMzRRMjYuNDkgNTcuOTAgMjYuNDkgNDkuODdRMjYuNDkgNDIuNDEgMjkuNDkgMzYuOTdRMzIuNTAgMzEuNTMgMzguMzIgMjguNTVRNDQuMTMgMjUuNTcgNTIuNTMgMjUuNTdRNTYuNjYgMjUuNTcgNjAuNTkgMjYuMzlRNjMuOTAgMjcuMDAgNjUuODAgMjcuNzBMNjUuNjAgMzYuNjBRNjEuNTcgMzUuOTAgNTguNjUgMzUuMTlRNTUuNzMgMzQuNDcgNTIuNTAgMzQuNDdRNDcuOTQgMzQuNDcgNDQuNzIgMzYuNDZRNDEuNTAgMzguNDQgMzkuODAgNDEuOTVRMzguMTEgNDUuNDYgMzguMTEgNTAuMDlRMzguMTEgNTQuNjcgMzkuNDMgNTguMTJRNDAuNzUgNjEuNTYgNDMuNTMgNjMuNDdRNDYuMzEgNjUuMzkgNTAuNjYgNjUuMzlRNTIuNjQgNjUuMzkgNTQuMjQgNjUuMTlRNTUuODMgNjQuOTkgNTcuMDcgNjQuNzZWNTUuNDlINDcuNzhaIi8+PC9zdmc+") !important; }
+      body[pa-xbox] #title[gs]::before { background-repeat: no-repeat !important; }
+      body[pa-xbox] #title[gs][unit="G"]::before { content: attr(gs) " - " !important; }
       /* Recolour the emblem with the card's colours (see paBuildTint). */
       body[pa-tint] #logo { filter: url(#pa-emblem-tint); }
 
@@ -1200,6 +1223,22 @@
         document.body.setAttribute("pa-tint", "");
       }
 
+      /* The right-hand circle mirrors the emblem circle, so it takes the colours the emblem ends up with: with the
+         tint on, the same shades of the card's secondary colour the emblem ramp uses (see paBuildTint); with the tint
+         off, the native Xbox green. */
+      function paStyleRightCircle(payload) {
+        const xb = payload && payload.paXbox;
+        const el = document.getElementById("rightachicon");
+        if (!el || !xb || xb.emblem !== true) return;
+        if (xb.tint === false) return; // the CSS defaults are the native green ring
+        const sec = paParseColor(getComputedStyle(document.documentElement).getPropertyValue("--secondarycolor"));
+        const white = [255, 255, 255], black = [0, 0, 0];
+        const ring = paMix(sec, white, 0.30);
+        el.style.setProperty("--pa-ring", paRgb(ring, 0.95));
+        el.style.setProperty("--pa-ringfill", paRgb(paMix(sec, black, 0.35), 0.34));
+        el.style.setProperty("--pa-ringglow", paRgb(ring, 0.45));
+      }
+
       /* Two branches of leaves hugging the lower half of the emblem. */
       /* The supplied laurel gif, placed by the CSS above (the official SAN method). It appears once the card has
          opened: the Rare laurel as soon as the card is open, the Mythic one 2.5 s after the notification started
@@ -1445,6 +1484,7 @@
                 document.body.setAttribute("pa-iconfit", fit);
               }
             } catch (e) {}
+            try { paStyleRightCircle(payload); } catch (e) {}
             try { paFitXbox(payload); } catch (e) {}
             notifyReady();
           };

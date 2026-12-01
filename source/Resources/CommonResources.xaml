@@ -56,6 +56,20 @@
         <Setter Property="FontFamily" Value="{DynamicResource PlayAch.FontFamily.Body}"/>
     </Style>
 
+    <!-- The Xbox Gamerscore "G" glyph shown in front of points: a disc with a transparent G, traced from the native
+         glyph (also saved as Images/XboxG/xbox-g.svg). It takes the text colour, so it follows the theme. -->
+    <PathGeometry x:Key="PlayAch.Geometry.XboxG" FillRule="EvenOdd" Figures="M0 50A50 50 0 1 1 100 50A50 50 0 1 1 0 50ZM47.78 46.75H67.96V71.56Q64.06 72.80 59.65 73.55Q55.24 74.29 49.87 74.29Q42.51 74.29 37.27 71.54Q32.04 68.78 29.26 63.34Q26.49 57.90 26.49 49.87Q26.49 42.41 29.49 36.97Q32.50 31.53 38.32 28.55Q44.13 25.57 52.53 25.57Q56.66 25.57 60.59 26.39Q63.90 27.00 65.80 27.70L65.60 36.60Q61.57 35.90 58.65 35.19Q55.73 34.47 52.50 34.47Q47.94 34.47 44.72 36.46Q41.50 38.44 39.80 41.95Q38.11 45.46 38.11 50.09Q38.11 54.67 39.43 58.12Q40.75 61.56 43.53 63.47Q46.31 65.39 50.66 65.39Q52.64 65.39 54.24 65.19Q55.83 64.99 57.07 64.76V55.49H47.78Z"/>
+    <Style x:Key="PlayAch.Path.XboxG" TargetType="Path">
+        <Setter Property="Data" Value="{StaticResource PlayAch.Geometry.XboxG}"/>
+        <Setter Property="Stretch" Value="Uniform"/>
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
+        <Setter Property="Margin" Value="0,0,5,0"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+        <Setter Property="Fill" Value="{DynamicResource PlayAch.Brush.Text}"/>
+    </Style>
+
     <!-- Section header titles ("Achievements", "Game Summaries", a selected game's name). Every
          header text shares the body font so switching between header states does not shift it. -->
     <Style x:Key="PlayAch.TextBlock.SectionHeaderStyle" TargetType="TextBlock"

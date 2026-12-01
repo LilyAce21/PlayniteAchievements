@@ -1975,9 +1975,25 @@
                                             <DataTemplate>
                                                 <Border Style="{StaticResource GridEditorDisplayBorderStyle}">
                                                     <Border Style="{StaticResource GridEditorDisplayHostStyle}">
-                                                        <TextBlock Text="{Binding PointsText}"
-                                                                   Style="{StaticResource GridEditorDisplayTextStyle}"
-                                                                   TextWrapping="NoWrap" />
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Path>
+                                                                <Path.Style>
+                                                                    <Style TargetType="Path" BasedOn="{StaticResource PlayAch.Path.XboxG}">
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding PointsText}" Value="">
+                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding PointsText}" Value="{x:Null}">
+                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Path.Style>
+                                                            </Path>
+                                                            <TextBlock Text="{Binding PointsText}"
+                                                                       Style="{StaticResource GridEditorDisplayTextStyle}"
+                                                                       TextWrapping="NoWrap" />
+                                                        </StackPanel>
                                                     </Border>
                                                 </Border>
                                             </DataTemplate>

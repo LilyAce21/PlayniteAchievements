@@ -2759,6 +2759,10 @@
                                             <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Default.Primary.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                         </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Default.Primary.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
                                         <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                   IsChecked="{Binding OfficialSanProfiles.Default.Primary.LiveBlurEnabled, Mode=TwoWay}"
                                                   ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
@@ -2916,6 +2920,10 @@
                                             <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Common.Primary.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                         </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Common.Primary.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
                                         <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                   IsChecked="{Binding OfficialSanProfiles.Common.Primary.LiveBlurEnabled, Mode=TwoWay}"
                                                   ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
@@ -3071,6 +3079,10 @@
                                                 <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Common.Alt.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                             </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Common.Alt.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
                                             <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                       IsChecked="{Binding OfficialSanProfiles.Common.Alt.LiveBlurEnabled, Mode=TwoWay}"
                                                       ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
@@ -3132,6 +3144,10 @@
                                         <DockPanel Margin="0,0,0,6" LastChildFill="False">
                                             <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Uncommon.Primary.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Uncommon.Primary.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                         </DockPanel>
                                         <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                   IsChecked="{Binding OfficialSanProfiles.Uncommon.Primary.LiveBlurEnabled, Mode=TwoWay}"
@@ -3288,6 +3304,10 @@
                                                 <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Uncommon.Alt.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                             </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Uncommon.Alt.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
                                             <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                       IsChecked="{Binding OfficialSanProfiles.Uncommon.Alt.LiveBlurEnabled, Mode=TwoWay}"
                                                       ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
@@ -3349,6 +3369,10 @@
                                         <DockPanel Margin="0,0,0,6" LastChildFill="False">
                                             <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Rare.Primary.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Rare.Primary.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                         </DockPanel>
                                         <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                   IsChecked="{Binding OfficialSanProfiles.Rare.Primary.LiveBlurEnabled, Mode=TwoWay}"
@@ -3505,6 +3529,10 @@
                                                 <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Rare.Alt.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                             </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Rare.Alt.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
                                             <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                       IsChecked="{Binding OfficialSanProfiles.Rare.Alt.LiveBlurEnabled, Mode=TwoWay}"
                                                       ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
@@ -3566,6 +3594,10 @@
                                         <DockPanel Margin="0,0,0,6" LastChildFill="False">
                                             <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.UltraRare.Primary.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.UltraRare.Primary.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                         </DockPanel>
                                         <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                   IsChecked="{Binding OfficialSanProfiles.UltraRare.Primary.LiveBlurEnabled, Mode=TwoWay}"
@@ -3722,6 +3754,10 @@
                                                 <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.UltraRare.Alt.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                             </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.UltraRare.Alt.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
                                             <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                       IsChecked="{Binding OfficialSanProfiles.UltraRare.Alt.LiveBlurEnabled, Mode=TwoWay}"
                                                       ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
@@ -3783,6 +3819,10 @@
                                         <DockPanel Margin="0,0,0,6" LastChildFill="False">
                                             <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Capstone.Primary.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Capstone.Primary.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                         </DockPanel>
                                         <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                   IsChecked="{Binding OfficialSanProfiles.Capstone.Primary.LiveBlurEnabled, Mode=TwoWay}"
@@ -3939,6 +3979,10 @@
                                                 <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Capstone.Alt.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                             </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Capstone.Alt.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
                                             <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                       IsChecked="{Binding OfficialSanProfiles.Capstone.Alt.LiveBlurEnabled, Mode=TwoWay}"
                                                       ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
@@ -4000,6 +4044,10 @@
                                         <DockPanel Margin="0,0,0,6" LastChildFill="False">
                                             <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Completion.Primary.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Completion.Primary.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                         </DockPanel>
                                         <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                   IsChecked="{Binding OfficialSanProfiles.Completion.Primary.LiveBlurEnabled, Mode=TwoWay}"
@@ -4156,6 +4204,10 @@
                                                 <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Completion.Alt.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
                                             </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Completion.Alt.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
                                             <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
                                                       IsChecked="{Binding OfficialSanProfiles.Completion.Alt.LiveBlurEnabled, Mode=TwoWay}"
                                                       ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
@@ -4178,7 +4230,7 @@
                                     <CheckBox Content="Show on the active game's monitor"
                                               IsChecked="{Binding OfficialSanShowOnActiveGameMonitor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"/>
                                     <DockPanel Margin="0,0,0,8" LastChildFill="False">
-                                        <TextBlock Text="Scale (% of theme, all notifications):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                        <TextBlock Text="Scale (% of theme, default for every slot):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                         <TextBox Text="{Binding OfficialSanScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="70"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,0,0,8" LastChildFill="False">

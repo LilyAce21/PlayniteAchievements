@@ -631,25 +631,43 @@
     <!-- Achievement Points Template. PointsTextResolved swaps in the placeholder while the points
          mask applies; the italic matches how a masked description reads. -->
     <DataTemplate x:Key="AchievementPointsTemplate">
-        <TextBlock Text="{Binding PointsTextResolved}"
-                   HorizontalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellHorizontalAlignment)}"
-                   VerticalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellVerticalAlignment)}"
-                   TextAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellTextAlignment)}"
-                   FontWeight="SemiBold"
-                   Foreground="{DynamicResource PlayAch.Brush.Text}">
-            <TextBlock.Style>
-                <Style TargetType="TextBlock" BasedOn="{StaticResource PlayAch.TextBlock.BaseStyle}">
-                    <Setter Property="Opacity" Value="{StaticResource PlayAch.Opacity.Secondary}"/>
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsPointsHidden}" Value="True">
-                            <Setter Property="FontStyle" Value="Italic"/>
-                            <Setter Property="Cursor" Value="Hand"/>
-                            <Setter Property="ToolTip" Value="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"/>
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </TextBlock.Style>
-        </TextBlock>
+        <StackPanel Orientation="Horizontal"
+                    HorizontalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellHorizontalAlignment)}"
+                    VerticalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellVerticalAlignment)}">
+            <Path Opacity="{StaticResource PlayAch.Opacity.Secondary}">
+                <Path.Style>
+                    <Style TargetType="Path" BasedOn="{StaticResource PlayAch.Path.XboxG}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding PointsTextResolved}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding PointsTextResolved}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Path.Style>
+            </Path>
+            <TextBlock Text="{Binding PointsTextResolved}"
+                       HorizontalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellHorizontalAlignment)}"
+                       VerticalAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellVerticalAlignment)}"
+                       TextAlignment="{Binding RelativeSource={RelativeSource AncestorType={x:Type DataGridCell}}, Path=Column.(helpers:DataGridAlignmentBehavior.CellTextAlignment)}"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource PlayAch.Brush.Text}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource PlayAch.TextBlock.BaseStyle}">
+                        <Setter Property="Opacity" Value="{StaticResource PlayAch.Opacity.Secondary}"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsPointsHidden}" Value="True">
+                                <Setter Property="FontStyle" Value="Italic"/>
+                                <Setter Property="Cursor" Value="Hand"/>
+                                <Setter Property="ToolTip" Value="{DynamicResource LOCPlayAch_Achievements_ClickToReveal}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </StackPanel>
     </DataTemplate>
 
     <!-- Achievement Game Column Template - Icon or Cover with toggle support.

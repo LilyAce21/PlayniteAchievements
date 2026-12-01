@@ -954,7 +954,9 @@ namespace PlayniteAchievements.Services
                     ApplyCustomRarityIconsToTheme(theme, completion);
                 }
 
-                var scale = theme.ThemeScale * (settings.OfficialSanScalePercent / 100.0);
+                // Each slot (the primary theme and the 50/50 second one) can have its own size; 0 follows the general scale.
+                var scalePercent = slot.ScalePercent > 0 ? slot.ScalePercent : settings.OfficialSanScalePercent;
+                var scale = theme.ThemeScale * (scalePercent / 100.0);
                 theme.Customisation["scale"] = scale * 100.0;
 
                 var displaySeconds = slot.DurationSeconds > 0
@@ -981,7 +983,8 @@ namespace PlayniteAchievements.Services
                 {
                     // The icon square sits beside the text, so widen the card (and with it the window)
                     // by its width plus margin; the text area stays as wide as the theme designed it.
-                    var rightIconUnits = xboxRightIcon ? Math.Max(0, theme.BaseHeight - 10) + 7 : 0;
+                    // The circle mirrors the emblem circle on the left, so it is as wide as the card is tall.
+                    var rightIconUnits = xboxRightIcon ? Math.Max(0, theme.BaseHeight) + 10 : 0;
 
                     // The card is as wide as the theme says, so long text would be cut off. Estimate the
                     // width the text needs (about 0.62 em per character; the description wraps to two
@@ -989,7 +992,7 @@ namespace PlayniteAchievements.Services
                     // fits the card to the real text, so a short text gets a short card inside it.
                     var fontPx = 0.03 * xboxFontRefLongest + 0.8;
                     var textColumnUnits = theme.BaseWidth - theme.BaseHeight - 20;
-                    // "Ultra-Rare Achievement unlocked" is the longest text this can become.
+                    // "Ultra-Rare Achievement unlocked" is the longest text this can become ("Trophy earned" is shorter).
                     var unlockLen = 32;
 
                     var chars = Math.Max(
@@ -1115,7 +1118,8 @@ namespace PlayniteAchievements.Services
                         prefix = completion ? "Mythic " : tier >= RarityTier.UltraRare ? "Ultra-Rare " : tier == RarityTier.Rare ? "Rare " : string.Empty;
                     }
 
-                    xboxUnlockText = prefix + word + " unlocked";
+                    // The Trophy wording reads "Trophy earned" (the Xbox app's own phrase for trophies).
+                    xboxUnlockText = prefix + word + (xboxTrophyWord ? " earned" : " unlocked");
                 }
 
                 var pillTier = ToSanTier(tier, false, hasPercent ? percent : double.NaN);

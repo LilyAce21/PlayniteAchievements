@@ -26,6 +26,7 @@ namespace PlayniteAchievements.Models.Settings
         private string _soundPath = string.Empty;
         private int _soundVolume = 100;
         private int _durationSeconds;
+        private int _scalePercent;
         private bool _liveBlurEnabled;
         private int _liveBlurStrength = 50;
         private System.Collections.Generic.Dictionary<string, string> _styleOverrides = new System.Collections.Generic.Dictionary<string, string>();
@@ -53,6 +54,16 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _durationSeconds;
             set => SetValue(ref _durationSeconds, System.Math.Max(0, System.Math.Min(60, value)));
+        }
+
+        /// <summary>
+        /// Size of this slot's notification as a percent of the theme, 25-400. 0 (the default) follows the general
+        /// scale setting, so the primary and the 50/50 second theme can each have their own size.
+        /// </summary>
+        public int ScalePercent
+        {
+            get => _scalePercent;
+            set => SetValue(ref _scalePercent, value <= 0 ? 0 : System.Math.Max(25, System.Math.Min(400, value)));
         }
 
         /// <summary>
