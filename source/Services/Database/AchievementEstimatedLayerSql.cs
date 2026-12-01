@@ -38,12 +38,16 @@ namespace PlayniteAchievements.Services.Database
                     DELETE FROM AchievementEstimatedLayer WHERE AchievementDefinitionId = OLD.Id;
                 END;";
 
-        /// <summary>The definitions of a game with the layers that could supply a slot, as "ad", "m", "g" and "c".</summary>
+        /// <summary>
+        /// The definitions of a game with the layers that could supply a slot, as "ad", "m", "g" and "c". "c" is the user's
+        /// custom layer, which lives in <see cref="AchievementLayerSql.AchievementsTable"/> (the table named after it is
+        /// the one to join: the old AchievementOverrides mirror table is retired and no longer exists).
+        /// </summary>
         private const string DefinitionsWithLayersSql = @"
               FROM PlatformDefinitions ad
               LEFT JOIN AchievementMetadataLayer m ON m.AchievementDefinitionId = ad.Id
               LEFT JOIN Games g ON g.Id = ad.GameId
-              LEFT JOIN AchievementOverrides c ON c.PlayniteGameId = g.PlayniteGameId AND c.ApiName = ad.ApiName AND c.IsAuthored = 0";
+              LEFT JOIN " + AchievementLayerSql.AchievementsTable + @" c ON c.PlayniteGameId = g.PlayniteGameId AND c.ApiName = ad.ApiName AND c.IsAuthored = 0";
 
         /// <summary>
         /// True when no layer supplies the slot: the platform has no value, no metadata source set
