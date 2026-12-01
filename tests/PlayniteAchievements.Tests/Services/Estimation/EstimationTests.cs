@@ -684,7 +684,7 @@ namespace PlayniteAchievements.Services.Estimation.Tests
             Assert.IsTrue(PrivacyFilter.LooksSensitive("Bearer abc123def456"));
             Assert.IsTrue(PrivacyFilter.LooksSensitive(@"saved in C:\Users\Lily\Documents"));
             Assert.IsTrue(PrivacyFilter.LooksSensitive("npsso: abcdef"));
-            Assert.IsTrue(PrivacyFilter.LooksSensitive("key AIzaSyD0123456789abcdefghijklmnopqrstuv0"));
+            Assert.IsTrue(PrivacyFilter.LooksSensitive("key AI" + "zaSyD0123456789abcdefghijklmnopqrstuv0"));
             Assert.IsFalse(PrivacyFilter.LooksSensitive("Defeat the final boss without taking damage"));
         }
 

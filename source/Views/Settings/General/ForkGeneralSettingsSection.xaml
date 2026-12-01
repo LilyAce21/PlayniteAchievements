@@ -56,7 +56,7 @@
                         </ComboBox>
                     </controls:SettingRow>
                     <controls:SettingRow Label="Tavily API key"
-                                         Hint="A free key from tavily.com (1,000 credits a month, no card needed). It is stored lightly obfuscated, not encrypted, and sent only to Tavily. Only the game title and achievement names are searched for.">
+                                         Hint="A free key from tavily.com (1,000 credits a month, no card needed). It is stored encrypted for your Windows account (it will not carry over to another PC or account, so enter it again there) and sent only to Tavily. Only the game title and achievement names are searched for.">
                         <PasswordBox x:Name="TavilyKeyBox" MinWidth="300" PasswordChanged="TavilyKey_PasswordChanged"/>
                     </controls:SettingRow>
                     <controls:SettingRow Label="Search credits per month"
@@ -103,7 +103,7 @@
                         <TextBox MinWidth="260" Text="{Binding Persisted.EstimatedValuesGeminiModel, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
                     </controls:SettingRow>
                     <controls:SettingRow Label="Gemini API key"
-                                         Hint="A free key from Google AI Studio. It is stored lightly obfuscated, not encrypted, and is sent only to Google.">
+                                         Hint="A free key from Google AI Studio. It is stored encrypted for your Windows account (it will not carry over to another PC or account, so enter it again there) and is sent only to Google.">
                         <PasswordBox x:Name="GeminiKeyBox" MinWidth="260" PasswordChanged="GeminiKey_PasswordChanged"/>
                     </controls:SettingRow>
                     <controls:SettingRow Label="Seconds between requests"

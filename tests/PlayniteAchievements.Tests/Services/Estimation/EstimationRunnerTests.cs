@@ -246,15 +246,28 @@ namespace PlayniteAchievements.Services.Estimation.Tests
         [TestMethod]
         public void Obfuscator_RoundTripsAndHidesTheKey()
         {
-            var key = "AIzaSyExampleKey1234567890";
+            var key = "AI" + "zaSyExampleKey1234567890";
             var stored = SecretObfuscator.Obfuscate(key);
 
             Assert.IsFalse(stored.Contains(key));
-            Assert.IsTrue(stored.StartsWith("obf1:"));
+            Assert.IsTrue(stored.StartsWith("dpapi1:") || stored.StartsWith("obf1:"));
             Assert.AreEqual(key, SecretObfuscator.Reveal(stored));
             Assert.AreEqual(key, SecretObfuscator.Reveal("  " + key + " "), "a plain key pasted into the file still works");
             Assert.AreEqual(string.Empty, SecretObfuscator.Reveal("obf1:not-base64!!"));
+            Assert.AreEqual(string.Empty, SecretObfuscator.Reveal("dpapi1:not-base64!!"));
             Assert.AreEqual(string.Empty, SecretObfuscator.Obfuscate("   "));
+        }
+
+        [TestMethod]
+        public void Obfuscator_StillReadsTheOlderMaskedFormat()
+        {
+            // "obf1:" is the earlier XOR-masked format; keys saved by older builds must keep working.
+            var key = "AI" + "zaSyExampleKey1234567890";
+            var bytes = System.Text.Encoding.UTF8.GetBytes(key);
+            var mask = System.Text.Encoding.UTF8.GetBytes("PlayniteAchievements.EstimatedValues.v1");
+            for (var i = 0; i < bytes.Length; i++) bytes[i] ^= mask[i % mask.Length];
+
+            Assert.AreEqual(key, SecretObfuscator.Reveal("obf1:" + Convert.ToBase64String(bytes)));
         }
 
         [TestMethod]

@@ -269,7 +269,7 @@ namespace PlayniteAchievements.Services.Estimation
         /// </summary>
         public static CalibrationProfile FromSources(IEnumerable<EstimationSourceGame> games, IEnumerable<NativeSourceList> sourceLists = null)
         {
-            var records = NativeListCollector.Collect(games, sourceLists);
+            var records = DeduplicateRecords(NativeListCollector.Collect(games, sourceLists));
             var trophyLists = new List<NativeTrophyList>();
             var gamerscoreLists = new List<List<int>>();
 
@@ -308,6 +308,29 @@ namespace PlayniteAchievements.Services.Estimation
             var profile = Build(trophyLists);
             AddGamerscore(profile, gamerscoreLists);
             return profile;
+        }
+
+        /// <summary>
+        /// Two library entries of the same game (an edition, a duplicate import) can point at one identical native list.
+        /// Counting both would double its weight in every statistic, so identical lists (same platform, title, size and
+        /// the same grade or Gamerscore on every row) count once. The export still shows both entries.
+        /// </summary>
+        internal static List<NativeListRecord> DeduplicateRecords(IEnumerable<NativeListRecord> records)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var result = new List<NativeListRecord>();
+            foreach (var record in records ?? Enumerable.Empty<NativeListRecord>())
+            {
+                if (record == null) continue;
+                if (string.IsNullOrWhiteSpace(record.Title)) { result.Add(record); continue; } // no title, so no way to tell a duplicate
+                var rows = (record.Rows ?? new List<NativeSourceRow>())
+                    .Select(r => (r.Category ?? string.Empty) + ":" + (r.TrophyType ?? string.Empty) + ":" + (r.Points?.ToString() ?? string.Empty))
+                    .OrderBy(x => x, StringComparer.Ordinal);
+                var key = (int)record.Platform + "|" + (record.Title ?? string.Empty).Trim().ToLowerInvariant() + "|" + string.Join(";", rows);
+                if (seen.Add(key)) result.Add(record);
+            }
+
+            return result;
         }
 
         private static void AddGamerscore(CalibrationProfile profile, List<List<int>> allLists)

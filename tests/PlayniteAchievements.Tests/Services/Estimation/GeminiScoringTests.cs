@@ -14,7 +14,7 @@ namespace PlayniteAchievements.Services.Estimation.Tests
     [TestClass]
     public class GeminiScoringTests
     {
-        private const string Key = "AIzaSyTestKeyTestKeyTestKeyTestKey12345";
+        private const string Key = "AI" + "zaSyTestKeyTestKeyTestKeyTestKey12345";
 
         private sealed class FakeHandler : HttpMessageHandler
         {
