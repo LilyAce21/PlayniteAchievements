@@ -71,6 +71,29 @@
       body[pa-xbox][rightachicon] #rightachicon { place-items: center; }
       /* Inside the ring the art sits on the circle's own fill; "fill" crops it to the ring's inner edge. */
       body[pa-xbox][rightachicon] #rightachicon img { border-radius: 50%; }
+      /* In the Xbox themes the left wrapper only carries the emblem, so the "Achievement icon" settings (scale, rare
+         shadow and rotating border, icon border) must not touch it: they are applied to the right-hand circle
+         instead. The emblem keeps being sized by the Logo settings. */
+      body[pa-xbox] .wrapper#achiconwrapper { transform: none !important; filter: none !important; }
+      body[pa-xbox] .wrapper#achiconwrapper::before,
+      body[pa-xbox] .wrapper#achiconwrapper::after,
+      body[pa-xbox] #iconborder { display: none !important; }
+      /* Icon scale: the achievement art inside the circle (the circle itself stays as tall as the card). */
+      body[pa-xbox][rightachicon] #rightachicon img { transform: scale(var(--iconscale, 1)); }
+      /* Rare icon shadow colour (and "Rare icon border and animation" off turns it off, like on the other themes). */
+      body[pa-xbox][rare]:not([noiconanim])[rightachicon] #rightachicon,
+      body[pa-xbox][plat]:not([noiconanim])[rightachicon] #rightachicon { filter: var(--iconshadow); }
+      /* Icon border (image, position, scale and offsets) drawn over or behind the art, inside the circle. */
+      body[pa-xbox][rightachicon] #rightachicon { position: relative; isolation: isolate; }
+      body[pa-xbox][rightachicon] #rightachicon::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: var(--iconborder, none) center / contain no-repeat;
+        transform: translate(calc(var(--iconborderx, 0) * 1px), calc(var(--iconbordery, 0) * 1px)) scale(var(--iconborderscale, 1));
+        z-index: var(--iconborderpos, 99);
+        pointer-events: none;
+      }
       body[pa-iconfit="balanced"][rightachicon] #rightachicon img { width: 86%; height: 86%; border-radius: 0; object-fit: contain; }
       body[pa-iconfit="fit"][rightachicon] #rightachicon img { width: 72%; height: 72%; border-radius: 0; object-fit: contain; }
       @keyframes rightachicon-in { to { opacity: 1; } }
@@ -1230,6 +1253,9 @@
         const xb = payload && payload.paXbox;
         const el = document.getElementById("rightachicon");
         if (!el || !xb || xb.emblem !== true) return;
+        // "Icon corner roundness" (0 = the default round circle).
+        const rr = getComputedStyle(el).getPropertyValue("--iconroundness").trim();
+        if (/px$/.test(rr) && parseFloat(rr) > 0) el.style.borderRadius = rr;
         if (xb.tint === false) return; // the CSS defaults are the native green ring
         const sec = paParseColor(getComputedStyle(document.documentElement).getPropertyValue("--secondarycolor"));
         const white = [255, 255, 255], black = [0, 0, 0];
