@@ -50,7 +50,9 @@ namespace PlayniteAchievements.Services.Estimation
         // then moves an ending up or down, so a demanding route can outrank an easy one. A game whose endings are all
         // standard and equally hard stays flat, which is how some real lists are.
         private const double AlternateEndingFactor = 0.80;
-        private const double StandardEndingFactor = 0.65;
+        // Where real lists do tell endings apart (11 of 29 sets with several Win Condition achievements), the top one is a
+        // median of 1.67 times the lowest, which is 1.0 against 0.6 here.
+        private const double StandardEndingFactor = 0.60;
         private const double EndingDifficultyStep = 0.12;
 
         public static List<GamerscoreEstimate> Estimate(GamerscoreEstimationInput input)
