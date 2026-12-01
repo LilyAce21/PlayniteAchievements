@@ -33,6 +33,12 @@ namespace PlayniteAchievements.Services.Estimation
             "difficulty that reflects what it takes to reach it, such as a long run that must be finished without failing. Do not mark an ending " +
             "true just because it is the last one you list or because it is hidden. Tag the type of a standard or alternate ending story_milestone; " +
             "use true_ending only for the true one, or for the only ending a game has. " +
+            "An achievement may include \"tags\", classifications from achievement-tracking sites: Win Condition (finishing or " +
+            "beating the game, so an ending), Progression (story or main-path), Side Quest (optional content), Post Game (only after " +
+            "the story is done), Completion (full-completion goals), Collectable (finding items), Cumulative and Stackable (counting up " +
+            "over time), Challenge and Difficulty (asking real skill or a harder mode), Missable, Unobtainable, Singleplayer, " +
+            "Multiplayer and Miscellaneous. Treat tags as strong evidence of what the achievement is, and use them to judge type, " +
+            "phase, difficulty and endings, but let the description and any notes win if they clearly disagree. " +
             "Rarely, an achievement itself clearly sets up an unusual Xbox value, and only then return specialKind and specialValue: " +
             "\"joke\" when its name or description is a joke, reference or themed number a developer would match with a value " +
             "(a themed number, or 1 for a trivial gag); \"failure\" when it rewards failing, dying, losing or doing something " +
@@ -55,7 +61,7 @@ namespace PlayniteAchievements.Services.Estimation
             "is a story milestone, a boss, an ending, a collectible, a grind, optional, or a challenge, and whether it belongs " +
             "to DLC or an update. For an ending, say which kind it is: the true or canonical ending, an alternate route (evil, secret or " +
             "otherwise notable), or one of several equal endings, and what makes it hard to reach (a long run without dying, a tedious " +
-            "route, missable choices). Do not rely on how rare the achievement is; rarity can reflect players dropping off rather " +
+            "route, missable choices). Achievements may carry tags (such as Win Condition, Post Game, Collectable); use them as hints about what to look for. Do not rely on how rare the achievement is; rarity can reflect players dropping off rather " +
             "than difficulty. Answer with exactly one line per achievement and nothing else, in this form: " +
             "<id> | <what it requires and where, in one or two sentences> | <how hard and how long, and anything notable> | " +
             "<kind: tutorial, story milestone, boss, true ending, collectible, grind, optional or challenge>. " +

@@ -32,6 +32,16 @@ namespace PlayniteAchievements.Services.Estimation
         public string DisplayedCategory { get; set; }
 
         public string DisplayedCategoryKind { get; set; }
+
+        /// <summary>Public facts about the achievement, written only to the user's own export file.</summary>
+        public string Name { get; set; }
+
+        public string Description { get; set; }
+
+        public bool Hidden { get; set; }
+
+        /// <summary>Readable tag names (Win Condition, Post Game ...).</summary>
+        public IList<string> Tags { get; set; } = new List<string>();
     }
 
     /// <summary>One saved list from a metadata source (Exophase's PlayStation or Xbox page) for a game.</summary>
@@ -141,7 +151,11 @@ namespace PlayniteAchievements.Services.Estimation
                             Category = own,
                             CategoryKind = ownKind,
                             DisplayedCategory = differs ? a.Category : null,
-                            DisplayedCategoryKind = differs ? a.CategoryKind : null
+                            DisplayedCategoryKind = differs ? a.CategoryKind : null,
+                            Name = a.DisplayName,
+                            Description = a.Description,
+                            Hidden = a.IsHidden,
+                            Tags = TagHints.DisplayNames(a.Tags)
                         };
                     })
                     .ToList();

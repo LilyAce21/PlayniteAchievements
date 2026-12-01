@@ -16,6 +16,9 @@ namespace PlayniteAchievements.Services.Estimation
         public string Category { get; set; }
         public double? RarityPercent { get; set; }
 
+        /// <summary>Readable tag names (Win Condition, Post Game ...), when the achievement has tags.</summary>
+        public IList<string> Tags { get; set; } = new List<string>();
+
         /// <summary>
         /// False for an achievement that already has every value being generated (native trophy and points). It still goes to
         /// the model as an anchor, but research is never spent on it and it is not counted in the evidence totals.
@@ -226,6 +229,7 @@ namespace PlayniteAchievements.Services.Estimation
             };
 
             if (!string.IsNullOrWhiteSpace(a.Category)) json["category"] = PrivacyFilter.Clean(a.Category);
+            if (a.Tags != null && a.Tags.Count > 0) json["tags"] = new JArray(a.Tags.Select(PrivacyFilter.Clean));
             if (includeRarity && a.RarityPercent.HasValue) json["rarityPercent"] = Math.Round(a.RarityPercent.Value, 1);
             if (!string.IsNullOrWhiteSpace(researchNote)) json["notes"] = PrivacyFilter.Clean(researchNote);
             return json;

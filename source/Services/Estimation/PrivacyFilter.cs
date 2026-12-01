@@ -26,7 +26,7 @@ namespace PlayniteAchievements.Services.Estimation
         public static readonly ISet<string> AllowedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "task", "targetPlatform", "mode", "game", "title", "releaseYear", "genre",
-            "achievements", "id", "name", "description", "hidden", "category", "rarityPercent",
+            "achievements", "id", "name", "description", "hidden", "category", "rarityPercent", "tags",
             "categories", "anchors", "platform", "grade", "gamerscore",
             "calibration", "sizeBucket", "lists", "bronzeShare", "silverShare", "goldShare", "averagePoints",
             "bySize", "closestLists", "size", "bronze", "silver", "gold", "points", "extras", "pointShare", "trophyShare",

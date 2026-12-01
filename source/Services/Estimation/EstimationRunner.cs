@@ -16,6 +16,9 @@ namespace PlayniteAchievements.Services.Estimation
         public bool IsHidden { get; set; }
         public string Category { get; set; }
 
+        /// <summary>The achievement's tags (built-in keys such as WinCondition or PostGame), from the provider or set by the user.</summary>
+        public IList<string> Tags { get; set; } = new List<string>();
+
         /// <summary>The raw category kind PA holds (for example a DLC or update kind). Used only for calibration.</summary>
         public string CategoryKind { get; set; }
 
@@ -326,6 +329,7 @@ namespace PlayniteAchievements.Services.Estimation
                     Description = a.Description,
                     IsHidden = a.IsHidden,
                     Category = a.Category,
+                    Tags = TagHints.DisplayNames(a.Tags),
                     RarityPercent = a.RarityPercent,
                     NeedsValues = plan.TrophyTargets.Contains(a.ApiName) || plan.PointsTargets.Contains(a.ApiName)
                 }).ToList()
@@ -382,6 +386,12 @@ namespace PlayniteAchievements.Services.Estimation
             var categoryByApi = plan.Achievements.ToDictionary(a => a.ApiName, a => a.Category, StringComparer.OrdinalIgnoreCase);
             var position = plan.Achievements.Select((a, i) => new { a.ApiName, Index = i }).ToDictionary(x => x.ApiName, x => x.Index, StringComparer.OrdinalIgnoreCase);
             foreach (var score in scoring.Scores) score.Category = categoryByApi.TryGetValue(score.ApiName, out var category) ? category : null;
+
+            // The achievements' own tags fill gaps in the model's judgement (an ending tagged Win Condition, content tagged Post Game).
+            TagHints.Apply(scoring.Scores, plan.Achievements
+                .Where(a => a.Tags != null && a.Tags.Count > 0)
+                .GroupBy(a => a.ApiName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Tags, StringComparer.OrdinalIgnoreCase));
 
             var ordered = scoring.Scores
                 .OrderBy(s => CategoryRank(s.Category, scoring.Game))

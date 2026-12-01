@@ -41,6 +41,7 @@ namespace PlayniteAchievements.Services.Estimation
                     Description = a.Description,
                     IsHidden = a.Hidden,
                     Category = a.Category,
+                    Tags = TagHints.Normalize(Services.Achievements.AchievementTagHelper.Parse(a.Tags)),
                     CategoryKind = a.CategoryKind,
                     // The platform's own grouping, apart from whatever a metadata source (SteamHunters, Exophase) set.
                     PlatformCategoryKnown = true,

@@ -49,7 +49,9 @@ namespace PlayniteAchievements.Services.Estimation
                             TrophyType = r.TrophyType,
                             Points = r.Points,
                             Category = r.Category,
-                            CategoryKind = r.CategoryKind
+                            CategoryKind = r.CategoryKind,
+                            Name = r.Name,
+                            Description = r.Description
                         }).ToList()
                     });
                 }

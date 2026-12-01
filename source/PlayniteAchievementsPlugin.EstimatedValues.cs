@@ -505,6 +505,7 @@ namespace PlayniteAchievements
             List<NativeListRecord> records = null;
             var skipped = new List<NativeListSkip>();
             var skippedPath = Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, Path.GetFileNameWithoutExtension(path) + "-skipped.csv");
+            var achievementsPath = Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, Path.GetFileNameWithoutExtension(path) + "-achievements.csv");
             Exception failure = null;
             PlayniteApi.Dialogs.ActivateGlobalProgress(progress =>
             {
@@ -514,6 +515,8 @@ namespace PlayniteAchievements
                     records = EstimationCoordinator.CollectNativeLists(NewEstimationHost(cache), skipped);
                     // UTF-8 with a byte order mark, so a spreadsheet reads titles with accents correctly.
                     File.WriteAllText(path, NativeStatisticsExport.BuildCsv(records), new UTF8Encoding(true));
+                    // Every native achievement with its title, description and tags next to the value the developer gave it.
+                    File.WriteAllText(achievementsPath, NativeStatisticsExport.BuildAchievementsCsv(CalibrationProfile.DeduplicateRecords(records)), new UTF8Encoding(true));
                     if (skipped.Count > 0)
                     {
                         File.WriteAllText(skippedPath, NativeStatisticsExport.BuildSkippedCsv(skipped), new UTF8Encoding(true));
@@ -535,7 +538,7 @@ namespace PlayniteAchievements
             var psn = records.Count(r => r.Platform == NativePlatform.PlayStation);
             var xbox = records.Count(r => r.Platform == NativePlatform.Xbox);
             PlayniteApi.Dialogs.ShowMessage(
-                "Exported " + psn + " PlayStation and " + xbox + " Xbox lists to " + path + ". The file stays on your computer and contains your game titles." +
+                "Exported " + psn + " PlayStation and " + xbox + " Xbox lists to " + path + ", and every achievement's title, description and tags next to its value to " + achievementsPath + ". The files stay on your computer and contain your game titles and achievement text." +
                 (skipped.Count > 0
                     ? "\n\n" + skipped.Count + " saved list(s) could not be used and are listed with the reason in " + skippedPath + "."
                     : string.Empty),

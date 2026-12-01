@@ -36,6 +36,50 @@ namespace PlayniteAchievements.Services.Estimation
             return sb.ToString();
         }
 
+        public static readonly string[] AchievementColumns =
+        {
+            "Game", "Platform", "Origin", "List", "Group", "GroupKind", "Achievement", "Description", "Hidden", "Tags", "TrophyType", "Gamerscore"
+        };
+
+        /// <summary>
+        /// One row per native achievement: its title, description, hidden flag and tags next to the grade or Gamerscore
+        /// the developer gave it, so how endings, collectables, post-game content and so on are valued can be studied.
+        /// Written to the user's own file, never sent anywhere. Platinum rows are left out (PA makes them).
+        /// </summary>
+        public static string BuildAchievementsCsv(IEnumerable<NativeListRecord> records)
+        {
+            var sb = new StringBuilder();
+            sb.Append(string.Join(",", AchievementColumns)).Append("\r\n");
+
+            foreach (var record in (records ?? Enumerable.Empty<NativeListRecord>())
+                .OrderBy(r => r.Title ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(r => r.Platform)
+                .ThenBy(r => r.ListName ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            {
+                var trophy = record.Platform == NativePlatform.PlayStation;
+                foreach (var row in record.Rows ?? new List<NativeSourceRow>())
+                {
+                    if (trophy && NativeListRecord.IsPlatinum(row.TrophyType)) continue;
+
+                    var extra = CalibrationProfile.IsExtraCategory(row.CategoryKind);
+                    var cells = new[]
+                    {
+                        record.Title, record.Platform.ToString(), record.Origin, record.ListName,
+                        extra ? (string.IsNullOrWhiteSpace(row.Category) ? "(pack)" : row.Category) : "Base",
+                        extra ? KindOf(row.CategoryKind) : "Base",
+                        row.Name, row.Description,
+                        row.Hidden ? "yes" : "no",
+                        string.Join("; ", row.Tags ?? new List<string>()),
+                        trophy ? row.TrophyType : string.Empty,
+                        trophy ? string.Empty : (row.Points?.ToString(CultureInfo.InvariantCulture) ?? string.Empty)
+                    };
+                    sb.Append(string.Join(",", cells.Select(Escape))).Append("\r\n");
+                }
+            }
+
+            return sb.ToString();
+        }
+
         /// <summary>The lists that could not be used, one per row, with the reason.</summary>
         public static string BuildSkippedCsv(IEnumerable<NativeListSkip> skipped)
         {
