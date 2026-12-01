@@ -4623,6 +4623,7 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
             try
             {
                 SyncLibraryTagOptions();
+                SyncSourceTagOptions();
 
                 // The pane's other controls bind EditTarget, so seeding these from SelectedRow left
                 // the type ticks describing one row while the button beside them described the

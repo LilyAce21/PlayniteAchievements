@@ -1194,16 +1194,21 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
         /// </summary>
         private string WithUnofferedTags(AchievementEditorRow row, string tags)
         {
-            if (!IsPagedMode || row == null)
+            if (row == null)
             {
                 return tags;
             }
 
+            // The ticks can only describe the tags they offer. A tag the game's list does not offer (a source's own flag,
+            // such as TrueAchievements' "Multiple Playthroughs Required") has no tick, so taking the ticks as the whole
+            // tag set removed it whenever another tag was changed. It stays unless a tick says otherwise. Outside the
+            // library's paged view a user tag the ticks do not offer is a deleted one, and goes as before.
             var offered = new HashSet<string>(
                 TagSelectionOptions.Select(option => option.Value),
                 StringComparer.OrdinalIgnoreCase);
             var kept = AchievementTagHelper.Parse(AchievementTagHelper.StripDerived(row.EffectiveTagsValue))
-                .Where(tag => !offered.Contains(tag));
+                .Where(tag => !offered.Contains(tag) &&
+                              (IsPagedMode || !tag.StartsWith(AchievementTagHelper.UserKeyPrefix, StringComparison.OrdinalIgnoreCase)));
             return AchievementTagHelper.Normalize(
                 AchievementTagHelper.Combine(AchievementTagHelper.Parse(tags).Concat(kept)));
         }
@@ -1251,6 +1256,55 @@ namespace PlayniteAchievements.ViewModels.ManageAchievements
 
         // The game whose own tags the ticks offer; null for only the shared tags.
         private Guid? _tagOptionsGame;
+
+        // Ticks added for the selected rows' source tags (flags no tag list defines), so they can be seen and unticked.
+        private readonly HashSet<string> _sourceTagOptionKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Offers a tick for each tag the selected rows carry that no tag list defines, such as a provider's own flag.
+        /// Without one the tag is invisible in the ticks, and the ticks are what is written back.
+        /// </summary>
+        private void SyncSourceTagOptions()
+        {
+            if (TagSelectionOptions == null)
+            {
+                return;
+            }
+
+            foreach (var stale in TagSelectionOptions.Where(option => _sourceTagOptionKeys.Contains(option.Value)).ToList())
+            {
+                option_Detach(stale);
+                TagSelectionOptions.Remove(stale);
+            }
+
+            _sourceTagOptionKeys.Clear();
+
+            Guid? game = IsLibraryScope && IsPagedMode ? _tagOptionsGame : (_gameId == Guid.Empty ? (Guid?)null : _gameId);
+            var rows = _selectedRows.Where(row => row != null && !row.IsBulkRow).ToList();
+            if (EditTarget != null && !rows.Contains(EditTarget))
+            {
+                rows.Add(EditTarget);
+            }
+
+            var offered = new HashSet<string>(TagSelectionOptions.Select(option => option.Value), StringComparer.OrdinalIgnoreCase);
+            var keys = rows
+                .SelectMany(row => AchievementTagHelper.Parse(AchievementTagHelper.StripDerived(row.EffectiveTagsValue))
+                    .Concat(AchievementTagHelper.Parse(AchievementTagHelper.StripDerived(row.ProviderTagsValue))))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(key => !offered.Contains(key) && AchievementTagRegistry.IsImplicit(key, game));
+            foreach (var key in keys)
+            {
+                var option = new TagSelectionOption(key, ManageAchievementsCategoryViewModel.GetTagDisplayName(key, game));
+                option.PropertyChanged += TypeSelectionOption_PropertyChanged;
+                TagSelectionOptions.Add(option);
+                _sourceTagOptionKeys.Add(key);
+            }
+        }
+
+        private void option_Detach(TagSelectionOption option)
+        {
+            option.PropertyChanged -= TypeSelectionOption_PropertyChanged;
+        }
         private bool _tagOptionsSynced;
 
         /// <summary>
