@@ -118,7 +118,7 @@ namespace PlayniteAchievements.Services.Estimation
                 }
 
                 // Challenge, Difficulty, Online Skill and Time Consuming say it asks real skill or time: never trivial.
-                if ((Has(tags, Challenge) || Has(tags, Difficulty) || Has(tags, OnlineSkill) || Has(tags, TimeConsuming)) && s.Difficulty < 3) s.Difficulty = 3;
+                if ((Has(tags, Challenge) || Has(tags, Difficulty) || Has(tags, OnlineSkill) || Has(tags, TimeConsuming) || Has(tags, MultiplePlaythroughsRequired)) && s.Difficulty < 3) s.Difficulty = 3;
 
                 if (!Equals(before, (s.Kind, s.Phase, s.Difficulty, s.EndingRole))) changed++;
             }

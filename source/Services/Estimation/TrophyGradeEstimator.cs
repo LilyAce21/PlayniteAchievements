@@ -308,6 +308,10 @@ namespace PlayniteAchievements.Services.Estimation
                 string reason = null;
                 if (s.IsCapstone) reason = "capstone";
                 else if (s.Kind == AchievementKind.TrueEnding) reason = "true ending";
+                // Real lists with several endings grade them alike far more often than not (23 of 28 Win Condition sets in
+                // one library are all the same grade, mostly gold), so any ending is a reason; the Gamerscore side is
+                // where a true or a demanding ending is told apart.
+                else if (s.EndingRole != EndingRole.None) reason = "ending";
                 else if (s.Difficulty >= 5 || (!largeList && s.Kind == AchievementKind.Challenge && s.Difficulty >= 4)) reason = "hard challenge";
                 else if (!string.IsNullOrWhiteSpace(s.SeriesId) &&
                          seriesLast.TryGetValue(s.SeriesId, out var last) &&

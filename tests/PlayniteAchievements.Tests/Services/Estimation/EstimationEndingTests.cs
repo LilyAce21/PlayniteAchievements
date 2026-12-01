@@ -94,6 +94,35 @@ namespace PlayniteAchievements.Services.Estimation.Tests
         }
 
         [TestMethod]
+        public void AnEndingIsAboutTwiceTheListAverageNotAFewTimesIt()
+        {
+            // Real Win Condition achievements sit at a median of about 1.9 times their list's average (p90 about 3.6).
+            foreach (var count in new[] { 30, 50, 80 })
+            {
+                var scores = Filler(count - 1);
+                scores.Add(Ach("end", 3, EndingRole.True, AchievementKind.TrueEnding, capstone: true));
+                var v = Values(scores);
+                var rel = v["end"] / v.Values.Average();
+
+                Assert.IsTrue(rel >= 1.5 && rel <= 3.0, count + " achievements: ending was " + rel.ToString("0.00") + " times the average");
+            }
+        }
+
+        [TestMethod]
+        public void EveryEndingIsAGoldReasonSoRealEqualEndingsCanAllBeGold()
+        {
+            var scores = new List<AchievementScore>
+            {
+                Ach("a", 2, EndingRole.Standard), Ach("b", 2, EndingRole.Alternate), Ach("c", 2, EndingRole.True, AchievementKind.TrueEnding), Ach("d", 2)
+            };
+
+            var reasons = TrophyGradeEstimator.GoldReasons(scores);
+
+            Assert.IsTrue(reasons.ContainsKey("a") && reasons.ContainsKey("b") && reasons.ContainsKey("c"));
+            Assert.IsFalse(reasons.ContainsKey("d"));
+        }
+
+        [TestMethod]
         public void ResultsAreDeterministicAndBlockStillSumsTo1000()
         {
             var scores = Filler(37);

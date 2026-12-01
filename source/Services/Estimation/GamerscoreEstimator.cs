@@ -38,6 +38,13 @@ namespace PlayniteAchievements.Services.Estimation
         private const double SeriesCapstoneBoost = 2.5;
         private const int MinSeriesSize = 3;
 
+        // An ending's own spike, fitted to 254 Win Condition achievements in real Xbox lists: a median of about 1.9 times
+        // the list's average value (1.4 in lists under 25 achievements, about 2.1 above), a tenth of them above 3.5.
+        // The general capstone spike above is far higher; endings were being given 3 to 6 times the average. Only 43% of
+        // them are even the list's top value. This gives a median ending about twice the average at a normal list size.
+        private const double EndingBoostBase = 0.8;
+        private const double EndingBoostScore = 0.95;
+
         // How an ending ranks inside a game that has several. The true ending keeps the full capstone spike; the
         // others sit below it, so equal-looking endings are no longer all worth the same as the true one. Difficulty
         // then moves an ending up or down, so a demanding route can outrank an easy one. A game whose endings are all
@@ -228,7 +235,11 @@ namespace PlayniteAchievements.Services.Estimation
 
                 if (multipleEndings && s.EndingRole != EndingRole.None)
                 {
-                    weight *= (CapstoneBoostBase + CapstoneBoostScore * score) * EndingFactor(s);
+                    weight *= (EndingBoostBase + EndingBoostScore * score) * EndingFactor(s);
+                }
+                else if (s.EndingRole != EndingRole.None || s.Kind == AchievementKind.TrueEnding)
+                {
+                    weight *= EndingBoostBase + EndingBoostScore * score;
                 }
                 else if (s.IsCapstone)
                 {
