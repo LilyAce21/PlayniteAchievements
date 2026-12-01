@@ -38,6 +38,14 @@ namespace PlayniteAchievements.Services.Estimation
         private const double SeriesCapstoneBoost = 2.5;
         private const int MinSeriesSize = 3;
 
+        // How an ending ranks inside a game that has several. The true ending keeps the full capstone spike; the
+        // others sit below it, so equal-looking endings are no longer all worth the same as the true one. Difficulty
+        // then moves an ending up or down, so a demanding route can outrank an easy one. A game whose endings are all
+        // standard and equally hard stays flat, which is how some real lists are.
+        private const double AlternateEndingFactor = 0.80;
+        private const double StandardEndingFactor = 0.65;
+        private const double EndingDifficultyStep = 0.12;
+
         public static List<GamerscoreEstimate> Estimate(GamerscoreEstimationInput input)
         {
             var result = new List<GamerscoreEstimate>();
@@ -200,6 +208,7 @@ namespace PlayniteAchievements.Services.Estimation
             IDictionary<string, TrophyGrade> otherPlatformGrades)
         {
             var weights = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            var multipleEndings = targets.Count(t => t.EndingRole != EndingRole.None) >= 2;
 
             // Values cluster near the average, with spikes only for capstones.
             foreach (var s in targets)
@@ -217,12 +226,35 @@ namespace PlayniteAchievements.Services.Estimation
                     }
                 }
 
-                if (s.IsCapstone) weight *= CapstoneBoostBase + CapstoneBoostScore * score;
+                if (multipleEndings && s.EndingRole != EndingRole.None)
+                {
+                    weight *= (CapstoneBoostBase + CapstoneBoostScore * score) * EndingFactor(s);
+                }
+                else if (s.IsCapstone)
+                {
+                    weight *= CapstoneBoostBase + CapstoneBoostScore * score;
+                }
+
                 weights[s.ApiName] = weight;
             }
 
             ApplySeriesShape(targets, weights);
             return weights;
+        }
+
+        /// <summary>The ending's share of the full capstone spike: by role, then moved by how hard it is to reach.</summary>
+        internal static double EndingFactor(AchievementScore s)
+        {
+            double role;
+            switch (s.EndingRole)
+            {
+                case EndingRole.True: role = 1.0; break;
+                case EndingRole.Alternate: role = AlternateEndingFactor; break;
+                default: role = StandardEndingFactor; break;
+            }
+
+            var difficulty = Math.Max(1, Math.Min(5, s.Difficulty));
+            return role * (1.0 + EndingDifficultyStep * (difficulty - 3));
         }
 
         /// <summary>
@@ -253,7 +285,7 @@ namespace PlayniteAchievements.Services.Estimation
 
         internal static bool IsMilestone(AchievementScore s, IList<AchievementScore> targets)
         {
-            if (s.IsCapstone || s.Kind == AchievementKind.TrueEnding) return true;
+            if (s.IsCapstone || s.Kind == AchievementKind.TrueEnding || s.EndingRole != EndingRole.None) return true;
             if (string.IsNullOrWhiteSpace(s.SeriesId)) return false;
 
             var members = targets.Where(t => string.Equals(t.SeriesId, s.SeriesId, StringComparison.OrdinalIgnoreCase)).ToList();

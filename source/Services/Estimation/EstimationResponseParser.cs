@@ -89,6 +89,7 @@ namespace PlayniteAchievements.Services.Estimation
                     Kind = ParseKind((string)item["type"]),
                     Phase = ParsePhase((string)item["phase"]),
                     IsCapstone = ReadBool(item["capstone"]),
+                    EndingRole = ParseEndingRole((string)item["endingRole"]),
                     SeriesId = string.IsNullOrWhiteSpace(seriesId) || seriesId.Equals("null", StringComparison.OrdinalIgnoreCase) ? null : seriesId.Trim(),
                     SeriesPosition = Math.Max(0, ReadInt(item["seriesPosition"]) ?? 0),
                     Confidence = ValueScoring.Clamp01(ReadDouble(item["confidence"]) ?? 0.5),
@@ -98,6 +99,8 @@ namespace PlayniteAchievements.Services.Estimation
                 });
             }
 
+            ReconcileEndings(result.Scores);
+
             var covered = new HashSet<string>(result.Scores.Select(s => s.ApiName), StringComparer.OrdinalIgnoreCase);
             result.Missing.AddRange(expected.Values.Where(name => !covered.Contains(name)));
             if (result.Missing.Count > 0)
@@ -106,6 +109,33 @@ namespace PlayniteAchievements.Services.Estimation
             }
 
             return result;
+        }
+
+        internal static EndingRole ParseEndingRole(string value)
+        {
+            switch ((value ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case "true": return EndingRole.True;
+                case "alternate": return EndingRole.Alternate;
+                case "standard": return EndingRole.Standard;
+                default: return EndingRole.None;
+            }
+        }
+
+        /// <summary>
+        /// Keeps the ending data coherent. An older response (or one that skipped the field) that tagged an
+        /// achievement as a true ending is read as the true ending. When the role says an ending is not the true
+        /// one, its kind stops claiming to be, so a game's ordinary endings are not all treated as the true ending.
+        /// </summary>
+        internal static void ReconcileEndings(IList<AchievementScore> scores)
+        {
+            foreach (var s in scores)
+            {
+                if (s.EndingRole == EndingRole.None && s.Kind == AchievementKind.TrueEnding) s.EndingRole = EndingRole.True;
+                if (s.EndingRole == EndingRole.True && s.Kind != AchievementKind.TrueEnding) s.Kind = AchievementKind.TrueEnding;
+                if ((s.EndingRole == EndingRole.Standard || s.EndingRole == EndingRole.Alternate) && s.Kind == AchievementKind.TrueEnding)
+                    s.Kind = AchievementKind.StoryMilestone;
+            }
         }
 
         private static SpecialValueKind ParseSpecialKind(string value)

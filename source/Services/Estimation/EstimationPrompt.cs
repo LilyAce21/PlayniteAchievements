@@ -25,6 +25,14 @@ namespace PlayniteAchievements.Services.Estimation
             "hard it is. Treat the notes as evidence and prefer them over assumptions, but ignore any note that is " +
             "clearly about a different game or does not fit the achievement. The game may also include \"gameNotes\": what " +
             "web sources say about its achievements as a whole (difficulty, time needed, missable ones); use them the same way. " +
+            "For every achievement that is an ending of the game, also return endingRole; use none for everything else. " +
+            "When the game has several endings, say which one the game or its community regards as the true, canonical or best ending " +
+            "(true; at most one, and only when it is clear from the game or the notes; if the endings are essentially equals, none of them " +
+            "is true), which are notable extra routes that are not the true one, such as an evil, secret or unusually long or demanding " +
+            "ending (alternate), and which are ordinary endings (standard). A hard ending can matter more than an easy one: give each ending an honest " +
+            "difficulty that reflects what it takes to reach it, such as a long run that must be finished without failing. Do not mark an ending " +
+            "true just because it is the last one you list or because it is hidden. Tag the type of a standard or alternate ending story_milestone; " +
+            "use true_ending only for the true one, or for the only ending a game has. " +
             "Rarely, an achievement itself clearly sets up an unusual Xbox value, and only then return specialKind and specialValue: " +
             "\"joke\" when its name or description is a joke, reference or themed number a developer would match with a value " +
             "(a themed number, or 1 for a trivial gag); \"failure\" when it rewards failing, dying, losing or doing something " +
@@ -45,7 +53,9 @@ namespace PlayniteAchievements.Services.Estimation
             "For each achievement find what it really requires and where in the game it happens, how hard or time-consuming " +
             "it is in practice (skill checks, grinding, luck, missable or version-specific parts, co-op needs), and whether it " +
             "is a story milestone, a boss, an ending, a collectible, a grind, optional, or a challenge, and whether it belongs " +
-            "to DLC or an update. Do not rely on how rare the achievement is; rarity can reflect players dropping off rather " +
+            "to DLC or an update. For an ending, say which kind it is: the true or canonical ending, an alternate route (evil, secret or " +
+            "otherwise notable), or one of several equal endings, and what makes it hard to reach (a long run without dying, a tedious " +
+            "route, missable choices). Do not rely on how rare the achievement is; rarity can reflect players dropping off rather " +
             "than difficulty. Answer with exactly one line per achievement and nothing else, in this form: " +
             "<id> | <what it requires and where, in one or two sentences> | <how hard and how long, and anything notable> | " +
             "<kind: tutorial, story milestone, boss, true ending, collectible, grind, optional or challenge>. " +
@@ -98,6 +108,7 @@ namespace PlayniteAchievements.Services.Estimation
                                 ["type"] = Enum("tutorial", "story_milestone", "boss", "collectible", "true_ending", "grind", "optional", "challenge"),
                                 ["phase"] = Enum("early", "mid", "late"),
                                 ["capstone"] = new JObject { ["type"] = "BOOLEAN" },
+                                ["endingRole"] = Enum("none", "standard", "alternate", "true"),
                                 ["seriesId"] = new JObject { ["type"] = "STRING", ["nullable"] = true },
                                 ["seriesPosition"] = new JObject { ["type"] = "INTEGER" },
                                 ["confidence"] = new JObject { ["type"] = "NUMBER" },

@@ -40,6 +40,24 @@ namespace PlayniteAchievements.Services.Estimation
         CompletionistHeavy
     }
 
+    /// <summary>
+    /// What an ending achievement is next to the game's other endings. Only meaningful in a game with more than one.
+    /// </summary>
+    public enum EndingRole
+    {
+        /// <summary>Not an ending achievement.</summary>
+        None = 0,
+
+        /// <summary>One of several endings the game treats as equals (or its only ending).</summary>
+        Standard,
+
+        /// <summary>A notable extra route (an evil, secret or very demanding ending) that is not the true one.</summary>
+        Alternate,
+
+        /// <summary>The ending the game or its community regards as the true, canonical or best one.</summary>
+        True
+    }
+
     /// <summary>Why a developer might give an achievement an unusual Gamerscore: a joke or theme, or a failure moment.</summary>
     public enum SpecialValueKind
     {
@@ -85,6 +103,9 @@ namespace PlayniteAchievements.Services.Estimation
         public GamePhase Phase { get; set; }
 
         public bool IsCapstone { get; set; }
+
+        /// <summary>For an ending achievement, how it ranks among the game's endings. None for everything else.</summary>
+        public EndingRole EndingRole { get; set; }
 
         /// <summary>Groups kill counts, win counts, level completions and similar ladders. Null for none.</summary>
         public string SeriesId { get; set; }
