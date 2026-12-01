@@ -21,6 +21,12 @@ namespace PlayniteAchievements.Services.Estimation
         public const string Stackable = "Stackable";
         public const string Challenge = "Challenge";
         public const string Difficulty = "Difficulty";
+        public const string CumulativePlus = "CumulativePlus";
+        public const string CumulativeMinus = "CumulativeMinus";
+        public const string Shop = "Shop";
+        public const string OnlineSkill = "OnlineSkill";
+        public const string TimeConsuming = "TimeConsuming";
+        public const string MultiplePlaythroughsRequired = "MultiplePlaythroughsRequired";
 
         private static readonly Dictionary<string, string> Names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -38,7 +44,32 @@ namespace PlayniteAchievements.Services.Estimation
             ["Stackable"] = "Stackable",
             ["Missable"] = "Missable",
             ["Unobtainable"] = "Unobtainable",
-            ["Miscellaneous"] = "Miscellaneous"
+            ["Miscellaneous"] = "Miscellaneous",
+
+            // TrueAchievements flags the plugin keeps under their own keys (it only folds Main Storyline, Story Completed,
+            // Single Player, Difficulty Specific, Collectable, Stackable, Missable and Unobtainable into the built-in tags).
+            ["OfflineMode"] = "Offline Mode",
+            ["OnlineMode"] = "Online Mode",
+            ["OnlineOffline"] = "Online/Offline",
+            ["Cooperative"] = "Cooperative",
+            ["Versus"] = "Versus",
+            ["HostOnly"] = "Host Only",
+            ["Community"] = "Community",
+            ["CumulativePlus"] = "Cumulative +",
+            ["CumulativeMinus"] = "Cumulative -",
+            ["Level"] = "Level",
+            ["Shop"] = "Shop",
+            ["Viral"] = "Viral",
+            ["OnlineSkill"] = "Online Skill",
+            ["PlayersRequired"] = "Players Required",
+            ["TimeDate"] = "Time/Date",
+            ["MultiplePlaythroughsRequired"] = "Multiple Playthroughs Required",
+            ["ExternalContent"] = "External Content",
+            ["TimeConsuming"] = "Time Consuming",
+            ["BuggyPlus"] = "Buggy +",
+            ["BuggyMinus"] = "Buggy -",
+            ["PartlyDiscontinued"] = "Partly Discontinued/Unobtainable",
+            ["Discontinued"] = "Discontinued"
         };
 
         /// <summary>Only the built-in tag keys, in a fixed order. Custom user tags and the RetroAchievements unlock-mode tags are dropped.</summary>
@@ -71,21 +102,23 @@ namespace PlayniteAchievements.Services.Estimation
                 }
 
                 // Content after the credits sits late in the game whatever the model guessed.
-                if (Has(tags, PostGame)) s.Phase = GamePhase.Late;
+                // Needing a second playthrough (or New Game+) puts it after the story too.
+                if (Has(tags, PostGame) || Has(tags, MultiplePlaythroughsRequired)) s.Phase = GamePhase.Late;
 
                 // The kind: the tag decides only when the model had no real opinion (unknown, or a catch-all optional).
                 var noOpinion = s.Kind == AchievementKind.Unknown || s.Kind == AchievementKind.Optional;
                 if (noOpinion)
                 {
                     if (Has(tags, Collectable)) s.Kind = AchievementKind.Collectible;
-                    else if (Has(tags, Cumulative) || Has(tags, Stackable)) s.Kind = AchievementKind.Grind;
+                    else if (Has(tags, Cumulative) || Has(tags, CumulativePlus) || Has(tags, CumulativeMinus) || Has(tags, TimeConsuming) || Has(tags, Stackable)) s.Kind = AchievementKind.Grind;
+                    else if (Has(tags, Shop)) s.Kind = AchievementKind.Collectible;
                     else if (Has(tags, Challenge)) s.Kind = AchievementKind.Challenge;
                     else if (Has(tags, Progression)) s.Kind = AchievementKind.StoryMilestone;
                     else if (Has(tags, SideQuest)) s.Kind = AchievementKind.Optional;
                 }
 
-                // Challenge and Difficulty tags say it asks real skill: never trivial.
-                if ((Has(tags, Challenge) || Has(tags, Difficulty)) && s.Difficulty < 3) s.Difficulty = 3;
+                // Challenge, Difficulty, Online Skill and Time Consuming say it asks real skill or time: never trivial.
+                if ((Has(tags, Challenge) || Has(tags, Difficulty) || Has(tags, OnlineSkill) || Has(tags, TimeConsuming)) && s.Difficulty < 3) s.Difficulty = 3;
 
                 if (!Equals(before, (s.Kind, s.Phase, s.Difficulty, s.EndingRole))) changed++;
             }

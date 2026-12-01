@@ -113,6 +113,50 @@ namespace PlayniteAchievements.Services.Estimation.Tests
         }
 
         [TestMethod]
+        public void TrueAchievementsFlagsTheBuiltInTagsDoNotCoverStillCount()
+        {
+            var timeConsuming = Score(AchievementKind.Unknown, difficulty: 1);
+            var secondRun = Score(AchievementKind.Boss, phase: GamePhase.Early);
+            var cumulative = Score(AchievementKind.Optional);
+
+            TagHints.Apply(new[] { timeConsuming }, Tags("a", "TimeConsuming"));
+            TagHints.Apply(new[] { secondRun }, Tags("a", "MultiplePlaythroughsRequired"));
+            TagHints.Apply(new[] { cumulative }, Tags("a", "CumulativePlus"));
+
+            Assert.AreEqual(AchievementKind.Grind, timeConsuming.Kind);
+            Assert.AreEqual(3, timeConsuming.Difficulty);
+            Assert.AreEqual(GamePhase.Late, secondRun.Phase);
+            Assert.AreEqual(AchievementKind.Grind, cumulative.Kind);
+            Assert.AreEqual("Time Consuming, Multiple Playthroughs Required", string.Join(", ", TagHints.DisplayNames(new[] { "MultiplePlaythroughsRequired", "TimeConsuming", "u-abc" }).OrderByDescending(x => x.StartsWith("Time"))));
+        }
+
+        [TestMethod]
+        public void ASavedPlatformListBorrowsTagsFromTheGamesOwnAchievementsByName()
+        {
+            var own = new List<EstimationSourceAchievement>
+            {
+                new EstimationSourceAchievement { ApiName = "x1", DisplayName = "Embrace the Void!", Tags = new List<string> { "WinCondition", "Difficulty" } },
+                new EstimationSourceAchievement { ApiName = "x2", DisplayName = "Twin", Tags = new List<string> { "Collectable" } },
+                new EstimationSourceAchievement { ApiName = "x3", DisplayName = "Twin", Tags = new List<string> { "Missable" } },
+                new EstimationSourceAchievement { ApiName = "x4", DisplayName = "No Tags Here" }
+            };
+            var rows = new List<NativeSourceRow>
+            {
+                new NativeSourceRow { Name = "embrace the void" },
+                new NativeSourceRow { Name = "Twin" },
+                new NativeSourceRow { Name = "No Tags Here" },
+                new NativeSourceRow { Name = "Already", Tags = new List<string> { "Missable" } }
+            };
+
+            NativeListCollector.FillTagsByName(rows, NativeListCollector.TagsByName(own));
+
+            Assert.AreEqual("Difficulty, Win Condition", string.Join(", ", rows[0].Tags.OrderBy(x => x)));
+            Assert.AreEqual(0, rows[1].Tags.Count, "two achievements share the name with different tags, so it is skipped");
+            Assert.AreEqual(0, rows[2].Tags.Count);
+            Assert.AreEqual("Missable", string.Join(", ", rows[3].Tags));
+        }
+
+        [TestMethod]
         public void OnlyBuiltInTagsAreKeptAndNamedReadably()
         {
             var names = TagHints.DisplayNames(new[] { "winCondition", "u-1a2b3c4d", "Softcore", "PostGame", "SideQuest" });

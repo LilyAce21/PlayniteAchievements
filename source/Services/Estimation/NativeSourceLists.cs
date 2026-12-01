@@ -115,6 +115,7 @@ namespace PlayniteAchievements.Services.Estimation
             var result = new List<NativeListRecord>();
             var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var titles = new Dictionary<Guid, string>();
+            var tagsByGameName = new Dictionary<Guid, Dictionary<string, IList<string>>>();
 
             // A source's whole saved list beats the game's own rows decorated from it: those rows are the other
             // platform's list, so they miss every trophy that did not match and carry that list's categories.
@@ -127,6 +128,7 @@ namespace PlayniteAchievements.Services.Estimation
             {
                 if (game?.Achievements == null) continue;
                 if (game.PlayniteGameId != Guid.Empty) titles[game.PlayniteGameId] = game.Title;
+                if (game.PlayniteGameId != Guid.Empty) tagsByGameName[game.PlayniteGameId] = TagsByName(game.Achievements);
 
                 var ownPsn = !string.IsNullOrWhiteSpace(game.ProviderKey) && PsnFamilyProviders.Contains(game.ProviderKey);
                 var nativeList = ownPsn || game.PointsAreGamerscore;
@@ -211,6 +213,9 @@ namespace PlayniteAchievements.Services.Estimation
                     continue;
                 }
 
+                // A saved platform list has no tags of its own; the game's own achievements (the ones PA tagged) lend them by name.
+                if (tagsByGameName.TryGetValue(list.GameId, out var lent)) FillTagsByName(list.Rows, lent);
+
                 result.Add(new NativeListRecord
                 {
                     GameId = list.GameId, Title = title, Platform = platform, Origin = "Exophase",
@@ -219,6 +224,44 @@ namespace PlayniteAchievements.Services.Estimation
             }
 
             return result;
+        }
+
+        private static string NameKey(string name)
+        {
+            var chars = (name ?? string.Empty).Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray();
+            return new string(chars);
+        }
+
+        /// <summary>Tags by normalised achievement name; a name two achievements share with different tags is left out (uncertain).</summary>
+        internal static Dictionary<string, IList<string>> TagsByName(IEnumerable<EstimationSourceAchievement> achievements)
+        {
+            var map = new Dictionary<string, IList<string>>(StringComparer.Ordinal);
+            var ambiguous = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var a in achievements ?? Enumerable.Empty<EstimationSourceAchievement>())
+            {
+                var key = NameKey(a?.DisplayName);
+                var tags = TagHints.DisplayNames(a?.Tags);
+                if (key.Length == 0 || tags.Count == 0) continue;
+                if (map.TryGetValue(key, out var existing))
+                {
+                    if (!existing.SequenceEqual(tags)) ambiguous.Add(key);
+                    continue;
+                }
+
+                map[key] = tags;
+            }
+
+            foreach (var key in ambiguous) map.Remove(key);
+            return map;
+        }
+
+        internal static void FillTagsByName(IEnumerable<NativeSourceRow> rows, IDictionary<string, IList<string>> tagsByName)
+        {
+            foreach (var row in rows ?? Enumerable.Empty<NativeSourceRow>())
+            {
+                if (row == null || (row.Tags != null && row.Tags.Count > 0)) continue;
+                if (tagsByName.TryGetValue(NameKey(row.Name), out var tags)) row.Tags = tags.ToList();
+            }
         }
 
         private static NativePlatform? SourcePlatform(string sourceKey)

@@ -33,12 +33,17 @@ namespace PlayniteAchievements.Services.Estimation
             "difficulty that reflects what it takes to reach it, such as a long run that must be finished without failing. Do not mark an ending " +
             "true just because it is the last one you list or because it is hidden. Tag the type of a standard or alternate ending story_milestone; " +
             "use true_ending only for the true one, or for the only ending a game has. " +
-            "An achievement may include \"tags\", classifications from achievement-tracking sites: Win Condition (finishing or " +
-            "beating the game, so an ending), Progression (story or main-path), Side Quest (optional content), Post Game (only after " +
-            "the story is done), Completion (full-completion goals), Collectable (finding items), Cumulative and Stackable (counting up " +
-            "over time), Challenge and Difficulty (asking real skill or a harder mode), Missable, Unobtainable, Singleplayer, " +
-            "Multiplayer and Miscellaneous. Treat tags as strong evidence of what the achievement is, and use them to judge type, " +
-            "phase, difficulty and endings, but let the description and any notes win if they clearly disagree. " +
+            "An achievement may include \"tags\", classifications from achievement-tracking sites such as TrueAchievements. " +
+            "Win Condition means it is earned by finishing the story (so an ending); Progression, by progressing through the main " +
+            "storyline; Side Quest, optional content; Post Game, only after the story is done; Multiple Playthroughs Required, not " +
+            "in the first playthrough (a second run or New Game+); Difficulty, on a specified difficulty; Challenge, a demanding task; " +
+            "Collectable, finding a set of objects; Cumulative and Cumulative +/-, counting up over time; Stackable, earned together with " +
+            "a harder or easier version; Time Consuming, at least 20 hours; Missable, can be bypassed; Shop and Level, buying things or " +
+            "levelling up; Online Skill, a rank or leaderboard position; Time/Date, a time limit or a specific date; External Content, needs " +
+            "extra content or hardware; Players Required, a minimum number of players; Cooperative, Versus, Host Only, Community, Viral, " +
+            "Online Mode, Offline Mode, Singleplayer and Multiplayer, how it can be played; Buggy, Discontinued and Unobtainable, " +
+            "that it may not unlock or can no longer be earned. Treat tags as strong evidence of what the achievement is, and use them " +
+            "to judge type, phase, difficulty and endings, but let the description and any notes win if they clearly disagree. " +
             "Rarely, an achievement itself clearly sets up an unusual Xbox value, and only then return specialKind and specialValue: " +
             "\"joke\" when its name or description is a joke, reference or themed number a developer would match with a value " +
             "(a themed number, or 1 for a trivial gag); \"failure\" when it rewards failing, dying, losing or doing something " +
