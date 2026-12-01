@@ -51,11 +51,17 @@ namespace PlayniteAchievements.Services.Estimation
             var sb = new StringBuilder();
             sb.Append(string.Join(",", AchievementColumns)).Append("\r\n");
 
+            // Two library entries of one game can hold the same list; each achievement is written once.
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var record in (records ?? Enumerable.Empty<NativeListRecord>())
                 .OrderBy(r => r.Title ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(r => r.Platform)
                 .ThenBy(r => r.ListName ?? string.Empty, StringComparer.OrdinalIgnoreCase))
             {
+                var signature = (int)record.Platform + "|" + (record.Title ?? string.Empty).Trim().ToLowerInvariant() + "|" + (record.ListName ?? string.Empty) + "|" +
+                                string.Join(";", (record.Rows ?? new List<NativeSourceRow>()).Select(r => (r.Name ?? r.ApiName) + ":" + r.TrophyType + ":" + r.Points).OrderBy(x => x, StringComparer.Ordinal));
+                if (!string.IsNullOrWhiteSpace(record.Title) && !seen.Add(signature)) continue;
+
                 var trophy = record.Platform == NativePlatform.PlayStation;
                 foreach (var row in record.Rows ?? new List<NativeSourceRow>())
                 {

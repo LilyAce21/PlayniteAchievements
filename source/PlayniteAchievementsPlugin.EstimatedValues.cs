@@ -516,7 +516,7 @@ namespace PlayniteAchievements
                     // UTF-8 with a byte order mark, so a spreadsheet reads titles with accents correctly.
                     File.WriteAllText(path, NativeStatisticsExport.BuildCsv(records), new UTF8Encoding(true));
                     // Every native achievement with its title, description and tags next to the value the developer gave it.
-                    File.WriteAllText(achievementsPath, NativeStatisticsExport.BuildAchievementsCsv(CalibrationProfile.DeduplicateRecords(records)), new UTF8Encoding(true));
+                    File.WriteAllText(achievementsPath, NativeStatisticsExport.BuildAchievementsCsv(records), new UTF8Encoding(true));
                     if (skipped.Count > 0)
                     {
                         File.WriteAllText(skippedPath, NativeStatisticsExport.BuildSkippedCsv(skipped), new UTF8Encoding(true));

@@ -103,7 +103,11 @@ namespace PlayniteAchievements.Services.Estimation.Tests
             var csv = NativeStatisticsExport.BuildAchievementsCsv(new[] { record });
             var lines = csv.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
 
-            Assert.AreEqual(3, lines.Length, "header plus two rows; the platinum is left out");
+            var twin = new NativeListRecord { GameId = Guid.NewGuid(), Title = "Some Game", Platform = record.Platform, Origin = record.Origin, Rows = record.Rows };
+            csv = NativeStatisticsExport.BuildAchievementsCsv(new[] { record, twin });
+            lines = csv.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+
+            Assert.AreEqual(3, lines.Length, "header plus two rows; the platinum is left out and a repeated list counts once");
             Assert.IsTrue(lines[1].Contains("The End,\"Finish, the story\",yes,Win Condition; Post Game,gold"), lines[1]);
             Assert.IsTrue(lines[2].Contains("First Steps,Start,no,,bronze"), lines[2]);
         }
