@@ -734,6 +734,49 @@ namespace PlayniteAchievements.Services
         }
 
         /// <summary>
+        /// The achievement's Bronze / Silver / Gold / Platinum grade from the merged achievement data (what the
+        /// achievement lists show: the platform's own grade, an Exophase PlayStation source's, a user's), or empty.
+        /// </summary>
+        private string LookUpTrophyGrade(Game game, string apiName, string displayName)
+        {
+            try
+            {
+                var reads = (PlayniteAchievementsPlugin.Instance?.CacheManager as PlayniteAchievements.Services.Cache.ICacheReadOptimizations)?.Reads;
+                if (reads == null || game == null)
+                {
+                    return string.Empty;
+                }
+
+                var query = PlayniteAchievements.Services.Database.AchievementQuery.CurrentUser;
+                var rows = !string.IsNullOrWhiteSpace(apiName)
+                    ? reads.Rows(query.ForAchievements(new[] { new KeyValuePair<Guid, string>(game.Id, apiName) }))
+                    : reads.Rows(query.ForGames(new[] { game.Id }));
+                var row = rows?.FirstOrDefault(r => r != null &&
+                    (!string.IsNullOrWhiteSpace(apiName) ||
+                     string.Equals(r.DisplayName?.Trim(), displayName?.Trim(), StringComparison.OrdinalIgnoreCase)));
+                return (row?.TrophyType ?? string.Empty).Trim().ToLowerInvariant();
+            }
+            catch (Exception ex)
+            {
+                ForkLog.Wrap(_logger)?.Warn("[OfficialSan] Could not read the achievement's trophy grade: " + ex.Message);
+                return string.Empty;
+            }
+        }
+
+        /// <summary>A grade for a test card of the given tier, so the PlayStation trophy style can be seen in a preview.</summary>
+        private static string SampleTrophyGrade(string profileKey)
+        {
+            switch ((profileKey ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case "capstone": return "platinum";
+                case "ultrarare": return "gold";
+                case "rare": return "gold";
+                case "uncommon": return "silver";
+                default: return "bronze";
+            }
+        }
+
+        /// <summary>
         /// PA's trophy for the inline icon. Full completion shows the Completed badge and a capstone the
         /// Capstone Platinum trophy. Otherwise the PlayStation style uses the achievement's Bronze /
         /// Silver / Gold / Platinum trophy metadata (the rarity badge when it has none), and the
@@ -1054,8 +1097,31 @@ namespace PlayniteAchievements.Services
                 var xboxTrophyPath = string.Empty;
                 if (xboxEmblem && xboxInlineTrophy)
                 {
+                    // PlayStation style: the grade the unlock carried; when it carried none, the grade the achievement
+                    // lists show (the merged data, an Exophase PlayStation source's grades included). A test card has no
+                    // real achievement, so it shows a sample grade for its tier to make the style visible.
+                    var inlineGrade = trophy;
+                    var gradeSource = "unlock";
+                    if (xboxTrophyStyle == OfficialSanXboxTrophyStyle.PlayStation && !completion && !capstone)
+                    {
+                        if (string.IsNullOrEmpty(inlineGrade) && forcedProfileKey == null)
+                        {
+                            inlineGrade = LookUpTrophyGrade(game, context?.ApiName, achievementName);
+                            gradeSource = "achievement data";
+                        }
+                        else if (string.IsNullOrEmpty(inlineGrade))
+                        {
+                            inlineGrade = SampleTrophyGrade(forcedProfileKey);
+                            gradeSource = "test sample";
+                        }
+
+                        ForkLog.Wrap(_logger)?.Info(string.IsNullOrEmpty(inlineGrade)
+                            ? "[OfficialSan] Inline trophy: PlayStation style, but '" + achievementName + "' has no PlayStation trophy grade; showing the rarity badge."
+                            : "[OfficialSan] Inline trophy: PlayStation style, '" + achievementName + "' is " + inlineGrade + " (from the " + gradeSource + ").");
+                    }
+
                     xboxTrophyPath = RenderPaTrophyPath(
-                        PickPaTrophy(_settings?.Persisted, xboxTrophyStyle, tier, trophy, completion, capstone));
+                        PickPaTrophy(_settings?.Persisted, xboxTrophyStyle, tier, inlineGrade, completion, capstone));
                 }
 
                 // Laurel around the emblem: the Mythic one for full completion and capstones, the Rare one otherwise.
@@ -1136,6 +1202,7 @@ namespace PlayniteAchievements.Services
                     {
                         ["emblem"] = xboxEmblem,
                         ["rightIcon"] = xboxRightIcon,
+                        ["rightRing"] = settings.OfficialSanXboxRightRing,
                         ["fontRefLongest"] = xboxEmblem ? (JToken)new JValue(xboxFontRefLongest) : JValue.CreateNull(),
                         ["keepThemePercent"] = keepThemePercent,
                         ["inlineTrophy"] = xboxEmblem && xboxInlineTrophy,

@@ -49,6 +49,10 @@
         margin-inline: var(--pa-gap, calc(2px * var(--scale))) 0;
         border-radius: 50%;
         overflow: hidden;
+        background: var(--pa-ringfill, rgba(0, 0, 0, 0.25));
+      }
+      /* The ring and glow are optional (setting "Ring around the right-hand achievement icon circle"). */
+      body[pa-xbox][pa-ring][rightachicon] #rightachicon {
         border: var(--pa-ringw) solid var(--pa-ring, rgba(41, 170, 105, 0.95));
         background: var(--pa-ringfill, rgba(40, 130, 95, 0.30));
         box-shadow: 0 0 calc(var(--notifyheight) * 0.10) var(--pa-ringglow, rgba(41, 170, 105, 0.45));
@@ -1253,10 +1257,11 @@
         const xb = payload && payload.paXbox;
         const el = document.getElementById("rightachicon");
         if (!el || !xb || xb.emblem !== true) return;
+        document.body.toggleAttribute("pa-ring", xb.rightRing === true);
         // "Icon corner roundness" (0 = the default round circle).
         const rr = getComputedStyle(el).getPropertyValue("--iconroundness").trim();
         if (/px$/.test(rr) && parseFloat(rr) > 0) el.style.borderRadius = rr;
-        if (xb.tint === false) return; // the CSS defaults are the native green ring
+        if (xb.tint === false) return; // the CSS defaults (a plain dark fill; the native green ring when the ring is on)
         const sec = paParseColor(getComputedStyle(document.documentElement).getPropertyValue("--secondarycolor"));
         const white = [255, 255, 255], black = [0, 0, 0];
         const ring = paMix(sec, white, 0.30);

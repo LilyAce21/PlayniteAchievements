@@ -509,6 +509,7 @@ namespace PlayniteAchievements.Providers.Local
         private bool _officialSanXboxRarityText = true;
         private OfficialSanXboxIconFit _officialSanXboxIconFit = OfficialSanXboxIconFit.Balanced;
         private bool _officialSanXboxLaurelPercent;
+        private bool _officialSanXboxRightRing;
         private bool _officialSanXboxLaurelRim;
         private bool _officialSanXboxTrophyWord;
         private OfficialSanXboxLaurelMode _officialSanXboxLaurel = OfficialSanXboxLaurelMode.RareAndMythic;
@@ -613,6 +614,9 @@ namespace PlayniteAchievements.Providers.Local
 
         /// <summary>Xbox-style SAN themes: show the rarity percentage in a bubble on the bottom edge of the emblem circle.</summary>
         public bool OfficialSanXboxLaurelPercent { get => _officialSanXboxLaurelPercent; set => SetValue(ref _officialSanXboxLaurelPercent, value); }
+
+        /// <summary>Xbox-style SAN themes: draw a coloured ring (and glow) around the right-hand achievement icon circle. Off = plain circle.</summary>
+        public bool OfficialSanXboxRightRing { get => _officialSanXboxRightRing; set => SetValue(ref _officialSanXboxRightRing, value); }
 
         /// <summary>Xbox-style SAN themes: say "Trophy" instead of "Achievement" in the unlock text.</summary>
         public bool OfficialSanXboxTrophyWord { get => _officialSanXboxTrophyWord; set => SetValue(ref _officialSanXboxTrophyWord, value); }

@@ -1292,6 +1292,9 @@ namespace PlayniteAchievements.Services
 
         public bool IsCompletion { get; set; }
 
+        /// <summary>The achievement's api name, so the card can look its merged trophy grade up when the event carried none.</summary>
+        public string ApiName { get; set; }
+
         public string RarityTier { get; set; }
 
         public double? GlobalPercent { get; set; }

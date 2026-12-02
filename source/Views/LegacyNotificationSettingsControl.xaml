@@ -4249,6 +4249,9 @@
                                     <CheckBox Content="Show the rarity percentage in a bubble on the emblem (in the laurel opening, or on the circle edge without a laurel)"
                                               IsChecked="{Binding OfficialSanXboxLaurelPercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                                               ToolTip="The bubble takes the card's colours and the text uses the card's font. It replaces the percentage in the header text and the bubble under the icon."/>
+                                    <CheckBox Content="Ring around the right-hand achievement icon circle"
+                                              IsChecked="{Binding OfficialSanXboxRightRing, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                                              ToolTip="Off: the achievement icon sits in a plain circle. On: the circle gets a ring and glow in the emblem's colours (the native Xbox green when the emblem tint is off)."/>
                                     <CheckBox Content="Dark rim around the laurel leaves (keeps them apart from the emblem ring)"
                                               IsChecked="{Binding OfficialSanXboxLaurelRim, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                                               ToolTip="Off is the original look."/>

@@ -769,6 +769,7 @@ namespace PlayniteAchievements
                                 notificationRarity,
                                 args.TrophyType)
                             {
+                                ApiName = args.ApiName,
                                 IsCapstone = args.IsCapstone,
                                 IsCompletion = args.IsGameCompleted,
                                 IsHidden = args.IsHidden,
