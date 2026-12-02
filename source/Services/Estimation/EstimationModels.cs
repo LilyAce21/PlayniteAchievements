@@ -98,6 +98,12 @@ namespace PlayniteAchievements.Services.Estimation
         /// <summary>1 (trivial) to 5 (extreme).</summary>
         public int Difficulty { get; set; } = 3;
 
+        /// <summary>Added to the value score by TagHints for tags real lists reward (Time Consuming, Difficulty ...). Zero when none.</summary>
+        public double TagValueBonus { get; set; }
+
+        /// <summary>Multiplies the Gamerscore weight, set by TagHints from the same tags. 1 when none.</summary>
+        public double TagWeightFactor { get; set; } = 1.0;
+
         public AchievementKind Kind { get; set; }
 
         public GamePhase Phase { get; set; }

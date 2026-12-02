@@ -235,6 +235,10 @@ namespace PlayniteAchievements.Services.Estimation
                     }
                 }
 
+                // Tags real lists reward (Time Consuming, Difficulty ...): applied to ordinary achievements; endings and
+                // capstones have their own spikes.
+                if (s.EndingRole == EndingRole.None && !s.IsCapstone) weight *= Math.Max(0.5, Math.Min(2.0, s.TagWeightFactor));
+
                 if (multipleEndings && s.EndingRole != EndingRole.None)
                 {
                     weight *= (EndingBoostBase + EndingBoostScore * score) * EndingFactor(s);

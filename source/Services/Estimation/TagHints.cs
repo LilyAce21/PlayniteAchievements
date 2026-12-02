@@ -80,6 +80,20 @@ namespace PlayniteAchievements.Services.Estimation
         public static List<string> DisplayNames(IEnumerable<string> keys) =>
             Normalize(keys).Select(k => Names[k]).ToList();
 
+        // What a tag is worth, measured on the user's native library (about 10,900 Xbox values in lists of exactly 1,000 G,
+        // 14,100 PlayStation trophies). Against all achievements, whose median is 0.8 of their list's average value and
+        // whose gold share is 11%: Time Consuming 1.65 and 44% gold, Difficulty 1.25 and 29%, Multiple Playthroughs
+        // Required 1.12 and 30%, Stackable 1.5 and 27%, Time/Date 1.0 and 23%. Applied at about half strength because
+        // difficulty and kind already carry part of it; the strongest matching tag counts, they do not add up.
+        private static readonly (string Tag, double Bonus, double Weight)[] Rewarded =
+        {
+            (TimeConsuming, 0.10, 1.5),
+            (Difficulty, 0.07, 1.25),
+            (MultiplePlaythroughsRequired, 0.05, 1.2),
+            ("Stackable", 0.04, 1.2),
+            ("TimeDate", 0.03, 1.1)
+        };
+
         private static bool Has(ICollection<string> tags, string key) =>
             tags != null && tags.Any(t => string.Equals(t, key, StringComparison.OrdinalIgnoreCase));
 
@@ -119,6 +133,10 @@ namespace PlayniteAchievements.Services.Estimation
 
                 // Challenge, Difficulty, Online Skill and Time Consuming say it asks real skill or time: never trivial.
                 if ((Has(tags, Challenge) || Has(tags, Difficulty) || Has(tags, OnlineSkill) || Has(tags, TimeConsuming) || Has(tags, MultiplePlaythroughsRequired)) && s.Difficulty < 3) s.Difficulty = 3;
+
+                var strongest = Rewarded.Where(r => Has(tags, r.Tag)).OrderByDescending(r => r.Bonus).Cast<(string Tag, double Bonus, double Weight)?>().FirstOrDefault();
+                s.TagValueBonus = strongest?.Bonus ?? 0.0;
+                s.TagWeightFactor = strongest?.Weight ?? 1.0;
 
                 if (!Equals(before, (s.Kind, s.Phase, s.Difficulty, s.EndingRole))) changed++;
             }

@@ -46,6 +46,7 @@ namespace PlayniteAchievements.Services.Estimation
             var difficulty = (Math.Max(1, Math.Min(5, score.Difficulty)) - 1) / 4.0;
             var value = 0.55 * difficulty + 0.30 * KindWeight(score.Kind) + 0.15 * PhaseWeight(score.Phase);
             if (score.IsCapstone) value += 0.25;
+            value += score.TagValueBonus;
             return Clamp01(value);
         }
 

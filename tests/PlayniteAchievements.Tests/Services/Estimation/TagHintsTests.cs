@@ -157,6 +157,39 @@ namespace PlayniteAchievements.Services.Estimation.Tests
         }
 
         [TestMethod]
+        public void TagsRealListsRewardRaiseTheValueScoreAndTheGamerscoreWeight()
+        {
+            var plain = Score(AchievementKind.StoryMilestone, difficulty: 3);
+            var timeConsuming = Score(AchievementKind.StoryMilestone, difficulty: 3);
+            var both = Score(AchievementKind.StoryMilestone, difficulty: 3);
+
+            TagHints.Apply(new[] { timeConsuming }, Tags("a", "TimeConsuming"));
+            TagHints.Apply(new[] { both }, Tags("a", "Difficulty", "TimeConsuming"));
+
+            Assert.IsTrue(ValueScoring.Raw(timeConsuming) > ValueScoring.Raw(plain));
+            Assert.AreEqual(1.0, plain.TagWeightFactor);
+            Assert.AreEqual(1.5, timeConsuming.TagWeightFactor);
+            Assert.AreEqual(1.5, both.TagWeightFactor, "the strongest tag counts; they do not add up");
+        }
+
+        [TestMethod]
+        public void AGamerscoreWithATimeConsumingTagIsHigherThanTheSameAchievementWithout()
+        {
+            var scores = new List<AchievementScore>();
+            for (var i = 0; i < 38; i++) scores.Add(new AchievementScore { ApiName = "f" + i, Difficulty = 3, Kind = AchievementKind.StoryMilestone, Phase = GamePhase.Mid, Confidence = 1 });
+            var tagged = new AchievementScore { ApiName = "t", Difficulty = 3, Kind = AchievementKind.StoryMilestone, Phase = GamePhase.Mid, Confidence = 1 };
+            var untagged = new AchievementScore { ApiName = "u", Difficulty = 3, Kind = AchievementKind.StoryMilestone, Phase = GamePhase.Mid, Confidence = 1 };
+            scores.Add(tagged);
+            scores.Add(untagged);
+            TagHints.Apply(new[] { tagged }, Tags("t", "TimeConsuming"));
+
+            var v = GamerscoreEstimator.Estimate(new GamerscoreEstimationInput { Scores = scores }).ToDictionary(e => e.ApiName, e => e.Value);
+
+            Assert.IsTrue(v["t"] > v["u"], "tagged " + v["t"] + " untagged " + v["u"]);
+            Assert.AreEqual(1000, v.Values.Sum());
+        }
+
+        [TestMethod]
         public void OnlyBuiltInTagsAreKeptAndNamedReadably()
         {
             var names = TagHints.DisplayNames(new[] { "winCondition", "u-1a2b3c4d", "Softcore", "PostGame", "SideQuest" });
