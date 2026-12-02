@@ -38,7 +38,7 @@ namespace PlayniteAchievements.Services.Estimation
 
         public static readonly string[] AchievementColumns =
         {
-            "Game", "Platform", "Origin", "List", "Group", "GroupKind", "Achievement", "Description", "Hidden", "Tags", "TrophyType", "Gamerscore"
+            "Game", "Platform", "Origin", "List", "Group", "GroupKind", "Achievement", "Description", "Hidden", "Tags", "TrophyType", "Gamerscore", "ListStatus"
         };
 
         /// <summary>
@@ -77,7 +77,8 @@ namespace PlayniteAchievements.Services.Estimation
                         row.Hidden ? "yes" : "no",
                         string.Join("; ", row.Tags ?? new List<string>()),
                         trophy ? row.TrophyType : string.Empty,
-                        trophy ? string.Empty : (row.Points?.ToString(CultureInfo.InvariantCulture) ?? string.Empty)
+                        trophy ? string.Empty : (row.Points?.ToString(CultureInfo.InvariantCulture) ?? string.Empty),
+                        record.Partial ? "Partial (" + record.OmittedRows + " without a value left out)" : "Complete"
                     };
                     sb.Append(string.Join(",", cells.Select(Escape))).Append("\r\n");
                 }

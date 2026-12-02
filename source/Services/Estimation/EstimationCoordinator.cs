@@ -254,12 +254,12 @@ namespace PlayniteAchievements.Services.Estimation
         /// Every complete native PlayStation and Xbox list the host can load, from games' own providers and the whole
         /// lists saved by metadata sources, for the statistics export.
         /// </summary>
-        public static List<NativeListRecord> CollectNativeLists(IEstimationHost host, ICollection<NativeListSkip> skipped = null)
+        public static List<NativeListRecord> CollectNativeLists(IEstimationHost host, ICollection<NativeListSkip> skipped = null, bool includePartial = false)
         {
             var sources = (host.GetGameIds() ?? new List<Guid>())
                 .Select(id => host.LoadSource(id))
                 .Where(source => source != null);
-            return NativeListCollector.Collect(sources, (host as IEstimationStatisticsHost)?.LoadSourceLists(), skipped);
+            return NativeListCollector.Collect(sources, (host as IEstimationStatisticsHost)?.LoadSourceLists(), skipped, includePartial);
         }
 
         /// <summary>The roll-back for the whole feature. Returns how many generated rows were deleted.</summary>

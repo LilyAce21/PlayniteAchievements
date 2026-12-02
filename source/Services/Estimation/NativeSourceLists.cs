@@ -80,6 +80,16 @@ namespace PlayniteAchievements.Services.Estimation
         public string ListName { get; set; }
         public List<NativeSourceRow> Rows { get; set; } = new List<NativeSourceRow>();
 
+        /// <summary>
+        /// True when the list is missing values for some of the game's achievements (the platform never had them, or
+        /// the saved list lacks them). Only the achievements that do have a value are in <see cref="Rows"/>, so the
+        /// list's totals say nothing about a developer's budget and it never feeds the calibration statistics.
+        /// </summary>
+        public bool Partial { get; set; }
+
+        /// <summary>How many achievements were left out of a partial list for having no value.</summary>
+        public int OmittedRows { get; set; }
+
         public bool HasPlatinumRow => Rows.Any(r => IsPlatinum(r.TrophyType));
 
         internal static bool IsPlatinum(string type) =>
@@ -110,7 +120,7 @@ namespace PlayniteAchievements.Services.Estimation
         private static readonly HashSet<string> PsnFamilyProviders =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PSN", "RPCS3", "ShadPS4", "Vita3K" };
 
-        public static List<NativeListRecord> Collect(IEnumerable<EstimationSourceGame> games, IEnumerable<NativeSourceList> sourceLists = null, ICollection<NativeListSkip> skipped = null)
+        public static List<NativeListRecord> Collect(IEnumerable<EstimationSourceGame> games, IEnumerable<NativeSourceList> sourceLists = null, ICollection<NativeListSkip> skipped = null, bool includePartial = false)
         {
             var result = new List<NativeListRecord>();
             var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -120,6 +130,8 @@ namespace PlayniteAchievements.Services.Estimation
             // A source's whole saved list beats the game's own rows decorated from it: those rows are the other
             // platform's list, so they miss every trophy that did not match and carry that list's categories.
             var saved = (sourceLists ?? Enumerable.Empty<NativeSourceList>()).Where(l => l?.Rows != null).ToList();
+            bool HasAnySavedList(Guid game, NativePlatform platform) => saved.Any(l =>
+                l.GameId == game && SourcePlatform(l.SourceKey) == (NativePlatform?)platform);
             bool HasSavedList(Guid game, NativePlatform platform) => saved.Any(l =>
                 l.GameId == game && SourcePlatform(l.SourceKey) == (NativePlatform?)platform &&
                 (platform == NativePlatform.PlayStation ? IsCompleteTrophyList(l.Rows) : IsCompleteGamerscoreList(l.Rows)));
@@ -173,7 +185,16 @@ namespace PlayniteAchievements.Services.Estimation
 
                 if (game.TrophiesFromPlayStationMetadata && !ownPsn && !HasSavedList(game.PlayniteGameId, NativePlatform.PlayStation) && !IsCompleteTrophyList(rows))
                 {
-                    skipped?.Add(new NativeListSkip
+                    var graded = rows.Where(r => !NativeListRecord.IsPlatinum(r.TrophyType) && EstimationPlanner.TryParseGrade(r.TrophyType, out _)).ToList();
+                    if (includePartial && graded.Count > 0 && !HasAnySavedList(game.PlayniteGameId, NativePlatform.PlayStation))
+                    {
+                        result.Add(new NativeListRecord
+                        {
+                            GameId = game.PlayniteGameId, Title = game.Title, Platform = NativePlatform.PlayStation, Origin = "Exophase",
+                            Rows = graded, Partial = true, OmittedRows = rows.Count(r => !NativeListRecord.IsPlatinum(r.TrophyType)) - graded.Count
+                        });
+                    }
+                    else skipped?.Add(new NativeListSkip
                     {
                         GameId = game.PlayniteGameId, Title = game.Title, Platform = NativePlatform.PlayStation, Origin = "Exophase", Rows = rows.Count,
                         Reason = "Only some of the game's own achievements matched a PlayStation trophy, and no whole PlayStation list is saved for it yet. Refresh the game."
@@ -190,6 +211,19 @@ namespace PlayniteAchievements.Services.Estimation
                     });
                     covered.Add(Key(game.PlayniteGameId, NativePlatform.Xbox, null));
                 }
+                else if (includePartial && game.PointsFromXboxMetadata && !game.PointsAreGamerscore && !HasAnySavedList(game.PlayniteGameId, NativePlatform.Xbox))
+                {
+                    var own = rows.Where(r => !NativeListRecord.IsPlatinum(r.TrophyType)).ToList();
+                    var valued = own.Where(r => r.Points.HasValue).ToList();
+                    if (valued.Count > 0)
+                    {
+                        result.Add(new NativeListRecord
+                        {
+                            GameId = game.PlayniteGameId, Title = game.Title, Platform = NativePlatform.Xbox, Origin = "Exophase",
+                            Rows = valued, Partial = valued.Count < own.Count, OmittedRows = own.Count - valued.Count
+                        });
+                    }
+                }
             }
 
             foreach (var list in saved)
@@ -203,6 +237,27 @@ namespace PlayniteAchievements.Services.Estimation
 
                 titles.TryGetValue(list.GameId, out var title);
                 var problem = platform == NativePlatform.PlayStation ? TrophyProblem(list.Rows) : GamerscoreProblem(list.Rows);
+
+                // For the achievements export, a list with values for only some of its achievements still has real data:
+                // keep the achievements that have one and leave the others out. A list with no value at all has nothing to keep.
+                if (problem != null && includePartial)
+                {
+                    var nonPlatinum = list.Rows.Where(r => r != null && !(platform == NativePlatform.PlayStation && NativeListRecord.IsPlatinum(r.TrophyType))).ToList();
+                    var kept = platform == NativePlatform.PlayStation
+                        ? nonPlatinum.Where(r => EstimationPlanner.TryParseGrade(r.TrophyType, out _)).ToList()
+                        : nonPlatinum.Where(r => r.Points.HasValue).ToList();
+                    if (kept.Count > 0)
+                    {
+                        if (tagsByGameName.TryGetValue(list.GameId, out var lentPartial)) FillTagsByName(kept, lentPartial);
+                        result.Add(new NativeListRecord
+                        {
+                            GameId = list.GameId, Title = title, Platform = platform, Origin = "Exophase", ListName = list.ListName,
+                            Rows = kept, Partial = kept.Count < nonPlatinum.Count, OmittedRows = nonPlatinum.Count - kept.Count
+                        });
+                        continue;
+                    }
+                }
+
                 if (problem != null)
                 {
                     skipped?.Add(new NativeListSkip

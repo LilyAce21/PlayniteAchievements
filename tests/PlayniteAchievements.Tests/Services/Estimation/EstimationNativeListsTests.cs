@@ -58,6 +58,53 @@ namespace PlayniteAchievements.Tests.Services.Estimation
             Assert.AreEqual(42, profile.Lists[0].Size);
         }
 
+        private static NativeSourceList Xbox(Guid game, int[] points) =>
+            new NativeSourceList
+            {
+                GameId = game, SourceKey = "Xbox",
+                Rows = points.Select((p, i) => new NativeSourceRow { ApiName = "x" + i, Name = "Ach " + i, Points = p > 0 ? (int?)p : null }).ToList()
+            };
+
+        [TestMethod]
+        public void APartialSavedListKeepsItsValuedAchievementsForTheExportButNeverForStatistics()
+        {
+            var id = Guid.NewGuid();
+            var psn = Psn(id, Grades(25, 8, 4));
+            psn.Rows[0].TrophyType = null;
+            psn.Rows[1].TrophyType = null;
+            var xbox = Xbox(Guid.NewGuid(), new[] { 10, 20, 30, 0, 40, 50 });
+            var games = new[] { Steam(id, "Some Game") };
+
+            var skippedPlain = new List<NativeListSkip>();
+            var plain = NativeListCollector.Collect(games, new[] { psn, xbox }, skippedPlain);
+            var withPartial = NativeListCollector.Collect(games, new[] { psn, xbox }, null, includePartial: true);
+
+            Assert.AreEqual(0, plain.Count, "statistics never use a list that is missing values");
+            Assert.AreEqual(2, skippedPlain.Count);
+            var p = withPartial.Single(r => r.Platform == NativePlatform.PlayStation);
+            Assert.IsTrue(p.Partial);
+            Assert.AreEqual(2, p.OmittedRows);
+            Assert.AreEqual(35, p.Rows.Count(r => !NativeListRecord.IsPlatinum(r.TrophyType)));
+            var x = withPartial.Single(r => r.Platform == NativePlatform.Xbox);
+            Assert.AreEqual(5, x.Rows.Count);
+            Assert.AreEqual(1, x.OmittedRows);
+            Assert.AreEqual(0, CalibrationProfile.FromSources(games, new[] { psn, xbox }).Lists.Count);
+        }
+
+        [TestMethod]
+        public void AListWithNoValueAtAllHasNothingToExport()
+        {
+            var id = Guid.NewGuid();
+            var psn = Psn(id, Grades(25, 8, 4));
+            foreach (var row in psn.Rows) row.TrophyType = null;
+            var skipped = new List<NativeListSkip>();
+
+            var records = NativeListCollector.Collect(new[] { Steam(id, "Some Game") }, new[] { psn }, skipped, includePartial: true);
+
+            Assert.AreEqual(0, records.Count);
+            Assert.AreEqual(1, skipped.Count);
+        }
+
         [TestMethod]
         public void TwoLibraryEntriesWithTheSameNativeListCountOnce()
         {

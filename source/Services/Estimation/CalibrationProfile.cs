@@ -269,7 +269,7 @@ namespace PlayniteAchievements.Services.Estimation
         /// </summary>
         public static CalibrationProfile FromSources(IEnumerable<EstimationSourceGame> games, IEnumerable<NativeSourceList> sourceLists = null)
         {
-            var records = DeduplicateRecords(NativeListCollector.Collect(games, sourceLists));
+            var records = DeduplicateRecords(NativeListCollector.Collect(games, sourceLists).Where(r => !r.Partial));
             var trophyLists = new List<NativeTrophyList>();
             var gamerscoreLists = new List<List<int>>();
 
