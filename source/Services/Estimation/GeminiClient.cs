@@ -128,7 +128,7 @@ namespace PlayniteAchievements.Services.Estimation
     /// retried with backoff (honouring Retry-After); and every request is checked against the privacy
     /// allowlist again immediately before sending.
     /// </summary>
-    public sealed class GeminiClient : IEstimationLlmClient, IEstimationResearchClient
+    public sealed class GeminiClient : IEstimationLlmClient, IEstimationResearchClient, IQuotaGatedClient
     {
         internal const string BaseUrl = "https://generativelanguage.googleapis.com/v1beta/models/";
 
@@ -140,6 +140,9 @@ namespace PlayniteAchievements.Services.Estimation
         private readonly Action<string> _log;
         private readonly Func<DateTime> _utcNow;
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
+
+        /// <summary>When the scoring model's daily quota is back, or null when it is not used up.</summary>
+        public DateTime? QuotaBlockedUntilUtc() => GeminiQuotaGate.CheckBlocked(_options.Model, _utcNow());
         private DateTime _lastRequestUtc = DateTime.MinValue;
         private readonly Random _random = new Random();
 
@@ -271,6 +274,8 @@ namespace PlayniteAchievements.Services.Estimation
                                 }
                                 else if (last.DailyQuotaExhausted)
                                 {
+                                    // Remembered, so the next run stops before it pays for research it cannot use.
+                                    GeminiQuotaGate.Block(model, _utcNow() + (last.RetryAfter ?? TimeSpan.FromHours(1)));
                                     return last; // retrying today cannot help
                                 }
 

@@ -314,6 +314,18 @@ namespace PlayniteAchievements.Services.Estimation
                 return result;
             }
 
+            // A model whose daily quota is used up cannot score anything today. Stop before the research, which costs
+            // search credits, rather than after it.
+            if (client is IQuotaGatedClient gated && gated.QuotaBlockedUntilUtc() is DateTime blockedUntil)
+            {
+                var hours = Math.Max(1, (int)Math.Ceiling((blockedUntil - DateTime.UtcNow).TotalHours));
+                result.Status = EstimationRunStatus.Failed;
+                result.FailureKind = LlmFailureKind.Transient;
+                result.Message = "Gemini's daily free quota for this model is used up and resets in about " + hours + " hour(s). Nothing was searched or sent, so no search credits were used. " +
+                                 "Try again later, or switch to another model.";
+                return result;
+            }
+
             // ---- ask the model, using only public game facts and native anchors -----------------
             var context = new EstimationGameContext
             {

@@ -37,8 +37,8 @@ namespace PlayniteAchievements.Services.Estimation
                 source.Achievements.Add(new EstimationSourceAchievement
                 {
                     ApiName = a.ApiName,
-                    DisplayName = a.DisplayName,
-                    Description = a.Description,
+                    DisplayName = AchievementText.Clean(a.DisplayName),
+                    Description = AchievementText.Clean(a.Description),
                     IsHidden = a.Hidden,
                     Category = a.Category,
                     Tags = TagHints.Normalize(Services.Achievements.AchievementTagHelper.Parse(a.Tags)),

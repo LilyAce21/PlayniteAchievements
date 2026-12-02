@@ -192,6 +192,9 @@ namespace PlayniteAchievements.Services.Estimation
                 if (budgetLeft <= 0) { result.Notes.Add("The monthly search budget ran out before every achievement was searched."); break; }
                 cancellationToken.ThrowIfCancellationRequested();
 
+                // A name that is a placeholder or raw data cannot be found on the web; searching for it only spends credits.
+                if (!AchievementText.IsSearchable(a.DisplayName)) { misses.Add(a.ApiName); continue; }
+
                 var response = await SearchAsync(AchievementQuery(context, a, retryRound), includeRaw: false, 3, cancellationToken).ConfigureAwait(false);
                 targeted++;
                 result.Searches++;
