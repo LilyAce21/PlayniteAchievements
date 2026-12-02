@@ -82,7 +82,7 @@ namespace PlayniteAchievements.Tests.Services.Estimation
 
             Assert.AreEqual("A Short Hike,Xbox,Native,,Base,Base,Platform,12,,,,,1000,,Complete", lines[0]);
             Assert.AreEqual("A Short Hike,Xbox,Native,,Base,Base,Shown in app (metadata source),8,,,,,640,,Complete", lines[1]);
-            Assert.AreEqual("A Short Hike,Xbox,Native,,The Boating Update,Update,Shown in app (metadata source),4,,,,,360,", lines[2]);
+            Assert.AreEqual("A Short Hike,Xbox,Native,,The Boating Update,Update,Shown in app (metadata source),4,,,,,360,,Complete", lines[2]);
         }
     }
 }
