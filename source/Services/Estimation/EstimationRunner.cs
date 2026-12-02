@@ -208,9 +208,14 @@ namespace PlayniteAchievements.Services.Estimation
             }
 
             // ---- gamerscore -------------------------------------------------------------------
+            // Points are Xbox Gamerscore when the game's own provider is Xbox, or when every value came from the Xbox
+            // metadata source (a Steam game carrying Xbox values for the achievements the Xbox version has). Without the
+            // second case a game like that was blocked as "native points are not Gamerscore" and never got fill-ins for the
+            // achievements Xbox does not have.
+            var pointsAreGamerscore = game.PointsAreGamerscore || game.PointsFromXboxMetadata;
             var anyNativePoints = plan.Achievements.Any(a => a.NativePoints.HasValue);
-            var pointsBlocked = anyNativePoints && !game.PointsAreGamerscore;
-            if (game.PointsAreGamerscore)
+            var pointsBlocked = anyNativePoints && !pointsAreGamerscore;
+            if (pointsAreGamerscore)
             {
                 foreach (var a in plan.Achievements.Where(x => x.NativePoints.HasValue && x.NativePoints.Value > 0))
                 {
