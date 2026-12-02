@@ -17,7 +17,7 @@ namespace PlayniteAchievements.Services.Estimation
         public static readonly string[] Columns =
         {
             "Game", "Platform", "Origin", "List", "Group", "GroupKind", "GroupSource", "Achievements",
-            "Bronze", "Silver", "Gold", "TrophyPoints", "Gamerscore", "HasPlatinum"
+            "Bronze", "Silver", "Gold", "TrophyPoints", "Gamerscore", "HasPlatinum", "ListStatus"
         };
 
         public static string BuildCsv(IEnumerable<NativeListRecord> records)
@@ -160,7 +160,10 @@ namespace PlayniteAchievements.Services.Estimation
                 trophy ? gold.ToString(CultureInfo.InvariantCulture) : string.Empty,
                 trophy ? (bronze * TrophyGradeEstimator.BronzePoints + silver * TrophyGradeEstimator.SilverPoints + gold * TrophyGradeEstimator.GoldPoints).ToString(CultureInfo.InvariantCulture) : string.Empty,
                 trophy ? string.Empty : rows.Sum(r => r.Points ?? 0).ToString(CultureInfo.InvariantCulture),
-                trophy ? (record.HasPlatinumRow ? "yes" : "no") : string.Empty
+                trophy ? (record.HasPlatinumRow ? "yes" : "no") : string.Empty,
+                // A partial list has values for only some of the game's achievements, so its totals are not a developer's
+                // budget. Keep it out of any total-based statistic; its grades and values per achievement are still real.
+                record.Partial ? "Partial (" + record.OmittedRows + " without a value left out)" : "Complete"
             };
 
             return string.Join(",", cells.Select(Escape));

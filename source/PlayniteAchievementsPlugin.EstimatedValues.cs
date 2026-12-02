@@ -512,12 +512,13 @@ namespace PlayniteAchievements
                 progress.Text = "Collecting your native trophy and Gamerscore lists…";
                 try
                 {
-                    records = EstimationCoordinator.CollectNativeLists(NewEstimationHost(cache), skipped);
+                    // Lists with values for only some achievements are included, marked Partial; the skipped file then holds only
+                    // the lists with nothing to export. The calibration statistics are built separately and never use a partial list.
+                    records = EstimationCoordinator.CollectNativeLists(NewEstimationHost(cache), skipped, includePartial: true);
                     // UTF-8 with a byte order mark, so a spreadsheet reads titles with accents correctly.
                     File.WriteAllText(path, NativeStatisticsExport.BuildCsv(records), new UTF8Encoding(true));
                     // Every native achievement with its title, description and tags next to the value the developer gave it.
-                    // Lists with values for only some achievements are included here with those achievements only; the statistics above never use them.
-                    File.WriteAllText(achievementsPath, NativeStatisticsExport.BuildAchievementsCsv(EstimationCoordinator.CollectNativeLists(NewEstimationHost(cache), null, includePartial: true)), new UTF8Encoding(true));
+                    File.WriteAllText(achievementsPath, NativeStatisticsExport.BuildAchievementsCsv(records), new UTF8Encoding(true));
                     if (skipped.Count > 0)
                     {
                         File.WriteAllText(skippedPath, NativeStatisticsExport.BuildSkippedCsv(skipped), new UTF8Encoding(true));
@@ -538,10 +539,11 @@ namespace PlayniteAchievements
 
             var psn = records.Count(r => r.Platform == NativePlatform.PlayStation);
             var xbox = records.Count(r => r.Platform == NativePlatform.Xbox);
+            var partial = records.Count(r => r.Partial);
             PlayniteApi.Dialogs.ShowMessage(
-                "Exported " + psn + " PlayStation and " + xbox + " Xbox lists to " + path + ", and every achievement's title, description and tags next to its value to " + achievementsPath + ". The files stay on your computer and contain your game titles and achievement text." +
+                "Exported " + psn + " PlayStation and " + xbox + " Xbox lists" + (partial > 0 ? " (" + partial + " of them partial: only achievements that have a value, marked in the ListStatus column)" : string.Empty) + " to " + path + ", and every achievement's title, description and tags next to its value to " + achievementsPath + ". The files stay on your computer and contain your game titles and achievement text." +
                 (skipped.Count > 0
-                    ? "\n\n" + skipped.Count + " saved list(s) could not be used and are listed with the reason in " + skippedPath + "."
+                    ? "\n\n" + skipped.Count + " saved list(s) have no values to export and are listed with the reason in " + skippedPath + "."
                     : string.Empty),
                 PluginTitle, MessageBoxButton.OK, MessageBoxImage.Information);
         }

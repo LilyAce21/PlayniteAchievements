@@ -24,8 +24,8 @@ namespace PlayniteAchievements.Tests.Services.Estimation
             var lines = Lines(csv);
 
             Assert.AreEqual(2, lines.Length);
-            Assert.AreEqual("Game,Platform,Origin,List,Group,GroupKind,GroupSource,Achievements,Bronze,Silver,Gold,TrophyPoints,Gamerscore,HasPlatinum", lines[0]);
-            Assert.AreEqual("Game,PlayStation,Native,,Base,Base,Platform,4,2,1,1,150,,yes", lines[1]);
+            Assert.AreEqual("Game,Platform,Origin,List,Group,GroupKind,GroupSource,Achievements,Bronze,Silver,Gold,TrophyPoints,Gamerscore,HasPlatinum,ListStatus", lines[0]);
+            Assert.AreEqual("Game,PlayStation,Native,,Base,Base,Platform,4,2,1,1,150,,yes,Complete", lines[1]);
         }
 
         [TestMethod]
@@ -39,7 +39,7 @@ namespace PlayniteAchievements.Tests.Services.Estimation
             var lines = Lines(NativeStatisticsExport.BuildCsv(new[] { record })).Skip(1).ToArray();
 
             Assert.AreEqual(4, lines.Length);
-            Assert.AreEqual("Game,PlayStation,Native,,Base,Base,Platform,2,0,1,1,120,,no", lines[0]);
+            Assert.AreEqual("Game,PlayStation,Native,,Base,Base,Platform,2,0,1,1,120,,no,Complete", lines[0]);
             StringAssert.Contains(lines[1], "Frozen Wastes,DLC,Platform,2,1,1,0,45");
             StringAssert.Contains(lines[2], "Patch 2,Update,Platform,1,1,0,0,15");
             StringAssert.Contains(lines[3], "Total,Total,Platform,5");
@@ -54,7 +54,7 @@ namespace PlayniteAchievements.Tests.Services.Estimation
                 Rows = Enumerable.Range(0, 4).Select(i => new NativeSourceRow { ApiName = "x" + i, Points = 250 }).ToList()
             };
 
-            Assert.AreEqual("Game,Xbox,Exophase,,Base,Base,Exophase,4,,,,,1000,", Lines(NativeStatisticsExport.BuildCsv(new[] { record }))[1]);
+            Assert.AreEqual("Game,Xbox,Exophase,,Base,Base,Exophase,4,,,,,1000,,Complete", Lines(NativeStatisticsExport.BuildCsv(new[] { record }))[1]);
         }
 
         [TestMethod]
@@ -80,8 +80,8 @@ namespace PlayniteAchievements.Tests.Services.Estimation
 
             var lines = Lines(NativeStatisticsExport.BuildCsv(new[] { record })).Skip(1).ToArray();
 
-            Assert.AreEqual("A Short Hike,Xbox,Native,,Base,Base,Platform,12,,,,,1000,", lines[0]);
-            Assert.AreEqual("A Short Hike,Xbox,Native,,Base,Base,Shown in app (metadata source),8,,,,,640,", lines[1]);
+            Assert.AreEqual("A Short Hike,Xbox,Native,,Base,Base,Platform,12,,,,,1000,,Complete", lines[0]);
+            Assert.AreEqual("A Short Hike,Xbox,Native,,Base,Base,Shown in app (metadata source),8,,,,,640,,Complete", lines[1]);
             Assert.AreEqual("A Short Hike,Xbox,Native,,The Boating Update,Update,Shown in app (metadata source),4,,,,,360,", lines[2]);
         }
     }

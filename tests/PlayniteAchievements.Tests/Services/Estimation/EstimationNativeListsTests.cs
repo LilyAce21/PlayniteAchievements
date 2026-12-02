@@ -89,6 +89,11 @@ namespace PlayniteAchievements.Tests.Services.Estimation
             Assert.AreEqual(5, x.Rows.Count);
             Assert.AreEqual(1, x.OmittedRows);
             Assert.AreEqual(0, CalibrationProfile.FromSources(games, new[] { psn, xbox }).Lists.Count);
+
+            var csv = NativeStatisticsExport.BuildCsv(withPartial);
+            Assert.IsTrue(csv.Contains("Partial (2 without a value left out)"), "the statistics file lists the partial PlayStation list, marked");
+            Assert.IsTrue(csv.Contains("Partial (1 without a value left out)"), "and the partial Xbox list");
+            Assert.IsTrue(NativeStatisticsExport.BuildCsv(plain).Contains("ListStatus"));
         }
 
         [TestMethod]
