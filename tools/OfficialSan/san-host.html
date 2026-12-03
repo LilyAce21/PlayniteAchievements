@@ -705,7 +705,18 @@
         const scale = Math.max(0.1, safeNumber(customisation.scale, 100) / 100);
         const percent = getPercentInfo(payload);
         const icons = getPresetIcons(customisation);
-        const decoration = pickRarityAsset(icons.decoration || "", percent.tier);
+        // Trophy-style presets (PS5, PS4, PS3, Epic) pick the trophy image from PA's Bronze / Silver /
+        // Gold grade for the achievement; the rarity percentage tier is only the fallback when PA has
+        // no grade for it. Platinum (completion / capstone) keeps the theme's platinum handling.
+        const paGrade = String(payload?.trophyType || "").trim().toLowerCase();
+        const gradeTier =
+          paGrade === "bronze" || paGrade === "silver" || paGrade === "gold" ? paGrade : "";
+        const trophyPresets = ["ps5", "ps4", "ps3", "epicgames"];
+        const decorationTier =
+          gradeTier && trophyPresets.includes(String(customisation.preset || "").toLowerCase())
+            ? gradeTier
+            : percent.tier;
+        const decoration = pickRarityAsset(icons.decoration || "", decorationTier);
         // The game's own icon. The achievement icon (payload.iconPath) used to be first in this list,
         // so any notification with a real achievement icon (every real unlock; a settings-page test has
         // none) showed the achievement icon a second time instead of the game icon. It is now only the

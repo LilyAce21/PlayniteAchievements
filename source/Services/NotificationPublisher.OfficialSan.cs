@@ -1061,6 +1061,15 @@ namespace PlayniteAchievements.Services
                 if (settings.OfficialSanPercentMode == OfficialSanPercentMode.Never) showPercent = false;
 
                 var trophy = (achievementTrophy ?? string.Empty).Trim().ToLowerInvariant();
+                // Trophy-style themes (PS5, PS4, PS3, Epic) draw Bronze / Silver / Gold from PA's own trophy
+                // data. When the unlock did not carry a grade, read it from the merged achievement data (no
+                // online lookup); a test card gets a sample grade for its tier so the theme can be previewed.
+                if (string.IsNullOrEmpty(trophy) && !completion && !capstone)
+                {
+                    trophy = forcedProfileKey == null
+                        ? LookUpTrophyGrade(game, context?.ApiName, achievementName)
+                        : SampleTrophyGrade(forcedProfileKey);
+                }
                 // The rarity pill (under the achievement icon) is drawn by the host page. It is never
                 // shown for the 100% completion unlock, and "Never show" hides every percentage.
                 // Every Xbox-style option can be set per profile (Edit style); the global setting is the default.
