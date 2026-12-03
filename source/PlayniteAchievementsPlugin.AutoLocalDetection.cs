@@ -5,7 +5,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Playnite.SDK.Models;
-using PlayniteAchievements.Models;
 using PlayniteAchievements.Providers;
 using PlayniteAchievements.Providers.Local;
 using PlayniteAchievements.Providers.Steam;
@@ -21,12 +20,12 @@ namespace PlayniteAchievements
     /// does so at launch if the save exists. This only covers a save created after launch, such as
     /// Goldberg writing achievements.json on the first unlock. It is kept cheap: only Steam-library
     /// games set to Automatic with nothing earned yet and no save yet are watched, only while they
-    /// run, and each check is a handful of directory lookups. The watch ends when the game stops,
+    /// run, and each check is a handful of directory lookups (every few seconds). The watch ends when the game stops,
     /// an achievement is earned, or the save is found.
     /// </remarks>
     public partial class PlayniteAchievementsPlugin
     {
-        private static readonly TimeSpan AutoLocalDetectionInterval = TimeSpan.FromSeconds(15);
+        private static readonly TimeSpan AutoLocalDetectionInterval = TimeSpan.FromSeconds(5);
 
         private readonly object _autoLocalGate = new object();
         private readonly Dictionary<Guid, CancellationTokenSource> _autoLocalWatches =
@@ -173,9 +172,11 @@ namespace PlayniteAchievements
 
         /// <summary>
         /// The save now exists, so provider resolution answers Local. The running game was
-        /// registered with the in-game monitor under Steam, so it restarts to follow the new
-        /// answer, and one refresh reads the save. Nothing is stored as an override and the game's
-        /// cached data is not cleared; the refresh replaces it.
+        /// registered with the in-game monitor under Steam; reconfiguring re-resolves it onto Local
+        /// while keeping the session's start time, so the unlock that created the save (stamped
+        /// after the session began) is still announced. No refresh is queued here on purpose: a
+        /// refresh that recorded the unlock first would leave the monitor nothing new to announce.
+        /// Nothing is stored as an override and cached data is left alone.
         /// </summary>
         private void HandGameToLocalAfterDetection(Game game)
         {
@@ -184,15 +185,7 @@ namespace PlayniteAchievements
             {
                 try
                 {
-                    _inGameMonitor?.Stop(game);
-                    _ = StartMenuRefreshAsync(
-                        new RefreshRequest
-                        {
-                            Mode = RefreshModeType.Single,
-                            SingleGameId = game.Id
-                        },
-                        game.Id);
-                    _inGameMonitor?.Start(game);
+                    _inGameMonitor?.Reconfigure();
                 }
                 catch (Exception ex)
                 {
