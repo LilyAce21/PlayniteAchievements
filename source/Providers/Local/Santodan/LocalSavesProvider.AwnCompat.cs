@@ -275,10 +275,53 @@ namespace PlayniteAchievements.Providers.Local
             }
         }
 
+        // The achievements.json an emulator is configured with (steam_settings\achievements.json, made
+        // by generate_emu_config or shipped with a release) is the game's achievement list: a JSON
+        // array of definitions. It says nothing about what was unlocked, whose file is a JSON object
+        // keyed by achievement name. Reading the list as a save would resolve the install folder as
+        // the game's save folder.
+        private static bool IsEmulatorSchemaArray(string filePath)
+        {
+            try
+            {
+                using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    for (var i = 0; i < 64; i++)
+                    {
+                        var next = stream.ReadByte();
+                        if (next < 0)
+                        {
+                            return false;
+                        }
+
+                        // Skip a UTF-8 byte order mark and whitespace; the first real character decides.
+                        if (next == 0xEF || next == 0xBB || next == 0xBF || next == ' ' || next == '\t' || next == '\r' || next == '\n')
+                        {
+                            continue;
+                        }
+
+                        return next == '[';
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+            }
+
+            return false;
+        }
+
         // File names too generic to mean a save outside their own emulator root.
         internal static bool IsAwnSaveFileAccepted(string filePath)
         {
             var name = Path.GetFileName(filePath);
+
+            if (string.Equals(name, "achievements.json", StringComparison.OrdinalIgnoreCase) &&
+                ContainsPathSegment(filePath, "steam_settings"))
+            {
+                return !IsEmulatorSchemaArray(filePath);
+            }
+
             if (string.Equals(name, "achievement", StringComparison.OrdinalIgnoreCase))
             {
                 return ContainsPathSegment(filePath, ".1911");

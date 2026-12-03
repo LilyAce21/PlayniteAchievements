@@ -9002,7 +9002,10 @@ namespace PlayniteAchievements.Providers.Local
 
         private static int GetLocalFolderCandidateScore(string folderPath)
         {
-            var score = 0;
+            // A folder inside a recognized emulator's save location (GSE Saves, OnlineFix, CODEX...)
+            // is where that emulator writes unlocks, so it outranks an install folder that merely
+            // holds config files and Steam's appcache stats, whatever their file counts or dates.
+            var score = ClassifyTrackingSource(folderPath) != LocalTrackingSource.Unknown ? 10 : 0;
             if (!string.IsNullOrWhiteSpace(ResolveAchievementFilePath(folderPath, "achievements.ini")))
             {
                 score += 2;
