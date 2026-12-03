@@ -118,7 +118,15 @@ namespace PlayniteAchievements.Models.Tagging
         TrackingGoldberg,
         TrackingOnlineFix,
         TrackingCodex,
+        TrackingRune,
+        TrackingCpy,
+        TrackingRld,
+        TrackingRazor1911,
+        TrackingSkidrow,
         TrackingEmpress,
-        TrackingSmartSteamEmu
+        TrackingSmartSteamEmu,
+        TrackingCreamApi,
+        TrackingDarksiders,
+        TrackingNemirtingasEpic
     }
 }

@@ -180,16 +180,28 @@ namespace PlayniteAchievements.Services.Tagging
                 return null;
             }
 
-            switch (local.GetTrackingSource(game))
-            {
-                case Providers.Local.LocalSavesProvider.LocalTrackingSource.Goldberg: return TagType.TrackingGoldberg;
-                case Providers.Local.LocalSavesProvider.LocalTrackingSource.OnlineFix: return TagType.TrackingOnlineFix;
-                case Providers.Local.LocalSavesProvider.LocalTrackingSource.Codex: return TagType.TrackingCodex;
-                case Providers.Local.LocalSavesProvider.LocalTrackingSource.Empress: return TagType.TrackingEmpress;
-                case Providers.Local.LocalSavesProvider.LocalTrackingSource.SmartSteamEmu: return TagType.TrackingSmartSteamEmu;
-                default: return null;
-            }
+            return TrackingSourceTagTypes.TryGetValue(local.GetTrackingSource(game), out var tagType)
+                ? tagType
+                : (TagType?)null;
         }
+
+        private static readonly Dictionary<Providers.Local.LocalSavesProvider.LocalTrackingSource, TagType> TrackingSourceTagTypes =
+            new Dictionary<Providers.Local.LocalSavesProvider.LocalTrackingSource, TagType>
+            {
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.Goldberg] = TagType.TrackingGoldberg,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.OnlineFix] = TagType.TrackingOnlineFix,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.Codex] = TagType.TrackingCodex,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.Rune] = TagType.TrackingRune,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.Cpy] = TagType.TrackingCpy,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.Rld] = TagType.TrackingRld,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.Razor1911] = TagType.TrackingRazor1911,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.Skidrow] = TagType.TrackingSkidrow,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.Empress] = TagType.TrackingEmpress,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.SmartSteamEmu] = TagType.TrackingSmartSteamEmu,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.CreamApi] = TagType.TrackingCreamApi,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.Darksiders] = TagType.TrackingDarksiders,
+                [Providers.Local.LocalSavesProvider.LocalTrackingSource.NemirtingasEpic] = TagType.TrackingNemirtingasEpic
+            };
 
         /// <summary>
         /// The <see cref="CustomDataTagTypes"/> that apply to a game: the customization kinds,

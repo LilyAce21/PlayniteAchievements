@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Playnite.SDK.Models;
-using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Models;
 using PlayniteAchievements.Providers;
 using PlayniteAchievements.Providers.Local;
 using PlayniteAchievements.Providers.Steam;
@@ -13,14 +14,15 @@ using PlayniteAchievements.Services.GameCustomData;
 namespace PlayniteAchievements
 {
     /// <summary>
-    /// Switches a Steam game to the Local provider when an emulator save (Goldberg/GSE, OnlineFix,
-    /// CODEX, EMPRESS, SmartSteamEmu) exists for it, at game start or when it appears during play.
+    /// Notices an emulator save that appears while a Steam-library game is running.
     /// </summary>
     /// <remarks>
-    /// Kept cheap on purpose: only Steam-library games with no unlocked achievements, no provider
-    /// override and no Local folder override are watched, only while they run, and each check is a
-    /// handful of directory lookups (see LocalSavesProvider.TryFindEmulatorSaveFolder). The watch
-    /// ends as soon as the game stops, the game earns an achievement, or the switch happens.
+    /// Choosing Local for such a game is Automatic's job (TargetSelectionResolver), and it already
+    /// does so at launch if the save exists. This only covers a save created after launch, such as
+    /// Goldberg writing achievements.json on the first unlock. It is kept cheap: only Steam-library
+    /// games set to Automatic with nothing earned yet and no save yet are watched, only while they
+    /// run, and each check is a handful of directory lookups. The watch ends when the game stops,
+    /// an achievement is earned, or the save is found.
     /// </remarks>
     public partial class PlayniteAchievementsPlugin
     {
@@ -45,13 +47,19 @@ namespace PlayniteAchievements
                     return;
                 }
 
-                if (!SteamGameIdentity.TryGetPositiveId(game.GameId, out var appId))
+                if (!SteamGameIdentity.TryGetSteamAppId(game, out var appId))
                 {
                     return;
                 }
 
                 var localProvider = Providers?.OfType<LocalSavesProvider>().FirstOrDefault();
                 if (localProvider == null || !IsEligibleForAutoLocalDetection(game, localProvider))
+                {
+                    return;
+                }
+
+                // A save that already exists is picked up by Automatic when the game starts.
+                if (localProvider.HasEmulatorSave(game))
                 {
                     return;
                 }
@@ -68,7 +76,7 @@ namespace PlayniteAchievements
                     _autoLocalWatches[game.Id] = cts;
                 }
 
-                var appIdText = appId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var appIdText = appId.ToString(CultureInfo.InvariantCulture);
                 _ = Task.Run(() => RunAutoLocalDetectionAsync(game, appIdText, localProvider, cts.Token));
             }
             catch (Exception ex)
@@ -106,20 +114,21 @@ namespace PlayniteAchievements
         }
 
         /// <summary>
-        /// A game is only watched while the user has not chosen anything for it: not excluded, no
-        /// provider override, no Local folder override, and nothing unlocked yet.
+        /// Watched only while the game is on Automatic, not excluded, has no Local folder chosen,
+        /// and has nothing earned from any source.
         /// </summary>
         private bool IsEligibleForAutoLocalDetection(Game game, LocalSavesProvider localProvider)
         {
             if (GameCustomDataLookup.IsExcludedFromRefreshes(game.Id) ||
                 GameCustomDataLookup.TryGetProviderOverride(game.Id, out _) ||
+                !string.IsNullOrWhiteSpace(_achievementOverridesService?.GetPreferredProviderOverride(game.Id)) ||
                 localProvider.HasLocalFolderOverride(game))
             {
                 return false;
             }
 
-            var data = _achievementDataService?.GetGameAchievementData(game.Id);
-            return data?.Achievements?.Any(achievement => achievement?.Unlocked == true) != true;
+            var unlocked = _achievementDataService?.GetGameAchievementData(game.Id)?.UnlockedCount ?? 0;
+            return unlocked == 0;
         }
 
         private async Task RunAutoLocalDetectionAsync(
@@ -132,21 +141,21 @@ namespace PlayniteAchievements
             {
                 while (!token.IsCancellationRequested)
                 {
-                    if (localProvider.TryFindEmulatorSaveFolder(game, appId, out var folder))
-                    {
-                        // The user may have chosen something, or the game may have unlocked
-                        // something through Steam, since the watch began.
-                        if (!IsEligibleForAutoLocalDetection(game, localProvider))
-                        {
-                            return;
-                        }
+                    await Task.Delay(AutoLocalDetectionInterval, token).ConfigureAwait(false);
 
-                        _logger?.Info($"[AutoLocal] Emulator save found for '{game.Name}' at '{folder}'. Switching to Local.");
-                        SwitchGameToLocalFromAutoDetection(game);
+                    // Something was earned (from any source) or the user made a choice: stop for good.
+                    if (!IsEligibleForAutoLocalDetection(game, localProvider))
+                    {
                         return;
                     }
 
-                    await Task.Delay(AutoLocalDetectionInterval, token).ConfigureAwait(false);
+                    if (localProvider.TryFindEmulatorSaveFolder(game, appId, out var folder))
+                    {
+                        _logger?.Info($"[AutoLocal] Emulator save appeared for '{game.Name}' at '{folder}'. Handing the game to Local.");
+                        localProvider.ForgetEmulatorSaveProbe(game.Id);
+                        HandGameToLocalAfterDetection(game);
+                        return;
+                    }
                 }
             }
             catch (OperationCanceledException)
@@ -162,26 +171,32 @@ namespace PlayniteAchievements
             }
         }
 
-        private void SwitchGameToLocalFromAutoDetection(Game game)
+        /// <summary>
+        /// The save now exists, so provider resolution answers Local. The running game was
+        /// registered with the in-game monitor under Steam, so it restarts to follow the new
+        /// answer, and one refresh reads the save. Nothing is stored as an override and the game's
+        /// cached data is not cleared; the refresh replaces it.
+        /// </summary>
+        private void HandGameToLocalAfterDetection(Game game)
         {
             var dispatcher = PlayniteApi?.MainView?.UIDispatcher ?? System.Windows.Application.Current?.Dispatcher;
             Action apply = () =>
             {
                 try
                 {
-                    _achievementOverridesService?.SetProviderOverride(
-                        game.Id,
-                        new ProviderOverrideData { ProviderKey = "Local", Value = null });
-
-                    // The monitor registered the game under Steam when it started; restart it so
-                    // it follows the new provider for the rest of the session.
                     _inGameMonitor?.Stop(game);
-                    RefreshGameAfterLocalOverride(game);
+                    _ = StartMenuRefreshAsync(
+                        new RefreshRequest
+                        {
+                            Mode = RefreshModeType.Single,
+                            SingleGameId = game.Id
+                        },
+                        game.Id);
                     _inGameMonitor?.Start(game);
                 }
                 catch (Exception ex)
                 {
-                    _logger?.Debug(ex, $"Failed to switch '{game?.Name}' to Local.");
+                    _logger?.Debug(ex, $"Failed to hand '{game?.Name}' to Local.");
                 }
             };
 

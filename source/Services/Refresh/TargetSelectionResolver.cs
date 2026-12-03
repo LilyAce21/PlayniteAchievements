@@ -14,6 +14,20 @@ using System.Linq;
 
 namespace PlayniteAchievements.Services.Refresh
 {
+    /// <summary>
+    /// A provider that can tell whether a game is being played through an emulator that keeps its
+    /// own save. Lets Automatic hand a Steam-library game to that provider without this resolver
+    /// knowing which one it is.
+    /// </summary>
+    internal interface IEmulatorSaveSource : IDataProvider
+    {
+        /// <summary>Whether the user allows Automatic to select this provider for emulator saves.</summary>
+        bool AutoSelectsForEmulatorSaves { get; }
+
+        /// <summary>Whether an emulator save currently exists for the game.</summary>
+        bool HasEmulatorSave(Game game);
+    }
+
     internal sealed class TargetSelectionCache
     {
         private readonly Dictionary<string, bool> _capabilityByGameProvider =
@@ -119,6 +133,15 @@ namespace PlayniteAchievements.Services.Refresh
                 return preferredProvider;
             }
 
+            if (!ignoreProviderRoutingOverrides)
+            {
+                var emulatorProvider = ResolveEmulatorSaveProviderForGame(game, providers);
+                if (emulatorProvider != null)
+                {
+                    return emulatorProvider;
+                }
+            }
+
             foreach (var provider in OrderProvidersForRefresh(providers))
             {
                 try
@@ -137,6 +160,51 @@ namespace PlayniteAchievements.Services.Refresh
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Automatic would give every Steam-library game to Steam, because Steam ranks first and
+        /// claims them all. A game played through an emulator (Goldberg, OnlineFix, CODEX...)
+        /// has to be handed to Local instead, but only while nothing has been earned yet:
+        /// once an achievement exists, the source that produced it keeps the game, so official
+        /// Steam achievements are never displaced by an emulator save found later. Local keeps a
+        /// game it already has unlocks for. Returns null to leave the normal ordering alone.
+        /// </summary>
+        private IDataProvider ResolveEmulatorSaveProviderForGame(
+            Game game,
+            IReadOnlyList<IDataProvider> providers)
+        {
+            if (game == null || game.PluginId != Providers.Steam.SteamGameIdentity.SteamPluginId)
+            {
+                return null;
+            }
+
+            var local = providers?.OfType<IEmulatorSaveSource>().FirstOrDefault();
+            if (local == null ||
+                !local.AutoSelectsForEmulatorSaves ||
+                !local.IsAuthenticated ||
+                !local.HasEmulatorSave(game))
+            {
+                return null;
+            }
+
+            try
+            {
+                var data = _cacheService.LoadGameData(game.Id.ToString());
+                if (data != null &&
+                    data.UnlockedCount > 0 &&
+                    !string.Equals(data.ProviderKey, local.ProviderKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, $"Emulator save provider check could not read cached data for '{game.Name}'.");
+                return null;
+            }
+
+            return local;
         }
 
         private IDataProvider ResolvePreferredProviderForGame(

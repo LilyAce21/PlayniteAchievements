@@ -159,8 +159,16 @@ namespace PlayniteAchievements.Models.Tagging
             TagType.TrackingGoldberg,
             TagType.TrackingOnlineFix,
             TagType.TrackingCodex,
+            TagType.TrackingRune,
+            TagType.TrackingCpy,
+            TagType.TrackingRld,
+            TagType.TrackingRazor1911,
+            TagType.TrackingSkidrow,
             TagType.TrackingEmpress,
-            TagType.TrackingSmartSteamEmu
+            TagType.TrackingSmartSteamEmu,
+            TagType.TrackingCreamApi,
+            TagType.TrackingDarksiders,
+            TagType.TrackingNemirtingasEpic
         };
 
         /// <summary>
@@ -202,8 +210,10 @@ namespace PlayniteAchievements.Models.Tagging
             Row("LOCPlayAch_Achievements", TagType.HasAchievements, TagType.CustomAchievements, null, TagType.NoAchievements),
             Row("LOCPlayAch_Tagging_Row_Tracking", TagType.ManualAchievements, TagType.LinkedFile, null, null),
             Row("LOCPlayAch_Progress", TagType.InProgress, TagType.Completed, null, null),
-            Row("LOCPlayAch_Tagging_Row_LocalSource", TagType.TrackingGoldberg, TagType.TrackingOnlineFix, TagType.TrackingCodex, TagType.TrackingEmpress),
-            Row("LOCPlayAch_Tagging_Row_LocalSourceMore", TagType.TrackingSmartSteamEmu, null, null, null),
+            Row("LOCPlayAch_Tagging_Row_LocalSource", TagType.TrackingGoldberg, TagType.TrackingOnlineFix, TagType.TrackingCodex, TagType.TrackingRune),
+            Row("LOCPlayAch_Tagging_Row_LocalSourceMore", TagType.TrackingCpy, TagType.TrackingRld, TagType.TrackingRazor1911, TagType.TrackingSkidrow),
+            Row("LOCPlayAch_Tagging_Row_LocalSourceMore2", TagType.TrackingEmpress, TagType.TrackingSmartSteamEmu, TagType.TrackingCreamApi, TagType.TrackingDarksiders),
+            Row("LOCPlayAch_Tagging_Row_LocalSourceEpic", TagType.TrackingNemirtingasEpic, null, null, null),
             Row("LOCPlayAch_ManageAchievements_Status_Excluded", TagType.Excluded, TagType.ExcludedFromSummaries, null, null)
         };
 
@@ -345,8 +355,16 @@ namespace PlayniteAchievements.Models.Tagging
                 TagType.TrackingGoldberg => "[PA] Goldberg Tracking",
                 TagType.TrackingOnlineFix => "[PA] OnlineFix Tracking",
                 TagType.TrackingCodex => "[PA] CODEX Tracking",
+                TagType.TrackingRune => "[PA] RUNE Tracking",
+                TagType.TrackingCpy => "[PA] CPY Tracking",
+                TagType.TrackingRld => "[PA] RLD! Tracking",
+                TagType.TrackingRazor1911 => "[PA] Razor1911 Tracking",
+                TagType.TrackingSkidrow => "[PA] SKIDROW Tracking",
                 TagType.TrackingEmpress => "[PA] EMPRESS Tracking",
                 TagType.TrackingSmartSteamEmu => "[PA] SmartSteamEmu Tracking",
+                TagType.TrackingCreamApi => "[PA] CreamAPI Tracking",
+                TagType.TrackingDarksiders => "[PA] DARKSiDERS Tracking",
+                TagType.TrackingNemirtingasEpic => "[PA] Nemirtingas Epic Tracking",
                 TagType.InProgress => "[PA] In Progress",
                 TagType.Completed => "[PA] Completed",
                 TagType.NoAchievements => "[PA] No Achievements",

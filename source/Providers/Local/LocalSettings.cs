@@ -1206,9 +1206,9 @@ namespace PlayniteAchievements.Providers.Local
         }
 
         /// <summary>
-        /// When true, a Steam game that starts with no unlocked achievements, no provider override
-        /// and no Local folder override is checked for a Goldberg/OnlineFix/CODEX/EMPRESS/
-        /// SmartSteamEmu save; if one exists (or appears during play) the game switches to Local.
+        /// When true, Automatic provider selection hands a Steam-library game to Local when an
+        /// emulator save exists for it and nothing has been earned yet. Once any achievement is
+        /// earned, whichever source produced it keeps the game.
         /// </summary>
         public bool AutoDetectLocalTracking
         {
