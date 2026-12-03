@@ -176,6 +176,9 @@ namespace PlayniteAchievements
         /// while keeping the session's start time, so the unlock that created the save (stamped
         /// after the session began) is still announced. No refresh is queued here on purpose: a
         /// refresh that recorded the unlock first would leave the monitor nothing new to announce.
+        /// The monitor's own refresh prong is pulled forward instead: it reads the save, announces
+        /// the unlock, and writes Local data, after which the monitor attaches the file watcher
+        /// that makes every later unlock in the session near-instant.
         /// Nothing is stored as an override and cached data is left alone.
         /// </summary>
         private void HandGameToLocalAfterDetection(Game game)
@@ -186,6 +189,7 @@ namespace PlayniteAchievements
                 try
                 {
                     _inGameMonitor?.Reconfigure();
+                    _inGameMonitor?.RequestImmediateRefresh(game);
                 }
                 catch (Exception ex)
                 {

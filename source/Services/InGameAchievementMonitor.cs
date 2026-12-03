@@ -477,6 +477,28 @@ namespace PlayniteAchievements.Services
             }
         }
 
+        /// <summary>
+        /// Pulls the game's provider-refresh prong forward to the next loop tick. Used after a game
+        /// is handed to a provider whose fast file source cannot register yet because the cache
+        /// does not hold that provider's data: this first read writes it, after which the monitor
+        /// attaches the file watcher on its own. Does nothing for a game that is not tracked.
+        /// </summary>
+        public void RequestImmediateRefresh(Game game)
+        {
+            if (game == null)
+            {
+                return;
+            }
+
+            lock (_stateLock)
+            {
+                if (_games.TryGetValue(game.Id, out var state))
+                {
+                    state.NextFallbackDueUtc = CaptureTimelineClock.UtcNow;
+                }
+            }
+        }
+
         private void RunCapstoneMaintenance(Guid gameId)
         {
             try
