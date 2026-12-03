@@ -118,3 +118,6 @@ tools/NotificationTemplates/Icons
 Test*.json
 merge-conflict-backup/*
 .worktrees/
+
+# Proprietary SST fonts used by the PS5 expanded card: copy them in locally, never commit them.
+tools/OfficialSan/runtime/fonts/SST*.TTF
