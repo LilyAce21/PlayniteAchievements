@@ -157,6 +157,8 @@ namespace PlayniteAchievements.Services.Estimation
 
     public sealed class EstimationSettings
     {
+        internal EstimationSettings Clone() => (EstimationSettings)MemberwiseClone();
+
         public BudgetPreset Preset { get; set; } = BudgetPreset.Native;
 
         /// <summary>

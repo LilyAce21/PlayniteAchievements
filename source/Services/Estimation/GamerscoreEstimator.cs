@@ -55,14 +55,41 @@ namespace PlayniteAchievements.Services.Estimation
         private const double StandardEndingFactor = 0.60;
         private const double EndingDifficultyStep = 0.12;
 
+        // Xbox allows any whole value from 1 to 200; multiples of 5 are only the usual choice. In the user's library 1.3% of
+        // native values are not multiples of 5, but they sit in a few games that use them throughout (12 of 400 games, 8 of
+        // them for a quarter or more of their values), so a game whose natives use them is told apart cleanly from a stray one.
+        private const int MinNativesForOddValues = 8;
+        private const int MinOddNatives = 3;
+        private const double MinOddShare = 0.25;
+
+        /// <summary>
+        /// When a game's own native values often fall off the usual step (2 G, 21 G, 28 G ...), its fill-ins may use any
+        /// whole value from 1 as well. Everything else about the estimate is unchanged; a game that does not do this keeps
+        /// the multiples of 5.
+        /// </summary>
+        internal static EstimationSettings WithNativeGranularity(EstimationSettings settings, IDictionary<string, int> natives)
+        {
+            if (settings == null || settings.GamerscoreStep <= 1 || natives == null) return settings;
+
+            var values = natives.Values.Where(v => v > 0).ToList();
+            var odd = values.Count(v => v % settings.GamerscoreStep != 0);
+            if (values.Count < MinNativesForOddValues || odd < MinOddNatives || odd < MinOddShare * values.Count) return settings;
+
+            var adapted = settings.Clone();
+            adapted.GamerscoreStep = 1;
+            adapted.GamerscoreMinValue = 1;
+            adapted.GamerscorePreferCommonValues = false;
+            return adapted;
+        }
+
         public static List<GamerscoreEstimate> Estimate(GamerscoreEstimationInput input)
         {
             var result = new List<GamerscoreEstimate>();
             if (input?.Scores == null || input.Scores.Count == 0) return result;
 
-            var settings = input.Settings ?? new EstimationSettings();
             var game = input.Game ?? new GameScoring();
             var natives = input.NativeValues ?? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var settings = WithNativeGranularity(input.Settings ?? new EstimationSettings(), natives);
 
             var scores = input.Scores
                 .Where(s => s != null && !string.IsNullOrWhiteSpace(s.ApiName))
