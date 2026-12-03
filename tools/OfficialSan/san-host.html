@@ -1068,6 +1068,141 @@
         return text + "%";
       }
 
+      /* PS5 click-to-expand card (port of the PS5 "full" theme's expand.js). Clicking the banner, pressing
+         Shift+Tab (registered by the plugin) or the controller's Home button opens a trophy details card.
+         Everything shown comes from PA's own data in the payload: title and description, the banner's icon
+         and trophy image, the game icon and PA's unlocked / total progress. Nothing is fetched online.
+         The plugin resizes the window over the banner and closes it (messages "ps5|expand|x|y|w|h" and
+         "ps5|close"); while the card is open the plugin also keeps the notification from timing out. */
+      function paSetupPs5Expand(payload, customisation) {
+        if (String(customisation?.preset || "").toLowerCase() !== "ps5") return;
+        if (payload?.paPs5?.enabled === false) return;
+        const outer = document.getElementById("outerwrapper");
+        const ach = document.getElementById("achcont");
+        if (!outer || !ach || document.getElementById("ps5card")) return;
+
+        const card = document.createElement("div");
+        card.id = "ps5card";
+        card.innerHTML =
+          '<div id="ps5card_hero_row">' +
+          '<div id="ps5card_icon_wrapper"><img id="ps5card_icon" src="" draggable="false"></div>' +
+          '<div id="ps5card_title_col"><div id="ps5card_trophy_icon"></div><div id="ps5card_title"></div></div>' +
+          '</div>' +
+          '<div id="ps5card_desc"></div>' +
+          '<div id="ps5card_progress_section">' +
+          '<div id="ps5card_progress_label">Total trophy progress</div>' +
+          '<div id="ps5card_progress_row"><div id="ps5card_game_box"></div><div id="ps5card_percent_text"></div></div>' +
+          '</div>' +
+          '<button id="ps5card_action_btn" type="button">' +
+          '<span class="ps5card_key">SHIFT</span><span class="ps5card_key_sep">+</span>' +
+          '<span class="ps5card_key ps5card_key--tab">TAB</span></button>';
+        outer.appendChild(card);
+
+        let expanded = false;
+        let lastToggle = 0;
+        const post = (msg) => { try { window.chrome.webview.postMessage(msg); } catch (e) {} };
+
+        const urlOf = (value) => {
+          const m = String(value || "").match(/url\(\s*(['"]?)(.*?)\1\s*\)/i);
+          return m ? m[2] : "";
+        };
+
+        function populate() {
+          const text = (id) => (document.getElementById(id)?.textContent || "").trim();
+          const title = payload?.displayName || text("title") || "Achievement unlocked";
+          const desc = payload?.description || text("desc") || "";
+          document.getElementById("ps5card_title").textContent = title;
+          const descEl = document.getElementById("ps5card_desc");
+          descEl.textContent = desc;
+          descEl.style.display = desc ? "" : "none";
+
+          // The icon the banner is showing (PA's achievement icon, or the platinum icon).
+          const icon = document.getElementById("ps5card_icon");
+          const src = document.getElementById("achicon")?.src || (payload?.iconPath ? fileUrl(payload.iconPath) : "");
+          icon.onerror = () => { icon.style.visibility = "hidden"; };
+          icon.onload = () => { icon.style.visibility = ""; };
+          if (src) icon.src = src;
+
+          // The trophy image the banner resolved (bronze / silver / gold from PA's grade, or the platinum).
+          const trophy = document.getElementById("ps5card_trophy_icon");
+          const dec = urlOf(getComputedStyle(document.documentElement).getPropertyValue("--decoration"));
+          if (dec) {
+            trophy.style.setProperty("display", "", "important");
+            trophy.style.setProperty("background-image", `url("${dec}")`, "important");
+          } else {
+            trophy.style.setProperty("display", "none", "important");
+          }
+
+          // The tile beside "Total trophy progress": the game's icon from PA.
+          const game = fileUrl(payload?.gameIconPath || payload?.appIconPath || customisation?.gameicon || "");
+          const box = document.getElementById("ps5card_game_box");
+          if (game) {
+            box.style.setProperty("background-image", `url("${game}")`, "important");
+            box.style.setProperty("background-size", "contain", "important");
+            box.style.setProperty("background-position", "center", "important");
+            box.style.setProperty("background-repeat", "no-repeat", "important");
+          }
+
+          // PA's own progress for this game (unlocked / total), counted from its achievement data.
+          const pa = payload?.paPs5 || {};
+          let pct = Number(pa.progress);
+          const total = Number(pa.total);
+          const unlocked = Number(pa.unlocked);
+          if (!Number.isFinite(pct) && total > 0 && Number.isFinite(unlocked)) pct = (unlocked / total) * 100;
+          document.getElementById("ps5card_percent_text").textContent =
+            Number.isFinite(pct) ? Math.round(pct) + "%" : "";
+        }
+
+        function close() {
+          expanded = false;
+          card.style.transition = "opacity 0.16s ease-out";
+          card.style.opacity = "0";
+          document.body.style.opacity = "0";
+          document.body.removeAttribute("expanded");
+          setTimeout(() => post("ps5|close"), 160);
+        }
+
+        function toggle() {
+          const now = Date.now();
+          if (now - lastToggle < 220) return;
+          lastToggle = now;
+          if (expanded) { close(); return; }
+          expanded = true;
+          populate();
+          const r = ach.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            card.style.setProperty("width", r.width + "px", "important");
+            card.style.setProperty("height", (r.width * 0.7896) + "px", "important");
+          }
+          document.body.setAttribute("expanded", "");
+          document.body.setAttribute("paused", "");
+          post(`ps5|expand|${r.left}|${r.top}|${r.width}|${r.height}`);
+        }
+        window.__paPs5Toggle = toggle;
+
+        ach.addEventListener("click", () => { if (!expanded) toggle(); });
+        document.getElementById("ps5card_action_btn").addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        });
+
+        // DualSense / standard-pad Home button. Only reported while the page can read the pad.
+        let prevHome = false;
+        setInterval(() => {
+          try {
+            const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+            let pressed = false;
+            for (const gp of pads) {
+              const home = gp && gp.buttons && gp.buttons[16];
+              if (home && (home.pressed || home.value > 0.5)) { pressed = true; break; }
+            }
+            if (pressed && !prevHome) toggle();
+            prevHome = pressed;
+          } catch (e) { prevHome = false; }
+        }, 120);
+      }
+
       function paSetupPill(payload) {
         const cfg = payload && payload.paPill;
         document.getElementById("pa-rarity-pill")?.remove();
@@ -1507,6 +1642,7 @@
           applySanVariables(payload, customisation);
           try { applyUpstreamElements(payload.upstream); } catch (e) {}
           try { paSetupPill(payload); } catch (e) {}
+          try { paSetupPs5Expand(payload, customisation); } catch (e) {}
           try { paApplyStyle(payload); } catch (e) {}
           try { paSetupBackdropReporter(payload); } catch (e) {}
           window.__paPreload = [payload.headerPath, payload.gameIconPath, payload.iconPath]

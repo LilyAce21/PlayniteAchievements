@@ -763,6 +763,58 @@ namespace PlayniteAchievements.Services
             }
         }
 
+        /// <summary>
+        /// PA's own progress for a game (achievements unlocked / total) from the merged achievement data, for the
+        /// PS5 expanded card's "Total trophy progress". Null when the game has no cached achievements.
+        /// </summary>
+        private JObject LookUpGameProgress(Game game, bool completion)
+        {
+            try
+            {
+                var reads = (PlayniteAchievementsPlugin.Instance?.CacheManager as PlayniteAchievements.Services.Cache.ICacheReadOptimizations)?.Reads;
+                if (reads == null || game == null)
+                {
+                    return null;
+                }
+
+                var rows = reads.Rows(PlayniteAchievements.Services.Database.AchievementQuery.CurrentUser.ForGames(new[] { game.Id }));
+                var counted = rows?.Where(r => r != null && r.ExcludedFromSummaries == 0).ToList();
+                if (counted == null || counted.Count == 0)
+                {
+                    return null;
+                }
+
+                var total = counted.Count;
+                var unlocked = completion ? total : counted.Count(r => r.Unlocked != 0);
+                return new JObject
+                {
+                    ["total"] = total,
+                    ["unlocked"] = unlocked,
+                    ["progress"] = Math.Round(unlocked * 100.0 / total, 1)
+                };
+            }
+            catch (Exception ex)
+            {
+                ForkLog.Wrap(_logger)?.Warn("[OfficialSan] Could not read the game's progress: " + ex.Message);
+                return null;
+            }
+        }
+
+        private JObject BuildPs5ExpandPayload(Game game, bool completion)
+        {
+            var result = new JObject { ["enabled"] = true };
+            var progress = LookUpGameProgress(game, completion);
+            if (progress != null)
+            {
+                foreach (var property in progress.Properties())
+                {
+                    result[property.Name] = property.Value;
+                }
+            }
+
+            return result;
+        }
+
         /// <summary>A grade for a test card of the given tier, so the PlayStation trophy style can be seen in a preview.</summary>
         private static string SampleTrophyGrade(string profileKey)
         {
@@ -1250,6 +1302,8 @@ namespace PlayniteAchievements.Services
                     ["position"] = PositionToSan(position),
                     ["durationMs"] = (int)Math.Round(displaySeconds * 1000.0),
                     ["showRarityPercentage"] = showPercent.HasValue ? (JToken)new JValue(showPercent.Value) : JValue.CreateNull(),
+                    // Data for the PS5 click-to-expand card, all from PA (no online lookups).
+                    ["paPs5"] = BuildPs5ExpandPayload(game, completion),
                     ["sanTheme"] = new JObject
                     {
                         ["label"] = theme.Label,
@@ -1345,6 +1399,18 @@ namespace PlayniteAchievements.Services
                     PositionOverlayWindow(window, position, 0, followMonitor, debug);
                 }
 
+                var ps5Preset = string.Equals(theme.Preset, "ps5", StringComparison.OrdinalIgnoreCase);
+                var ps5Expand = ps5Preset
+                    ? new Ps5ExpandController(
+                        window,
+                        script => { try { webView.CoreWebView2?.ExecuteScriptAsync(script); } catch { } },
+                        () =>
+                        {
+                            // Expanded: stop the timeout (the card closes from the card itself).
+                            try { overlayState?.CloseTimer?.Stop(); } catch { }
+                        },
+                        text => ForkLog.Wrap(_logger)?.Debug("[OfficialSan] PS5 card: " + text))
+                    : null;
                 // The live blur behind the card: a second window under this one, fed by the card
                 // rect the page reports. Started once the card is on screen, stopped with the window.
                 SanLiveBackdrop liveBackdrop = null;
@@ -1353,6 +1419,7 @@ namespace PlayniteAchievements.Services
                 window.Closed += (_, __) =>
                 {
                     captureTap?.Stop();
+                    try { ps5Expand?.Dispose(); } catch { }
                     if (liveBackdrop != null)
                     {
                         try
@@ -1390,6 +1457,7 @@ namespace PlayniteAchievements.Services
                     }
 
                     started = true;
+                    ps5Expand?.RegisterShortcut();
                     ForkLog.Wrap(_logger)?.Info($"[OfficialSan] '{achievementName}' on screen {showStopwatch.ElapsedMilliseconds} ms after the unlock reached the notifier ({(warm != null ? "warm" : "cold")}).");
                     try { readyFallback?.Stop(); } catch { }
 
@@ -1514,6 +1582,10 @@ namespace PlayniteAchievements.Services
                         {
                             ForkLog.Wrap(_logger)?.Debug($"[OfficialSan] Page timings ({message}); {showStopwatch.ElapsedMilliseconds} ms since hand-off.");
                             window.Dispatcher.BeginInvoke(new Action(StartPlayback));
+                        }
+                        else if (Ps5ExpandController.IsMessage(message))
+                        {
+                            ps5Expand?.HandleMessage(message);
                         }
                         else if (SanLiveBackdrop.IsCardReport(message))
                         {
