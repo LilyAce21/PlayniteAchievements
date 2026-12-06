@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -15,7 +16,9 @@ namespace PlayniteAchievements.Views.Helpers
     /// the service reads them from the tooltip's owner element only, so setting them on a parent
     /// does nothing. Instead this watches the pointer under the root (tunnelling, so it runs before
     /// the service decides what to show), finds the nearest tooltip owner the way the service does,
-    /// and sets the delays on that owner. BetweenShowDelay 0 is what stops a sweep over many rows
+    /// and sets the delays on that owner. The service reads the delay while it processes the raw
+    /// mouse report, before any PreviewMouseMove is routed, so this hooks the input manager's
+    /// pre-process stage and hit-tests the cursor itself. BetweenShowDelay 0 is what stops a sweep over many rows
     /// from opening a tooltip on every row it crosses.
     ///
     /// Controls that draw their own tooltip (the progress icon strip) read
@@ -36,12 +39,54 @@ namespace PlayniteAchievements.Views.Helpers
         private readonly FrameworkElement _root;
         private readonly List<WeakReference> _touched = new List<WeakReference>();
         private readonly HashSet<DependencyObject> _touchedSet = new HashSet<DependencyObject>();
-        private bool _attached;
+        private bool _hooked;
         private int _delayMs;
+        private int _lastX = int.MinValue;
+        private int _lastY = int.MinValue;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativePoint
+        {
+            public int X;
+            public int Y;
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetCursorPos(out NativePoint point);
 
         public TooltipDelayScope(FrameworkElement root)
         {
             _root = root ?? throw new ArgumentNullException(nameof(root));
+
+            // The input manager is process-wide and holds its handlers strongly, so the hook is only
+            // alive while the root is on screen.
+            _root.Loaded += (s, e) =>
+            {
+                if (_delayMs > 0)
+                {
+                    Hook();
+                }
+            };
+            _root.Unloaded += (s, e) => Unhook();
+        }
+
+        private void Hook()
+        {
+            if (!_hooked)
+            {
+                InputManager.Current.PreProcessInput += OnPreProcessInput;
+                _hooked = true;
+            }
+        }
+
+        private void Unhook()
+        {
+            if (_hooked)
+            {
+                InputManager.Current.PreProcessInput -= OnPreProcessInput;
+                _hooked = false;
+            }
         }
 
         /// <summary>Turns the delay on (milliseconds above 0) or off, and applies it to what was already touched.</summary>
@@ -51,10 +96,9 @@ namespace PlayniteAchievements.Views.Helpers
             {
                 _delayMs = delayMilliseconds;
                 _root.SetValue(DelayMillisecondsProperty, delayMilliseconds);
-                if (!_attached)
+                if (_root.IsLoaded)
                 {
-                    _root.AddHandler(UIElement.PreviewMouseMoveEvent, new MouseEventHandler(OnPreviewMouseMove), true);
-                    _attached = true;
+                    Hook();
                 }
 
                 foreach (var weak in _touched)
@@ -70,11 +114,7 @@ namespace PlayniteAchievements.Views.Helpers
 
             _delayMs = 0;
             _root.ClearValue(DelayMillisecondsProperty);
-            if (_attached)
-            {
-                _root.RemoveHandler(UIElement.PreviewMouseMoveEvent, new MouseEventHandler(OnPreviewMouseMove));
-                _attached = false;
-            }
+            Unhook();
 
             foreach (var weak in _touched)
             {
@@ -89,9 +129,36 @@ namespace PlayniteAchievements.Views.Helpers
             _touchedSet.Clear();
         }
 
-        private void OnPreviewMouseMove(object sender, MouseEventArgs e)
+        private void OnPreProcessInput(object sender, PreProcessInputEventArgs e)
         {
-            var owner = FindOwner(e.OriginalSource as DependencyObject);
+            if (e.StagingItem.Input.RoutedEvent != InputManager.InputReportEvent ||
+                !_root.IsVisible ||
+                !_root.IsMouseOver ||
+                !GetCursorPos(out var cursor) ||
+                (cursor.X == _lastX && cursor.Y == _lastY))
+            {
+                return;
+            }
+
+            _lastX = cursor.X;
+            _lastY = cursor.Y;
+
+            DependencyObject hit;
+            try
+            {
+                hit = _root.InputHitTest(_root.PointFromScreen(new Point(cursor.X, cursor.Y))) as DependencyObject;
+            }
+            catch (InvalidOperationException)
+            {
+                return;
+            }
+
+            EnsureOwnerDelays(hit);
+        }
+
+        private void EnsureOwnerDelays(DependencyObject start)
+        {
+            var owner = FindOwner(start);
             if (owner == null)
             {
                 return;
