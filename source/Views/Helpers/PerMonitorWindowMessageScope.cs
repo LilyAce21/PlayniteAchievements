@@ -165,20 +165,37 @@ namespace PlayniteAchievements.Views.Helpers
         private static string _toolTipOwnerLabel;
         private static bool _toolTipTimingHooked;
 
-        private static void BeginToolTipTiming(RoutedEventArgs e)
+        /// <summary>
+        /// Arms the tooltip timing for every element in the process, not just windows carrying this
+        /// subclass (the achievements popouts often do not). Call once at startup; does nothing
+        /// unless the perf-trace opt-in file is present.
+        /// </summary>
+        public static void EnsureToolTipTimingHooked(ILogger logger)
         {
-            if (!PerfScope.PerfTracingEnabled || !(e is ToolTipEventArgs))
+            if (!PerfScope.PerfTracingEnabled || _toolTipTimingHooked)
             {
                 return;
             }
 
-            if (!_toolTipTimingHooked)
+            _toolTipTimingHooked = true;
+            if (logger != null)
             {
-                _toolTipTimingHooked = true;
-                EventManager.RegisterClassHandler(typeof(ToolTip), ToolTip.OpenedEvent, new RoutedEventHandler(OnToolTipOpened), true);
+                _logger = logger;
             }
 
-            var owner = e.OriginalSource as FrameworkElement;
+            EventManager.RegisterClassHandler(typeof(FrameworkElement), ToolTipService.ToolTipOpeningEvent, new ToolTipEventHandler(OnToolTipOpeningTiming), true);
+            EventManager.RegisterClassHandler(typeof(ToolTip), ToolTip.OpenedEvent, new RoutedEventHandler(OnToolTipOpened), true);
+        }
+
+        private static void OnToolTipOpeningTiming(object sender, ToolTipEventArgs e)
+        {
+            // The event bubbles; only the owner itself starts the clock.
+            if (!ReferenceEquals(sender, e.OriginalSource))
+            {
+                return;
+            }
+
+            var owner = sender as FrameworkElement;
             _toolTipOwnerLabel = owner == null
                 ? "?"
                 : owner.GetType().Name + " dc=" + (owner.DataContext?.GetType().Name ?? "null");
@@ -200,7 +217,6 @@ namespace PlayniteAchievements.Views.Helpers
 
         private static void OnPopupOpening(object sender, RoutedEventArgs e)
         {
-            BeginToolTipTiming(e);
             try
             {
                 if (_pendingPopupScope != null || DpiAwarenessScope.IsThreadPerMonitorV2())

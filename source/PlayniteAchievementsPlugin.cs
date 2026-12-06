@@ -1067,6 +1067,7 @@ namespace PlayniteAchievements
             // Before the first scope below, so a traced session covers startup too.
             PerfScope.ConfigureTracing(pluginUserDataPath);
             MemoryDiagnostics.ConfigureTracing(pluginUserDataPath);
+            Views.Helpers.PerMonitorWindowMessageScope.EnsureToolTipTimingHooked(PluginLogger.GetLogger(nameof(PlayniteAchievementsPlugin)));
             Services.YearReview.YearReviewAvailability.Configure(pluginUserDataPath);
             _logger = PluginLogger.GetLogger(nameof(PlayniteAchievementsPlugin));
             Services.ThemeMigration.Ps5TrophyProgressBridge.Register();
