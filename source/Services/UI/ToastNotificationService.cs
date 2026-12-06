@@ -4103,6 +4103,15 @@ namespace PlayniteAchievements.Services.UI
                 return false;
             }
 
+            // The frame shows the achievement's trophy grade (platform, Exophase or generated), not
+            // the rarity badge. Read here, where the capture already awaits, so the notification
+            // itself fires without waiting on it.
+            await vm.ResolveTrophyTypeAsync(PlayniteAchievements.Services.Achievements.TrophyGradeLookup.Find);
+            if (_disposed)
+            {
+                return false;
+            }
+
             // The artwork itself is the same story with no graceful degradation: a missing ray
             // track leaves the burst a rounded rectangle, while a missing icon leaves a hole in the
             // saved capture. So this one is uncapped. It is also the only thing that resolves the

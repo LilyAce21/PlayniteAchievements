@@ -315,6 +315,30 @@ namespace PlayniteAchievements.ViewModels
         public bool HasTrophy => !string.IsNullOrWhiteSpace(_args.TrophyType);
 
         /// <summary>
+        /// For the screenshot frame only: when the unlock carried no trophy grade, reads it from the
+        /// merged achievement data (platform, Exophase and generated grades) so the frame shows the
+        /// trophy instead of the rarity badge. Runs on a worker thread while the frame is being
+        /// prepared, never on the path that fires the notification.
+        /// </summary>
+        internal async Task ResolveTrophyTypeAsync(Func<Guid, string, string, string> lookup)
+        {
+            if (lookup == null || HasTrophy || _args.IsPreview || _args.IsTestFire || _args.IsFriendUnlock ||
+                _args.IsGameCompleted || _args.PlayniteGameId == Guid.Empty)
+            {
+                return;
+            }
+
+            var gameId = _args.PlayniteGameId;
+            var apiName = _args.ApiName;
+            var displayName = _args.DisplayName;
+            var grade = await Task.Run(() => lookup(gameId, apiName, displayName)).ConfigureAwait(true);
+            if (!string.IsNullOrWhiteSpace(grade) && !HasTrophy)
+            {
+                _args.TrophyType = grade;
+            }
+        }
+
+        /// <summary>
         /// Canonical trophy tier for trophy-based providers: "Platinum", "Gold", "Silver", or
         /// "Bronze" (normalized casing so DataTrigger Value= matching works regardless of what
         /// the provider reported); empty when the unlock has no trophy. Mirrors the tier
