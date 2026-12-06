@@ -158,8 +158,49 @@ namespace PlayniteAchievements.Views.Helpers
             }
         }
 
+        // Tooltip open timing, armed only by the perf-trace opt-in file (see PerfScope). Measures
+        // ToolTipOpening (owner handlers, content build) to the popup's Opened event, which is where
+        // the popup window is created and first laid out.
+        private static long _toolTipOpeningStamp;
+        private static string _toolTipOwnerLabel;
+        private static bool _toolTipTimingHooked;
+
+        private static void BeginToolTipTiming(RoutedEventArgs e)
+        {
+            if (!PerfScope.PerfTracingEnabled || !(e is ToolTipEventArgs))
+            {
+                return;
+            }
+
+            if (!_toolTipTimingHooked)
+            {
+                _toolTipTimingHooked = true;
+                EventManager.RegisterClassHandler(typeof(ToolTip), ToolTip.OpenedEvent, new RoutedEventHandler(OnToolTipOpened), true);
+            }
+
+            var owner = e.OriginalSource as FrameworkElement;
+            _toolTipOwnerLabel = owner == null
+                ? "?"
+                : owner.GetType().Name + " dc=" + (owner.DataContext?.GetType().Name ?? "null");
+            _toolTipOpeningStamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+
+        private static void OnToolTipOpened(object sender, RoutedEventArgs e)
+        {
+            var stamp = _toolTipOpeningStamp;
+            if (stamp == 0)
+            {
+                return;
+            }
+
+            _toolTipOpeningStamp = 0;
+            var ms = (System.Diagnostics.Stopwatch.GetTimestamp() - stamp) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            _logger?.Debug($"[TooltipPerf] open={ms:F1}ms owner={_toolTipOwnerLabel}");
+        }
+
         private static void OnPopupOpening(object sender, RoutedEventArgs e)
         {
+            BeginToolTipTiming(e);
             try
             {
                 if (_pendingPopupScope != null || DpiAwarenessScope.IsThreadPerMonitorV2())
