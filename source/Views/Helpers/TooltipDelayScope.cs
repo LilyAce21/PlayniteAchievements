@@ -131,7 +131,8 @@ namespace PlayniteAchievements.Views.Helpers
 
         private void OnPreProcessInput(object sender, PreProcessInputEventArgs e)
         {
-            if (!(e.StagingItem.Input is InputReportEventArgs) ||
+            // InputReportEventArgs is internal to WPF, so it is matched by name.
+            if (e.StagingItem.Input.GetType().Name != "InputReportEventArgs" ||
                 !_root.IsVisible ||
                 !_root.IsMouseOver ||
                 !GetCursorPos(out var cursor) ||
