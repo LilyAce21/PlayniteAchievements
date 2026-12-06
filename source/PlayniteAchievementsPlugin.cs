@@ -1997,7 +1997,20 @@ namespace PlayniteAchievements
 
                 // Names the dispatcher operations behind a startup stall, whichever plugin or
                 // Playnite component queued them; no-op unless tracing is armed.
-                Common.DispatcherOperationProbe.Arm(_logger, "startup", TimeSpan.FromSeconds(30));
+                // Covers the first ten minutes (the opt-in file is for deliberate repro sessions) so a
+                // hover or scroll test after startup is recorded, not just the open of a page.
+                Common.DispatcherOperationProbe.Arm(_logger, "startup", TimeSpan.FromMinutes(10));
+                if (Common.PerfScope.PerfTracingEnabled)
+                {
+                    try
+                    {
+                        var tier = System.Windows.Media.RenderCapability.Tier >> 16;
+                        _logger?.Info($"[RenderTier] tier={tier} (2 = full hardware acceleration), maxTextureSize={System.Windows.Media.RenderCapability.MaxHardwareTextureSize.Width}x{System.Windows.Media.RenderCapability.MaxHardwareTextureSize.Height}");
+                    }
+                    catch
+                    {
+                    }
+                }
 
                 LogStartupBanner();
 
