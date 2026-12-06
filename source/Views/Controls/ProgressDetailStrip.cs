@@ -250,6 +250,11 @@ namespace PlayniteAchievements.Views.Controls
         public ProgressDetailStrip()
         {
             AddVisualChild(_iconVisual);
+            // The strip draws its own tooltip per badge (see ShowToolTip). A placeholder ToolTip makes
+            // the strip the nearest tooltip owner, and cancelling its opening keeps the host cell's
+            // tooltip (the progress count) from firing and fighting the strip's one over the badges.
+            ToolTip = string.Empty;
+            ToolTipOpening += (_, e) => e.Handled = true;
             DataContextChanged += OnDataContextChanged;
             // Loaded re-fires when the row is recycled or the host is re-parented without a
             // guaranteed Unloaded; the guard keeps the static event from stacking handlers.
@@ -830,10 +835,14 @@ namespace PlayniteAchievements.Views.Controls
                 };
             }
 
-            _toolTip.IsOpen = false;
+            // Updated in place while open: the popup follows PlacementRectangle and resizes to the new
+            // content, so crossing badges no longer tears down and rebuilds the popup window.
             _toolTip.Content = content;
             _toolTip.PlacementRectangle = badgeRect;
-            _toolTip.IsOpen = true;
+            if (!_toolTip.IsOpen)
+            {
+                _toolTip.IsOpen = true;
+            }
         }
 
         private void CloseToolTip()

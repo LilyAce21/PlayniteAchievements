@@ -2,7 +2,10 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:controls="clr-namespace:PlayniteAchievements.Views.Controls"
                     xmlns:helpers="clr-namespace:PlayniteAchievements.Views.Helpers"
-                    xmlns:lvc="clr-namespace:LiveCharts.Wpf;assembly=LiveCharts.Wpf">
+                    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                    xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
+                    xmlns:lvc="clr-namespace:LiveCharts.Wpf;assembly=LiveCharts.Wpf"
+                    mc:Ignorable="po">
 
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="pack://application:,,,/PlayniteAchievements;component/Resources/AchievementResources.xaml"/>
@@ -254,6 +257,14 @@
         </Style.Triggers>
     </Style>
 
+    <!-- One frozen shadow shared by every row's percent text. -->
+    <DropShadowEffect x:Key="OverviewProgressPercentShadow" po:Freeze="True"
+                      Color="{StaticResource PlayAch.Color.Shadow}"
+                      BlurRadius="2"
+                      ShadowDepth="1"
+                      Direction="315"
+                      Opacity="0.55"/>
+
     <Style x:Key="OverviewProgressPercentTextStyle" TargetType="TextBlock" BasedOn="{StaticResource PlayAch.TextBlock.BaseStyle}">
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Foreground" Value="{DynamicResource PlayAch.Brush.Text}"/>
@@ -261,15 +272,7 @@
         <Setter Property="HorizontalAlignment" Value="Center"/>
         <Setter Property="TextAlignment" Value="Center"/>
         <Setter Property="Margin" Value="0"/>
-        <Setter Property="Effect">
-            <Setter.Value>
-                <DropShadowEffect Color="{StaticResource PlayAch.Color.Shadow}"
-                                  BlurRadius="2"
-                                  ShadowDepth="1"
-                                  Direction="315"
-                                  Opacity="0.55"/>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="Effect" Value="{StaticResource OverviewProgressPercentShadow}"/>
         <Style.Triggers>
             <!-- Follows the bar: no achievements, no percent overlay. -->
             <DataTrigger Binding="{Binding TotalAchievements}" Value="0">
