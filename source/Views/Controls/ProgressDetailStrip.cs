@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using System.Windows.Media.Effects;
 using Playnite.SDK;
 using PlayniteAchievements.Common;
@@ -821,6 +822,63 @@ namespace PlayniteAchievements.Views.Controls
                 return;
             }
 
+            // Only when an ancestor set a delay (the single-game page does when the user opts in);
+            // everywhere else the strip keeps showing at once.
+            if (TryGetConfiguredDelay(out var delay))
+            {
+                CloseToolTip();
+                _pendingContent = content;
+                _pendingRect = badgeRect;
+                if (_showTimer == null)
+                {
+                    _showTimer = new DispatcherTimer();
+                    _showTimer.Tick += OnShowTimerTick;
+                }
+
+                _showTimer.Interval = delay;
+                _showTimer.Start();
+                return;
+            }
+
+            OpenToolTipNow(content, badgeRect);
+        }
+
+        private DispatcherTimer _showTimer;
+        private string _pendingContent;
+        private Rect _pendingRect;
+
+        private bool TryGetConfiguredDelay(out TimeSpan delay)
+        {
+            delay = TimeSpan.Zero;
+            var source = DependencyPropertyHelper.GetValueSource(this, ToolTipService.InitialShowDelayProperty);
+            if (source.BaseValueSource == BaseValueSource.Default)
+            {
+                return false;
+            }
+
+            var ms = ToolTipService.GetInitialShowDelay(this);
+            if (ms <= 0)
+            {
+                return false;
+            }
+
+            delay = TimeSpan.FromMilliseconds(ms);
+            return true;
+        }
+
+        private void OnShowTimerTick(object sender, EventArgs e)
+        {
+            _showTimer.Stop();
+            if (!IsMouseOver || _hoverIndex < 0 || string.IsNullOrEmpty(_pendingContent))
+            {
+                return;
+            }
+
+            OpenToolTipNow(_pendingContent, _pendingRect);
+        }
+
+        private void OpenToolTipNow(string content, Rect badgeRect)
+        {
             if (_toolTip == null)
             {
                 _toolTip = new ToolTip
@@ -838,6 +896,7 @@ namespace PlayniteAchievements.Views.Controls
 
         private void CloseToolTip()
         {
+            _showTimer?.Stop();
             if (_toolTip != null)
             {
                 _toolTip.IsOpen = false;

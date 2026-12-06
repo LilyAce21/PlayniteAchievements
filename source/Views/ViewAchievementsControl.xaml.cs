@@ -71,10 +71,32 @@ namespace PlayniteAchievements.Views
 
             // Subscribe to settings saved event to refresh when credentials change
             PlayniteAchievementsPlugin.SettingsSaved += Plugin_SettingsSaved;
+            ApplyTooltipDelay();
+        }
+
+        // Opt-in tooltip timing for this page only. ToolTipService's delay properties inherit, so
+        // setting them on the page root reaches every cell and the strip below it, and clearing them
+        // restores the defaults. BetweenShowDelay 0 is what stops a sweep down a column from showing
+        // a tooltip on every row it crosses.
+        private void ApplyTooltipDelay()
+        {
+            var persisted = _settings?.Persisted;
+            if (persisted != null && persisted.SingleGameTooltipDelayEnabled)
+            {
+                var ms = (int)Math.Round(Math.Max(0.0, Math.Min(10.0, persisted.SingleGameTooltipDelaySeconds)) * 1000.0);
+                ToolTipService.SetInitialShowDelay(this, ms);
+                ToolTipService.SetBetweenShowDelay(this, 0);
+            }
+            else
+            {
+                ClearValue(ToolTipService.InitialShowDelayProperty);
+                ClearValue(ToolTipService.BetweenShowDelayProperty);
+            }
         }
 
         private void Plugin_SettingsSaved(object sender, EventArgs e)
         {
+            Dispatcher.BeginInvoke(new Action(ApplyTooltipDelay));
             RefreshView();
             AchievementsDataGridControl?.Refresh();
             UpdateDefaultSortIndicator();
