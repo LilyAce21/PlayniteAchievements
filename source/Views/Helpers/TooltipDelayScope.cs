@@ -131,7 +131,7 @@ namespace PlayniteAchievements.Views.Helpers
 
         private void OnPreProcessInput(object sender, PreProcessInputEventArgs e)
         {
-            if (e.StagingItem.Input.RoutedEvent != InputManager.InputReportEvent ||
+            if (!(e.StagingItem.Input is InputReportEventArgs) ||
                 !_root.IsVisible ||
                 !_root.IsMouseOver ||
                 !GetCursorPos(out var cursor) ||
