@@ -736,8 +736,47 @@ namespace PlayniteAchievements
             return tap != null ? new Services.UI.SanCaptureHost(tap) : null;
         }
 
+        /// <summary>
+        /// Fills the unlock's trophy type from the cached, layer-resolved achievement row when the
+        /// detection did not carry one. The resolved row is the one place that already merges the
+        /// platform's own PlayStation grade, Exophase's grade and the generated (estimated) grade,
+        /// so the SAN card's inline trophy and the screenshot frame (both read this one value)
+        /// show the real trophy grade instead of falling back to the rarity badge.
+        /// </summary>
+        private void EnsureResolvedTrophyType(AchievementUnlockedEventArgs args)
+        {
+            if (args == null ||
+                !string.IsNullOrWhiteSpace(args.TrophyType) ||
+                args.IsPreview ||
+                args.IsTestFire ||
+                args.IsFriendUnlock ||
+                args.IsGameCompleted ||
+                args.PlayniteGameId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(args.ApiName))
+            {
+                return;
+            }
+
+            try
+            {
+                var data = _achievementDataService?.GetGameAchievementData(args.PlayniteGameId);
+                var row = data?.Achievements?.FirstOrDefault(a =>
+                    a != null && string.Equals(a.ApiName, args.ApiName, StringComparison.Ordinal));
+                if (!string.IsNullOrWhiteSpace(row?.TrophyType))
+                {
+                    args.TrophyType = row.TrophyType;
+                }
+            }
+            catch (Exception ex)
+            {
+                ForkLog.Wrap(_logger)?.Debug(ex, "[AchievementNotification] Could not resolve the trophy type for an unlock.");
+            }
+        }
+
         private void HandlePolledAchievementUnlocked(AchievementUnlockedEventArgs args)
         {
+            EnsureResolvedTrophyType(args);
+
             if (UsesCustomAchievementNotification(args))
             {
                 try
