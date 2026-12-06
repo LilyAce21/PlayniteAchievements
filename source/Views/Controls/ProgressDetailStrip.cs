@@ -9,6 +9,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using PlayniteAchievements.Views.Helpers;
 using System.Windows.Media.Effects;
 using Playnite.SDK;
 using PlayniteAchievements.Common;
@@ -822,8 +823,8 @@ namespace PlayniteAchievements.Views.Controls
                 return;
             }
 
-            // Only when an ancestor set a delay (the single-game page does when the user opts in);
-            // everywhere else the strip keeps showing at once.
+            // Only when the single-game page has opted in to a delay; everywhere else the strip
+            // keeps showing at once.
             if (TryGetConfiguredDelay(out var delay))
             {
                 CloseToolTip();
@@ -849,21 +850,10 @@ namespace PlayniteAchievements.Views.Controls
 
         private bool TryGetConfiguredDelay(out TimeSpan delay)
         {
-            delay = TimeSpan.Zero;
-            var source = DependencyPropertyHelper.GetValueSource(this, ToolTipService.InitialShowDelayProperty);
-            if (source.BaseValueSource == BaseValueSource.Default)
-            {
-                return false;
-            }
-
-            var ms = ToolTipService.GetInitialShowDelay(this);
-            if (ms <= 0)
-            {
-                return false;
-            }
-
-            delay = TimeSpan.FromMilliseconds(ms);
-            return true;
+            // Inherited from the page root when the user opts in (see TooltipDelayScope).
+            var ms = TooltipDelayScope.GetDelayMilliseconds(this);
+            delay = ms > 0 ? TimeSpan.FromMilliseconds(ms) : TimeSpan.Zero;
+            return ms > 0;
         }
 
         private void OnShowTimerTick(object sender, EventArgs e)
