@@ -146,6 +146,13 @@ namespace PlayniteAchievements.Services.UI
         private const double ScreenshotLeadMs = 120;
         private const double ScreenshotTailMs = 150;
 
+        // A with-notification screenshot asks for the settled frame from a background task that
+        // outlives the toast wave (an invisible, screenshot-only wave ends right after it settles
+        // and releases its cards). While such a request is outstanding, Dispose is deferred until
+        // the request has its frame, so the recording is not torn down underneath it.
+        private int _settledPending;
+        private volatile bool _disposeRequested;
+
         private volatile bool _started;
         private volatile bool _finished;
         private volatile bool _disposed;
@@ -283,21 +290,7 @@ namespace PlayniteAchievements.Services.UI
         /// <summary>Stops recording (the live window closed). Stored frames stay available for replay.</summary>
         public void Stop()
         {
-            _logger?.Debug($"[SanTap] '{_name}' Stop() at {_clock.Elapsed.TotalMilliseconds:F0} ms. {ShortStack()}");
             try { _cts?.Cancel(); } catch { }
-        }
-
-        private static string ShortStack()
-        {
-            try
-            {
-                var text = Environment.StackTrace ?? string.Empty;
-                return text.Length > 1400 ? text.Substring(0, 1400) : text;
-            }
-            catch
-            {
-                return string.Empty;
-            }
         }
 
         private void Expire()
@@ -961,6 +954,24 @@ namespace PlayniteAchievements.Services.UI
         /// </summary>
         public async Task<BitmapSource> GetSettledFrameAsync()
         {
+            // Counted synchronously, before the first await, so a release that follows the call
+            // straight away already sees the request.
+            Interlocked.Increment(ref _settledPending);
+            try
+            {
+                return await GetSettledFrameCoreAsync().ConfigureAwait(true);
+            }
+            finally
+            {
+                if (Interlocked.Decrement(ref _settledPending) == 0 && _disposeRequested)
+                {
+                    DisposeCore();
+                }
+            }
+        }
+
+        private async Task<BitmapSource> GetSettledFrameCoreAsync()
+        {
             // The page is watched until the card is still, which ends by the half-of-display cap; the bound only covers a page that never answers.
             await Task.WhenAny(_settleResolved.Task, Task.Delay((int)Math.Max(1500, DisplayMs * 0.5 + 500))).ConfigureAwait(true);
 
@@ -1014,7 +1025,23 @@ namespace PlayniteAchievements.Services.UI
                 return;
             }
 
-            _logger?.Debug($"[SanTap] '{_name}' Dispose() at {_clock.Elapsed.TotalMilliseconds:F0} ms. {ShortStack()}");
+            if (Volatile.Read(ref _settledPending) > 0)
+            {
+                _disposeRequested = true;
+                _logger?.Debug($"[SanTap] '{_name}' release deferred at {_clock.Elapsed.TotalMilliseconds:F0} ms; a screenshot is still waiting for its settled frame.");
+                return;
+            }
+
+            DisposeCore();
+        }
+
+        private void DisposeCore()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
             _disposed = true;
             try { _expiry?.Dispose(); } catch { }
             try { _cts?.Cancel(); } catch { }
