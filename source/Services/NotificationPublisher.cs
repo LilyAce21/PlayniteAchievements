@@ -1305,6 +1305,13 @@ namespace PlayniteAchievements.Services
         /// </summary>
         public bool RecordForCapture { get; set; }
 
+        /// <summary>
+        /// Whether a clip is being cut for this unlock, so the SAN card must be recorded for its
+        /// whole display time. When only a screenshot is owed this stays false and the card is
+        /// captured around its at-rest moment instead.
+        /// </summary>
+        public bool RecordForClip { get; set; }
+
         public string GameIconPath { get; set; }
 
         public string GameCoverPath { get; set; }

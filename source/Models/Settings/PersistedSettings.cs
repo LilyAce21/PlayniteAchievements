@@ -167,6 +167,11 @@ namespace PlayniteAchievements.Models.Settings
         private bool _recordingIncludeAudio = false;
         private RecordingAudioSource _recordingAudioSource = RecordingAudioSource.FullSystem;
         private bool _recordingIncludeMicrophone = false;
+        private bool _recordingUseNvidiaInstantReplay = false;
+        private string _nvidiaInstantReplayClipDirectory;
+        private string _nvidiaInstantReplayTempDirectory;
+        private string _nvidiaInstantReplayHotkey = "Alt+F10";
+        private int _nvidiaInstantReplayTimingOffsetMs = 0;
         private RaritySelection _unlockRecordingRarities = RaritySelection.All;
         private bool _unlockRecordingAlwaysCaptureCompletion = true;
         private bool _unlockRecordingClean = false;
@@ -2162,6 +2167,51 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// When true, unlock clips are taken from the NVIDIA app's Instant Replay instead of the
+        /// addon's own video capture, which then never runs. After an unlock the addon presses the
+        /// Instant Replay save hotkey, trims the saved clip around the unlock and deletes it.
+        /// </summary>
+        public bool RecordingUseNvidiaInstantReplay
+        {
+            get => _recordingUseNvidiaInstantReplay;
+            set => SetValue(ref _recordingUseNvidiaInstantReplay, value);
+        }
+
+        /// <summary>The folder the NVIDIA app saves Instant Replay clips to (per-game subfolders are searched).</summary>
+        public string NvidiaInstantReplayClipDirectory
+        {
+            get => _nvidiaInstantReplayClipDirectory;
+            set => SetValue(ref _nvidiaInstantReplayClipDirectory, value);
+        }
+
+        /// <summary>
+        /// The NVIDIA app's temporary buffer folder. Used only to tell whether Instant Replay is
+        /// running before the hotkey is pressed; blank skips that check.
+        /// </summary>
+        public string NvidiaInstantReplayTempDirectory
+        {
+            get => _nvidiaInstantReplayTempDirectory;
+            set => SetValue(ref _nvidiaInstantReplayTempDirectory, value);
+        }
+
+        /// <summary>The NVIDIA app's "save Instant Replay" shortcut, e.g. Alt+F10.</summary>
+        public string NvidiaInstantReplayHotkey
+        {
+            get => _nvidiaInstantReplayHotkey;
+            set => SetValue(ref _nvidiaInstantReplayHotkey, value);
+        }
+
+        /// <summary>
+        /// Shifts where the saved clip is assumed to end, in milliseconds, to correct a consistent
+        /// timing difference between the unlock and the clip. Positive moves the clip later.
+        /// </summary>
+        public int NvidiaInstantReplayTimingOffsetMs
+        {
+            get => _nvidiaInstantReplayTimingOffsetMs;
+            set => SetValue(ref _nvidiaInstantReplayTimingOffsetMs, value);
+        }
+
+        /// <summary>
         /// The set of achievement rarity tiers that produce with-notification unlock clips.
         /// </summary>
         public RaritySelection UnlockRecordingRarities
@@ -4026,6 +4076,11 @@ namespace PlayniteAchievements.Models.Settings
                 RecordingIncludeAudio = this.RecordingIncludeAudio,
                 RecordingAudioSource = this.RecordingAudioSource,
                 RecordingIncludeMicrophone = this.RecordingIncludeMicrophone,
+                RecordingUseNvidiaInstantReplay = this.RecordingUseNvidiaInstantReplay,
+                NvidiaInstantReplayClipDirectory = this.NvidiaInstantReplayClipDirectory,
+                NvidiaInstantReplayTempDirectory = this.NvidiaInstantReplayTempDirectory,
+                NvidiaInstantReplayHotkey = this.NvidiaInstantReplayHotkey,
+                NvidiaInstantReplayTimingOffsetMs = this.NvidiaInstantReplayTimingOffsetMs,
                 UnlockRecordingRarities = this.UnlockRecordingRarities,
                 UnlockRecordingAlwaysCaptureCompletion = this.UnlockRecordingAlwaysCaptureCompletion,
                 UnlockRecordingClean = this.UnlockRecordingClean,

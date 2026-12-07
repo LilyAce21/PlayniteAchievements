@@ -456,7 +456,7 @@ namespace PlayniteAchievements.Services
                 // right after this call) can bind its capture surface to it. Only when a screenshot
                 // or clip is owed the card; otherwise nothing is ever recorded.
                 var captureTap = current.RecordForCapture && game != null
-                    ? SanCaptureTap.Create(game.Id, name, _logger)
+                    ? SanCaptureTap.Create(game.Id, name, _logger, current.RecordForClip)
                     : null;
 
                 var ticket = new SanNotificationScheduler.Ticket

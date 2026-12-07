@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using Newtonsoft.Json.Linq;
 using Playnite.SDK;
 using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Services.Capture;
@@ -66,9 +67,10 @@ namespace PlayniteAchievements.Services.UI
         /// Registers a pending tap for an unlock about to be shown. Created before the card is on
         /// screen so the toast pipeline, which learns of the unlock immediately, can bind to it.
         /// </summary>
-        public static SanCaptureTap Create(Guid gameId, string achievementName, ILogger logger)
+        public static SanCaptureTap Create(Guid gameId, string achievementName, ILogger logger, bool recordForClip = true)
         {
             var tap = new SanCaptureTap(logger, achievementName, MakeKey(gameId, achievementName));
+            tap._recordForClip = recordForClip;
             SanCaptureTap replaced;
             lock (RegistryLock)
             {
@@ -111,6 +113,46 @@ namespace PlayniteAchievements.Services.UI
         private WebView2 _view;
         private readonly Stopwatch _clock = new Stopwatch();
         private CancellationTokenSource _cts;
+        // Resolved once the page has been asked when its entrance animations finish (or the ask
+        // failed), so the screenshot's settled frame waits for the real rest moment, not the guess.
+        private readonly TaskCompletionSource<bool> _settleResolved =
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Safety margin past the last entrance animation: the next sampled frame plus a repaint.
+        private const double RestBufferMs = 80;
+
+        // How long the page is polled, and how long it must have been still before the card counts as at rest.
+        private const int PollIntervalMs = 50;
+        private const double QuietHoldMs = 250;
+
+        // Finite CSS animations and transitions on the page, with where each is in its run. The
+        // swiping gloss ('overlay' keyframes / #overlay element) is skipped here by name: it is
+        // decoration that plays over a card that is otherwise at rest. Infinite loops and paused
+        // animations are skipped in the reading code.
+        private const string RestProbeScript =
+            "(function(){try{var r=[];var all=document.getAnimations?document.getAnimations({subtree:true}):[];" +
+            "for(var i=0;i<all.length;i++){var a=all[i];var e=a.effect;if(!e||!e.getComputedTiming)continue;" +
+            "var t=e.getComputedTiming();var tg=e.target;" +
+            "r.push([a.animationName||a.transitionProperty||'',t.endTime,a.currentTime===null?0:a.currentTime," +
+            "a.playState,a.playbackRate||1,tg&&tg.id?tg.id:'']);}return r;}catch(x){return [];}})()";
+
+        // True when a clip needs the card for its whole display time. False when only the
+        // with-notification screenshot is owed: the card is then recorded for its first frame and
+        // around the at-rest moment, and the recording ends just after it.
+        private volatile bool _recordForClip = true;
+
+        // How far ahead of the settle moment a screenshot-only card starts being captured again,
+        // and how long it keeps capturing past it, so a frame at or after the settle is stored.
+        private const double ScreenshotLeadMs = 120;
+        private const double ScreenshotTailMs = 150;
+
+        // A with-notification screenshot asks for the settled frame from a background task that
+        // outlives the toast wave (an invisible, screenshot-only wave ends right after it settles
+        // and releases its cards). While such a request is outstanding, Dispose is deferred until
+        // the request has its frame, so the recording is not torn down underneath it.
+        private int _settledPending;
+        private volatile bool _disposeRequested;
+
         private volatile bool _started;
         private volatile bool _finished;
         private volatile bool _disposed;
@@ -234,6 +276,7 @@ namespace PlayniteAchievements.Services.UI
             SettleMs = Math.Max(0, Math.Min(settleMs, DisplayMs * 0.5));
             _cts = new CancellationTokenSource();
             _clock.Start();
+            _ = ResolveSettleFromPageAsync(view);
             _ = RunCaptureLoopAsync(_cts.Token);
         }
 
@@ -241,6 +284,7 @@ namespace PlayniteAchievements.Services.UI
         public void MarkFailed()
         {
             _firstFrame.TrySetResult(false);
+            _settleResolved.TrySetResult(true);
         }
 
         /// <summary>Stops recording (the live window closed). Stored frames stay available for replay.</summary>
@@ -266,11 +310,28 @@ namespace PlayniteAchievements.Services.UI
 
         private async Task RunCaptureLoopAsync(CancellationToken token)
         {
-            var maxMs = DisplayMs + RecordPastDisplayMs;
+            var fullMs = DisplayMs + RecordPastDisplayMs;
             try
             {
-                while (!token.IsCancellationRequested && !_disposed && _clock.Elapsed.TotalMilliseconds < maxMs)
+                // The settle moment can move later once the page has been asked about its
+                // animations, so the limit is re-read each pass.
+                while (!token.IsCancellationRequested && !_disposed &&
+                       _clock.Elapsed.TotalMilliseconds < (_recordForClip || !_settleResolved.Task.IsCompleted
+                           ? fullMs
+                           : Math.Min(fullMs, SettleMs + ScreenshotTailMs)))
                 {
+                    if (!_recordForClip && _stored > 0)
+                    {
+                        // Screenshot only: the first frame is stored, so idle until just before the
+                        // at-rest moment instead of recording the whole display time.
+                        var idleMs = (SettleMs - ScreenshotLeadMs) - _clock.Elapsed.TotalMilliseconds;
+                        if (idleMs > 5)
+                        {
+                            await Task.Delay((int)Math.Min(idleMs, 100), token);
+                            continue;
+                        }
+                    }
+
                     var startedAt = _clock.Elapsed;
                     var core = _view?.CoreWebView2;
                     if (core == null)
@@ -718,12 +779,189 @@ namespace PlayniteAchievements.Services.UI
         }
 
         /// <summary>
+        /// Watches the page until the card has stopped animating, and moves the settle time to
+        /// that moment when it is later than the fixed guess. The guess (nine transition steps) is
+        /// right for simple slides but lands mid-animation on cards with a longer or staged
+        /// entrance. A single look at the page when the card first appears is not enough: some
+        /// layouts start parts of their entrance a moment later (timers, class changes), so the page
+        /// is polled until it has been still for a hold period and the guess has passed. Finite
+        /// animations and transitions count; the swiping gloss, endless loops, paused animations and
+        /// anything that only finishes in the second half of the display (later phases, the exit) do
+        /// not. Only ever moves the settle later, within the half-of-display cap, so no theme
+        /// captures earlier than it did before. Never throws; on any failure the guess stands.
+        /// </summary>
+        private async Task ResolveSettleFromPageAsync(WebView2 view)
+        {
+            var seenAny = false;
+            var guessMs = SettleMs;
+            try
+            {
+                var core = view?.CoreWebView2;
+                if (core == null)
+                {
+                    return;
+                }
+
+                var cap = DisplayMs * 0.5;
+                double? quietSinceMs = null;
+
+                while (!_disposed && !_finished)
+                {
+                    var sentMs = _clock.Elapsed.TotalMilliseconds;
+                    if (sentMs >= cap)
+                    {
+                        break;
+                    }
+
+                    var json = await core.ExecuteScriptAsync(RestProbeScript).ConfigureAwait(true);
+                    var receivedMs = _clock.Elapsed.TotalMilliseconds;
+                    if (_disposed || string.IsNullOrWhiteSpace(json))
+                    {
+                        break;
+                    }
+
+                    // The page read its clocks somewhere between send and receive.
+                    var readAtMs = (sentMs + receivedMs) / 2.0;
+                    var activeUntilMs = ReadEntranceActiveUntilMs(json, readAtMs, cap);
+                    if (activeUntilMs > 0)
+                    {
+                        seenAny = true;
+                        quietSinceMs = null;
+
+                        // Still moving now, and expected to keep moving until activeUntilMs.
+                        var wanted = Math.Min(activeUntilMs + RestBufferMs, cap);
+                        if (wanted > SettleMs)
+                        {
+                            SettleMs = wanted;
+                        }
+                    }
+                    else
+                    {
+                        if (quietSinceMs == null)
+                        {
+                            quietSinceMs = readAtMs;
+                        }
+
+                        // Still: the card has been at rest for the hold, and the fixed guess is behind us.
+                        if (readAtMs - quietSinceMs.Value >= QuietHoldMs && readAtMs >= guessMs)
+                        {
+                            // Frames up to when it last moved are not at rest; the still moment is.
+                            var stillAt = Math.Min(quietSinceMs.Value + RestBufferMs, cap);
+                            if (seenAny && stillAt > SettleMs)
+                            {
+                                SettleMs = stillAt;
+                            }
+
+                            break;
+                        }
+                    }
+
+                    await Task.Delay(PollIntervalMs).ConfigureAwait(true);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, $"[SanTap] '{_name}' could not read its animation timing; the fixed settle stands.");
+            }
+            finally
+            {
+                _settleResolved.TrySetResult(true);
+            }
+        }
+
+        /// <summary>
+        /// The card time the page's entrance animations are expected to be running until, or 0 when
+        /// none is running. Reads the rows <see cref="RestProbeScript"/> returns.
+        /// </summary>
+        private static double ReadEntranceActiveUntilMs(string json, double readAtMs, double capMs)
+        {
+            var latest = 0.0;
+            foreach (var row in JArray.Parse(json))
+            {
+                var name = (string)row[0] ?? string.Empty;
+                var endTime = ReadNumber(row[1], double.PositiveInfinity);
+                var current = ReadNumber(row[2], 0.0);
+                var state = (string)row[3] ?? string.Empty;
+                var rate = ReadNumber(row[4], 1.0);
+                var targetId = (string)row[5] ?? string.Empty;
+
+                if (double.IsInfinity(endTime) || double.IsNaN(endTime) ||
+                    !string.Equals(state, "running", StringComparison.Ordinal) || rate <= 0)
+                {
+                    continue;
+                }
+
+                // Decoration that plays over a card that is otherwise at rest: the swiping gloss
+                // ('overlay') and the PS5 layouts' ring that expands off the logo a quarter of the
+                // way through the display ('expandcircle').
+                if (IsDecorativeAnimation(name, targetId))
+                {
+                    continue;
+                }
+
+                var restAtMs = readAtMs + Math.Max(0.0, endTime - current) / rate;
+
+                // Later-phase and exit animations (a description sliding up at half time, the fade
+                // out) are not the entrance; only what finishes inside the first half of the display
+                // counts, with a millisecond of tolerance so one that ends exactly on the half does not.
+                if (restAtMs > capMs - 1.0)
+                {
+                    continue;
+                }
+
+                // A running animation counts as active at least now, even when it is about to end.
+                var activeUntil = Math.Max(restAtMs, readAtMs);
+                if (activeUntil > latest)
+                {
+                    latest = activeUntil;
+                }
+            }
+
+            return latest;
+        }
+
+        private static bool IsDecorativeAnimation(string name, string targetId)
+        {
+            return string.Equals(name, "overlay", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "expandcircle", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(targetId, "overlay", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static double ReadNumber(JToken token, double fallback)
+        {
+            return token != null && (token.Type == JTokenType.Float || token.Type == JTokenType.Integer)
+                ? (double)token
+                : fallback;
+        }
+
+        /// <summary>
         /// The card at rest, for the with-notification screenshot: waits (bounded) until the
         /// recording has reached the settle time, then returns that frame. The screenshot's base
         /// frame is still the buffered frame at the unlock moment; only the card comes from here.
         /// </summary>
         public async Task<BitmapSource> GetSettledFrameAsync()
         {
+            // Counted synchronously, before the first await, so a release that follows the call
+            // straight away already sees the request.
+            Interlocked.Increment(ref _settledPending);
+            try
+            {
+                return await GetSettledFrameCoreAsync().ConfigureAwait(true);
+            }
+            finally
+            {
+                if (Interlocked.Decrement(ref _settledPending) == 0 && _disposeRequested)
+                {
+                    DisposeCore();
+                }
+            }
+        }
+
+        private async Task<BitmapSource> GetSettledFrameCoreAsync()
+        {
+            // The page is watched until the card is still, which ends by the half-of-display cap; the bound only covers a page that never answers.
+            await Task.WhenAny(_settleResolved.Task, Task.Delay((int)Math.Max(1500, DisplayMs * 0.5 + 500))).ConfigureAwait(true);
+
             var wait = Stopwatch.StartNew();
             while (!_disposed && !_finished && _processedUpToMs < SettleMs && wait.ElapsedMilliseconds < 4000)
             {
@@ -768,6 +1006,22 @@ namespace PlayniteAchievements.Services.UI
         }
 
         public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (Volatile.Read(ref _settledPending) > 0)
+            {
+                _disposeRequested = true;
+                return;
+            }
+
+            DisposeCore();
+        }
+
+        private void DisposeCore()
         {
             if (_disposed)
             {

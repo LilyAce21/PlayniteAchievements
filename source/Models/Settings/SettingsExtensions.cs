@@ -199,6 +199,11 @@ namespace PlayniteAchievements.Models.Settings
             target.RecordingIncludeAudio = source.RecordingIncludeAudio;
             target.RecordingAudioSource = source.RecordingAudioSource;
             target.RecordingIncludeMicrophone = source.RecordingIncludeMicrophone;
+            target.RecordingUseNvidiaInstantReplay = source.RecordingUseNvidiaInstantReplay;
+            target.NvidiaInstantReplayClipDirectory = source.NvidiaInstantReplayClipDirectory;
+            target.NvidiaInstantReplayTempDirectory = source.NvidiaInstantReplayTempDirectory;
+            target.NvidiaInstantReplayHotkey = source.NvidiaInstantReplayHotkey;
+            target.NvidiaInstantReplayTimingOffsetMs = source.NvidiaInstantReplayTimingOffsetMs;
             target.UnlockRecordingRarities = source.UnlockRecordingRarities;
             target.UnlockRecordingAlwaysCaptureCompletion = source.UnlockRecordingAlwaysCaptureCompletion;
             target.UnlockRecordingClean = source.UnlockRecordingClean;

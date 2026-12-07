@@ -426,6 +426,65 @@
                                        TextWrapping="Wrap"
                                        Margin="{StaticResource PlayAch.Thickness.Bottom.SettingRow}"/>
 
+                            <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayEnable}">
+                                <CheckBox IsChecked="{Binding Persisted.RecordingUseNvidiaInstantReplay}"/>
+                            </controls:SettingRow>
+                            <TextBlock Text="{DynamicResource LOCPlayAch_Settings_NvidiaReplayHint}"
+                                       Style="{StaticResource MutedTextStyle}"
+                                       TextWrapping="Wrap"
+                                       Margin="{StaticResource PlayAch.Thickness.Bottom.SettingRow}"/>
+                            <StackPanel Margin="{StaticResource PlayAch.Thickness.SettingRow.Indent}"
+                                        IsEnabled="{Binding Persisted.RecordingUseNvidiaInstantReplay}">
+                                <TextBlock Text="{DynamicResource LOCPlayAch_Settings_NvidiaReplayClipDirectory}"
+                                           Foreground="{DynamicResource PlayAch.Brush.Text}"
+                                           Margin="{StaticResource PlayAch.Thickness.Bottom.Xs}"/>
+                                <Grid Margin="{StaticResource PlayAch.Thickness.Bottom.SettingRow}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             Text="{Binding Persisted.NvidiaInstantReplayClipDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                             VerticalAlignment="Center"/>
+                                    <Button Grid.Column="1"
+                                            Content="..."
+                                            ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
+                                            Click="NvidiaClipDirectory_Browse_Click"
+                                            Margin="8,0,0,0"/>
+                                </Grid>
+                                <TextBlock Text="{DynamicResource LOCPlayAch_Settings_NvidiaReplayTempDirectory}"
+                                           Foreground="{DynamicResource PlayAch.Brush.Text}"
+                                           Margin="{StaticResource PlayAch.Thickness.Bottom.Xs}"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             Text="{Binding Persisted.NvidiaInstantReplayTempDirectory, UpdateSourceTrigger=PropertyChanged}"
+                                             VerticalAlignment="Center"/>
+                                    <Button Grid.Column="1"
+                                            Content="..."
+                                            ToolTip="{DynamicResource LOCPlayAch_Button_Browse}"
+                                            Click="NvidiaTempDirectory_Browse_Click"
+                                            Margin="8,0,0,0"/>
+                                </Grid>
+                                <TextBlock Text="{DynamicResource LOCPlayAch_Settings_NvidiaReplayTempDirectoryHint}"
+                                           Style="{StaticResource MutedTextStyle}"
+                                           TextWrapping="Wrap"
+                                           Margin="{StaticResource PlayAch.Thickness.Bottom.SettingRow}"/>
+                                <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayHotkey}">
+                                    <TextBox Text="{Binding Persisted.NvidiaInstantReplayHotkey, UpdateSourceTrigger=LostFocus}"
+                                             Width="{StaticResource PlayAch.Size.Input.NarrowWidth}"
+                                             TextAlignment="Right"/>
+                                </controls:SettingRow>
+                                <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayTimingOffset}">
+                                    <TextBox Text="{Binding Persisted.NvidiaInstantReplayTimingOffsetMs, UpdateSourceTrigger=LostFocus}"
+                                             Width="{StaticResource PlayAch.Size.Input.NarrowWidth}"
+                                             TextAlignment="Right"/>
+                                </controls:SettingRow>
+                            </StackPanel>
+
                             <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_RecordingClipSeconds}">
                                 <TextBox Text="{Binding Persisted.RecordingClipSeconds, UpdateSourceTrigger=LostFocus}"
                                          Width="{StaticResource PlayAch.Size.Input.NarrowWidth}"
