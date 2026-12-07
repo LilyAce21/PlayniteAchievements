@@ -140,6 +140,9 @@ namespace PlayniteAchievements.Services.Recording
         private readonly UnlockScreenshotService _screenshotService;
         // Unlock clips taken from NVIDIA Instant Replay instead of the built-in capture.
         private readonly NvidiaInstantReplayService _nvidiaReplay;
+        // NVIDIA-mode clips encode one at a time, so queued clips released together at game close do
+        // not compete with one another.
+        private readonly SemaphoreSlim _nvidiaEncodeLock = new SemaphoreSlim(1, 1);
 
         private readonly object _gate = new object();
         // Requests whose overlay track hasn't arrived yet (guarded by _gate).
@@ -244,6 +247,9 @@ namespace PlayniteAchievements.Services.Recording
             // True when clips come from NVIDIA Instant Replay: no built-in video or audio capture
             // runs for this session, so there is nothing to conflict with Instant Replay.
             public bool NvidiaMode;
+            // Completed when the game closes. In NVIDIA mode with "process after the game closes" every
+            // unlock's clip is saved by Instant Replay at once but only encoded once this is set.
+            public TaskCompletionSource<bool> EncodeGate;
             // Segment file extension for the capture engine (.mp4 for WGC-MF). Threaded into segment
             // discovery/prune/export.
             public string SegmentExtension = RecordingPaths.SegmentFileExtension;
@@ -479,6 +485,9 @@ namespace PlayniteAchievements.Services.Recording
                 Cts = new CancellationTokenSource(),
                 NvidiaMode = true,
                 CaptureStartUtc = CaptureTimelineClock.UtcNow,
+                EncodeGate = persisted.NvidiaInstantReplayProcessAfterGame
+                    ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+                    : null,
             };
 
             try
@@ -707,6 +716,8 @@ namespace PlayniteAchievements.Services.Recording
             }
 
             session.Stopping = true;
+            // Queued NVIDIA clips start encoding now, one after another.
+            session.EncodeGate?.TrySetResult(true);
             try
             {
                 session.Cts.Cancel();
@@ -910,8 +921,10 @@ namespace PlayniteAchievements.Services.Recording
                 var drained = true;
                 if (inFlight.Length > 0)
                 {
+                    // Queued NVIDIA clips each take a minute or more to encode, so they get an hour.
+                    var drainSeconds = session.EncodeGate != null ? 3600 : DrainTimeoutSeconds;
                     var finished = await Task.WhenAny(
-                        all, Task.Delay(TimeSpan.FromSeconds(DrainTimeoutSeconds))).ConfigureAwait(false);
+                        all, Task.Delay(TimeSpan.FromSeconds(drainSeconds))).ConfigureAwait(false);
                     drained = ReferenceEquals(finished, all);
                 }
 
@@ -1533,10 +1546,35 @@ namespace PlayniteAchievements.Services.Recording
                     _awaitingTrack.Remove(request);
                 }
 
-                foreach (var clipBase in bases)
+                // NVIDIA mode can hold the encode until the game has closed: the clip is already saved
+                // and its toast captured, so only the heavy trim / composite / encode waits.
+                if (session.EncodeGate != null && !session.EncodeGate.Task.IsCompleted)
                 {
-                    await EncodeAndPlaceVariantsAsync(session, request, clipBase, track, toastSlotSeconds)
-                        .ConfigureAwait(false);
+                    _logger?.Info(
+                        $"[Recording] '{request.AchievementName}' is queued; it will be encoded when the game closes.");
+                    await session.EncodeGate.Task.ConfigureAwait(false);
+                }
+
+                var serialize = session.NvidiaMode;
+                if (serialize)
+                {
+                    await _nvidiaEncodeLock.WaitAsync().ConfigureAwait(false);
+                }
+
+                try
+                {
+                    foreach (var clipBase in bases)
+                    {
+                        await EncodeAndPlaceVariantsAsync(session, request, clipBase, track, toastSlotSeconds)
+                            .ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    if (serialize)
+                    {
+                        _nvidiaEncodeLock.Release();
+                    }
                 }
             }
             catch (Exception ex)

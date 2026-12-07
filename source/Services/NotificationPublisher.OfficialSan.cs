@@ -509,6 +509,14 @@ namespace PlayniteAchievements.Services
             }
         }
 
+        /// <summary>The SAN presets that show Bronze / Silver / Gold trophies (the PlayStation ones).</summary>
+        private static bool IsPlayStationPreset(string preset)
+        {
+            return string.Equals(preset, "ps5", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(preset, "ps4", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(preset, "ps3", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static string ToSanTier(RarityTier tier, bool capstone, double percent = double.NaN)
         {
             if (capstone)
@@ -992,6 +1000,63 @@ namespace PlayniteAchievements.Services
                 var themePath = slot.ThemePath;
 
                 var theme = OfficialSanThemeService.Load(themePath, runtimeRoot, OfficialSanCacheRoot());
+
+                // PlayStation layouts (PS5 / PS4 / PS3 presets) show the achievement's own Bronze / Silver / Gold
+                // trophy rather than one picked from its rarity. Each such layout holds one tier's trophy, so the
+                // layout is chosen by the grade as well. The grade the unlock carried is used first, then the
+                // merged achievement data (an Exophase PlayStation source's grades and the estimated grades
+                // included). Capstones, completions and Platinum grades are left alone, so they keep the
+                // layout's own Platinum art (a GIF in the capstone layouts).
+                var psGrade = string.Empty;
+                if (IsPlayStationPreset(theme?.Preset) && !completion && !capstone)
+                {
+                    psGrade = (achievementTrophy ?? string.Empty).Trim().ToLowerInvariant();
+                    var psGradeSource = "unlock";
+                    if (string.IsNullOrEmpty(psGrade) && forcedProfileKey == null)
+                    {
+                        psGrade = LookUpTrophyGrade(game, context?.ApiName, achievementName);
+                        psGradeSource = "achievement data";
+                    }
+                    else if (string.IsNullOrEmpty(psGrade) && forcedProfileKey != null)
+                    {
+                        psGrade = SampleTrophyGrade(forcedProfileKey);
+                        psGradeSource = "test sample";
+                    }
+
+                    if (psGrade != "bronze" && psGrade != "silver" && psGrade != "gold")
+                    {
+                        ForkLog.Wrap(_logger)?.Info(string.IsNullOrEmpty(psGrade)
+                            ? "[OfficialSan] PlayStation layout: '" + achievementName + "' has no trophy grade; using its rarity tier."
+                            : "[OfficialSan] PlayStation layout: '" + achievementName + "' is " + psGrade + "; leaving the layout as chosen.");
+                        psGrade = string.Empty;
+                    }
+                    else
+                    {
+                        var gradeProfileKey = psGrade == "gold" ? "rare" : psGrade == "silver" ? "uncommon" : "common";
+                        var layoutNote = string.Empty;
+                        if (forcedProfileKey == null && !string.Equals(gradeProfileKey, profileKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var gradeSlot = PickOfficialSanSlot(settings, gradeProfileKey, forcedAlt, out var gradeAlt);
+                            if (gradeSlot != null && ThemeFileUsable(gradeSlot))
+                            {
+                                var gradeTheme = OfficialSanThemeService.Load(gradeSlot.ThemePath, runtimeRoot, OfficialSanCacheRoot());
+                                if (IsPlayStationPreset(gradeTheme?.Preset))
+                                {
+                                    profileKey = gradeProfileKey;
+                                    slot = gradeSlot;
+                                    usedAlt = gradeAlt;
+                                    themePath = gradeSlot.ThemePath;
+                                    theme = gradeTheme;
+                                    layoutNote = "; using the " + gradeProfileKey + " profile's layout";
+                                }
+                            }
+                        }
+
+                        ForkLog.Wrap(_logger)?.Info("[OfficialSan] PlayStation layout: '" + achievementName + "' is " + psGrade +
+                                                    " (from the " + psGradeSource + ")" + layoutNote + ".");
+                    }
+                }
+
                 if (settings.OfficialSanUseCustomRarityIcons)
                 {
                     ApplyCustomRarityIconsToTheme(theme, completion);
@@ -1232,7 +1297,9 @@ namespace PlayniteAchievements.Services
                     ["gameIconPath"] = gameIcon,
                     ["headerPath"] = header,
                     ["rarityPct"] = hasPercent ? (JToken)new JValue(percent) : JValue.CreateNull(),
-                    ["rarityTier"] = ToSanTier(tier, capstone && !completion, hasPercent ? percent : double.NaN),
+                    ["rarityTier"] = !string.IsNullOrEmpty(psGrade)
+                        ? psGrade
+                        : ToSanTier(tier, capstone && !completion, hasPercent ? percent : double.NaN),
                     ["trophyType"] = trophy,
                     ["isRare"] = capstone || completion || tier == RarityTier.Rare || tier == RarityTier.UltraRare,
                     ["isPlatinum"] = completion,

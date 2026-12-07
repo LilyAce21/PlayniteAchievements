@@ -171,7 +171,8 @@ namespace PlayniteAchievements.Models.Settings
         private string _nvidiaInstantReplayClipDirectory;
         private string _nvidiaInstantReplayTempDirectory;
         private string _nvidiaInstantReplayHotkey = "Alt+F10";
-        private int _nvidiaInstantReplayTimingOffsetMs = 0;
+        private int _nvidiaInstantReplayTimingOffsetMs = -1500;
+        private bool _nvidiaInstantReplayProcessAfterGame = true;
         private RaritySelection _unlockRecordingRarities = RaritySelection.All;
         private bool _unlockRecordingAlwaysCaptureCompletion = true;
         private bool _unlockRecordingClean = false;
@@ -2210,6 +2211,17 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// When true, clips taken from NVIDIA Instant Replay are saved by the hotkey at the unlock as usual,
+        /// but trimmed, composited and encoded only once the game has closed, one after another, so the
+        /// encode never competes with the game.
+        /// </summary>
+        public bool NvidiaInstantReplayProcessAfterGame
+        {
+            get => _nvidiaInstantReplayProcessAfterGame;
+            set => SetValue(ref _nvidiaInstantReplayProcessAfterGame, value);
+        }
+
+        /// <summary>
         /// The set of achievement rarity tiers that produce with-notification unlock clips.
         /// </summary>
         public RaritySelection UnlockRecordingRarities
@@ -4060,6 +4072,7 @@ namespace PlayniteAchievements.Models.Settings
                 NvidiaInstantReplayTempDirectory = this.NvidiaInstantReplayTempDirectory,
                 NvidiaInstantReplayHotkey = this.NvidiaInstantReplayHotkey,
                 NvidiaInstantReplayTimingOffsetMs = this.NvidiaInstantReplayTimingOffsetMs,
+                NvidiaInstantReplayProcessAfterGame = this.NvidiaInstantReplayProcessAfterGame,
                 UnlockRecordingRarities = this.UnlockRecordingRarities,
                 UnlockRecordingAlwaysCaptureCompletion = this.UnlockRecordingAlwaysCaptureCompletion,
                 UnlockRecordingClean = this.UnlockRecordingClean,

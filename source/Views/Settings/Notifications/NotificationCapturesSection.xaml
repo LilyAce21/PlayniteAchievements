@@ -473,6 +473,9 @@
                                            Style="{StaticResource MutedTextStyle}"
                                            TextWrapping="Wrap"
                                            Margin="{StaticResource PlayAch.Thickness.Bottom.SettingRow}"/>
+                                <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayAfterGame}">
+                                    <CheckBox IsChecked="{Binding Persisted.NvidiaInstantReplayProcessAfterGame}"/>
+                                </controls:SettingRow>
                                 <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayHotkey}">
                                     <TextBox Text="{Binding Persisted.NvidiaInstantReplayHotkey, UpdateSourceTrigger=LostFocus}"
                                              Width="{StaticResource PlayAch.Size.Input.NarrowWidth}"
