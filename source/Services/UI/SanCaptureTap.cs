@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using Newtonsoft.Json.Linq;
 using Playnite.SDK;
 using PlayniteAchievements.Models.Settings;
 using PlayniteAchievements.Services.Capture;
@@ -111,6 +112,25 @@ namespace PlayniteAchievements.Services.UI
         private WebView2 _view;
         private readonly Stopwatch _clock = new Stopwatch();
         private CancellationTokenSource _cts;
+        // Resolved once the page has been asked when its entrance animations finish (or the ask
+        // failed), so the screenshot's settled frame waits for the real rest moment, not the guess.
+        private readonly TaskCompletionSource<bool> _settleResolved =
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Safety margin past the last entrance animation: the next sampled frame plus a repaint.
+        private const double RestBufferMs = 80;
+
+        // Finite CSS animations and transitions on the page, with where each is in its run. The
+        // swiping gloss ('overlay' keyframes / #overlay element) is skipped here by name: it is
+        // decoration that plays over a card that is otherwise at rest. Infinite loops and paused
+        // animations are skipped in the reading code.
+        private const string RestProbeScript =
+            "(function(){try{var r=[];var all=document.getAnimations?document.getAnimations({subtree:true}):[];" +
+            "for(var i=0;i<all.length;i++){var a=all[i];var e=a.effect;if(!e||!e.getComputedTiming)continue;" +
+            "var t=e.getComputedTiming();var tg=e.target;" +
+            "r.push([a.animationName||a.transitionProperty||'',t.endTime,a.currentTime===null?0:a.currentTime," +
+            "a.playState,a.playbackRate||1,tg&&tg.id?tg.id:'']);}return r;}catch(x){return [];}})()";
+
         private volatile bool _started;
         private volatile bool _finished;
         private volatile bool _disposed;
@@ -234,6 +254,7 @@ namespace PlayniteAchievements.Services.UI
             SettleMs = Math.Max(0, Math.Min(settleMs, DisplayMs * 0.5));
             _cts = new CancellationTokenSource();
             _clock.Start();
+            _ = ResolveSettleFromPageAsync(view);
             _ = RunCaptureLoopAsync(_cts.Token);
         }
 
@@ -241,6 +262,7 @@ namespace PlayniteAchievements.Services.UI
         public void MarkFailed()
         {
             _firstFrame.TrySetResult(false);
+            _settleResolved.TrySetResult(true);
         }
 
         /// <summary>Stops recording (the live window closed). Stored frames stay available for replay.</summary>
@@ -718,12 +740,108 @@ namespace PlayniteAchievements.Services.UI
         }
 
         /// <summary>
+        /// Asks the page when the card's entrance animations finish and moves the settle time there
+        /// when that is later than the fixed guess. The guess (nine transition steps) is right for
+        /// simple slides but lands mid-animation on cards with a longer entrance, such as the Xbox
+        /// One layout, whose text is still fading in at ten and a half steps. Only ever moves the
+        /// settle later, within the same half-of-display cap, so no theme captures earlier than it
+        /// did before. Never throws; on any failure the fixed guess stands.
+        /// </summary>
+        private async Task ResolveSettleFromPageAsync(WebView2 view)
+        {
+            try
+            {
+                var core = view?.CoreWebView2;
+                if (core == null)
+                {
+                    return;
+                }
+
+                var sentMs = _clock.Elapsed.TotalMilliseconds;
+                var json = await core.ExecuteScriptAsync(RestProbeScript).ConfigureAwait(true);
+                var receivedMs = _clock.Elapsed.TotalMilliseconds;
+                if (_disposed || string.IsNullOrWhiteSpace(json))
+                {
+                    return;
+                }
+
+                // The page read its clocks somewhere between send and receive.
+                var readAtMs = (sentMs + receivedMs) / 2.0;
+                var cap = DisplayMs * 0.5;
+                var latestEndMs = 0.0;
+                var counted = 0;
+                foreach (var row in JArray.Parse(json))
+                {
+                    var name = (string)row[0] ?? string.Empty;
+                    var endTime = row[1]?.Type == JTokenType.Float || row[1]?.Type == JTokenType.Integer
+                        ? (double)row[1] : double.PositiveInfinity;
+                    var current = row[2]?.Type == JTokenType.Float || row[2]?.Type == JTokenType.Integer
+                        ? (double)row[2] : 0.0;
+                    var state = (string)row[3] ?? string.Empty;
+                    var rate = row[4]?.Type == JTokenType.Float || row[4]?.Type == JTokenType.Integer
+                        ? (double)row[4] : 1.0;
+                    var targetId = (string)row[5] ?? string.Empty;
+
+                    if (double.IsInfinity(endTime) || double.IsNaN(endTime) ||
+                        !string.Equals(state, "running", StringComparison.Ordinal) || rate <= 0)
+                    {
+                        continue;
+                    }
+
+                    // The gloss is not part of the card's rest state.
+                    if (string.Equals(name, "overlay", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(targetId, "overlay", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var restAtMs = readAtMs + Math.Max(0.0, endTime - current) / rate;
+
+                    // Later-phase and exit animations (a description sliding up at half time, the
+                    // fade out) are not the entrance; only what finishes inside the first half of
+                    // the display counts, with a millisecond of tolerance so one that ends exactly
+                    // on the half does not.
+                    if (restAtMs > cap - 1.0)
+                    {
+                        continue;
+                    }
+
+                    counted++;
+                    latestEndMs = Math.Max(latestEndMs, restAtMs);
+                }
+
+                if (counted == 0)
+                {
+                    return;
+                }
+
+                var wanted = Math.Min(latestEndMs + RestBufferMs, cap);
+                if (wanted > SettleMs)
+                {
+                    _logger?.Debug($"[SanTap] '{_name}' entrance finishes at {latestEndMs:F0} ms; settle moved from {SettleMs:F0} to {wanted:F0} ms.");
+                    SettleMs = wanted;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, $"[SanTap] '{_name}' could not read its animation timing; the fixed settle stands.");
+            }
+            finally
+            {
+                _settleResolved.TrySetResult(true);
+            }
+        }
+
+        /// <summary>
         /// The card at rest, for the with-notification screenshot: waits (bounded) until the
         /// recording has reached the settle time, then returns that frame. The screenshot's base
         /// frame is still the buffered frame at the unlock moment; only the card comes from here.
         /// </summary>
         public async Task<BitmapSource> GetSettledFrameAsync()
         {
+            // The page answers within a few milliseconds; the bound only covers a page that never does.
+            await Task.WhenAny(_settleResolved.Task, Task.Delay(1500)).ConfigureAwait(true);
+
             var wait = Stopwatch.StartNew();
             while (!_disposed && !_finished && _processedUpToMs < SettleMs && wait.ElapsedMilliseconds < 4000)
             {
