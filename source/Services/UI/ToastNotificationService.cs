@@ -510,6 +510,8 @@ namespace PlayniteAchievements.Services.UI
         /// into an overlay track regardless of what shows on screen. False when no recording
         /// service is wired in.
         /// </summary>
+        internal bool WouldRecordClip(AchievementUnlockedEventArgs args) => NeedsOverlayTrack(args);
+
         private bool NeedsOverlayTrack(AchievementUnlockedEventArgs args) =>
             args != null && !args.IsPreview && !args.IsFriendUnlock && !args.IsProgressUpdate &&
             (_needsOverlayTrack?.Invoke(args) ?? false);

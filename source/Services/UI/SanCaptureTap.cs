@@ -67,9 +67,10 @@ namespace PlayniteAchievements.Services.UI
         /// Registers a pending tap for an unlock about to be shown. Created before the card is on
         /// screen so the toast pipeline, which learns of the unlock immediately, can bind to it.
         /// </summary>
-        public static SanCaptureTap Create(Guid gameId, string achievementName, ILogger logger)
+        public static SanCaptureTap Create(Guid gameId, string achievementName, ILogger logger, bool recordForClip = true)
         {
             var tap = new SanCaptureTap(logger, achievementName, MakeKey(gameId, achievementName));
+            tap._recordForClip = recordForClip;
             SanCaptureTap replaced;
             lock (RegistryLock)
             {
@@ -130,6 +131,16 @@ namespace PlayniteAchievements.Services.UI
             "var t=e.getComputedTiming();var tg=e.target;" +
             "r.push([a.animationName||a.transitionProperty||'',t.endTime,a.currentTime===null?0:a.currentTime," +
             "a.playState,a.playbackRate||1,tg&&tg.id?tg.id:'']);}return r;}catch(x){return [];}})()";
+
+        // True when a clip needs the card for its whole display time. False when only the
+        // with-notification screenshot is owed: the card is then recorded for its first frame and
+        // around the at-rest moment, and the recording ends just after it.
+        private volatile bool _recordForClip = true;
+
+        // How far ahead of the settle moment a screenshot-only card starts being captured again,
+        // and how long it keeps capturing past it, so a frame at or after the settle is stored.
+        private const double ScreenshotLeadMs = 120;
+        private const double ScreenshotTailMs = 150;
 
         private volatile bool _started;
         private volatile bool _finished;
@@ -288,11 +299,26 @@ namespace PlayniteAchievements.Services.UI
 
         private async Task RunCaptureLoopAsync(CancellationToken token)
         {
-            var maxMs = DisplayMs + RecordPastDisplayMs;
+            var fullMs = DisplayMs + RecordPastDisplayMs;
             try
             {
-                while (!token.IsCancellationRequested && !_disposed && _clock.Elapsed.TotalMilliseconds < maxMs)
+                // The settle moment can move later once the page has been asked about its
+                // animations, so the limit is re-read each pass.
+                while (!token.IsCancellationRequested && !_disposed &&
+                       _clock.Elapsed.TotalMilliseconds < (_recordForClip ? fullMs : Math.Min(fullMs, SettleMs + ScreenshotTailMs)))
                 {
+                    if (!_recordForClip && _stored > 0)
+                    {
+                        // Screenshot only: the first frame is stored, so idle until just before the
+                        // at-rest moment instead of recording the whole display time.
+                        var idleMs = (SettleMs - ScreenshotLeadMs) - _clock.Elapsed.TotalMilliseconds;
+                        if (idleMs > 5)
+                        {
+                            await Task.Delay((int)Math.Min(idleMs, 100), token);
+                            continue;
+                        }
+                    }
+
                     var startedAt = _clock.Elapsed;
                     var core = _view?.CoreWebView2;
                     if (core == null)

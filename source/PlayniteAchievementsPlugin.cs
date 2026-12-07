@@ -778,7 +778,8 @@ namespace PlayniteAchievements
                                 GameIconPath = args.GameIconPath,
                                 GameCoverPath = args.GameCoverPath,
                                 // The SAN card records itself only when a screenshot or clip owes it.
-                                RecordForCapture = _toastNotifications?.WouldCaptureNotification(args) == true
+                                RecordForCapture = _toastNotifications?.WouldCaptureNotification(args) == true,
+                                RecordForClip = _toastNotifications?.WouldRecordClip(args) == true
                             }
                         },
                         notificationProviderKey: args.ProviderKey,
