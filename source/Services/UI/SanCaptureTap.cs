@@ -398,10 +398,6 @@ namespace PlayniteAchievements.Services.UI
             }
             finally
             {
-                _logger?.Debug(
-                    $"[SanTap] '{_name}' capture loop ended at {_clock.Elapsed.TotalMilliseconds:F0} ms " +
-                    $"(cancelled={token.IsCancellationRequested}, disposed={_disposed}, view={(_view?.CoreWebView2 != null)}, " +
-                    $"capped={_capped}, settle={SettleMs:F0}, resolved={_settleResolved.Task.IsCompleted}, clip={_recordForClip}, display={DisplayMs}).");
                 _finished = true;
                 lock (_queueLock)
                 {
@@ -796,9 +792,7 @@ namespace PlayniteAchievements.Services.UI
         /// </summary>
         private async Task ResolveSettleFromPageAsync(WebView2 view)
         {
-            var polls = 0;
             var seenAny = false;
-            string lastActive = null;
             var guessMs = SettleMs;
             try
             {
@@ -821,7 +815,6 @@ namespace PlayniteAchievements.Services.UI
 
                     var json = await core.ExecuteScriptAsync(RestProbeScript).ConfigureAwait(true);
                     var receivedMs = _clock.Elapsed.TotalMilliseconds;
-                    polls++;
                     if (_disposed || string.IsNullOrWhiteSpace(json))
                     {
                         break;
@@ -829,11 +822,10 @@ namespace PlayniteAchievements.Services.UI
 
                     // The page read its clocks somewhere between send and receive.
                     var readAtMs = (sentMs + receivedMs) / 2.0;
-                    var activeUntilMs = ReadEntranceActiveUntilMs(json, readAtMs, cap, out var activeName);
+                    var activeUntilMs = ReadEntranceActiveUntilMs(json, readAtMs, cap);
                     if (activeUntilMs > 0)
                     {
                         seenAny = true;
-                        lastActive = activeName;
                         quietSinceMs = null;
 
                         // Still moving now, and expected to keep moving until activeUntilMs.
@@ -873,9 +865,6 @@ namespace PlayniteAchievements.Services.UI
             }
             finally
             {
-                _logger?.Debug(
-                    $"[SanTap] '{_name}' settle {(SettleMs > guessMs ? "moved" : "kept")}: {guessMs:F0} -> {SettleMs:F0} ms " +
-                    $"({polls} polls, {(seenAny ? "last active '" + lastActive + "'" : "no entrance animations seen")}).");
                 _settleResolved.TrySetResult(true);
             }
         }
@@ -884,9 +873,8 @@ namespace PlayniteAchievements.Services.UI
         /// The card time the page's entrance animations are expected to be running until, or 0 when
         /// none is running. Reads the rows <see cref="RestProbeScript"/> returns.
         /// </summary>
-        private static double ReadEntranceActiveUntilMs(string json, double readAtMs, double capMs, out string activeName)
+        private static double ReadEntranceActiveUntilMs(string json, double readAtMs, double capMs)
         {
-            activeName = null;
             var latest = 0.0;
             foreach (var row in JArray.Parse(json))
             {
@@ -926,7 +914,6 @@ namespace PlayniteAchievements.Services.UI
                 if (activeUntil > latest)
                 {
                     latest = activeUntil;
-                    activeName = string.IsNullOrEmpty(name) ? "(unnamed)" : name;
                 }
             }
 
@@ -1028,7 +1015,6 @@ namespace PlayniteAchievements.Services.UI
             if (Volatile.Read(ref _settledPending) > 0)
             {
                 _disposeRequested = true;
-                _logger?.Debug($"[SanTap] '{_name}' release deferred at {_clock.Elapsed.TotalMilliseconds:F0} ms; a screenshot is still waiting for its settled frame.");
                 return;
             }
 
