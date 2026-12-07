@@ -297,6 +297,36 @@ namespace PlayniteAchievements.Views.Settings.Notifications
             }
         }
 
+        private void NvidiaClipDirectory_Browse_Click(object sender, RoutedEventArgs e)
+        {
+            var settings = _settings?.Persisted;
+            if (settings == null)
+            {
+                return;
+            }
+
+            var selected = _plugin?.PlayniteApi?.Dialogs?.SelectFolder();
+            if (!string.IsNullOrWhiteSpace(selected))
+            {
+                settings.NvidiaInstantReplayClipDirectory = selected;
+            }
+        }
+
+        private void NvidiaTempDirectory_Browse_Click(object sender, RoutedEventArgs e)
+        {
+            var settings = _settings?.Persisted;
+            if (settings == null)
+            {
+                return;
+            }
+
+            var selected = _plugin?.PlayniteApi?.Dialogs?.SelectFolder();
+            if (!string.IsNullOrWhiteSpace(selected))
+            {
+                settings.NvidiaInstantReplayTempDirectory = selected;
+            }
+        }
+
         public void Dispose()
         {
             _persistedSubscription?.Dispose();

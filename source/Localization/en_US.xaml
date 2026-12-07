@@ -851,6 +851,13 @@
     <sys:String x:Key="LOCPlayAch_Settings_RecordingAudioSourceFull">Full system audio</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_RecordingAudioSourceGame">Game audio only</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_RecordingIncludeMicrophone">Include microphone</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayEnable">Use NVIDIA Instant Replay for clips</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayHint">Instead of recording its own video, the addon presses the NVIDIA Instant Replay save hotkey after an unlock, trims the saved clip around the unlock, then deletes it. While this is on, the addon's own video and audio capture never runs, so the frame rate, resolution, quality and audio settings below are ignored. "Seconds before unlock" still applies.</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayClipDirectory">NVIDIA clip folder (where the NVIDIA app saves clips)</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayTempDirectory">NVIDIA temporary buffer folder</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayTempDirectoryHint">Optional. Used only to check that Instant Replay is running before the hotkey is pressed. Blank skips the check.</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayHotkey">Instant Replay save hotkey</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayTimingOffset">Clip timing offset (ms)</sys:String>
     <sys:String x:Key="LOCPlayAch_Notification_RecordingUnavailable">Unlock recording was turned off for this session. Check the free disk space and the plugin log.</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_ProviderNotificationOverrides">Per-platform settings</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_ProviderNotificationOverridesHint">"Default" follows the global settings on the Behavior and Captures pages. The master toggles always win.</sys:String>

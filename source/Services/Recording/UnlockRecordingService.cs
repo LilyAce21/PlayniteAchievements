@@ -138,6 +138,8 @@ namespace PlayniteAchievements.Services.Recording
         // ownership switches when the user moves between running games.
         private readonly ActiveGameWindowTracker _windowTracker;
         private readonly UnlockScreenshotService _screenshotService;
+        // Unlock clips taken from NVIDIA Instant Replay instead of the built-in capture.
+        private readonly NvidiaInstantReplayService _nvidiaReplay;
 
         private readonly object _gate = new object();
         // Requests whose overlay track hasn't arrived yet (guarded by _gate).
@@ -213,6 +215,7 @@ namespace PlayniteAchievements.Services.Recording
             _isAnyProviderCapable = isAnyProviderCapable;
             _windowTracker = windowTracker;
             _screenshotService = new UnlockScreenshotService(logger);
+            _nvidiaReplay = new NvidiaInstantReplayService(logger);
 
             PlayniteAchievementsPlugin.AchievementUnlocked += OnAchievementUnlocked;
             if (_toastNotifications != null)
@@ -238,6 +241,9 @@ namespace PlayniteAchievements.Services.Recording
             // The WGC + Media Foundation capture engine: occlusion-independent, HDR-correct,
             // GPU-resident. Writes .mp4 segments the Media Foundation export/prune consume.
             public WgcVideoRecorder WgcRecorder;
+            // True when clips come from NVIDIA Instant Replay: no built-in video or audio capture
+            // runs for this session, so there is nothing to conflict with Instant Replay.
+            public bool NvidiaMode;
             // Segment file extension for the capture engine (.mp4 for WGC-MF). Threaded into segment
             // discovery/prune/export.
             public string SegmentExtension = RecordingPaths.SegmentFileExtension;
@@ -417,6 +423,12 @@ namespace PlayniteAchievements.Services.Recording
                 return;
             }
 
+            if (persisted != null && persisted.RecordingUseNvidiaInstantReplay)
+            {
+                StartNvidiaSession(game, persisted, bufferRoot);
+                return;
+            }
+
             var session = new CaptureSession
             {
                 // The unique suffix keeps a same-second stop-then-handoff from colliding with the
@@ -438,6 +450,110 @@ namespace PlayniteAchievements.Services.Recording
             }
 
             _ = Task.Run(() => StartCaptureWhenWindowResolvesAsync(session));
+        }
+
+        /// <summary>
+        /// Opens a session that takes its clips from NVIDIA Instant Replay. Nothing is recorded:
+        /// no window capture, no audio capture and no rolling buffer, so it cannot compete with
+        /// Instant Replay. The session only owns a temp folder for the re-encode.
+        /// </summary>
+        private void StartNvidiaSession(
+            Playnite.SDK.Models.Game game, PersistedSettings persisted, string bufferRoot)
+        {
+            if (!NvidiaInstantReplayService.HasUsableClipFolder(persisted, out var problem))
+            {
+                _logger?.Warn("[Recording] NVIDIA Instant Replay mode is on but unusable: " + problem);
+                NotifyRecordingUnavailableOnce(problem);
+                return;
+            }
+
+            var session = new CaptureSession
+            {
+                BufferDirectory = Path.Combine(
+                    bufferRoot,
+                    DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) +
+                        "-" + Guid.NewGuid().ToString("N").Substring(0, 8)),
+                OwnerGameId = game?.Id ?? Guid.Empty,
+                GameName = game?.Name,
+                EffectiveSettings = persisted,
+                Cts = new CancellationTokenSource(),
+                NvidiaMode = true,
+                CaptureStartUtc = CaptureTimelineClock.UtcNow,
+            };
+
+            try
+            {
+                Directory.CreateDirectory(session.BufferDirectory);
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn(ex, "[Recording] Could not create the temp folder for NVIDIA Instant Replay clips.");
+                NotifyRecordingUnavailableOnce();
+                return;
+            }
+
+            lock (_gate)
+            {
+                _session = session;
+                _liveBufferDirs.Add(session.BufferDirectory);
+            }
+
+            _ = Task.Run(() => CleanupStaleBufferDirectories(bufferRoot));
+            _logger?.Info(
+                $"[Recording] NVIDIA Instant Replay mode for '{session.GameName}': the built-in capture is not started.");
+        }
+
+        /// <summary>
+        /// The NVIDIA Instant Replay counterpart of <see cref="ExportBaseClipAsync"/>: waits for the
+        /// clip window to end, has Instant Replay save a clip covering it, and returns that clip as
+        /// the base. The re-encode that follows trims it to the window, so nothing is cut here.
+        /// Null when no clip could be produced for this unlock.
+        /// </summary>
+        private async Task<ClipBase> ExportNvidiaClipBaseAsync(
+            ClipRequest request, PersistedSettings persisted, SegmentTimeline.ClipWindow window,
+            ClipOutputPaths outputPaths)
+        {
+            var result = await _nvidiaReplay.AcquireClipAsync(persisted, window.StartUtc, window.EndUtc)
+                .ConfigureAwait(false);
+            var clip = result?.Clip;
+            if (clip == null)
+            {
+                var reason = result?.FailureMessage ?? "No clip was produced.";
+                _logger?.Warn($"[Recording] No NVIDIA Instant Replay clip for '{request.AchievementName}': {reason}");
+                NotifyRecordingUnavailableOnce(reason);
+                return null;
+            }
+
+            // The clip starts at the later of the window start and the clip's own start; an unlock
+            // that happened before the clip begins cannot be shown.
+            var startUtc = window.StartUtc > clip.StartUtc ? window.StartUtc : clip.StartUtc;
+            if (window.ToastAnchorUtc < startUtc || window.ToastAnchorUtc > clip.EndUtc)
+            {
+                _logger?.Warn(
+                    $"[Recording] The Instant Replay clip does not cover the unlock '{request.AchievementName}' " +
+                    $"(clip {Stamp(clip.StartUtc)}..{Stamp(clip.EndUtc)}, unlock {Stamp(window.ToastAnchorUtc)}); skipping.");
+                _nvidiaReplay.Release(clip);
+                return null;
+            }
+
+            var leadSeconds = (startUtc - clip.StartUtc).TotalSeconds;
+            _logger?.Info(
+                $"[RecordingTiming] NVIDIA clip {System.IO.Path.GetFileName(clip.Path)} " +
+                $"{Stamp(clip.StartUtc)}..{Stamp(clip.EndUtc)}; window {Stamp(window.StartUtc)}..{Stamp(window.EndUtc)}, " +
+                $"unlock at {(window.ToastAnchorUtc - clip.StartUtc).TotalSeconds.ToString("F2", CultureInfo.InvariantCulture)}s into it, " +
+                $"trim starts at {leadSeconds.ToString("F2", CultureInfo.InvariantCulture)}s.");
+
+            return new ClipBase
+            {
+                Window = window,
+                OutputPaths = outputPaths,
+                BasePath = clip.Path,
+                VideoLeadSeconds = leadSeconds,
+                ClipStartUtc = startUtc,
+                UsedFallbackTrack = false,
+                HeldWindowStartUtc = null,
+                ReleaseExternal = () => _nvidiaReplay.Release(clip),
+            };
         }
 
         /// <summary>
@@ -887,7 +1003,7 @@ namespace PlayniteAchievements.Services.Recording
             }
 
             // Active means the WGC-MF recorder is running for this session.
-            if (session == null || session.Stopping || session.WgcRecorder == null)
+            if (session == null || session.Stopping || (session.WgcRecorder == null && !session.NvidiaMode))
             {
                 return ClipEligibility.CaptureInactive;
             }
@@ -1432,7 +1548,15 @@ namespace PlayniteAchievements.Services.Recording
             {
                 foreach (var clipBase in bases)
                 {
-                    TryDeleteFile(clipBase.BasePath);
+                    if (clipBase.ReleaseExternal != null)
+                    {
+                        clipBase.ReleaseExternal();
+                    }
+                    else
+                    {
+                        TryDeleteFile(clipBase.BasePath);
+                    }
+
                     if (clipBase.HeldWindowStartUtc.HasValue)
                     {
                         lock (_outstandingGate)
@@ -1461,6 +1585,12 @@ namespace PlayniteAchievements.Services.Recording
             /// producer releases once every base of the request has been extracted and encoded.
             /// </summary>
             public DateTime? HeldWindowStartUtc;
+
+            /// <summary>
+            /// Set when the base is an NVIDIA Instant Replay clip shared with other unlocks: it is
+            /// released instead of deleted, and the NVIDIA service removes the file when unused.
+            /// </summary>
+            public Action ReleaseExternal;
         }
 
         private static void AddBase(List<ClipBase> bases, ClipBase clipBase)
@@ -1508,6 +1638,12 @@ namespace PlayniteAchievements.Services.Recording
             if (outputPaths == null)
             {
                 return null;
+            }
+
+            if (session.NvidiaMode)
+            {
+                return await ExportNvidiaClipBaseAsync(request, persisted, window, outputPaths)
+                    .ConfigureAwait(false);
             }
 
             // Each base's audio selection sets the request's fallback flag for itself.
@@ -3129,6 +3265,8 @@ namespace PlayniteAchievements.Services.Recording
             {
                 _windowTracker.StableForegroundGameChanged -= OnStableForegroundGameChanged;
             }
+
+            _nvidiaReplay?.Dispose();
 
             CaptureSession session;
             List<ClipRequest> awaiting;
