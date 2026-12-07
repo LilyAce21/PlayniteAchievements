@@ -283,7 +283,21 @@ namespace PlayniteAchievements.Services.UI
         /// <summary>Stops recording (the live window closed). Stored frames stay available for replay.</summary>
         public void Stop()
         {
+            _logger?.Debug($"[SanTap] '{_name}' Stop() at {_clock.Elapsed.TotalMilliseconds:F0} ms. {ShortStack()}");
             try { _cts?.Cancel(); } catch { }
+        }
+
+        private static string ShortStack()
+        {
+            try
+            {
+                var text = Environment.StackTrace ?? string.Empty;
+                return text.Length > 1400 ? text.Substring(0, 1400) : text;
+            }
+            catch
+            {
+                return string.Empty;
+            }
         }
 
         private void Expire()
@@ -391,6 +405,10 @@ namespace PlayniteAchievements.Services.UI
             }
             finally
             {
+                _logger?.Debug(
+                    $"[SanTap] '{_name}' capture loop ended at {_clock.Elapsed.TotalMilliseconds:F0} ms " +
+                    $"(cancelled={token.IsCancellationRequested}, disposed={_disposed}, view={(_view?.CoreWebView2 != null)}, " +
+                    $"capped={_capped}, settle={SettleMs:F0}, resolved={_settleResolved.Task.IsCompleted}, clip={_recordForClip}, display={DisplayMs}).");
                 _finished = true;
                 lock (_queueLock)
                 {
@@ -892,9 +910,10 @@ namespace PlayniteAchievements.Services.UI
                     continue;
                 }
 
-                // The gloss is not part of the card's rest state.
-                if (string.Equals(name, "overlay", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(targetId, "overlay", StringComparison.OrdinalIgnoreCase))
+                // Decoration that plays over a card that is otherwise at rest: the swiping gloss
+                // ('overlay') and the PS5 layouts' ring that expands off the logo a quarter of the
+                // way through the display ('expandcircle').
+                if (IsDecorativeAnimation(name, targetId))
                 {
                     continue;
                 }
@@ -919,6 +938,13 @@ namespace PlayniteAchievements.Services.UI
             }
 
             return latest;
+        }
+
+        private static bool IsDecorativeAnimation(string name, string targetId)
+        {
+            return string.Equals(name, "overlay", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "expandcircle", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(targetId, "overlay", StringComparison.OrdinalIgnoreCase);
         }
 
         private static double ReadNumber(JToken token, double fallback)
@@ -988,6 +1014,7 @@ namespace PlayniteAchievements.Services.UI
                 return;
             }
 
+            _logger?.Debug($"[SanTap] '{_name}' Dispose() at {_clock.Elapsed.TotalMilliseconds:F0} ms. {ShortStack()}");
             _disposed = true;
             try { _expiry?.Dispose(); } catch { }
             try { _cts?.Cancel(); } catch { }
