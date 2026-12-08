@@ -545,6 +545,126 @@ namespace PlayniteAchievements.Services
                    File.Exists(path);
         }
 
+        /// <summary>The decoration slot a Bronze / Silver / Gold grade lives in (bronze, silver, gold).</summary>
+        private static int PlayStationGradeSlot(string grade)
+        {
+            return grade == "gold" ? 2 : grade == "silver" ? 1 : 0;
+        }
+
+        /// <summary>Reads one entry of a PlayStation preset's decoration icons; empty when missing or not a usable image.</summary>
+        private static string ReadDecorationSlot(OfficialSanTheme theme, int index)
+        {
+            var presetIcons = (theme?.Customisation?["customicons"] as JObject)?[theme.Preset] as JObject;
+            var current = presetIcons?["decoration"];
+            string value = null;
+            if (current is JArray array)
+            {
+                if (index >= 0 && index < array.Count)
+                {
+                    value = array[index]?.Value<string>();
+                }
+            }
+            else if (current != null && current.Type == JTokenType.String)
+            {
+                value = current.Value<string>();
+            }
+
+            return IsUsableImage(value) ? value : string.Empty;
+        }
+
+        /// <summary>
+        /// The trophy art for a Bronze / Silver / Gold grade on a PlayStation layout: the Display-settings
+        /// trophy image when custom icons are on, otherwise the art the user's own theme for that grade
+        /// carries (the Common / Uncommon / Rare profile's theme). Empty keeps the layout's own icon.
+        /// Only supplies art; it never changes which layout or rarity tier the card uses.
+        /// </summary>
+        private string ResolvePlayStationGradeArt(LocalSettings settings, string grade, OfficialSanTheme currentTheme,
+            string currentProfileKey, string forcedProfileKey, bool? forcedAlt, string runtimeRoot, out string source)
+        {
+            source = string.Empty;
+            var overrides = _settings?.Persisted?.RarityIconOverrides;
+            if (settings.OfficialSanUseCustomRarityIcons && overrides != null)
+            {
+                var custom = grade == "gold" ? overrides.TrophyGold : grade == "silver" ? overrides.TrophySilver : overrides.TrophyBronze;
+                if (IsUsableImage(custom))
+                {
+                    source = "the Display settings";
+                    return custom;
+                }
+            }
+
+            var index = PlayStationGradeSlot(grade);
+            var gradeProfileKey = grade == "gold" ? "rare" : grade == "silver" ? "uncommon" : "common";
+            if (string.Equals(gradeProfileKey, currentProfileKey, StringComparison.OrdinalIgnoreCase) || forcedProfileKey != null)
+            {
+                var own = ReadDecorationSlot(currentTheme, index);
+                if (!string.IsNullOrEmpty(own))
+                {
+                    source = "this layout's own theme";
+                }
+
+                return own;
+            }
+
+            var gradeSlot = PickOfficialSanSlot(settings, gradeProfileKey, forcedAlt, out _);
+            if (gradeSlot == null || !ThemeFileUsable(gradeSlot))
+            {
+                return string.Empty;
+            }
+
+            var gradeTheme = OfficialSanThemeService.Load(gradeSlot.ThemePath, runtimeRoot, OfficialSanCacheRoot());
+            if (!IsPlayStationPreset(gradeTheme?.Preset))
+            {
+                return string.Empty;
+            }
+
+            var art = ReadDecorationSlot(gradeTheme, index);
+            if (!string.IsNullOrEmpty(art))
+            {
+                source = "the " + gradeProfileKey + " profile's theme";
+            }
+
+            return art;
+        }
+
+        /// <summary>
+        /// Puts one trophy image into every rarity-tier decoration slot (bronze, silver, gold, sapphire,
+        /// diamond; the platinum slot is left alone) so whichever slot SAN picks for the card's rarity tier
+        /// shows the achievement's own trophy. The tier itself is unchanged, so the glow still follows rarity.
+        /// </summary>
+        private static void SetPlayStationTrophySlots(OfficialSanTheme theme, string art)
+        {
+            var presetIcons = (theme?.Customisation?["customicons"] as JObject)?[theme.Preset] as JObject;
+            if (presetIcons == null)
+            {
+                return;
+            }
+
+            var slots = new string[6];
+            var current = presetIcons["decoration"];
+            if (current is JArray array)
+            {
+                for (var i = 0; i < slots.Length && i < array.Count; i++)
+                {
+                    slots[i] = array[i]?.Value<string>();
+                }
+            }
+            else if (current != null && current.Type == JTokenType.String)
+            {
+                for (var i = 0; i < slots.Length; i++)
+                {
+                    slots[i] = current.Value<string>();
+                }
+            }
+
+            foreach (var i in new[] { 0, 1, 2, 3, 5 })
+            {
+                slots[i] = art;
+            }
+
+            presetIcons["decoration"] = new JArray(slots.Cast<object>());
+        }
+
         /// <summary>
         /// Writes Playnite Achievements' custom rarity / trophy images (Display settings) into the
         /// theme's per-tier icon slots, so the theme keeps its layout but shows the user's artwork.
@@ -1002,12 +1122,15 @@ namespace PlayniteAchievements.Services
                 var theme = OfficialSanThemeService.Load(themePath, runtimeRoot, OfficialSanCacheRoot());
 
                 // PlayStation layouts (PS5 / PS4 / PS3 presets) show the achievement's own Bronze / Silver / Gold
-                // trophy rather than one picked from its rarity. Each such layout holds one tier's trophy, so the
-                // layout is chosen by the grade as well. The grade the unlock carried is used first, then the
+                // trophy rather than one picked from its rarity. Only the trophy ART follows the grade: the
+                // profile, the layout, the rarity tier and everything drawn from it (the glow and borders)
+                // keep following the achievement's rarity, so a Bronze trophy that is Rare by rarity still
+                // gets the Rare layout and glow. The grade the unlock carried is used first, then the
                 // merged achievement data (an Exophase PlayStation source's grades and the estimated grades
                 // included). Capstones, completions and Platinum grades are left alone, so they keep the
                 // layout's own Platinum art (a GIF in the capstone layouts).
                 var psGrade = string.Empty;
+                var psGradeArt = string.Empty;
                 if (IsPlayStationPreset(theme?.Preset) && !completion && !capstone)
                 {
                     psGrade = (achievementTrophy ?? string.Empty).Trim().ToLowerInvariant();
@@ -1032,34 +1155,22 @@ namespace PlayniteAchievements.Services
                     }
                     else
                     {
-                        var gradeProfileKey = psGrade == "gold" ? "rare" : psGrade == "silver" ? "uncommon" : "common";
-                        var layoutNote = string.Empty;
-                        if (forcedProfileKey == null && !string.Equals(gradeProfileKey, profileKey, StringComparison.OrdinalIgnoreCase))
-                        {
-                            var gradeSlot = PickOfficialSanSlot(settings, gradeProfileKey, forcedAlt, out var gradeAlt);
-                            if (gradeSlot != null && ThemeFileUsable(gradeSlot))
-                            {
-                                var gradeTheme = OfficialSanThemeService.Load(gradeSlot.ThemePath, runtimeRoot, OfficialSanCacheRoot());
-                                if (IsPlayStationPreset(gradeTheme?.Preset))
-                                {
-                                    profileKey = gradeProfileKey;
-                                    slot = gradeSlot;
-                                    usedAlt = gradeAlt;
-                                    themePath = gradeSlot.ThemePath;
-                                    theme = gradeTheme;
-                                    layoutNote = "; using the " + gradeProfileKey + " profile's layout";
-                                }
-                            }
-                        }
-
+                        psGradeArt = ResolvePlayStationGradeArt(settings, psGrade, theme, profileKey,
+                            forcedProfileKey, forcedAlt, runtimeRoot, out var artSource);
                         ForkLog.Wrap(_logger)?.Info("[OfficialSan] PlayStation layout: '" + achievementName + "' is " + psGrade +
-                                                    " (from the " + psGradeSource + ")" + layoutNote + ".");
+                                                    " (from the " + psGradeSource + "); the layout and glow stay on its rarity" +
+                                                    (string.IsNullOrEmpty(psGradeArt) ? "; the theme keeps its own trophy art." : "; trophy art from " + artSource + "."));
                     }
                 }
 
                 if (settings.OfficialSanUseCustomRarityIcons)
                 {
                     ApplyCustomRarityIconsToTheme(theme, completion);
+                }
+
+                if (!string.IsNullOrEmpty(psGradeArt))
+                {
+                    SetPlayStationTrophySlots(theme, psGradeArt);
                 }
 
                 // Each slot (the primary theme and the 50/50 second one) can have its own size; 0 follows the general scale.
@@ -1297,9 +1408,7 @@ namespace PlayniteAchievements.Services
                     ["gameIconPath"] = gameIcon,
                     ["headerPath"] = header,
                     ["rarityPct"] = hasPercent ? (JToken)new JValue(percent) : JValue.CreateNull(),
-                    ["rarityTier"] = !string.IsNullOrEmpty(psGrade)
-                        ? psGrade
-                        : ToSanTier(tier, capstone && !completion, hasPercent ? percent : double.NaN),
+                    ["rarityTier"] = ToSanTier(tier, capstone && !completion, hasPercent ? percent : double.NaN),
                     ["trophyType"] = trophy,
                     ["isRare"] = capstone || completion || tier == RarityTier.Rare || tier == RarityTier.UltraRare,
                     ["isPlatinum"] = completion,
