@@ -133,9 +133,9 @@ namespace PlayniteAchievements.Services.Capture
             var bp = Clamp01(y + 1.8814 * cb);
 
             // PQ to linear light, relative to the reference white.
-            var rl = PqToLinear[(int)(rp * (PqLutSize - 1) + 0.5)];
-            var gl = PqToLinear[(int)(gp * (PqLutSize - 1) + 0.5)];
-            var bl = PqToLinear[(int)(bp * (PqLutSize - 1) + 0.5)];
+            double rl = PqToLinear[(int)(rp * (PqLutSize - 1) + 0.5)];
+            double gl = PqToLinear[(int)(gp * (PqLutSize - 1) + 0.5)];
+            double bl = PqToLinear[(int)(bp * (PqLutSize - 1) + 0.5)];
 
             // Compress highlights by scaling all three channels with the luminance's shoulder, which
             // keeps the hue of a bright saturated colour.
