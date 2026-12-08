@@ -205,6 +205,7 @@ namespace PlayniteAchievements.Models.Settings
             target.NvidiaInstantReplayHotkey = source.NvidiaInstantReplayHotkey;
             target.NvidiaInstantReplayTimingOffsetMs = source.NvidiaInstantReplayTimingOffsetMs;
             target.NvidiaInstantReplayProcessAfterGame = source.NvidiaInstantReplayProcessAfterGame;
+            target.NvidiaInstantReplayConvertHdr = source.NvidiaInstantReplayConvertHdr;
             target.UnlockRecordingRarities = source.UnlockRecordingRarities;
             target.UnlockRecordingAlwaysCaptureCompletion = source.UnlockRecordingAlwaysCaptureCompletion;
             target.UnlockRecordingClean = source.UnlockRecordingClean;

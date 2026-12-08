@@ -857,6 +857,7 @@
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayTempDirectory">NVIDIA temporary buffer folder</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayTempDirectoryHint">Optional. Used only to check that Instant Replay is running before the hotkey is pressed. Blank skips the check.</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayAfterGame">Process clips after the game closes</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayConvertHdr">Convert HDR clips to SDR</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayHotkey">Instant Replay save hotkey</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayTimingOffset">Clip timing offset (ms)</sys:String>
     <sys:String x:Key="LOCPlayAch_Notification_RecordingUnavailable">Unlock recording was turned off for this session. Check the free disk space and the plugin log.</sys:String>

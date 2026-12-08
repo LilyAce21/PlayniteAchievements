@@ -2090,6 +2090,9 @@ namespace PlayniteAchievements.Services.Recording
             try
             {
                 var reencoder = new MediaFoundationOverlayReencoder(_logger);
+                // An HDR10 Instant Replay clip is tone-mapped to SDR here rather than decoded as washed-out 8-bit.
+                reencoder.ConvertHdrToSdr = session.NvidiaMode &&
+                                            session.EffectiveSettings?.NvidiaInstantReplayConvertHdr == true;
                 // The rate the segments were captured at, so a base clip whose media type declares no
                 // frame rate is re-encoded as what it actually is. Falls back to the setting's own
                 // default, which is what a capture with unreachable settings would have used.

@@ -173,6 +173,7 @@ namespace PlayniteAchievements.Models.Settings
         private string _nvidiaInstantReplayHotkey = "Alt+F10";
         private int _nvidiaInstantReplayTimingOffsetMs = -1500;
         private bool _nvidiaInstantReplayProcessAfterGame = true;
+        private bool _nvidiaInstantReplayConvertHdr = true;
         private RaritySelection _unlockRecordingRarities = RaritySelection.All;
         private bool _unlockRecordingAlwaysCaptureCompletion = true;
         private bool _unlockRecordingClean = false;
@@ -2222,6 +2223,16 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// When true, an HDR10 (10-bit HEVC) Instant Replay clip is tone-mapped to SDR as it is processed, so it
+        /// does not look washed out in SDR players. 8-bit clips are left as they are.
+        /// </summary>
+        public bool NvidiaInstantReplayConvertHdr
+        {
+            get => _nvidiaInstantReplayConvertHdr;
+            set => SetValue(ref _nvidiaInstantReplayConvertHdr, value);
+        }
+
+        /// <summary>
         /// The set of achievement rarity tiers that produce with-notification unlock clips.
         /// </summary>
         public RaritySelection UnlockRecordingRarities
@@ -4073,6 +4084,7 @@ namespace PlayniteAchievements.Models.Settings
                 NvidiaInstantReplayHotkey = this.NvidiaInstantReplayHotkey,
                 NvidiaInstantReplayTimingOffsetMs = this.NvidiaInstantReplayTimingOffsetMs,
                 NvidiaInstantReplayProcessAfterGame = this.NvidiaInstantReplayProcessAfterGame,
+                NvidiaInstantReplayConvertHdr = this.NvidiaInstantReplayConvertHdr,
                 UnlockRecordingRarities = this.UnlockRecordingRarities,
                 UnlockRecordingAlwaysCaptureCompletion = this.UnlockRecordingAlwaysCaptureCompletion,
                 UnlockRecordingClean = this.UnlockRecordingClean,

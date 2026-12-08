@@ -131,7 +131,9 @@ namespace PlayniteAchievements.Services.Capture
             {
                 try
                 {
-                    if (SpliceEnabled && TrySpliceExport(
+                    // A 10-bit HEVC clip (HDR10) must be decoded and tone-mapped, which only the whole-clip pass does.
+                    var hdrCandidate = ConvertHdrToSdr && IsHevcClip(baseClipPath);
+                    if (SpliceEnabled && !hdrCandidate && TrySpliceExport(
                             baseClipPath, overlays, trimLeadSeconds, endSeconds, chimePcm, chimeStartSeconds,
                             outputPath, configuredFps, quality))
                     {
@@ -140,7 +142,7 @@ namespace PlayniteAchievements.Services.Capture
 
                     return ReencodeWhole(
                         baseClipPath, overlays, trimLeadSeconds, endSeconds, chimePcm, chimeStartSeconds,
-                        outputPath, configuredFps, quality);
+                        outputPath, configuredFps, quality, hdrCandidate);
                 }
                 catch (Exception ex)
                 {
@@ -157,12 +159,15 @@ namespace PlayniteAchievements.Services.Capture
         private bool ReencodeWhole(
             string baseClipPath, IReadOnlyList<IFrameOverlaySource> overlays, double trimLeadSeconds,
             double endSeconds, byte[] chimePcm, double chimeStartSeconds, string outputPath,
-            int configuredFps, RecordingQuality quality)
+            int configuredFps, RecordingQuality quality, bool tryHdr = false)
         {
             using (var videoReader = CreateDecodingVideoReader(baseClipPath))
             using (var decodedType = ConfigureNv12Output(
-                videoReader, configuredFps, out var frameW, out var frameH, out var fps, out var stride))
+                videoReader, configuredFps, out var frameW, out var frameH, out var fps, out var stride,
+                tryHdr, out var p010))
             {
+                _p010Frames = p010;
+                _p010ToneMap = -1;
                 SinkWriter sink = null;
                 SourceReader audioReader = null;
                 try
@@ -255,11 +260,45 @@ namespace PlayniteAchievements.Services.Capture
             SourceReader videoReader, int configuredFps,
             out int frameW, out int frameH, out int fps, out int stride)
         {
-            using (var request = new MediaType())
+            return ConfigureNv12Output(videoReader, configuredFps, out frameW, out frameH, out fps, out stride, false, out _);
+        }
+
+        /// <summary>
+        /// With <paramref name="tryP010"/> the reader is asked for 10-bit P010 first (the frames of an HDR clip
+        /// are then converted to SDR NV12 per frame); a decoder that refuses it leaves the NV12 request.
+        /// </summary>
+        private static MediaType ConfigureNv12Output(
+            SourceReader videoReader, int configuredFps,
+            out int frameW, out int frameH, out int fps, out int stride, bool tryP010, out bool isP010)
+        {
+            isP010 = false;
+            if (tryP010)
             {
-                request.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
-                request.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.NV12);
-                videoReader.SetCurrentMediaType((int)SourceReaderIndex.FirstVideoStream, request);
+                try
+                {
+                    using (var p010Request = new MediaType())
+                    {
+                        p010Request.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
+                        p010Request.Set(MediaTypeAttributeKeys.Subtype, P010Subtype);
+                        videoReader.SetCurrentMediaType((int)SourceReaderIndex.FirstVideoStream, p010Request);
+                    }
+
+                    isP010 = true;
+                }
+                catch
+                {
+                    isP010 = false;
+                }
+            }
+
+            if (!isP010)
+            {
+                using (var request = new MediaType())
+                {
+                    request.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
+                    request.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.NV12);
+                    videoReader.SetCurrentMediaType((int)SourceReaderIndex.FirstVideoStream, request);
+                }
             }
 
             var decodedType = videoReader.GetCurrentMediaType((int)SourceReaderIndex.FirstVideoStream);
@@ -509,7 +548,9 @@ namespace PlayniteAchievements.Services.Capture
                     break;
                 }
 
-                sample = DetachFromDecoder(sample, frameW, frameH);
+                sample = _p010Frames
+                    ? ConvertP010Frame(sample, frameW, frameH)
+                    : DetachFromDecoder(sample, frameW, frameH);
 
                 // Drain audio up to this video timestamp so both streams advance together.
                 while (pendingAudio != null && pendingAudio.SampleTime <= time - trimLead)
@@ -575,6 +616,134 @@ namespace PlayniteAchievements.Services.Capture
         }
 
         private bool _layoutLogged;
+
+        /// <summary>
+        /// When true, a 10-bit HEVC base clip (an HDR10 recording) is decoded as 10-bit and tone-mapped
+        /// down to SDR instead of being truncated to 8 bits with its PQ curve still in place.
+        /// </summary>
+        public bool ConvertHdrToSdr { get; set; }
+
+        private static readonly Guid P010Subtype = new Guid("30313050-0000-0010-8000-00AA00389B71");
+        private static readonly Guid HevcSubtype = new Guid("43564548-0000-0010-8000-00AA00389B71");
+
+        // Set by ReencodeWhole for one pass: the reader hands back P010 frames instead of NV12.
+        private bool _p010Frames;
+        // Decided on the first frame: 1 when the P010 data really is 10-bit and is tone-mapped, 0 when not.
+        private int _p010ToneMap = -1;
+
+        private static bool IsHevcClip(string path)
+        {
+            try
+            {
+                using (var reader = new SourceReader(path))
+                using (var nativeType = reader.GetNativeMediaType((int)SourceReaderIndex.FirstVideoStream, 0))
+                {
+                    return nativeType.Get(MediaTypeAttributeKeys.Subtype) == HevcSubtype;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// One decoded 10-bit P010 frame converted to packed SDR NV12: tone-mapped when the data really is
+        /// 10-bit (HDR10), only narrowed to 8 bits when an 8-bit source was widened.
+        /// </summary>
+        private Sample ConvertP010Frame(Sample decoded, int frameW, int frameH)
+        {
+            using (decoded)
+            {
+                var rowBytes = frameW * 2;
+                var luma = new byte[rowBytes * frameH];
+                var chroma = new byte[rowBytes * (frameH / 2)];
+                using (var source = decoded.ConvertToContiguousBuffer())
+                using (var view = Buffer2DHandle.From(source))
+                {
+                    if (!view.IsValid)
+                    {
+                        var sourcePtr = source.Lock(out _, out var sourceLength);
+                        try
+                        {
+                            if (sourceLength < luma.Length + chroma.Length)
+                            {
+                                throw new InvalidDataException(
+                                    $"A decoded {frameW}x{frameH} P010 frame holds {sourceLength} bytes, " +
+                                    $"short of the {luma.Length + chroma.Length} it needs.");
+                            }
+
+                            Marshal.Copy(sourcePtr, luma, 0, luma.Length);
+                            Marshal.Copy(IntPtr.Add(sourcePtr, luma.Length), chroma, 0, chroma.Length);
+                        }
+                        finally
+                        {
+                            source.Unlock();
+                        }
+                    }
+                    else
+                    {
+                        view.Buffer.Lock2D(out var scanline0, out var pitch);
+                        try
+                        {
+                            // The layout maths counts bytes per row, which for P010 is two per sample.
+                            var alignedH = AlignedHeight(view.Buffer, source, rowBytes, frameH, pitch);
+                            for (var row = 0; row < frameH; row++)
+                            {
+                                Marshal.Copy(IntPtr.Add(scanline0, row * pitch), luma, row * rowBytes, rowBytes);
+                            }
+
+                            var chromaStart = IntPtr.Add(scanline0, pitch * alignedH);
+                            for (var row = 0; row < frameH / 2; row++)
+                            {
+                                Marshal.Copy(IntPtr.Add(chromaStart, row * pitch), chroma, row * rowBytes, rowBytes);
+                            }
+                        }
+                        finally
+                        {
+                            view.Buffer.Unlock2D();
+                        }
+                    }
+                }
+
+                if (_p010ToneMap < 0)
+                {
+                    _p010ToneMap = HdrVideoToneMap.LooksTenBit(luma, rowBytes, frameW, frameH) ? 1 : 0;
+                    _logger?.Info(_p010ToneMap == 1
+                        ? "[Recording] The base clip is 10-bit HDR; tone-mapping its frames to SDR."
+                        : "[Recording] The base clip is 8-bit; its frames are used as they are.");
+                }
+
+                var packedLength = frameW * frameH * 3 / 2;
+                var packed = new byte[packedLength];
+                HdrVideoToneMap.ConvertToNv12(luma, chroma, rowBytes, frameW, frameH, packed, _p010ToneMap == 1);
+
+                var buffer = MediaFactory.CreateMemoryBuffer(packedLength);
+                try
+                {
+                    var destination = buffer.Lock(out _, out _);
+                    try
+                    {
+                        Marshal.Copy(packed, 0, destination, packedLength);
+                    }
+                    finally
+                    {
+                        buffer.Unlock();
+                    }
+
+                    buffer.CurrentLength = packedLength;
+                    var copy = MediaFactory.CreateSample();
+                    copy.AddBuffer(buffer);
+                    copy.SampleTime = decoded.SampleTime;
+                    copy.SampleDuration = decoded.SampleDuration;
+                    return copy;
+                }
+                finally
+                {
+                    buffer.Dispose();
+                }
+            }
+        }
 
         /// <summary>
         /// Copies one decoded frame into <paramref name="destination"/> as packed NV12 of exactly
