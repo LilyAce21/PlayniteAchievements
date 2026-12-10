@@ -93,7 +93,6 @@ namespace PlayniteAchievements.Views
             }
 
             _tooltipDelay.Apply(enabled, ms);
-            _logger?.Debug($"[TooltipDelay] enabled={enabled} delayMs={ms}");
         }
 
         private void Plugin_SettingsSaved(object sender, EventArgs e)
