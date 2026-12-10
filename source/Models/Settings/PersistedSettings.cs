@@ -238,6 +238,8 @@ namespace PlayniteAchievements.Models.Settings
         private bool _modernCompactListShowRarityGlow = true;
         private bool _modernUnlockedListShowRarityGlow = true;
         private bool _animateRarityGlows = true;
+        private bool _singleGameTooltipDelayEnabled;
+        private double _singleGameTooltipDelaySeconds = 0.5;
         // Completion is included by default because the completed-game glow shipped on; the rays stay
         // opt-in for everything.
         private RaritySelection _rarityGlowSoftTiers = RaritySelectionExtensions.DefaultSoftGlowTiers;
@@ -2621,6 +2623,25 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// Opt-in. When true, tooltips on the single-game achievements page wait
+        /// <see cref="SingleGameTooltipDelaySeconds"/> before showing, and the pointer has to rest
+        /// again for each new tooltip (no instant tooltip right after another one closes). Other
+        /// views keep the normal tooltip timing.
+        /// </summary>
+        public bool SingleGameTooltipDelayEnabled
+        {
+            get => _singleGameTooltipDelayEnabled;
+            set => SetValue(ref _singleGameTooltipDelayEnabled, value);
+        }
+
+        /// <summary>Delay in seconds for <see cref="SingleGameTooltipDelayEnabled"/>, 0 to 10.</summary>
+        public double SingleGameTooltipDelaySeconds
+        {
+            get => _singleGameTooltipDelaySeconds;
+            set => SetValue(ref _singleGameTooltipDelaySeconds, double.IsNaN(value) ? 0.5 : Math.Max(0.0, Math.Min(10.0, value)));
+        }
+
+        /// <summary>
         /// Which rarity tiers get the soft halo around unlocked icons. Membership is exact, so a tier
         /// with its bit clear shows no halo at all. Defaults to every tier except Common, plus
         /// completion.
@@ -4198,6 +4219,8 @@ namespace PlayniteAchievements.Models.Settings
                 ModernCompactListShowRarityGlow = this.ModernCompactListShowRarityGlow,
                 ModernUnlockedListShowRarityGlow = this.ModernUnlockedListShowRarityGlow,
                 AnimateRarityGlows = this.AnimateRarityGlows,
+                SingleGameTooltipDelayEnabled = this.SingleGameTooltipDelayEnabled,
+                SingleGameTooltipDelaySeconds = this.SingleGameTooltipDelaySeconds,
                 RarityGlowSoftTiers = this.RarityGlowSoftTiers,
                 RarityGlowRayTiers = this.RarityGlowRayTiers,
                 ShowHardcoreBorder = this.ShowHardcoreBorder,
@@ -4367,6 +4390,8 @@ namespace PlayniteAchievements.Models.Settings
             ModernCompactListShowRarityGlow = defaults.ModernCompactListShowRarityGlow;
             ModernUnlockedListShowRarityGlow = defaults.ModernUnlockedListShowRarityGlow;
             AnimateRarityGlows = defaults.AnimateRarityGlows;
+            SingleGameTooltipDelayEnabled = defaults.SingleGameTooltipDelayEnabled;
+            SingleGameTooltipDelaySeconds = defaults.SingleGameTooltipDelaySeconds;
             RarityGlowSoftTiers = defaults.RarityGlowSoftTiers;
             RarityGlowRayTiers = defaults.RarityGlowRayTiers;
             ShowHardcoreBorder = defaults.ShowHardcoreBorder;

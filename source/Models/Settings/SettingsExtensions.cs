@@ -243,6 +243,8 @@ namespace PlayniteAchievements.Models.Settings
             target.ModernCompactListShowRarityGlow = source.ModernCompactListShowRarityGlow;
             target.ModernUnlockedListShowRarityGlow = source.ModernUnlockedListShowRarityGlow;
             target.AnimateRarityGlows = source.AnimateRarityGlows;
+            target.SingleGameTooltipDelayEnabled = source.SingleGameTooltipDelayEnabled;
+            target.SingleGameTooltipDelaySeconds = source.SingleGameTooltipDelaySeconds;
             target.RarityGlowSoftTiers = source.RarityGlowSoftTiers;
             target.RarityGlowRayTiers = source.RarityGlowRayTiers;
             target.ShowHardcoreBorder = source.ShowHardcoreBorder;

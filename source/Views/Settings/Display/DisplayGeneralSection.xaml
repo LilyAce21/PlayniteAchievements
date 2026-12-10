@@ -467,9 +467,19 @@
                                  TextAlignment="Right"/>
                     </controls:SettingRow>
                     <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_Style_MotionSpeed}"
-                                         IsEnabled="{Binding Persisted.AnimateRarityGlows}"
-                                         Margin="0">
+                                         IsEnabled="{Binding Persisted.AnimateRarityGlows}">
                         <TextBox helpers:UnitIntervalInput.Value="{Binding Persisted.RarityGlowPulseSpeed, Mode=TwoWay}"
+                                 Width="{StaticResource PlayAch.Size.Input.NarrowWidth}"
+                                 TextAlignment="Right"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_SingleGameTooltipDelay}"
+                                         Hint="{DynamicResource LOCPlayAch_Settings_SingleGameTooltipDelay_Help}">
+                        <CheckBox IsChecked="{Binding Persisted.SingleGameTooltipDelayEnabled}"/>
+                    </controls:SettingRow>
+                    <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_SingleGameTooltipDelaySeconds}"
+                                         IsEnabled="{Binding Persisted.SingleGameTooltipDelayEnabled}"
+                                         Margin="0">
+                        <TextBox Text="{Binding Persisted.SingleGameTooltipDelaySeconds, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
                                  Width="{StaticResource PlayAch.Size.Input.NarrowWidth}"
                                  TextAlignment="Right"/>
                     </controls:SettingRow>

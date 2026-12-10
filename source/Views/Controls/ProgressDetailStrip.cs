@@ -8,6 +8,8 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
+using PlayniteAchievements.Views.Helpers;
 using System.Windows.Media.Effects;
 using Playnite.SDK;
 using PlayniteAchievements.Common;
@@ -250,6 +252,11 @@ namespace PlayniteAchievements.Views.Controls
         public ProgressDetailStrip()
         {
             AddVisualChild(_iconVisual);
+            // The strip draws its own tooltip per badge. A placeholder ToolTip makes it the nearest
+            // tooltip owner, and cancelling that opening keeps the Progress cell's count tooltip from
+            // popping up over the icons and covering theirs.
+            ToolTip = string.Empty;
+            ToolTipOpening += (_, e) => e.Handled = true;
             DataContextChanged += OnDataContextChanged;
             // Loaded re-fires when the row is recycled or the host is re-parented without a
             // guaranteed Unloaded; the guard keeps the static event from stacking handlers.
@@ -821,6 +828,52 @@ namespace PlayniteAchievements.Views.Controls
                 return;
             }
 
+            // Only when the single-game page has opted in to a delay; everywhere else the strip
+            // keeps showing at once.
+            if (TryGetConfiguredDelay(out var delay))
+            {
+                CloseToolTip();
+                _pendingContent = content;
+                _pendingRect = badgeRect;
+                if (_showTimer == null)
+                {
+                    _showTimer = new DispatcherTimer();
+                    _showTimer.Tick += OnShowTimerTick;
+                }
+
+                _showTimer.Interval = delay;
+                _showTimer.Start();
+                return;
+            }
+
+            OpenToolTipNow(content, badgeRect);
+        }
+
+        private DispatcherTimer _showTimer;
+        private string _pendingContent;
+        private Rect _pendingRect;
+
+        private bool TryGetConfiguredDelay(out TimeSpan delay)
+        {
+            // Inherited from the page root when the user opts in (see TooltipDelayScope).
+            var ms = TooltipDelayScope.GetDelayMilliseconds(this);
+            delay = ms > 0 ? TimeSpan.FromMilliseconds(ms) : TimeSpan.Zero;
+            return ms > 0;
+        }
+
+        private void OnShowTimerTick(object sender, EventArgs e)
+        {
+            _showTimer.Stop();
+            if (!IsMouseOver || _hoverIndex < 0 || string.IsNullOrEmpty(_pendingContent))
+            {
+                return;
+            }
+
+            OpenToolTipNow(_pendingContent, _pendingRect);
+        }
+
+        private void OpenToolTipNow(string content, Rect badgeRect)
+        {
             if (_toolTip == null)
             {
                 _toolTip = new ToolTip
@@ -838,6 +891,7 @@ namespace PlayniteAchievements.Views.Controls
 
         private void CloseToolTip()
         {
+            _showTimer?.Stop();
             if (_toolTip != null)
             {
                 _toolTip.IsOpen = false;

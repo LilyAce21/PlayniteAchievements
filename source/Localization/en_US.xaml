@@ -1212,6 +1212,9 @@
     <sys:String x:Key="LOCPlayAch_Settings_ShowHardcoreBorder_Help">Give Hardcore RetroAchievements unlocks a crisp metallic border instead of a glow. Turn this off to glow them like any other unlock, following their rarity tier.</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_AnimateRarityGlows">Animate Rarity Glows</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_AnimateRarityGlows_Help">Gently fade rarity glows in and out on unlocked achievement icons and in unlock notifications, and slowly turn the rays.</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_SingleGameTooltipDelay">Delay Tooltips on Game Achievements Page</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_SingleGameTooltipDelay_Help">Wait before showing a tooltip on a game's achievements page, and require the pointer to rest again for each new one. Helps if sweeping the mouse over many rows stutters. Other views are not affected.</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_SingleGameTooltipDelaySeconds">Tooltip Delay (seconds)</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_RarityGlowPulseMinOpacity">Minimum Glow</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_RarityGlowPulseMaxOpacity">Maximum Glow</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NameColor">Name Color</sys:String>

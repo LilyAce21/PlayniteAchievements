@@ -71,10 +71,34 @@ namespace PlayniteAchievements.Views
 
             // Subscribe to settings saved event to refresh when credentials change
             PlayniteAchievementsPlugin.SettingsSaved += Plugin_SettingsSaved;
+            ApplyTooltipDelay();
+        }
+
+        // Opt-in tooltip timing for this page only. ToolTipService's delay properties do not inherit
+        // and are read from the tooltip owner, so TooltipDelayScope sets them on each owner as the
+        // pointer reaches it (and on the strip, which draws its own tooltip, via an inherited value).
+        private TooltipDelayScope _tooltipDelay;
+
+        private void ApplyTooltipDelay()
+        {
+            var persisted = _settings?.Persisted;
+            var enabled = persisted != null && persisted.SingleGameTooltipDelayEnabled;
+            var ms = persisted == null
+                ? 0
+                : (int)Math.Round(Math.Max(0.0, Math.Min(10.0, persisted.SingleGameTooltipDelaySeconds)) * 1000.0);
+
+            if (_tooltipDelay == null)
+            {
+                _tooltipDelay = new TooltipDelayScope(this);
+            }
+
+            _tooltipDelay.Apply(enabled, ms);
+            _logger?.Debug($"[TooltipDelay] enabled={enabled} delayMs={ms}");
         }
 
         private void Plugin_SettingsSaved(object sender, EventArgs e)
         {
+            Dispatcher.BeginInvoke(new Action(ApplyTooltipDelay));
             RefreshView();
             AchievementsDataGridControl?.Refresh();
             UpdateDefaultSortIndicator();
