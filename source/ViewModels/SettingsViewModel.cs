@@ -71,6 +71,80 @@ namespace PlayniteAchievements.ViewModels
         }
 
         /// <summary>
+        /// Compares two versions of the settings JSON by meaning rather than by text. Returns null when they
+        /// hold the same settings (property order and whitespace ignored); otherwise a short list of the
+        /// settings paths that differ, with no values, so the log never carries a key or a token.
+        /// </summary>
+        private static string DescribeSettingsChanges(string before, string after)
+        {
+            try
+            {
+                var left = Newtonsoft.Json.Linq.JToken.Parse(before);
+                var right = Newtonsoft.Json.Linq.JToken.Parse(after);
+                if (Newtonsoft.Json.Linq.JToken.DeepEquals(left, right))
+                {
+                    return null;
+                }
+
+                var paths = new List<string>();
+                CollectDifferentPaths(left, right, string.Empty, paths, 12);
+                return paths.Count == 0 ? "(unspecified)" : string.Join(", ", paths);
+            }
+            catch
+            {
+                // Not comparable: treat as changed so a real migration is never skipped.
+                return "(unspecified)";
+            }
+        }
+
+        private static void CollectDifferentPaths(
+            Newtonsoft.Json.Linq.JToken left, Newtonsoft.Json.Linq.JToken right, string path,
+            List<string> paths, int max)
+        {
+            if (paths.Count >= max || Newtonsoft.Json.Linq.JToken.DeepEquals(left, right))
+            {
+                return;
+            }
+
+            var leftObject = left as Newtonsoft.Json.Linq.JObject;
+            var rightObject = right as Newtonsoft.Json.Linq.JObject;
+            if (leftObject == null || rightObject == null)
+            {
+                paths.Add(string.IsNullOrEmpty(path) ? "(root)" : path);
+                return;
+            }
+
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in leftObject.Properties())
+            {
+                names.Add(property.Name);
+            }
+
+            foreach (var property in rightObject.Properties())
+            {
+                names.Add(property.Name);
+            }
+
+            foreach (var name in names)
+            {
+                var childPath = string.IsNullOrEmpty(path) ? name : path + "." + name;
+                var leftChild = leftObject[name];
+                var rightChild = rightObject[name];
+                if (leftChild == null || rightChild == null)
+                {
+                    if (paths.Count < max)
+                    {
+                        paths.Add(childPath + (leftChild == null ? " (added)" : " (removed)"));
+                    }
+
+                    continue;
+                }
+
+                CollectDifferentPaths(leftChild, rightChild, childPath, paths, max);
+            }
+        }
+
+        /// <summary>
         /// Loads settings from storage, running migration if needed.
         /// </summary>
         private PlayniteAchievementsSettings LoadSettingsWithMigration()
@@ -102,27 +176,40 @@ namespace PlayniteAchievements.ViewModels
                 var fullyMigratedJson = GameCustomDataStore.MigrateLegacyConfig(metadataMigratedJson);
                 migrateScope?.Dispose();
 
-                // If migration changed the JSON, save the migrated version
+                // If migration changed the JSON, save the migrated version. A migration that only
+                // reformats the text (the same settings written differently) is not a change worth a
+                // backup: before this check every launch made one.
                 if (fullyMigratedJson != rawJson)
                 {
-                    _logger.Info("Settings migration updated config.json.");
-
-                    try
+                    var changedPaths = DescribeSettingsChanges(rawJson, fullyMigratedJson);
+                    if (changedPaths == null)
                     {
-                        var backupPath = BackupHelper.CreateBackup(
-                            pluginUserDataPath,
-                            "config-migration",
-                            settingsFilePath);
-                        _logger.Info($"Config migration backup created: {backupPath}");
-                        File.WriteAllText(settingsFilePath, fullyMigratedJson);
+                        _logger.Debug("Settings migration only reformatted config.json; no backup made.");
                     }
-                    catch (Exception ex)
+                    else
                     {
-                        _logger.Error(
-                            ex,
-                            "Failed to create config migration backup or persist migrated config. Using migrated settings in memory for this session.");
+                        _logger.Info("Settings migration updated config.json. Changed settings: " + changedPaths);
+
+                        try
+                        {
+                            var backupPath = BackupHelper.CreateBackup(
+                                pluginUserDataPath,
+                                "config-migration",
+                                settingsFilePath);
+                            _logger.Info($"Config migration backup created: {backupPath}");
+                            File.WriteAllText(settingsFilePath, fullyMigratedJson);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.Error(
+                                ex,
+                                "Failed to create config migration backup or persist migrated config. Using migrated settings in memory for this session.");
+                        }
                     }
                 }
+
+                // Keep only the few newest settings backups, which also clears out earlier piles of them.
+                BackupHelper.PruneBackups(pluginUserDataPath, "config-migration", keep: 5);
 
                 // Deserialize the (potentially migrated) JSON
                 using (PerfScope.StartStartup(_logger, "SettingsLoad.Deserialize", thresholdMs: 20))

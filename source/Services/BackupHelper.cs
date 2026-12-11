@@ -45,5 +45,46 @@ namespace PlayniteAchievements.Services
 
             return backupPath;
         }
+
+        /// <summary>
+        /// Deletes all but the newest <paramref name="keep"/> backups whose folder name starts with
+        /// <paramref name="backupNamePrefix"/>. Backup folder names end in a UTC timestamp, so they sort
+        /// oldest-first by name. Never throws: a backup that cannot be removed is left for next time.
+        /// </summary>
+        public static void PruneBackups(string root, string backupNamePrefix, int keep)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(backupNamePrefix) || keep < 1)
+                {
+                    return;
+                }
+
+                var backupRoot = Path.Combine(root, BackupRootFolderName);
+                if (!Directory.Exists(backupRoot))
+                {
+                    return;
+                }
+
+                var prefix = backupNamePrefix.Trim() + "-";
+                var folders = new System.Collections.Generic.List<string>(
+                    Directory.GetDirectories(backupRoot, prefix + "*"));
+                folders.Sort(StringComparer.OrdinalIgnoreCase);
+
+                for (var i = 0; i < folders.Count - keep; i++)
+                {
+                    try
+                    {
+                        Directory.Delete(folders[i], recursive: true);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
     }
 }
