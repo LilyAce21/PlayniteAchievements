@@ -924,6 +924,10 @@ namespace PlayniteAchievements.Services.UI
         {
             return string.Equals(name, "overlay", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(name, "expandcircle", StringComparison.OrdinalIgnoreCase) ||
+                   // Aether's light sweep and orbit are decoration over the card, not its entrance.
+                   string.Equals(name, "aether-sweep", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "aether-sweep-out", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "aether-orbit-spin", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(targetId, "overlay", StringComparison.OrdinalIgnoreCase);
         }
 
