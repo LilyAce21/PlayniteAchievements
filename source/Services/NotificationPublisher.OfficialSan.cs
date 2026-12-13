@@ -846,6 +846,96 @@ namespace PlayniteAchievements.Services
                 : double.NaN;
         }
 
+        /// <summary>The Aether preset (the TBHB SAN 2.0 theme).</summary>
+        private static bool IsAetherTheme(OfficialSanTheme theme)
+        {
+            return theme != null && string.Equals(theme.Preset, "aether", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// The game's Steam library hero from the local Steam install, the same file SAN's own game art
+        /// reads (appcache/librarycache). Nothing is downloaded. Empty when Steam is not installed or the
+        /// game's art has not been cached.
+        /// </summary>
+        private static string FindSteamLibraryHero(int appId)
+        {
+            if (appId <= 0)
+            {
+                return string.Empty;
+            }
+
+            var steamPath = PlayniteAchievements.Providers.Steam.Local.SteamInstallLocator.ResolveSteamPath(null);
+            if (string.IsNullOrWhiteSpace(steamPath))
+            {
+                return string.Empty;
+            }
+
+            var cache = Path.Combine(steamPath, "appcache", "librarycache");
+            if (!Directory.Exists(cache))
+            {
+                return string.Empty;
+            }
+
+            var id = appId.ToString(CultureInfo.InvariantCulture);
+            foreach (var ext in new[] { "jpg", "png" })
+            {
+                var legacy = Path.Combine(cache, id + "_library_hero." + ext);
+                if (File.Exists(legacy))
+                {
+                    return legacy;
+                }
+            }
+
+            var folder = Path.Combine(cache, id);
+            if (Directory.Exists(folder))
+            {
+                foreach (var file in Directory.EnumerateFiles(folder, "library_hero.*", SearchOption.AllDirectories))
+                {
+                    var ext = Path.GetExtension(file);
+                    if (string.Equals(ext, ".jpg", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return file;
+                    }
+                }
+            }
+
+            return string.Empty;
+        }
+
+        /// <summary>
+        /// Aether's background art: the game's Steam library hero by default (the theme's original source,
+        /// read from the local Steam install), or the Playnite background when that option is chosen or the
+        /// game has no Steam art. <paramref name="playniteHeader"/> is the Playnite background already resolved.
+        /// </summary>
+        private string ResolveAetherHeader(LocalSettings settings, Game game, string playniteHeader)
+        {
+            if (settings.OfficialSanAetherBackgroundSource != OfficialSanAetherBackground.Steam)
+            {
+                return playniteHeader;
+            }
+
+            try
+            {
+                if (PlayniteAchievements.Providers.Steam.SteamGameIdentity.TryGetSteamAppId(game, out var appId))
+                {
+                    var hero = FindSteamLibraryHero(appId);
+                    if (!string.IsNullOrEmpty(hero))
+                    {
+                        return DownscaleForNotification(hero);
+                    }
+
+                    ForkLog.Wrap(_logger)?.Info("[OfficialSan] Aether: no Steam library hero cached for app " + appId + "; using the Playnite background.");
+                }
+            }
+            catch (Exception ex)
+            {
+                ForkLog.Wrap(_logger)?.Warn("[OfficialSan] Aether: reading the Steam library hero failed (" + ex.Message + "); using the Playnite background.");
+            }
+
+            return playniteHeader;
+        }
+
         /// <summary>The XB Modern preset with an animated emblem set as the theme's logo.</summary>
         private static bool IsXboxEmblemTheme(OfficialSanTheme theme)
         {
@@ -956,7 +1046,7 @@ namespace PlayniteAchievements.Services
         }
 
         /// <summary>Draws an image (fitted, centered) onto a 128 px transparent PNG in the SAN cache and returns its path.</summary>
-        private string RenderPaTrophyPath(ImageSource source)
+        private string RenderPaTrophyPath(ImageSource source, int size = 128)
         {
             if (source == null)
             {
@@ -965,7 +1055,6 @@ namespace PlayniteAchievements.Services
 
             try
             {
-                const int size = 128;
                 var width = source.Width > 0 ? source.Width : size;
                 var height = source.Height > 0 ? source.Height : size;
                 var fit = Math.Min(size / width, size / height);
@@ -1231,6 +1320,11 @@ namespace PlayniteAchievements.Services
                 var iconPath = IsUsableImage(achievementIconPath) ? achievementIconPath : string.Empty;
                 var gameIcon = ResolveGameImagePath(context?.GameIconPath ?? game?.Icon);
                 var header = DownscaleForNotification(ResolveGameImagePath(context?.GameCoverPath ?? game?.BackgroundImage ?? game?.CoverImage));
+                var aether = IsAetherTheme(theme);
+                if (aether)
+                {
+                    header = ResolveAetherHeader(settings, game, header);
+                }
 
                 bool? showPercent = null;
                 if (settings.OfficialSanPercentMode == OfficialSanPercentMode.Always) showPercent = true;
@@ -1298,6 +1392,32 @@ namespace PlayniteAchievements.Services
 
                     xboxTrophyPath = RenderPaTrophyPath(
                         PickPaTrophy(_settings?.Persisted, xboxTrophyStyle, tier, inlineGrade, completion, capstone));
+                }
+
+                // Aether: the same PA trophy, for both the floating trophy and the inline one. The grade comes
+                // from the unlock first, then the merged achievement data (native PlayStation, Exophase or the
+                // estimated grades); a capstone shows the Capstone Platinum trophy.
+                var aetherTrophyPath = string.Empty;
+                var aetherGrade = string.Empty;
+                if (aether && settings.OfficialSanAetherPaTrophy)
+                {
+                    aetherGrade = trophy;
+                    if (settings.OfficialSanAetherTrophyStyle == OfficialSanXboxTrophyStyle.PlayStation && !completion && !capstone)
+                    {
+                        if (string.IsNullOrEmpty(aetherGrade) && forcedProfileKey == null)
+                        {
+                            aetherGrade = LookUpTrophyGrade(game, context?.ApiName, achievementName);
+                        }
+                        else if (string.IsNullOrEmpty(aetherGrade))
+                        {
+                            aetherGrade = SampleTrophyGrade(forcedProfileKey);
+                        }
+                    }
+
+                    aetherTrophyPath = RenderPaTrophyPath(
+                        PickPaTrophy(_settings?.Persisted, settings.OfficialSanAetherTrophyStyle, tier, aetherGrade, completion, capstone), 192);
+                    ForkLog.Wrap(_logger)?.Info("[OfficialSan] Aether: '" + achievementName + "' trophy " +
+                                                (string.IsNullOrEmpty(aetherTrophyPath) ? "unavailable; keeping the theme's art." : "from PA (" + (string.IsNullOrEmpty(aetherGrade) ? "rarity" : aetherGrade) + ")."));
                 }
 
                 // Laurel around the emblem: the Mythic one for full completion and capstones, the Rare one otherwise.
@@ -1394,6 +1514,18 @@ namespace PlayniteAchievements.Services
                         ["score"] = score.HasValue ? (JToken)new JValue(score.Value) : JValue.CreateNull(),
                         ["scoreUnit"] = scoreUnit
                     },
+                    // Aether theme data: PA's trophy, the Playnite game icon as the title icon, the grade that
+                    // colours the tip. The host takes the colours from the background art itself.
+                    ["paAether"] = aether
+                        ? (JToken)new JObject
+                        {
+                            ["trophyPath"] = aetherTrophyPath,
+                            ["grade"] = aetherGrade,
+                            ["logoPath"] = gameIcon ?? string.Empty,
+                            // A Steam achievement set completion. Not detected yet, so it stays off.
+                            ["isSet"] = false
+                        }
+                        : JValue.CreateNull(),
                     // The host page reports its card's rect to the live blur backdrop, a window under this
                     // one, while the live blur is on.
                     ["paBlur"] = new JObject

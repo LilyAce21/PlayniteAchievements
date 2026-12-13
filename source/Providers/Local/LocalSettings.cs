@@ -113,6 +113,15 @@ namespace PlayniteAchievements.Providers.Local
         Always = 2
     }
 
+    /// <summary>Where the Aether SAN theme takes its background art from.</summary>
+    public enum OfficialSanAetherBackground
+    {
+        /// <summary>The theme's own behaviour: the game's Steam library hero from the local Steam install (Playnite's background when the game has none).</summary>
+        Steam = 0,
+        /// <summary>The game's Playnite background (its cover when it has no background). Nothing is read from Steam.</summary>
+        Playnite = 1
+    }
+
     /// <summary>Which of PA's trophies the Xbox-style SAN themes show before "Achievement unlocked".</summary>
     public enum OfficialSanXboxTrophyStyle
     {
@@ -506,6 +515,9 @@ namespace PlayniteAchievements.Providers.Local
         private bool _officialSanApplyUpstreamElements;
         private bool _officialSanXboxKeepThemePercent = true;
         private bool _officialSanXboxInlineTrophy = true;
+        private bool _officialSanAetherPaTrophy = true;
+        private OfficialSanXboxTrophyStyle _officialSanAetherTrophyStyle = OfficialSanXboxTrophyStyle.PlayStation;
+        private OfficialSanAetherBackground _officialSanAetherBackground = OfficialSanAetherBackground.Steam;
         private bool _officialSanXboxTintEmblem = true;
         private bool _officialSanXboxRarityText = true;
         private OfficialSanXboxIconFit _officialSanXboxIconFit = OfficialSanXboxIconFit.Balanced;
@@ -600,6 +612,15 @@ namespace PlayniteAchievements.Providers.Local
 
         /// <summary>Xbox-style SAN themes: a rarity trophy inline, left of the "Achievement unlocked" text.</summary>
         public bool OfficialSanXboxInlineTrophy { get => _officialSanXboxInlineTrophy; set => SetValue(ref _officialSanXboxInlineTrophy, value); }
+
+        /// <summary>Aether SAN theme: use PA's trophy for the floating trophy and the inline one (off keeps the theme's own trophy art).</summary>
+        public bool OfficialSanAetherPaTrophy { get => _officialSanAetherPaTrophy; set => SetValue(ref _officialSanAetherPaTrophy, value); }
+
+        /// <summary>Aether SAN theme: PlayStation uses the achievement's Bronze / Silver / Gold / Platinum grade (native, Exophase or estimated); Rarity uses the rarity badge.</summary>
+        public OfficialSanXboxTrophyStyle OfficialSanAetherTrophyStyle { get => _officialSanAetherTrophyStyle; set => SetValue(ref _officialSanAetherTrophyStyle, value); }
+
+        /// <summary>Aether SAN theme: Steam library hero (the theme's original source) or the Playnite background.</summary>
+        public OfficialSanAetherBackground OfficialSanAetherBackgroundSource { get => _officialSanAetherBackground; set => SetValue(ref _officialSanAetherBackground, value); }
 
         /// <summary>Xbox-style SAN themes: recolour the animated emblem with the card's colours.</summary>
         public bool OfficialSanXboxTintEmblem { get => _officialSanXboxTintEmblem; set => SetValue(ref _officialSanXboxTintEmblem, value); }
