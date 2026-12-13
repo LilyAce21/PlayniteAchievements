@@ -113,6 +113,17 @@ namespace PlayniteAchievements.Providers.Local
         Always = 2
     }
 
+    /// <summary>When SAN notifications get the HDR colour correction.</summary>
+    public enum OfficialSanHdrMode
+    {
+        /// <summary>Never.</summary>
+        Off = 0,
+        /// <summary>Only while the display the game is on has HDR on.</summary>
+        Auto = 1,
+        /// <summary>Always (to preview the correction on an SDR display).</summary>
+        Always = 2
+    }
+
     /// <summary>Which of PA's trophies the Xbox-style SAN themes show before "Achievement unlocked".</summary>
     public enum OfficialSanXboxTrophyStyle
     {
@@ -506,6 +517,8 @@ namespace PlayniteAchievements.Providers.Local
         private bool _officialSanApplyUpstreamElements;
         private bool _officialSanXboxKeepThemePercent = true;
         private bool _officialSanXboxInlineTrophy = true;
+        private OfficialSanHdrMode _officialSanHdrMode = OfficialSanHdrMode.Auto;
+        private int _officialSanHdrStrength = 50;
         private bool _officialSanXboxTintEmblem = true;
         private bool _officialSanXboxRarityText = true;
         private OfficialSanXboxIconFit _officialSanXboxIconFit = OfficialSanXboxIconFit.Balanced;
@@ -597,6 +610,12 @@ namespace PlayniteAchievements.Providers.Local
         /// over the emblem. Off restores the bubble.
         /// </summary>
         public bool OfficialSanXboxKeepThemePercent { get => _officialSanXboxKeepThemePercent; set => SetValue(ref _officialSanXboxKeepThemePercent, value); }
+
+        /// <summary>SAN notifications over an HDR display: Windows shows SDR windows flat and washed out, so the card gets a contrast and saturation correction.</summary>
+        public OfficialSanHdrMode OfficialSanHdrMode { get => _officialSanHdrMode; set => SetValue(ref _officialSanHdrMode, value); }
+
+        /// <summary>Strength of the HDR correction, 0-100.</summary>
+        public int OfficialSanHdrStrength { get => _officialSanHdrStrength; set => SetValue(ref _officialSanHdrStrength, Math.Max(0, Math.Min(100, value))); }
 
         /// <summary>Xbox-style SAN themes: a rarity trophy inline, left of the "Achievement unlocked" text.</summary>
         public bool OfficialSanXboxInlineTrophy { get => _officialSanXboxInlineTrophy; set => SetValue(ref _officialSanXboxInlineTrophy, value); }

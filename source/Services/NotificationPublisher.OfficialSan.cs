@@ -1063,6 +1063,37 @@ namespace PlayniteAchievements.Services
                 : settings.OfficialSanXboxScoreFallback == OfficialSanScoreFallback.None ? "none" : "collection";
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        /// <summary>
+        /// Whether the card gets the HDR correction: always, or when the display under the foreground
+        /// window (the game being played) has HDR on.
+        /// </summary>
+        private bool ShouldApplyHdrCorrection(LocalSettings settings)
+        {
+            try
+            {
+                if (settings.OfficialSanHdrMode == OfficialSanHdrMode.Always)
+                {
+                    return true;
+                }
+
+                if (settings.OfficialSanHdrMode == OfficialSanHdrMode.Off)
+                {
+                    return false;
+                }
+
+                var hdr = PlayniteAchievements.Services.Capture.HdrDisplayDetector.IsHdrActive(GetForegroundWindow());
+                ForkLog.Wrap(_logger)?.Debug("[OfficialSan] HDR display under the foreground window: " + hdr);
+                return hdr;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static bool IsMythicTheme(OfficialSanTheme theme)
         {
             var dir = string.IsNullOrWhiteSpace(theme?.CacheDir) ? string.Empty : Path.GetFileName(theme.CacheDir.TrimEnd('\\', '/'));
@@ -1393,6 +1424,12 @@ namespace PlayniteAchievements.Services
                         ["iconFit"] = xboxIconFit,
                         ["score"] = score.HasValue ? (JToken)new JValue(score.Value) : JValue.CreateNull(),
                         ["scoreUnit"] = scoreUnit
+                    },
+                    // HDR correction for the card (SDR windows look washed out on an HDR display).
+                    ["paHdr"] = new JObject
+                    {
+                        ["on"] = ShouldApplyHdrCorrection(settings),
+                        ["strength"] = settings.OfficialSanHdrStrength
                     },
                     // The host page reports its card's rect to the live blur backdrop, a window under this
                     // one, while the live blur is on.
