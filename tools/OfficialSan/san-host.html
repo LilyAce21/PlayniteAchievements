@@ -1306,14 +1306,36 @@
               if (distinct || (pass === 1 && dom.length + (ordered.length - i) <= 3)) dom.push(lr + "," + lg + "," + lb);
             }
           }
+          if (dom.length >= 3) {
+            const gap = (aStr, bStr) => {
+              const [ar, ag, ab] = aStr.split(",").map(Number);
+              const [br, bg, bb] = bStr.split(",").map(Number);
+              const manhattan = Math.abs(ar - br) + Math.abs(ag - bg) + Math.abs(ab - bb);
+              const ha = rgbHue(ar, ag, ab), hb = rgbHue(br, bg, bb);
+              const dHue = ha.sat > 0.12 && hb.sat > 0.12 ? Math.min(Math.abs(ha.h - hb.h), 360 - Math.abs(ha.h - hb.h)) : 60;
+              const sameTone = manhattan < 110 || (ha.sat > 0.12 && hb.sat > 0.12 && dHue < 32 && manhattan < 165);
+              return { sameTone, score: manhattan + dHue * 1.8 };
+            };
+            const gap12 = gap(dom[0], dom[1]);
+            if (gap12.sameTone && gap(dom[0], dom[2]).score > gap12.score) {
+              const t = dom[1]; dom[1] = dom[2]; dom[2] = t;
+            }
+          }
           if (dom.length >= 2) {
             const [r1, g1, b1] = dom[0].split(",").map(Number);
             const [r2, g2, b2] = dom[1].split(",").map(Number);
             if (Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2) < 30) dom.splice(1, 1);
           }
-          return dom;
+          // The card's glow: the most common usable colour in the art, lifted so it reads on dark art.
+          let glow = "255,255,255";
+          const glowBucket = byCount.find((b) => b.lum >= 32);
+          if (glowBucket) {
+            const [gr, gg, gb] = lift(glowBucket.r, glowBucket.g, glowBucket.b, 185);
+            glow = gr + "," + gg + "," + gb;
+          }
+          return { dom, glow };
         } catch (e) {
-          return [];
+          return { dom: [], glow: "" };
         }
       }
 
@@ -1380,10 +1402,14 @@
         const jobs = [
           paAetherLoadImage(art ? fileUrl(art) : "").then((img) => {
             if (!img) return;
-            const dom = paAetherArtColors(img);
+            const { dom, glow } = paAetherArtColors(img);
             ["--ripplecolor1", "--ripplecolor2", "--ripplecolor3"].forEach((name, i) => {
               if (dom[i]) setVar(name, "rgb(" + dom[i] + ")");
             });
+            // The theme's glow follows the art unless it is set to follow rarity. The host sets
+            // --glowcolor on the root (the glow filter reads it there), so it is replaced there.
+            const cust = (payload.sanTheme && payload.sanTheme.customisation) || {};
+            if (glow && !cust.glowrarity && cust.bgstyle === "gameart") setVar("--glowcolor", "rgb(" + glow + ")");
           }),
           paAetherLoadImage(payload.iconPath ? fileUrl(payload.iconPath) : "").then((img) => {
             if (!img || !img.naturalWidth) return;
