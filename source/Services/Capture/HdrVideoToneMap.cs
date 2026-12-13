@@ -79,7 +79,10 @@ namespace PlayniteAchievements.Services.Capture
 
             var pairs = height / 2;
             var uvOffset = width * height;
-            Parallel.For(0, pairs, pair =>
+            // Leave cores free so the rest of the system (the game launcher, the desktop) stays responsive
+            // while a clip is processed in the background.
+            var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+            Parallel.For(0, pairs, options, pair =>
             {
                 var row0 = pair * 2;
                 var row1 = row0 + 1;

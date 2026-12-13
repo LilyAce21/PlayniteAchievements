@@ -485,6 +485,19 @@ namespace PlayniteAchievements.Services.Capture
             }
         }
 
+        private void SeekToTrimStart(SourceReader reader, int stream, long position, string kind)
+        {
+            try
+            {
+                reader.SetCurrentPosition(position);
+            }
+            catch (Exception ex)
+            {
+                // Not fatal: reading from the head gives the same clip, only slower.
+                _logger?.Debug(ex, $"[Recording] Could not seek the base clip's {kind} to the trim start; reading from the beginning.");
+            }
+        }
+
         /// <summary>
         /// The first audio sample past the lead, or a throw when a declared audio stream yields
         /// none — the pass must abort rather than write a silent track over the base clip's audio.
@@ -518,6 +531,22 @@ namespace PlayniteAchievements.Services.Capture
             // Output-timeline chime onset; may be negative (chime head before the clip start),
             // which the mix offsets handle by skipping the chime's head.
             var chimeStartOut = ToTicks(chimeStartSeconds) - trimLead;
+
+            // Jump to just before the trim start instead of decoding everything ahead of it. A clip taken
+            // from NVIDIA Instant Replay is minutes long and the unlock sits near its end, so reading
+            // from the head decoded two and a half minutes of 10-bit video (about 80 seconds of full
+            // load) only to throw those frames away. The reader lands on the keyframe at or before the
+            // position and timestamps stay as they were, so the skip below still cuts exactly.
+            const long threeSeconds = 30_000_000L;
+            if (trimLead > 2 * threeSeconds)
+            {
+                var seekTo = trimLead - threeSeconds;
+                SeekToTrimStart(videoReader, (int)SourceReaderIndex.FirstVideoStream, seekTo, "video");
+                if (audioStream >= 0 && audioReader != null)
+                {
+                    SeekToTrimStart(audioReader, (int)SourceReaderIndex.FirstAudioStream, seekTo, "audio");
+                }
+            }
 
             var pendingAudio = ReadFirstAudio(audioStream, audioReader, trimLead);
             var counts = default(CompositeCounts);
