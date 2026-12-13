@@ -4298,6 +4298,27 @@
                                             <ComboBoxItem Content="Show no score" Tag="{x:Static local:OfficialSanScoreFallback.None}"/>
                                         </ComboBox>
                                     </DockPanel>
+                                    <TextBlock Text="Aether theme" FontWeight="SemiBold" Margin="0,10,0,6" Foreground="{DynamicResource TextBrush}"/>
+                                    <TextBlock Text="Applies to any .san theme built on the Aether preset. The achievement title, description and unlock text always come from Playnite Achievements; the title icon on the right is the game's Playnite icon." TextWrapping="Wrap" Margin="0,0,0,8" Opacity="0.8" Foreground="{DynamicResource TextBrush}"/>
+                                    <CheckBox Content="Use PA's trophy for the floating trophy and the inline trophy"
+                                              IsChecked="{Binding OfficialSanAetherPaTrophy, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                                              ToolTip="On: both come from the achievement's trophy data in PA (native PlayStation, Exophase or the estimated grades), and a capstone shows the Capstone Platinum trophy. Off: the trophy art inside the .san theme."/>
+                                    <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                        <TextBlock Text="Aether trophy shown:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                        <ComboBox SelectedValue="{Binding OfficialSanAetherTrophyStyle, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="200"
+                                                  ToolTip="PlayStation: the Bronze/Silver/Gold/Platinum trophy from the achievement's trophy data (the rarity badge when it has none). Rarity: the rarity badge for the achievement's rarity.">
+                                            <ComboBoxItem Content="PlayStation trophy" Tag="{x:Static local:OfficialSanXboxTrophyStyle.PlayStation}"/>
+                                            <ComboBoxItem Content="Rarity based" Tag="{x:Static local:OfficialSanXboxTrophyStyle.Rarity}"/>
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,8" LastChildFill="False">
+                                        <TextBlock Text="Aether background art:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                        <ComboBox SelectedValue="{Binding OfficialSanAetherBackgroundSource, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="200"
+                                                  ToolTip="Steam: the game's Steam library hero from your local Steam install (the theme's original source; Playnite's background is used for games without one). Playnite: the game's Playnite background. Neither needs an internet connection.">
+                                            <ComboBoxItem Content="Steam library art (original)" Tag="{x:Static local:OfficialSanAetherBackground.Steam}"/>
+                                            <ComboBoxItem Content="Playnite background" Tag="{x:Static local:OfficialSanAetherBackground.Playnite}"/>
+                                        </ComboBox>
+                                    </DockPanel>
                                     <CheckBox Content="Use my custom rarity / trophy / capstone Platinum icons (Display settings)"
                                               IsChecked="{Binding OfficialSanUseCustomRarityIcons, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
                                     <CheckBox Content="Show the theme's hidden-achievement icon for hidden achievements"
