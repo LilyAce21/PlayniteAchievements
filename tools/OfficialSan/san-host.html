@@ -551,6 +551,13 @@
         // The PSN Platinum gets the same animated glow behind its icon as Gold and Sapphire.
         if (payload?.isPsnPlatinum === true) body.setAttribute("rare", "");
         if (payload?.isPlatinum) body.setAttribute("plat", "");
+        if (customisation.preset === "aether") {
+          // Aether is the capstone look in this fork: the PSN-style Platinum takes the plat layout
+          // (achievement icon hidden behind the trophy). A Steam-style achievement set
+          // (payload.paAether.isSet) takes the set look.
+          if (payload?.isPsnPlatinum === true) body.setAttribute("plat", "");
+          if (payload?.paAether?.isSet === true) body.setAttribute("set", "");
+        }
         if (customisation.fastanim) body.setAttribute("fastanim", "");
         if (isScreenshotSanMode(payload, customisation)) body.setAttribute("ss", "");
         if (customisation.ssdisplay) body.setAttribute("ssdisplay", "");
@@ -786,6 +793,7 @@
         const shouldShowDecoration = decoration && (hasDecorationPosition || customisation.preset === "epicgames");
         setVar("--decorationdisplaytype", shouldShowDecoration ? "block" : "none");
         document.body.toggleAttribute("nodecoration", !shouldShowDecoration);
+        if (customisation.preset === "aether") applyAetherVariables(payload, customisation, percent);
         setVar("--hiddenicon", cssUrl(customisation.hiddenicon));
         setVar("--primarycolor", customisation.primarycolor || "#203e7a");
         setVar("--secondarycolor", customisation.secondarycolor || "#0c2a66");
@@ -1172,6 +1180,219 @@
         return Promise.race([Promise.all(jobs), new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
       }
 
+      /* ---- Aether: Playnite Achievements data in place of the Steam-only sources ---- */
+      // The original theme gets its trophy art from the preset's decoration list, its right-hand
+      // title icon from Steam's library cache and its colours from Steam art. Here the trophy is
+      // the one Playnite Achievements already resolved for the unlock (native PlayStation grade,
+      // Exophase or estimated), the title icon is the Playnite game icon, and the colours are read
+      // from the card's own background art.
+      function applyAetherVariables(payload, customisation, percent) {
+        const ae = payload?.paAether || {};
+        const grade = String(ae.grade || "").toLowerCase();
+        const key = grade === "bronze" || grade === "silver" || grade === "gold"
+          ? grade
+          : percent.tier === "bronze" ? "bronze" : percent.tier === "silver" ? "silver" : "gold";
+        const rc = {
+          bronze: ["#cd7f32", "#a05526"],
+          silver: ["#e0e0e0", "#9e9e9e"],
+          gold: ["#ffd700", "#d4af37"],
+        }[key];
+        setVar("--raritycolor1", rc[0]);
+        setVar("--raritycolor2", rc[1]);
+        if (ae.trophyPath) setVar("--decoration", cssUrl(ae.trophyPath));
+        setVar("--gamelogo", ae.logoPath ? cssUrl(ae.logoPath) : "none");
+        document.body.toggleAttribute("nogamelogo", !ae.logoPath);
+      }
+
+      function paAetherLoadImage(url) {
+        return new Promise((resolve) => {
+          if (!url) return resolve(null);
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = url;
+        });
+      }
+
+      // Ripple colours from the background art (same bucketing as the original theme).
+      function paAetherArtColors(img) {
+        try {
+          const rgbHue = (r, g, b) => {
+            const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+            const sat = mx === 0 ? 0 : d / mx;
+            let h = 0;
+            if (d > 0) {
+              if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+              else if (mx === g) h = ((b - r) / d + 2) * 60;
+              else h = ((r - g) / d + 4) * 60;
+            }
+            return { h, sat };
+          };
+          const isNearWhite = (c) => Math.min(c.r, c.g, c.b) >= 216 && (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b)) <= 24;
+          const lift = (r, g, b, target) => {
+            const cur = Math.max(r, g, b);
+            if (cur === 0) return [195, 202, 220];
+            if (cur < 150) {
+              const k = target / cur;
+              return [Math.min(255, Math.round(r * k)), Math.min(255, Math.round(g * k)), Math.min(255, Math.round(b * k))];
+            }
+            return [r, g, b];
+          };
+          const c = document.createElement("canvas");
+          c.width = 40; c.height = 40;
+          const ctx = c.getContext("2d");
+          ctx.drawImage(img, 0, 0, 40, 40);
+          const pix = ctx.getImageData(0, 0, 40, 40).data;
+          const buckets = {};
+          for (let i = 0; i < pix.length; i += 4) {
+            if (pix[i + 3] < 128) continue;
+            const r = pix[i], g = pix[i + 1], b = pix[i + 2];
+            const max = Math.max(r, g, b), min = Math.min(r, g, b);
+            const chroma = max - min;
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (lum < 10) continue;
+            const qr = Math.round(r / 24) * 24, qg = Math.round(g / 24) * 24, qb = Math.round(b / 24) * 24;
+            const k = qr + "," + qg + "," + qb;
+            const chromaWeight = chroma > 20 ? 1 + (chroma / 255) * 25 : 0.05;
+            const lumWeight = lum > 30 && lum < 220 ? 1.5 : 0.5;
+            if (!buckets[k]) buckets[k] = { count: 0, score: 0, r: qr, g: qg, b: qb, chroma, lum };
+            buckets[k].count++;
+            buckets[k].score += chromaWeight * lumWeight;
+          }
+          const byCount = Object.values(buckets).sort((a, b) => b.count - a.count);
+          const byScore = Object.values(buckets).sort((a, b) => b.score - a.score);
+          const whiteDominant = byCount.length > 0 && isNearWhite(byCount[0]);
+          const ordered = [];
+          const seen = new Set();
+          const push = (b) => {
+            const k = b.r + "," + b.g + "," + b.b;
+            if (seen.has(k)) return;
+            seen.add(k);
+            ordered.push(b);
+          };
+          if (whiteDominant) {
+            push(byCount[0]);
+            for (const b of byScore) { if (ordered.length >= 64) break; if (!isNearWhite(b)) push(b); }
+            for (const b of byCount) { if (ordered.length >= 64) break; if (!isNearWhite(b)) push(b); }
+          } else {
+            for (const b of byScore) { if (ordered.length >= 64) break; push(b); }
+          }
+          const dom = [];
+          const hueOk = (r, g, b) => {
+            const cur = rgbHue(r, g, b);
+            if (cur.sat <= 0.12) return true;
+            return dom.every((str) => {
+              const [pr, pg, pb] = str.split(",").map(Number);
+              const prev = rgbHue(pr, pg, pb);
+              if (prev.sat <= 0.12) return true;
+              const dh = Math.abs(cur.h - prev.h);
+              const minDh = Math.min(dh, 360 - dh);
+              const manhattan = Math.abs(r - pr) + Math.abs(g - pg) + Math.abs(b - pb);
+              return minDh > 32 || (minDh >= 14 && manhattan >= 150);
+            });
+          };
+          const usable = (b) => b.lum >= 32 && !isNearWhite(b);
+          for (let pass = 0; pass < 2 && dom.length < 3; pass++) {
+            const gate = pass === 0 ? 90 : 45;
+            for (let i = 0; i < ordered.length && dom.length < 3; i++) {
+              if (!usable(ordered[i])) continue;
+              const [lr, lg, lb] = lift(ordered[i].r, ordered[i].g, ordered[i].b, 185);
+              if (!hueOk(lr, lg, lb)) continue;
+              const distinct = dom.every((col) => {
+                const [r2, g2, b2] = col.split(",").map(Number);
+                return Math.abs(lr - r2) + Math.abs(lg - g2) + Math.abs(lb - b2) > gate;
+              });
+              if (distinct || (pass === 1 && dom.length + (ordered.length - i) <= 3)) dom.push(lr + "," + lg + "," + lb);
+            }
+          }
+          if (dom.length >= 2) {
+            const [r1, g1, b1] = dom[0].split(",").map(Number);
+            const [r2, g2, b2] = dom[1].split(",").map(Number);
+            if (Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2) < 30) dom.splice(1, 1);
+          }
+          return dom;
+        } catch (e) {
+          return [];
+        }
+      }
+
+      // Dominant colour of the achievement icon, used for the orbit tip.
+      function paAetherIconColor(img) {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0);
+          const pix = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          const colored = {};
+          const neutral = {};
+          for (let i = 0; i < pix.length; i += 4) {
+            const a = pix[i + 3];
+            if (a < 96) continue;
+            const r = pix[i], g = pix[i + 1], b = pix[i + 2];
+            const max = Math.max(r, g, b);
+            const chroma = max - Math.min(r, g, b);
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (lum < 16 && chroma < 16) continue;
+            const weight = (a / 255) * (chroma >= 20 ? 1 + (chroma / (max || 1)) * 18 : 0.3);
+            if (chroma >= 20) {
+              const k = Math.round(r / 20) * 20 + "," + Math.round(g / 20) * 20 + "," + Math.round(b / 20) * 20;
+              const c = colored[k] || (colored[k] = { r: 0, g: 0, b: 0, w: 0, n: 0 });
+              c.r += r * weight; c.g += g * weight; c.b += b * weight; c.w += weight; c.n++;
+            } else if (lum >= 35) {
+              const k = Math.round(lum / 24) * 24;
+              const c = neutral[k] || (neutral[k] = { r: 0, g: 0, b: 0, w: 0, n: 0 });
+              c.r += r * weight; c.g += g * weight; c.b += b * weight; c.w += weight; c.n++;
+            }
+          }
+          const pick = (map, minCount) => {
+            const arr = Object.values(map).filter((c) => c.n >= minCount).sort((a, b) => b.w - a.w);
+            if (!arr.length) return null;
+            const c = arr[0];
+            let r = c.r / c.w, g = c.g / c.w, b = c.b / c.w;
+            const max = Math.max(r, g, b);
+            if (max > 0 && max < 205) {
+              const k = 205 / max;
+              r = Math.min(255, r * k); g = Math.min(255, g * k); b = Math.min(255, b * k);
+            }
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (lum < 120) {
+              const m = (120 - lum) / 210;
+              r += (Math.min(255, r + 95) - r) * m;
+              g += (Math.min(255, g + 95) - g) * m;
+              b += (Math.min(255, b + 95) - b) * m;
+            }
+            return "rgb(" + Math.round(r) + ", " + Math.round(g) + ", " + Math.round(b) + ")";
+          };
+          return pick(colored, 3) || pick(neutral, 1);
+        } catch (e) {
+          return null;
+        }
+      }
+
+      // Runs before the card is shown (capped) so the colours are in place for the entrance.
+      function paAetherColors(payload) {
+        const ae = payload && payload.paAether;
+        if (!ae) return Promise.resolve();
+        const art = ae.colorArtPath || payload.headerPath;
+        const jobs = [
+          paAetherLoadImage(art ? fileUrl(art) : "").then((img) => {
+            if (!img) return;
+            const dom = paAetherArtColors(img);
+            ["--ripplecolor1", "--ripplecolor2", "--ripplecolor3"].forEach((name, i) => {
+              if (dom[i]) setVar(name, "rgb(" + dom[i] + ")");
+            });
+          }),
+          paAetherLoadImage(payload.iconPath ? fileUrl(payload.iconPath) : "").then((img) => {
+            if (!img || !img.naturalWidth) return;
+            const col = paAetherIconColor(img);
+            if (col) setVar("--achiconcolor", col);
+          }),
+        ];
+        return Promise.race([Promise.all(jobs), new Promise((resolve) => setTimeout(resolve, 300))]);
+      }
+
       function notifyReady() {
         const urls = window.__paPreload || [];
         window.__paPreload = null;
@@ -1498,7 +1719,7 @@
           try { paSetupPill(payload); } catch (e) {}
           try { paApplyStyle(payload); } catch (e) {}
           try { paSetupBackdropReporter(payload); } catch (e) {}
-          window.__paPreload = [payload.headerPath, payload.gameIconPath, payload.iconPath]
+          window.__paPreload = [payload.headerPath, payload.gameIconPath, payload.iconPath, payload.paAether && payload.paAether.trophyPath, payload.paAether && payload.paAether.logoPath]
             .filter(Boolean).map((p) => fileUrl(p));
           const xb = payload.paXbox;
           const finish = () => {
@@ -1517,7 +1738,8 @@
             } catch (e) {}
             try { paStyleRightCircle(payload); } catch (e) {}
             try { paFitXbox(payload); } catch (e) {}
-            notifyReady();
+            if (payload.paAether) paAetherColors(payload).then(notifyReady, notifyReady);
+            else notifyReady();
           };
           // text widths depend on the theme font, so wait for it (briefly) before measuring
           const fontsLoaded = () => {
