@@ -557,6 +557,7 @@
           // (payload.paAether.isSet) takes the set look.
           if (payload?.isPsnPlatinum === true) body.setAttribute("plat", "");
           if (payload?.paAether?.isSet === true) body.setAttribute("set", "");
+          if (customisation.aetherlook === "plat") body.setAttribute("platlook", "");
         }
         if (customisation.fastanim) body.setAttribute("fastanim", "");
         if (isScreenshotSanMode(payload, customisation)) body.setAttribute("ss", "");

@@ -32,7 +32,10 @@
     --aether-exit-delay: calc(var(--displaytime) - var(--aether-exit-dur));
 }
 
-body[plat] {
+/* platlook: the platinum colours on a normal card (the achievement icon stays), for a
+   theme that sets "aetherlook": "plat" - the Ultra Rare variant. */
+body[plat],
+body[platlook] {
     --aether-tip: #33C6FF;
     --aether-orbit-tip: #33C6FF;
 }

@@ -1399,7 +1399,10 @@ namespace PlayniteAchievements.Services
                 // estimated grades); a capstone shows the Capstone Platinum trophy.
                 var aetherTrophyPath = string.Empty;
                 var aetherGrade = string.Empty;
-                if (aether && settings.OfficialSanAetherPaTrophy)
+                // A theme with "aetherlook": "plat" (the Ultra Rare variant) keeps its own platinum trophy art.
+                var aetherKeepsOwnTrophy = aether &&
+                    string.Equals(theme.Customisation?["aetherlook"]?.ToString(), "plat", StringComparison.OrdinalIgnoreCase);
+                if (aether && settings.OfficialSanAetherPaTrophy && !aetherKeepsOwnTrophy)
                 {
                     aetherGrade = trophy;
                     if (settings.OfficialSanAetherTrophyStyle == OfficialSanXboxTrophyStyle.PlayStation && !completion && !capstone)
