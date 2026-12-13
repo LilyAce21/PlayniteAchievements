@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="plt_cup_l" x1="60" y1="56" x2="128" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F0FAFF" />
+      <stop offset="46%" stop-color="#70CCFF" />
+      <stop offset="100%" stop-color="#1AA3FF" />
+    </linearGradient>
+    <linearGradient id="plt_cup_r" x1="128" y1="56" x2="196" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1AA3FF" />
+      <stop offset="54%" stop-color="#0E76D4" />
+      <stop offset="100%" stop-color="#063B78" />
+    </linearGradient>
+    <linearGradient id="plt_rim" x1="56" y1="54" x2="200" y2="182" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="50%" stop-color="#7AD2FF" />
+      <stop offset="100%" stop-color="#1274CC" />
+    </linearGradient>
+    <linearGradient id="plt_pane_l" x1="14" y1="46" x2="72" y2="140" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D6F4FF" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#1AA3FF" stop-opacity="0.2" />
+    </linearGradient>
+    <linearGradient id="plt_pane_r" x1="242" y1="46" x2="184" y2="140" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#66C7FF" stop-opacity="0.56" />
+      <stop offset="100%" stop-color="#0A59A8" stop-opacity="0.2" />
+    </linearGradient>
+    <linearGradient id="plt_stem_l" x1="98" y1="168" x2="128" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4AB8FF" />
+      <stop offset="100%" stop-color="#147EE0" />
+    </linearGradient>
+    <linearGradient id="plt_stem_r" x1="128" y1="168" x2="158" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E6AC2" />
+      <stop offset="100%" stop-color="#063266" />
+    </linearGradient>
+    <linearGradient id="plt_base" x1="62" y1="222" x2="194" y2="222" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#063266" />
+      <stop offset="30%" stop-color="#1274CC" />
+      <stop offset="50%" stop-color="#E8F9FF" />
+      <stop offset="70%" stop-color="#0F6BC2" />
+      <stop offset="100%" stop-color="#04244A" />
+    </linearGradient>
+    <linearGradient id="plt_gem_l" x1="103" y1="90" x2="128" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#8AD8FF" />
+    </linearGradient>
+    <linearGradient id="plt_gem_r" x1="128" y1="90" x2="153" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1AA3FF" />
+      <stop offset="100%" stop-color="#0A59AD" />
+    </linearGradient>
+    <linearGradient id="plt_crown_l" x1="104" y1="10" x2="128" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#7AD2FF" />
+    </linearGradient>
+    <linearGradient id="plt_crown_r" x1="128" y1="10" x2="152" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1AA3FF" />
+      <stop offset="100%" stop-color="#0B60B8" />
+    </linearGradient>
+  </defs>
+
+  
+  <polygon points="128,6 158,31 128,52 98,31" fill="#FFFFFF" />
+  <polygon points="128,12 128,46 105,31" fill="url(#plt_crown_l)" />
+  <polygon points="128,12 151,31 128,46" fill="url(#plt_crown_r)" />
+
+  
+  <path d="M60 14 L63.5 23.5 L73 27 L63.5 30.5 L60 40 L56.5 30.5 L47 27 L56.5 23.5 Z" fill="#FFFFFF" opacity="0.96" />
+  <path d="M196 14 L199.5 23.5 L209 27 L199.5 30.5 L196 40 L192.5 30.5 L183 27 L192.5 23.5 Z" fill="#FFFFFF" opacity="0.96" />
+
+  
+  <path d="M62 64 L14 46 L32 126 L76 142 Z" fill="url(#plt_pane_l)" stroke="#70CCFF" stroke-width="11" stroke-linejoin="round" />
+  <path d="M194 64 L242 46 L224 126 L180 142 Z" fill="url(#plt_pane_r)" stroke="#1788E6" stroke-width="11" stroke-linejoin="round" />
+
+  
+  <polygon points="104,164 152,164 162,208 94,208" fill="#D4F2FF" />
+  <polygon points="108,166 128,166 128,206 99,206" fill="url(#plt_stem_l)" />
+  <polygon points="128,166 148,166 157,206 128,206" fill="url(#plt_stem_r)" />
+
+  
+  <polygon points="76,204 180,204 200,238 56,238" fill="#DCF4FF" />
+  <polygon points="81,209 175,209 191,233 65,233" fill="url(#plt_base)" />
+  <rect x="88" y="213" width="80" height="5" rx="1" fill="#FFFFFF" fill-opacity="0.92" />
+
+  
+  <polygon points="56,54 200,54 182,146 128,182 74,146" fill="url(#plt_rim)" />
+
+  
+  <polygon points="62,58 128,58 128,176 79,143" fill="url(#plt_cup_l)" />
+  <polygon points="128,58 194,58 177,143 128,176" fill="url(#plt_cup_r)" />
+
+  
+  <polygon points="62,58 128,58 128,74 71,74" fill="#FFFFFF" fill-opacity="0.48" />
+  <polygon points="128,58 194,58 185,74 128,74" fill="#FFFFFF" fill-opacity="0.22" />
+  <rect x="64" y="57" width="128" height="2.5" fill="#FFFFFF" fill-opacity="0.92" />
+
+  
+  <polygon points="128,76 164,112 128,148 92,112" fill="#8CD8FF" />
+  <polygon points="128,82 158,112 128,142 98,112" fill="#061A33" />
+  <polygon points="128,88 128,136 104,112" fill="url(#plt_gem_l)" />
+  <polygon points="128,88 152,112 128,136" fill="url(#plt_gem_r)" />
+</svg>

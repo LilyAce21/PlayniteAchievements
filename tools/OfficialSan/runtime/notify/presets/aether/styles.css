@@ -1,0 +1,1113 @@
+@property --aether-orbit {
+    syntax: "<angle>";
+    inherits: false;
+    initial-value: 0deg;
+}
+@font-face {
+    font-family: "Inter";
+    src: url("../../../fonts/aether_Inter.ttf") format("truetype");
+    font-weight: 100 900;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: "JetBrains Mono";
+    src: url("../../../fonts/JetBrainsMono-Light.ttf") format("truetype");
+    font-weight: 300;
+    font-style: normal;
+}
+
+:root {
+    --aether-accent: var(--ripplecolor1, var(--tertiarycolor, #38bdf8));
+    --aether-accent2: var(--ripplecolor2, var(--raritycolor2, #6366f1));
+    --aether-tip: var(--raritycolor1, var(--raritycolor, #ffd700));
+    --aether-orbit-tip: var(--achiconcolor, var(--aether-tip));
+    --aether-radius: calc(var(--roundness) * 1.15);
+    --aether-pad-x: calc(12px * var(--scale));
+    --aether-gap: calc(13px * var(--scale));
+    --aether-swap: clamp(1.35s, calc(var(--displaytime) * 0.24), 2.05s);
+    --aether-morph: 0.62s;
+    --aether-enter-dur: clamp(0.56s, calc(var(--transition) * 2.8), 1.05s);
+    --aether-exit-dur: clamp(0.54s, calc(var(--transition) * 2.6), 0.98s);
+    --aether-exit-delay: calc(var(--displaytime) - var(--aether-exit-dur));
+}
+
+body[plat] {
+    --aether-tip: #33C6FF;
+    --aether-orbit-tip: #33C6FF;
+}
+
+body[set] {
+    --aether-tip: #B83DFF;
+    --aether-orbit-tip: #B83DFF;
+}
+
+.wrapper#outerwrapper {
+    overflow: visible;
+}
+
+.wrapper#achcont {
+    --achcontopacity: 1;
+    --enter-x: calc(28px * var(--scale));
+    --enter-y: 0px;
+    --origin-x: right;
+    --origin-y: center;
+    --chassis-sx: 0.28;
+    --chassis-sy: 0.88;
+    --aether-chassis-in: aether-chassis-in calc(var(--aether-enter-dur) * 0.78) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    --aether-chassis-out: aether-chassis-out calc(var(--aether-exit-dur) * 0.86) var(--aether-exit-delay) cubic-bezier(0.32, 0, 0.2, 1) forwards;
+    position: relative;
+    grid-template-columns: auto 1fr auto;
+    gap: 0;
+    padding-inline: var(--aether-pad-x);
+    border-radius: var(--aether-radius);
+    overflow: visible;
+    background: linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.13) 0%,
+        rgba(255, 255, 255, 0.03) 38%,
+        rgba(12, 18, 34, 0.18) 76%,
+        rgba(255, 255, 255, 0.06) 100%
+    );
+    transform-origin: var(--origin-x) var(--origin-y);
+    will-change: transform, opacity;
+    opacity: 0;
+    transform: translate3d(var(--enter-x), var(--enter-y), 0) scale3d(0.95, 0.95, 1);
+    box-shadow:
+        0 calc(7px * var(--scale)) calc(16px * var(--scale)) rgba(0, 0, 0, 0.55),
+        0 calc(2px * var(--scale)) calc(6px * var(--scale)) rgba(0, 0, 0, 0.4);
+    animation:
+        aether-in var(--aether-enter-dur) cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        aether-out var(--aether-exit-dur) var(--aether-exit-delay) cubic-bezier(0.32, 0, 0.2, 1) forwards;
+}
+
+body[topleft] .wrapper#achcont,
+body[bottomleft] .wrapper#achcont {
+    --enter-x: calc(-28px * var(--scale));
+    --enter-y: 0px;
+    --origin-x: left;
+    --origin-y: center;
+}
+
+body[topcenter] .wrapper#achcont {
+    --enter-x: 0px;
+    --enter-y: calc(-22px * var(--scale));
+    --origin-x: center;
+    --origin-y: top;
+    --chassis-sx: 0.88;
+    --chassis-sy: 0.28;
+}
+
+body[bottomcenter] .wrapper#achcont {
+    --enter-x: 0px;
+    --enter-y: calc(22px * var(--scale));
+    --origin-x: center;
+    --origin-y: bottom;
+    --chassis-sx: 0.88;
+    --chassis-sy: 0.28;
+}
+
+body[bgonly] .wrapper#achcont {
+    --achcontopacity: 1;
+}
+
+body[bgonly] .wrapper#bg {
+    --bgopacity: var(--opacity);
+}
+
+@keyframes aether-in {
+    from {
+        opacity: 0;
+        transform: translate3d(var(--enter-x), var(--enter-y), 0) scale3d(0.95, 0.95, 1);
+    }
+    to {
+        opacity: var(--achcontopacity);
+        transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+    }
+}
+
+@keyframes aether-out {
+    from {
+        opacity: var(--achcontopacity);
+        transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+    }
+    to {
+        opacity: 0;
+        transform: translate3d(var(--enter-x), var(--enter-y), 0) scale3d(0.95, 0.95, 1);
+    }
+}
+
+@keyframes aether-chassis-in {
+    from {
+        opacity: 0;
+        transform: scale3d(var(--chassis-sx), var(--chassis-sy), 1);
+    }
+    to {
+        opacity: var(--bgopacity, 1);
+        transform: scale3d(1, 1, 1);
+    }
+}
+
+@keyframes aether-chassis-out {
+    from {
+        opacity: var(--bgopacity, 1);
+        transform: scale3d(1, 1, 1);
+    }
+    to {
+        opacity: 0;
+        transform: scale3d(var(--chassis-sx), var(--chassis-sy), 1);
+    }
+}
+
+.wrapper#bg {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    border-radius: var(--aether-radius);
+    overflow: hidden;
+    box-shadow:
+        inset 0 1px 4px rgba(0, 0, 0, 0.55),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    transform-origin: var(--origin-x) var(--origin-y);
+    transform: scale3d(var(--chassis-sx), var(--chassis-sy), 1);
+    will-change: transform, opacity;
+    animation:
+        var(--aether-chassis-in),
+        var(--aether-chassis-out);
+}
+
+body[solid] .wrapper#bg {
+    background: linear-gradient(
+        135deg,
+        var(--primarycolor) 0%,
+        color-mix(in srgb, var(--primarycolor) 70%, #050811) 100%
+    );
+}
+
+body[gradient] .wrapper#bg {
+    background-image: linear-gradient(var(--gradientangle), var(--primarycolor), var(--secondarycolor));
+}
+
+body[bgimg] .wrapper#bg::after,
+body[gameart] .wrapper#bg::after {
+    grid-area: 1 / 1;
+    width: 100%;
+    height: 100%;
+    transform: scale(1.06);
+}
+
+body[bgimg] .wrapper#bg::before,
+body[gameart] .wrapper#bg::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(
+        100deg,
+        rgba(7, 11, 20, 0.88) 0%,
+        rgba(9, 14, 26, 0.72) 56%,
+        rgba(7, 11, 20, 0.56) 100%
+    );
+}
+
+.aether-clip {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--aether-radius);
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 2;
+    opacity: 0;
+    transform-origin: var(--origin-x) var(--origin-y);
+    transform: scale3d(var(--chassis-sx), var(--chassis-sy), 1);
+    will-change: transform, opacity;
+    animation:
+        var(--aether-chassis-in),
+        var(--aether-chassis-out);
+}
+
+.aether-frame {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(
+        165deg,
+        rgba(255, 255, 255, 0.10) 0%,
+        rgba(255, 255, 255, 0.04) 26%,
+        rgba(255, 255, 255, 0) 48%,
+        rgba(0, 0, 0, 0.10) 80%,
+        rgba(255, 255, 255, 0.05) 100%
+    );
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.40),
+        inset 0 2px 6px rgba(255, 255, 255, 0.16),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.18),
+        inset 0 -3px 8px rgba(0, 0, 0, 0.35),
+        inset 1px 0 0 rgba(255, 255, 255, 0.24),
+        inset -1px 0 0 rgba(255, 255, 255, 0.22);
+}
+
+.aether-frame::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 14%;
+    bottom: 14%;
+    width: max(2.5px, calc(3px * var(--scale)));
+    border-radius: 0 3px 3px 0;
+    background: linear-gradient(180deg, var(--aether-accent) 30%, var(--aether-accent2) 70%);
+    box-shadow: 0 0 calc(8px * var(--scale)) var(--aether-accent);
+    transform-origin: center center;
+    will-change: transform, opacity;
+    transform: scaleY(0.18);
+    opacity: 0;
+    z-index: 2;
+    animation:
+        aether-spine-in calc(var(--aether-enter-dur) * 0.95) calc(var(--aether-enter-dur) * 0.1) cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        aether-spine-out calc(var(--aether-exit-dur) * 0.75) var(--aether-exit-delay) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes aether-spine-in {
+    from {
+        transform: scaleY(0.18);
+        opacity: 0;
+    }
+    to {
+        transform: scaleY(1);
+        opacity: 1;
+    }
+}
+
+@keyframes aether-spine-out {
+    from {
+        transform: scaleY(1);
+        opacity: 1;
+    }
+    to {
+        transform: scaleY(0.18);
+        opacity: 0;
+    }
+}
+
+.aether-frame::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: max(1.5px, calc(1.75px * var(--scale)));
+    background: conic-gradient(
+        from var(--aether-orbit),
+        transparent 0deg,
+        transparent 255deg,
+        color-mix(in srgb, var(--aether-accent2) 70%, transparent) 292deg,
+        var(--aether-accent) 324deg,
+        var(--aether-orbit-tip) 339deg,
+        var(--aether-orbit-tip) 347deg,
+        color-mix(in srgb, var(--aether-orbit-tip) 60%, var(--aether-accent)) 354deg,
+        transparent 360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    opacity: 0.95;
+    z-index: 1;
+    pointer-events: none;
+    animation: aether-orbit-spin calc(var(--transition) * 16) linear infinite;
+}
+
+@keyframes aether-orbit-spin {
+    from {
+        --aether-orbit: 0deg;
+    }
+    to {
+        --aether-orbit: 360deg;
+    }
+}
+
+.aether-scan {
+    position: absolute;
+    inset: -40% -20%;
+    pointer-events: none;
+    background: linear-gradient(
+        112deg,
+        transparent 38%,
+        rgba(255, 255, 255, 0.18) 48%,
+        color-mix(in srgb, var(--aether-accent) 42%, white) 50%,
+        rgba(255, 255, 255, 0.12) 52%,
+        transparent 62%
+    );
+    will-change: transform, opacity;
+    transform: translateX(-85%);
+    animation:
+        aether-sweep calc(var(--aether-enter-dur) * 1.45) calc(var(--aether-enter-dur) * 0.14) cubic-bezier(0.22, 1, 0.36, 1) forwards,
+        aether-sweep-out calc(var(--aether-exit-dur) * 0.95) calc(var(--aether-exit-delay) - var(--aether-exit-dur) * 0.22) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes aether-sweep {
+    from {
+        transform: translateX(-85%);
+        opacity: 0.9;
+    }
+    to {
+        transform: translateX(95%);
+        opacity: 0;
+    }
+}
+
+@keyframes aether-sweep-out {
+    0% {
+        transform: translateX(95%);
+        opacity: 0;
+    }
+    30% {
+        opacity: 0.85;
+    }
+    100% {
+        transform: translateX(-95%);
+        opacity: 0;
+    }
+}
+
+.wrapper#achiconwrapper {
+    position: relative;
+    grid-column-start: 1;
+    width: calc(var(--notifyheight) - (22px * var(--scale)));
+    height: calc(var(--notifyheight) - (22px * var(--scale)));
+    margin-inline: calc(11px * var(--scale)) var(--aether-gap);
+    perspective: calc(360px * var(--scale));
+    z-index: 3;
+    will-change: transform, opacity;
+    animation:
+        aether-inner-in calc(var(--aether-enter-dur) * 0.65) calc(var(--aether-enter-dur) * 0.14) cubic-bezier(0.16, 1, 0.3, 1) both,
+        aether-inner-out calc(var(--aether-exit-dur) * 0.68) var(--aether-exit-delay) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.aether-reticle {
+    position: absolute;
+    inset: calc(-3px * var(--scale));
+    pointer-events: none;
+    z-index: 6;
+}
+
+.aether-reticle > span {
+    position: absolute;
+    width: calc(7px * var(--scale));
+    height: calc(7px * var(--scale));
+    border-color: var(--aether-accent);
+    border-style: solid;
+    border-width: 0;
+    opacity: 0;
+    scale: 1.25;
+    filter: drop-shadow(0 0 calc(3px * var(--scale)) var(--aether-accent));
+    animation: aether-reticle-in calc(var(--transition) * 2.6) calc(var(--transition) * 0.6) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+body:not([plat]):not([set]) .aether-reticle > span {
+    animation:
+        aether-reticle-in calc(var(--transition) * 2.6) calc(var(--transition) * 0.6) cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        aether-reticle-relock var(--aether-morph) var(--aether-swap) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.aether-reticle > span:nth-child(1) {
+    top: 0;
+    left: 0;
+    border-top-width: max(1.5px, calc(1.75px * var(--scale)));
+    border-left-width: max(1.5px, calc(1.75px * var(--scale)));
+}
+
+.aether-reticle > span:nth-child(2) {
+    top: 0;
+    right: 0;
+    border-top-width: max(1.5px, calc(1.75px * var(--scale)));
+    border-right-width: max(1.5px, calc(1.75px * var(--scale)));
+}
+
+.aether-reticle > span:nth-child(3) {
+    bottom: 0;
+    left: 0;
+    border-bottom-width: max(1.5px, calc(1.75px * var(--scale)));
+    border-left-width: max(1.5px, calc(1.75px * var(--scale)));
+}
+
+.aether-reticle > span:nth-child(4) {
+    bottom: 0;
+    right: 0;
+    border-bottom-width: max(1.5px, calc(1.75px * var(--scale)));
+    border-right-width: max(1.5px, calc(1.75px * var(--scale)));
+}
+
+@keyframes aether-reticle-in {
+    from {
+        opacity: 0;
+        scale: 1.25;
+    }
+    to {
+        opacity: 0.92;
+        scale: 1;
+    }
+}
+
+@keyframes aether-reticle-relock {
+    0% {
+        scale: 1;
+        border-color: var(--aether-accent);
+        filter: drop-shadow(0 0 calc(3px * var(--scale)) var(--aether-accent));
+    }
+    38% {
+        scale: 1.18;
+        border-color: color-mix(in srgb, var(--aether-tip) 65%, white);
+        filter: drop-shadow(0 0 calc(8px * var(--scale)) var(--aether-tip));
+    }
+    100% {
+        scale: 1;
+        border-color: var(--aether-accent);
+        filter: drop-shadow(0 0 calc(3px * var(--scale)) var(--aether-accent));
+    }
+}
+
+.aether-trophy-stage {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    z-index: 4;
+}
+
+.aether-trophy-aura {
+    position: absolute;
+    inset: -12%;
+    border-radius: 50%;
+    background: radial-gradient(
+        circle,
+        color-mix(in srgb, var(--aether-tip) 46%, transparent) 0%,
+        color-mix(in srgb, var(--aether-tip) 26%, transparent) 48%,
+        transparent 74%
+    );
+    opacity: 0;
+    scale: 0.6;
+    animation:
+        aether-aura-in calc(var(--transition) * 2.8) calc(var(--transition) * 0.4) cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        aether-aura-out calc(var(--aether-morph) * 0.85) var(--aether-swap) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.aether-trophy {
+    width: 84%;
+    height: 84%;
+    background: var(--decoration) center / contain no-repeat;
+    opacity: 0;
+    transform-origin: center center;
+    backface-visibility: hidden;
+    animation:
+        aether-trophy-in calc(var(--transition) * 2.5) calc(var(--transition) * 0.45) cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        aether-trophy-float 1.4s calc(var(--transition) * 2.6) ease-in-out infinite alternate,
+        aether-trophy-phaseout var(--aether-morph) var(--aether-swap) cubic-bezier(0.55, 0, 0.3, 1) forwards;
+}
+
+.aether-icon-scan {
+    position: absolute;
+    inset: 4%;
+    border-radius: var(--iconroundness);
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 5;
+}
+
+.aether-icon-scan::before {
+    content: "";
+    position: absolute;
+    top: -15%;
+    bottom: -15%;
+    width: 44%;
+    left: 0;
+    background: linear-gradient(
+        90deg,
+        transparent 0%,
+        color-mix(in srgb, var(--aether-accent) 65%, white) 46%,
+        #ffffff 52%,
+        color-mix(in srgb, var(--aether-tip) 65%, white) 58%,
+        transparent 100%
+    );
+    filter: blur(calc(1.5px * var(--scale)));
+    opacity: 0;
+    transform: translateX(-140%) skewX(-16deg);
+    animation: aether-icon-beam calc(var(--aether-morph) * 0.92) calc(var(--aether-swap) + 0.04s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes aether-aura-in {
+    from {
+        opacity: 0;
+        scale: 0.55;
+    }
+    to {
+        opacity: 0.95;
+        scale: 1.04;
+    }
+}
+
+@keyframes aether-aura-out {
+    0% {
+        opacity: 0.95;
+        scale: 1.04;
+    }
+    40% {
+        opacity: 1;
+        scale: 1.24;
+    }
+    100% {
+        opacity: 0;
+        scale: 0.7;
+    }
+}
+
+@keyframes aether-trophy-in {
+    from {
+        opacity: 0;
+        transform: scale(0.72) rotateY(-24deg);
+        filter: blur(calc(4px * var(--scale))) brightness(1.5) drop-shadow(0 0 calc(8px * var(--scale)) var(--aether-tip));
+    }
+    to {
+        opacity: 1;
+        transform: scale(1) rotateY(0deg);
+        filter: blur(0px) brightness(1) drop-shadow(0 calc(2px * var(--scale)) calc(8px * var(--scale)) rgba(0, 0, 0, 0.55));
+    }
+}
+
+@keyframes aether-trophy-float {
+    from { translate: 0 calc(1px * var(--scale)); }
+    to { translate: 0 calc(-2px * var(--scale)); }
+}
+
+@keyframes aether-trophy-phaseout {
+    0% {
+        opacity: 1;
+        transform: scale(1) rotateY(0deg);
+        filter: blur(0px) brightness(1) drop-shadow(0 0 calc(6px * var(--scale)) var(--aether-accent));
+    }
+    42% {
+        opacity: 0.88;
+        transform: scale(0.9) rotateY(88deg);
+        filter: blur(calc(2px * var(--scale))) brightness(1.85) drop-shadow(0 0 calc(12px * var(--scale)) var(--aether-tip));
+    }
+    100% {
+        opacity: 0;
+        transform: scale(0.72) rotateY(96deg);
+        filter: blur(calc(5px * var(--scale))) brightness(2);
+    }
+}
+
+@keyframes aether-icon-beam {
+    0% {
+        opacity: 0;
+        transform: translateX(-140%) skewX(-16deg);
+    }
+    25% {
+        opacity: 0.95;
+    }
+    75% {
+        opacity: 0.85;
+    }
+    100% {
+        opacity: 0;
+        transform: translateX(260%) skewX(-16deg);
+    }
+}
+
+#achicon {
+    width: 88%;
+    height: 88%;
+    object-fit: cover;
+    border-radius: var(--iconroundness);
+    box-shadow: 0 calc(2px * var(--scale)) calc(8px * var(--scale)) rgba(0, 0, 0, 0.55);
+    opacity: 0;
+    backface-visibility: hidden;
+    animation: aether-icon-phasein calc(var(--aether-morph) * 0.82) calc(var(--aether-swap) + (var(--aether-morph) * 0.28)) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+body[plat] #achicon,
+body[plat] .aether-icon-scan::before {
+    display: none;
+}
+
+body[plat] .aether-trophy {
+    animation:
+        aether-trophy-in calc(var(--transition) * 2.5) calc(var(--transition) * 0.45) cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        aether-trophy-float 1.4s calc(var(--transition) * 2.6) ease-in-out infinite alternate;
+}
+
+body[plat] .aether-trophy-aura {
+    animation: aether-aura-in calc(var(--transition) * 2.8) calc(var(--transition) * 0.4) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes aether-icon-phasein {
+    0% {
+        opacity: 0;
+        transform: scale(1.08) rotateY(-88deg);
+        filter: blur(calc(3px * var(--scale))) brightness(1.65) drop-shadow(0 0 calc(10px * var(--scale)) var(--aether-accent));
+    }
+    55% {
+        opacity: 1;
+        transform: scale(1.02) rotateY(4deg);
+        filter: blur(0px) brightness(1.14);
+    }
+    100% {
+        opacity: 1;
+        transform: scale(1) rotateY(0deg);
+        filter: blur(0px) brightness(1);
+    }
+}
+
+#badge {
+    font-family: "JetBrains Mono", "Inter", sans-serif;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    line-height: 1;
+    align-items: center;
+    box-shadow: 0 calc(2px * var(--scale)) calc(6px * var(--scale)) rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    animation: aether-badge-in calc(var(--transition) * 1.6) calc(var(--aether-swap) + (var(--aether-morph) * 0.6)) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes aether-badge-in {
+    from {
+        opacity: 0;
+        scale: 0.78;
+    }
+    to {
+        opacity: 1;
+        scale: 1;
+    }
+}
+
+.wrapper#achcontent {
+    grid-column-start: 2;
+    grid-template-columns: auto 1fr;
+    column-gap: 0;
+    row-gap: calc(1px * var(--scale));
+    align-content: center;
+    min-width: 0;
+    padding-right: calc(10px * var(--scale));
+    z-index: 3;
+    will-change: transform, opacity;
+    animation: aether-inner-out calc(var(--aether-exit-dur) * 0.65) var(--aether-exit-delay) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.wrapper#achcontent > span {
+    font-family: "customfont", "Inter", "Noto Sans", sans-serif;
+    grid-column: 1 / -1;
+    margin-block: calc(var(--textvspace) * 0.5px * var(--scale));
+    opacity: 0;
+    translate: calc(8px * var(--scale)) 0;
+}
+
+.wrapper#achcontent > span:empty {
+    display: none !important;
+}
+
+.wrapper#achcontent > span:has(#decoration) {
+    grid-column: 2 / -1;
+}
+
+.wrapper#achcontent::before {
+    content: "";
+    display: var(--decorationdisplaytype);
+    width: 0;
+    height: calc(0.95rem * var(--fontsize));
+    margin-right: 0;
+    background: var(--decoration) center / contain no-repeat;
+    grid-column-start: 1;
+    grid-row-start: var(--decorationindex);
+    align-self: center;
+    transform: scale(var(--decorationscale));
+    opacity: 0;
+    filter: drop-shadow(0 0 calc(4px * var(--scale)) rgba(0, 0, 0, 0.5));
+    animation: aether-deco-handoff calc(var(--aether-morph) * 0.72) calc(var(--aether-swap) + (var(--aether-morph) * 0.24)) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes aether-deco-handoff {
+    0% {
+        width: 0;
+        margin-right: 0;
+        opacity: 0;
+        scale: calc(var(--decorationscale) * 0.45);
+        translate: calc(-10px * var(--scale)) 0;
+        filter: blur(calc(2px * var(--scale))) drop-shadow(0 0 calc(8px * var(--scale)) var(--aether-tip));
+    }
+    55% {
+        opacity: 1;
+    }
+    100% {
+        width: calc(0.95rem * var(--fontsize));
+        margin-right: calc(6px * var(--scale));
+        opacity: 1;
+        scale: var(--decorationscale);
+        translate: 0 calc(-1.5px * var(--scale));
+        filter: blur(0px) drop-shadow(0 0 calc(4px * var(--scale)) rgba(0, 0, 0, 0.5));
+    }
+}
+
+body[plat] .wrapper#achcontent::before,
+body[set] .wrapper#achcontent::before {
+    display: none;
+}
+
+body[nodecoration] .wrapper#achcontent::before,
+.wrapper#achcontent:not(:has(#decoration))::before {
+    display: none !important;
+    content: none;
+}
+
+#decoration {
+    width: 0;
+    display: inline-block;
+}
+
+.wrapper#achcontent > #unlockmsg {
+    grid-row-start: 1;
+    -webkit-line-clamp: 1;
+    font-size: calc(0.58rem * var(--unlockmsgfontsize));
+    line-height: calc(0.76rem * var(--unlockmsgfontsize));
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.035em;
+    color: color-mix(in srgb, var(--unlockmsgfontcolor) 85%, var(--aether-accent));
+    padding-block: calc(0.02rem * var(--unlockmsgfontsize));
+    animation: aether-text-in calc(var(--transition) * 2) calc(var(--transition) * 0.7) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.wrapper#achcontent > #title {
+    grid-row-start: 2;
+    -webkit-line-clamp: 1;
+    font-size: calc(0.95rem * var(--titlefontsize));
+    line-height: calc(1.1rem * var(--titlefontsize));
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--titlefontcolor);
+    padding-block: calc(0.02rem * var(--titlefontsize));
+    animation: aether-text-in calc(var(--transition) * 2.2) calc(var(--transition) * 1.1) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.wrapper#achcontent > #desc {
+    grid-row-start: 3;
+    -webkit-line-clamp: 2;
+    font-size: calc(0.71rem * var(--descfontsize));
+    line-height: calc(0.86rem * var(--descfontsize));
+    font-weight: 400;
+    color: var(--descfontcolor);
+    opacity: 0;
+    padding-block: calc(0.02rem * var(--descfontsize));
+    animation: aether-desc-in calc(var(--transition) * 2.2) calc(var(--transition) * 1.5) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+body:not([alldetails]) .wrapper#achcontent > #unlockmsg {
+    -webkit-line-clamp: 1;
+    font-size: calc(0.95rem * var(--titlefontsize));
+    line-height: calc(1.1rem * var(--titlefontsize));
+    font-weight: 700;
+    text-transform: none;
+    letter-spacing: -0.01em;
+    color: var(--titlefontcolor);
+    padding-block: calc(0.02rem * var(--titlefontsize));
+    animation: aether-text-in calc(var(--transition) * 2.1) calc(var(--transition) * 0.9) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+body:not([alldetails]) .wrapper#achcontent > #title {
+    -webkit-line-clamp: 2;
+    font-size: calc(0.71rem * var(--descfontsize));
+    line-height: calc(0.86rem * var(--descfontsize));
+    font-weight: 400;
+    letter-spacing: normal;
+    color: var(--descfontcolor);
+    padding-block: calc(0.02rem * var(--descfontsize));
+    animation: aether-desc-in calc(var(--transition) * 2.2) calc(var(--transition) * 1.3) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+body:not([alldetails]) #desc {
+    -webkit-line-clamp: 2;
+}
+
+@keyframes aether-text-in {
+    from {
+        opacity: 0;
+        translate: calc(8px * var(--scale)) 0;
+    }
+    to {
+        opacity: 1;
+        translate: 0 0;
+    }
+}
+
+@keyframes aether-desc-in {
+    from {
+        opacity: 0;
+        translate: calc(8px * var(--scale)) 0;
+    }
+    to {
+        opacity: 0.84;
+        translate: 0 0;
+    }
+}
+
+#hiddenicon {
+    width: calc(0.82rem * var(--fontsize));
+    height: calc(0.82rem * var(--fontsize));
+    vertical-align: calc(-1.5px * var(--fontsize));
+}
+
+.wrapper#logo {
+    position: relative;
+    display: grid;
+    grid-column-start: 3;
+    place-self: center;
+    width: calc(68px * var(--scale));
+    height: calc(var(--notifyheight) - (24px * var(--scale)));
+    padding-left: calc(10px * var(--scale));
+    padding-right: calc(10px * var(--scale));
+    margin-left: 0;
+    margin-right: calc(3px * var(--scale));
+    z-index: 3;
+    will-change: transform, opacity;
+    opacity: 0;
+    animation:
+        aether-logo-in calc(var(--aether-enter-dur) * 0.72) calc(var(--aether-enter-dur) * 0.26) cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        aether-logo-out calc(var(--aether-exit-dur) * 0.6) var(--aether-exit-delay) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.wrapper#logo::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 15%;
+    bottom: 15%;
+    width: 1px;
+    background: linear-gradient(
+        180deg,
+        transparent 0%,
+        color-mix(in srgb, var(--aether-accent) 55%, rgba(255, 255, 255, 0.5)) 25%,
+        rgba(255, 255, 255, 0.56) 50%,
+        color-mix(in srgb, var(--aether-accent2) 55%, rgba(255, 255, 255, 0.5)) 75%,
+        transparent 100%
+    );
+    box-shadow: 0 0 calc(4px * var(--scale)) color-mix(in srgb, var(--aether-accent) 28%, transparent);
+}
+
+.wrapper#logo::after {
+    content: "";
+    width: 100%;
+    height: 100%;
+    background: var(--gamelogo) center / contain no-repeat;
+    transform: scale(var(--logoscale));
+    filter: drop-shadow(0 calc(2px * var(--scale)) calc(6px * var(--scale)) rgba(0, 0, 0, 0.65));
+}
+
+body[nogamelogo] .wrapper#logo {
+    display: none !important;
+}
+
+@keyframes aether-logo-in {
+    from {
+        opacity: 0;
+        transform: translate3d(calc(8px * var(--scale)), 0, 0);
+    }
+    to {
+        opacity: 0.95;
+        transform: translate3d(0, 0, 0);
+    }
+}
+
+@keyframes aether-logo-out {
+    from {
+        opacity: 0.95;
+        transform: translate3d(0, 0, 0);
+    }
+    to {
+        opacity: 0;
+        transform: translate3d(calc(8px * var(--scale)), 0, 0);
+    }
+}
+
+@keyframes aether-inner-in {
+    from {
+        opacity: 0;
+        transform: scale3d(0.9, 0.9, 1);
+    }
+    to {
+        opacity: 1;
+        transform: scale3d(1, 1, 1);
+    }
+}
+
+@keyframes aether-inner-out {
+    from {
+        opacity: 1;
+        transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+    }
+    to {
+        opacity: 0;
+        transform: translate3d(calc(var(--enter-x) * 0.22), 0, 0) scale3d(0.95, 0.95, 1);
+    }
+}
+
+body[paused] .wrapper#achcont,
+body[paused] .wrapper#bg,
+body[paused] .aether-clip,
+body[paused] .aether-frame::before,
+body[paused] .aether-frame::after,
+body[paused] .aether-scan,
+body[paused] .wrapper#achiconwrapper,
+body[paused] .aether-reticle > span,
+body[paused] .aether-trophy-aura,
+body[paused] .aether-trophy,
+body[paused] .aether-icon-scan::before,
+body[paused] #achicon,
+body[paused] #badge,
+body[paused] .wrapper#achcontent,
+body[paused] .wrapper#achcontent::before,
+body[paused] .wrapper#achcontent > span,
+body[paused] .wrapper#logo {
+    animation-play-state: paused !important;
+}
+
+body[ss] .aether-frame::after {
+    animation: none !important;
+}
+
+body[ss] .wrapper#achcont {
+    animation: none !important;
+    opacity: var(--achcontopacity) !important;
+    transform: none !important;
+}
+
+body[ss] .wrapper#bg,
+body[ss] .aether-clip {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+}
+
+body[ss][bgonly] .wrapper#bg {
+    opacity: var(--opacity) !important;
+}
+
+body[ss] .aether-frame::before {
+    animation: none !important;
+    transform: scaleY(1) !important;
+    opacity: 1 !important;
+}
+
+body[ss] .wrapper#achiconwrapper,
+body[ss] .wrapper#achcontent {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+}
+
+body[ss] .aether-scan,
+body[ss] .aether-trophy-stage,
+body[ss] .aether-icon-scan {
+    display: none !important;
+}
+
+body[ss] .aether-reticle > span {
+    animation: none !important;
+    opacity: 0.92 !important;
+    scale: 1 !important;
+}
+
+body[ss] #achicon,
+body[ss] #badge {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    scale: 1 !important;
+    filter: none !important;
+}
+
+body[ss] #achicon {
+    box-shadow: 0 calc(2px * var(--scale)) calc(8px * var(--scale)) rgba(0, 0, 0, 0.55);
+}
+
+body[ss] .wrapper#achcontent::before {
+    animation: none !important;
+    width: calc(0.95rem * var(--fontsize)) !important;
+    margin-right: calc(6px * var(--scale)) !important;
+    opacity: 1 !important;
+    translate: 0 0 !important;
+}
+
+body[ss] .wrapper#achcontent > #unlockmsg,
+body[ss][alldetails] .wrapper#achcontent > #title {
+    animation: none !important;
+    opacity: 1 !important;
+    translate: 0 0 !important;
+}
+
+body[ss]:not([alldetails]) .wrapper#achcontent > #title,
+body[ss] .wrapper#achcontent > #desc {
+    animation: none !important;
+    opacity: 0.84 !important;
+    translate: 0 0 !important;
+}
+
+body[ss]:not([nogamelogo]) .wrapper#logo {
+    display: grid !important;
+    animation: none !important;
+    opacity: 0.95 !important;
+    transform: none !important;
+}
+
+.wrapper#ssdisplay::before {
+    animation:
+        ssslidein calc(var(--transition) * 1.6) calc(var(--transition) * 2.4) forwards,
+        ssslideout calc(var(--transition) * 2) calc(var(--displaytime) - calc(var(--transition) * 4)) forwards;
+}
+
+body:not([ss])[ssdisplay][bottomleft] .wrapper#achcont,
+body:not([ss])[ssdisplay][bottomleft] .wrapper#bg,
+body:not([ss])[ssdisplay][bottomleft] .aether-clip,
+body:not([ss])[ssdisplay][bottomcenter] .wrapper#achcont,
+body:not([ss])[ssdisplay][bottomcenter] .wrapper#bg,
+body:not([ss])[ssdisplay][bottomcenter] .aether-clip,
+body:not([ss])[ssdisplay][bottomright] .wrapper#achcont,
+body:not([ss])[ssdisplay][bottomright] .wrapper#bg,
+body:not([ss])[ssdisplay][bottomright] .aether-clip {
+    --ssbr: 0 0 var(--aether-radius) var(--aether-radius);
+}
+
+body:not([ss])[ssdisplay][topleft] .wrapper#achcont,
+body:not([ss])[ssdisplay][topleft] .wrapper#bg,
+body:not([ss])[ssdisplay][topleft] .aether-clip,
+body:not([ss])[ssdisplay][topcenter] .wrapper#achcont,
+body:not([ss])[ssdisplay][topcenter] .wrapper#bg,
+body:not([ss])[ssdisplay][topcenter] .aether-clip,
+body:not([ss])[ssdisplay][topright] .wrapper#achcont,
+body:not([ss])[ssdisplay][topright] .wrapper#bg,
+body:not([ss])[ssdisplay][topright] .aether-clip {
+    --ssbr: var(--aether-radius) var(--aether-radius) 0 0;
+}
+
+body:not([ss])[ssdisplay] .wrapper#bg,
+body:not([ss])[ssdisplay] .aether-clip {
+    --ssbrin: ssbrin var(--transition) calc(var(--transition) * 2.2) forwards;
+    --ssbrout: ssbrout calc(var(--transition) * 2) calc(var(--displaytime) - calc(var(--transition) * 3.5)) forwards;
+    animation:
+        var(--ssbrin),
+        var(--ssbrout),
+        var(--aether-chassis-in),
+        var(--aether-chassis-out);
+}
+
+@keyframes ssbrout {
+    to { border-radius: var(--aether-radius); }
+}
+
+body[aether-achicon-alpha] #achicon { border: none !important; box-shadow: none !important; }
+
+
+body {
+    --glowcolor: var(--aether-accent) !important;
+}

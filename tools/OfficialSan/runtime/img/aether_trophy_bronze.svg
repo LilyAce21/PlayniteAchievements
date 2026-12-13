@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="brz_cup_l" x1="60" y1="56" x2="128" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCE0C5" />
+      <stop offset="50%" stop-color="#E39D64" />
+      <stop offset="100%" stop-color="#BA6B34" />
+    </linearGradient>
+    <linearGradient id="brz_cup_r" x1="128" y1="56" x2="196" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B86B35" />
+      <stop offset="55%" stop-color="#8A471D" />
+      <stop offset="100%" stop-color="#57290D" />
+    </linearGradient>
+    <linearGradient id="brz_rim" x1="58" y1="54" x2="198" y2="182" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF0DE" />
+      <stop offset="50%" stop-color="#D68C52" />
+      <stop offset="100%" stop-color="#7A3E18" />
+    </linearGradient>
+    <linearGradient id="brz_stem_l" x1="98" y1="168" x2="128" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B86933" />
+      <stop offset="100%" stop-color="#8C481E" />
+    </linearGradient>
+    <linearGradient id="brz_stem_r" x1="128" y1="168" x2="158" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#753915" />
+      <stop offset="100%" stop-color="#4A2109" />
+    </linearGradient>
+    <linearGradient id="brz_base" x1="62" y1="222" x2="194" y2="222" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#57280D" />
+      <stop offset="32%" stop-color="#964F22" />
+      <stop offset="50%" stop-color="#F0B17A" />
+      <stop offset="68%" stop-color="#8A451B" />
+      <stop offset="100%" stop-color="#471F08" />
+    </linearGradient>
+    <linearGradient id="brz_gem_l" x1="103" y1="90" x2="128" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF0C2" />
+      <stop offset="100%" stop-color="#F5A65B" />
+    </linearGradient>
+    <linearGradient id="brz_gem_r" x1="128" y1="90" x2="153" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E07524" />
+      <stop offset="100%" stop-color="#9E420D" />
+    </linearGradient>
+  </defs>
+
+  
+  <path d="M62 66 L30 76 L44 128 L76 142" stroke="#E8A46B" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M194 66 L226 76 L212 128 L180 142" stroke="#994D20" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" />
+
+  
+  <polygon points="104,164 152,164 162,208 94,208" fill="#E3A574" />
+  <polygon points="108,166 128,166 128,206 99,206" fill="url(#brz_stem_l)" />
+  <polygon points="128,166 148,166 157,206 128,206" fill="url(#brz_stem_r)" />
+
+  
+  <polygon points="76,204 180,204 200,238 56,238" fill="#EBC098" />
+  <polygon points="81,209 175,209 191,233 65,233" fill="url(#brz_base)" />
+  <rect x="88" y="213" width="80" height="5" rx="1" fill="#FDE6CE" fill-opacity="0.72" />
+
+  
+  <polygon points="56,54 200,54 182,146 128,182 74,146" fill="url(#brz_rim)" />
+
+  
+  <polygon points="62,58 128,58 128,176 79,143" fill="url(#brz_cup_l)" />
+  <polygon points="128,58 194,58 177,143 128,176" fill="url(#brz_cup_r)" />
+
+  
+  <polygon points="62,58 128,58 128,74 71,74" fill="#FFFFFF" fill-opacity="0.28" />
+  <polygon points="128,58 194,58 185,74 128,74" fill="#FFFFFF" fill-opacity="0.12" />
+
+  
+  <polygon points="128,76 164,112 128,148 92,112" fill="#E6A975" />
+  <polygon points="128,82 158,112 128,142 98,112" fill="#2E1608" />
+  <polygon points="128,88 128,136 104,112" fill="url(#brz_gem_l)" />
+  <polygon points="128,88 152,112 128,136" fill="url(#brz_gem_r)" />
+</svg>

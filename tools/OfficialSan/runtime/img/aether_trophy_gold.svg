@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="gld_cup_l" x1="60" y1="56" x2="128" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF9CC" />
+      <stop offset="48%" stop-color="#FFD43B" />
+      <stop offset="100%" stop-color="#E6A100" />
+    </linearGradient>
+    <linearGradient id="gld_cup_r" x1="128" y1="56" x2="196" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#DBA009" />
+      <stop offset="55%" stop-color="#A66700" />
+      <stop offset="100%" stop-color="#6B3C00" />
+    </linearGradient>
+    <linearGradient id="gld_rim" x1="58" y1="54" x2="198" y2="182" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFCE0" />
+      <stop offset="50%" stop-color="#F7C948" />
+      <stop offset="100%" stop-color="#995D00" />
+    </linearGradient>
+    <linearGradient id="gld_pane_l" x1="22" y1="68" x2="72" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF5B8" stop-opacity="0.58" />
+      <stop offset="100%" stop-color="#F5B700" stop-opacity="0.16" />
+    </linearGradient>
+    <linearGradient id="gld_pane_r" x1="234" y1="68" x2="184" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6A100" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#8A5200" stop-opacity="0.16" />
+    </linearGradient>
+    <linearGradient id="gld_stem_l" x1="98" y1="168" x2="128" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E3A30B" />
+      <stop offset="100%" stop-color="#A86900" />
+    </linearGradient>
+    <linearGradient id="gld_stem_r" x1="128" y1="168" x2="158" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#945800" />
+      <stop offset="100%" stop-color="#5C3200" />
+    </linearGradient>
+    <linearGradient id="gld_base" x1="62" y1="222" x2="194" y2="222" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5E3400" />
+      <stop offset="32%" stop-color="#B87600" />
+      <stop offset="50%" stop-color="#FFF3A3" />
+      <stop offset="68%" stop-color="#A86700" />
+      <stop offset="100%" stop-color="#4A2700" />
+    </linearGradient>
+    <linearGradient id="gld_gem_l" x1="103" y1="90" x2="128" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFF0" />
+      <stop offset="100%" stop-color="#FFE066" />
+    </linearGradient>
+    <linearGradient id="gld_gem_r" x1="128" y1="90" x2="153" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFAA00" />
+      <stop offset="100%" stop-color="#CC6600" />
+    </linearGradient>
+  </defs>
+
+  
+  <polygon points="128,16 147,33 128,48 109,33" fill="#FFF7C2" />
+  <polygon points="128,20 128,44 114,33" fill="#FFF5B3" />
+  <polygon points="128,20 142,33 128,44" fill="#E69D00" />
+
+  
+  <path d="M62 64 L22 66 L38 124 L76 142 Z" fill="url(#gld_pane_l)" stroke="#FFE047" stroke-width="11" stroke-linejoin="round" />
+  <path d="M194 64 L234 66 L218 124 L180 142 Z" fill="url(#gld_pane_r)" stroke="#D99400" stroke-width="11" stroke-linejoin="round" />
+
+  
+  <polygon points="104,164 152,164 162,208 94,208" fill="#FCE588" />
+  <polygon points="108,166 128,166 128,206 99,206" fill="url(#gld_stem_l)" />
+  <polygon points="128,166 148,166 157,206 128,206" fill="url(#gld_stem_r)" />
+
+  
+  <polygon points="76,204 180,204 200,238 56,238" fill="#FCE897" />
+  <polygon points="81,209 175,209 191,233 65,233" fill="url(#gld_base)" />
+  <rect x="88" y="213" width="80" height="5" rx="1" fill="#FFFBE0" fill-opacity="0.9" />
+
+  
+  <polygon points="56,54 200,54 182,146 128,182 74,146" fill="url(#gld_rim)" />
+
+  
+  <polygon points="62,58 128,58 128,176 79,143" fill="url(#gld_cup_l)" />
+  <polygon points="128,58 194,58 177,143 128,176" fill="url(#gld_cup_r)" />
+
+  
+  <polygon points="62,58 128,58 128,74 71,74" fill="#FFFFFF" fill-opacity="0.38" />
+  <polygon points="128,58 194,58 185,74 128,74" fill="#FFFFFF" fill-opacity="0.16" />
+  <rect x="64" y="57" width="128" height="2.5" fill="#FFFDF0" fill-opacity="0.8" />
+
+  
+  <polygon points="128,76 164,112 128,148 92,112" fill="#FCE588" />
+  <polygon points="128,82 158,112 128,142 98,112" fill="#2B1900" />
+  <polygon points="128,88 128,136 104,112" fill="url(#gld_gem_l)" />
+  <polygon points="128,88 152,112 128,136" fill="url(#gld_gem_r)" />
+</svg>

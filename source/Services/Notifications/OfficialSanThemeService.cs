@@ -68,6 +68,13 @@ namespace PlayniteAchievements.Services.Notifications
         private const string TrophySilver = "sanlogotrophy_silver.svg";
         private const string TrophyGold = "sanlogotrophy_gold.svg";
 
+        private static string[][] AetherTrophyTiers() => new[]
+        {
+            new[] { "img", "aether_trophy_bronze.svg" },
+            new[] { "img", "aether_trophy_silver.svg" },
+            new[] { "img", "aether_trophy_gold.svg" }
+        };
+
         private static string[][] TrophyTiers() => new[]
         {
             new[] { "img", TrophyBronze },
@@ -88,6 +95,7 @@ namespace PlayniteAchievements.Services.Notifications
             ["ps3"] = new PresetDefaults { Decoration = TrophyTiers(), Elems = new[] { "unlockmsg", "title" } },
             ["windows"] = new PresetDefaults { Logo = new[] { "img", "sanlogotrophy.svg" }, Elems = new[] { "unlockmsg", "title", "desc" } },
             ["gfwl"] = new PresetDefaults { Logo = new[] { "img", "sanlogotrophy_small.svg" }, Elems = new[] { "unlockmsg", "title" } },
+            ["aether"] = new PresetDefaults { Decoration = AetherTrophyTiers(), Elems = new[] { "unlockmsg", "title", "desc" } },
             ["os"] = new PresetDefaults { Logo = new[] { "img", "sanlogotrophy.svg" }, Elems = new[] { "unlockmsg", "title", "desc" } }
         };
 
@@ -104,6 +112,7 @@ namespace PlayniteAchievements.Services.Notifications
             ["ps3"] = new double[] { 300, 50 },
             ["windows"] = new double[] { 300, 80 },
             ["gfwl"] = new double[] { 300, 80 },
+            ["aether"] = new double[] { 476, 86 },
             ["os"] = new double[] { 360, 120 }
         };
 

@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="set_cup_l" x1="60" y1="56" x2="128" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCEBFF" />
+      <stop offset="48%" stop-color="#D582EB" />
+      <stop offset="100%" stop-color="#AB47C7" />
+    </linearGradient>
+    <linearGradient id="set_cup_r" x1="128" y1="56" x2="196" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#AE48C9" />
+      <stop offset="55%" stop-color="#7E2599" />
+      <stop offset="100%" stop-color="#4A115E" />
+    </linearGradient>
+    <linearGradient id="set_rim" x1="56" y1="54" x2="200" y2="182" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2FF" />
+      <stop offset="50%" stop-color="#D178E8" />
+      <stop offset="100%" stop-color="#74208F" />
+    </linearGradient>
+    <linearGradient id="set_pane_l" x1="18" y1="50" x2="72" y2="138" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5D0FE" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#B957CE" stop-opacity="0.18" />
+    </linearGradient>
+    <linearGradient id="set_pane_r" x1="238" y1="50" x2="184" y2="138" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C056D9" stop-opacity="0.52" />
+      <stop offset="100%" stop-color="#641B7A" stop-opacity="0.18" />
+    </linearGradient>
+    <linearGradient id="set_stem_l" x1="98" y1="168" x2="128" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BD5ED4" />
+      <stop offset="100%" stop-color="#872AA3" />
+    </linearGradient>
+    <linearGradient id="set_stem_r" x1="128" y1="168" x2="158" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#72208C" />
+      <stop offset="100%" stop-color="#3E0C4F" />
+    </linearGradient>
+    <linearGradient id="set_base" x1="62" y1="222" x2="194" y2="222" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3F0D52" />
+      <stop offset="32%" stop-color="#8A2CA6" />
+      <stop offset="50%" stop-color="#F3CEFC" />
+      <stop offset="68%" stop-color="#792294" />
+      <stop offset="100%" stop-color="#2D073B" />
+    </linearGradient>
+    <linearGradient id="set_gem_l" x1="103" y1="90" x2="128" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2FF" />
+      <stop offset="100%" stop-color="#E094F5" />
+    </linearGradient>
+    <linearGradient id="set_gem_r" x1="128" y1="90" x2="153" y2="136" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BA52D4" />
+      <stop offset="100%" stop-color="#701E8A" />
+    </linearGradient>
+    <linearGradient id="set_crown_l" x1="112" y1="10" x2="128" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2FF" />
+      <stop offset="100%" stop-color="#E091F5" />
+    </linearGradient>
+    <linearGradient id="set_crown_r" x1="128" y1="10" x2="144" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B952D1" />
+      <stop offset="100%" stop-color="#721F8C" />
+    </linearGradient>
+  </defs>
+
+  
+  <polygon points="128,8 148,31 128,49 108,31" fill="#F8DEFF" />
+  <polygon points="128,13 128,45 113,31" fill="url(#set_crown_l)" />
+  <polygon points="128,13 143,31 128,45" fill="url(#set_crown_r)" />
+
+  
+  <path d="M62 66 L20 50 L36 124 L76 142 Z" fill="url(#set_pane_l)" stroke="#D982ED" stroke-width="11" stroke-linejoin="round" />
+  <path d="M194 66 L236 50 L220 124 L180 142 Z" fill="url(#set_pane_r)" stroke="#9A36B5" stroke-width="11" stroke-linejoin="round" />
+
+  
+  <polygon points="104,164 152,164 162,208 94,208" fill="#EBBFF5" />
+  <polygon points="108,166 128,166 128,206 99,206" fill="url(#set_stem_l)" />
+  <polygon points="128,166 148,166 157,206 128,206" fill="url(#set_stem_r)" />
+
+  
+  <polygon points="76,204 180,204 200,238 56,238" fill="#F0C9FA" />
+  <polygon points="81,209 175,209 191,233 65,233" fill="url(#set_base)" />
+  <rect x="88" y="213" width="80" height="5" rx="1" fill="#FDF2FF" fill-opacity="0.9" />
+
+  
+  <polygon points="56,54 200,54 182,146 128,182 74,146" fill="url(#set_rim)" />
+
+  
+  <polygon points="62,58 128,58 128,176 79,143" fill="url(#set_cup_l)" />
+  <polygon points="128,58 194,58 177,143 128,176" fill="url(#set_cup_r)" />
+
+  
+  <polygon points="62,58 128,58 128,74 71,74" fill="#FFFFFF" fill-opacity="0.42" />
+  <polygon points="128,58 194,58 185,74 128,74" fill="#FFFFFF" fill-opacity="0.18" />
+  <rect x="64" y="57" width="128" height="2.5" fill="#FFF2FF" fill-opacity="0.85" />
+
+  
+  <polygon points="128,76 164,112 128,148 92,112" fill="#E3A3F5" />
+  <polygon points="128,82 158,112 128,142 98,112" fill="#24082E" />
+  <polygon points="128,88 128,136 104,112" fill="url(#set_gem_l)" />
+  <polygon points="128,88 152,112 128,136" fill="url(#set_gem_r)" />
+</svg>
