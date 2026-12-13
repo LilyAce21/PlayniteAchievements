@@ -1417,7 +1417,25 @@
             if (col) setVar("--achiconcolor", col);
           }),
         ];
-        return Promise.race([Promise.all(jobs), new Promise((resolve) => setTimeout(resolve, 300))]);
+        // The rarity colour is the trophy's colour, so it must not stand in for a missing ripple or
+        // orbit colour (the stylesheet falls back to it). Missing ones are shades of the art's own
+        // main colour instead.
+        const fillGaps = () => {
+          const root = document.documentElement.style;
+          const c1 = root.getPropertyValue("--ripplecolor1");
+          if (!c1) return;
+          if (!root.getPropertyValue("--ripplecolor2")) {
+            setVar("--ripplecolor2", "color-mix(in srgb, " + c1 + " 55%, #05070d)");
+          }
+          if (!root.getPropertyValue("--ripplecolor3")) {
+            setVar("--ripplecolor3", "color-mix(in srgb, " + c1 + " 75%, white)");
+          }
+          if (!root.getPropertyValue("--achiconcolor")) setVar("--achiconcolor", c1);
+        };
+        return Promise.race([
+          Promise.all(jobs).then(fillGaps, fillGaps),
+          new Promise((resolve) => setTimeout(() => { fillGaps(); resolve(); }, 300)),
+        ]);
       }
 
       function notifyReady() {
