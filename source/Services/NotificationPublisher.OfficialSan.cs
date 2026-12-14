@@ -1063,9 +1063,6 @@ namespace PlayniteAchievements.Services
                 : settings.OfficialSanXboxScoreFallback == OfficialSanScoreFallback.None ? "none" : "collection";
         }
 
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
-
         /// <summary>
         /// Whether the card gets the HDR correction: always, or when the display under the foreground
         /// window (the game being played) has HDR on.
