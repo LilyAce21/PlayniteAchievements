@@ -4319,6 +4319,22 @@
                                             <ComboBoxItem Content="Playnite background" Tag="{x:Static local:OfficialSanAetherBackground.Playnite}"/>
                                         </ComboBox>
                                     </DockPanel>
+                                    <TextBlock Text="HDR" FontWeight="SemiBold" Margin="0,10,0,6" Foreground="{DynamicResource TextBrush}"/>
+                                    <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                        <TextBlock Text="HDR correction:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                        <ComboBox SelectedValue="{Binding OfficialSanHdrMode, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="200"
+                                                  ToolTip="Windows draws SDR windows flat and washed out over an HDR display. Auto adds a contrast and saturation correction to the notification only while the game's display has HDR on. Always lets you preview it on an SDR display.">
+                                            <ComboBoxItem Content="Off" Tag="{x:Static local:OfficialSanHdrMode.Off}"/>
+                                            <ComboBoxItem Content="Auto (when HDR is on)" Tag="{x:Static local:OfficialSanHdrMode.Auto}"/>
+                                            <ComboBoxItem Content="Always" Tag="{x:Static local:OfficialSanHdrMode.Always}"/>
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,8" LastChildFill="False">
+                                        <TextBlock Text="HDR correction strength:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                        <Slider Minimum="0" Maximum="100" Width="200" TickFrequency="10" IsSnapToTickEnabled="True"
+                                                Value="{Binding OfficialSanHdrStrength, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <TextBlock Text="{Binding OfficialSanHdrStrength}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                    </DockPanel>
                                     <CheckBox Content="Use my custom rarity / trophy / capstone Platinum icons (Display settings)"
                                               IsChecked="{Binding OfficialSanUseCustomRarityIcons, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
                                     <CheckBox Content="Show the theme's hidden-achievement icon for hidden achievements"

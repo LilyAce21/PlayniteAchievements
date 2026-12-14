@@ -846,6 +846,34 @@ namespace PlayniteAchievements.Services
                 : double.NaN;
         }
 
+        /// <summary>
+        /// Whether the card gets the HDR correction: always, or when the display under the foreground
+        /// window (the game being played) has HDR on.
+        /// </summary>
+        private bool ShouldApplyHdrCorrection(LocalSettings settings)
+        {
+            try
+            {
+                if (settings.OfficialSanHdrMode == OfficialSanHdrMode.Always)
+                {
+                    return true;
+                }
+
+                if (settings.OfficialSanHdrMode == OfficialSanHdrMode.Off)
+                {
+                    return false;
+                }
+
+                var hdr = PlayniteAchievements.Services.Capture.HdrDisplayDetector.IsHdrActive(GetForegroundWindow());
+                ForkLog.Wrap(_logger)?.Debug("[OfficialSan] HDR display under the foreground window: " + hdr);
+                return hdr;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         /// <summary>The Aether preset (the TBHB SAN 2.0 theme).</summary>
         private static bool IsAetherTheme(OfficialSanTheme theme)
         {
@@ -1529,6 +1557,12 @@ namespace PlayniteAchievements.Services
                             ["isSet"] = false
                         }
                         : JValue.CreateNull(),
+                    // HDR correction for the card (SDR windows look washed out on an HDR display).
+                    ["paHdr"] = new JObject
+                    {
+                        ["on"] = ShouldApplyHdrCorrection(settings),
+                        ["strength"] = settings.OfficialSanHdrStrength
+                    },
                     // The host page reports its card's rect to the live blur backdrop, a window under this
                     // one, while the live blur is on.
                     ["paBlur"] = new JObject
