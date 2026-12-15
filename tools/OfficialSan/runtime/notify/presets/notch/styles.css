@@ -1,0 +1,254 @@
+@font-face {
+    font-family: "Source Sans Pro Light";
+    src: url("../../../fonts/SourceSansPro-Light.ttf");
+}
+
+@font-face {
+    font-family: "Source Sans Pro ExtraLight";
+    src: url("../../../fonts/SourceSansPro-ExtraLight.ttf");
+}
+
+body {
+    --placement: center end;
+    place-content: var(--placement);
+}
+
+body[topleft],
+body[bottomleft] {
+    --placement: center start;
+}
+
+body[topcenter] {
+    --placement: start center;
+}
+
+body[bottomcenter] {
+    --placement: end center;
+}
+
+.wrapper#outerwrapper {
+    border-radius: 0;
+}
+
+.wrapper#achcont {
+    --translate: var(--notifywidth) 0;
+    --br: var(--roundness) 0 0 var(--roundness);
+    --height: var(--notifyheight);
+    --margin: calc(10px * var(--scale)) calc(var(--notifywidth) / 8);
+    --achcontopacity: var(--opacity);
+    --achiconstart: 3;
+    --logostart: 1;
+    --notch-side-slot: calc(56px * var(--scale));
+    --notch-media-size: calc(var(--notifyheight) - (6px * var(--scale)));
+    grid-template-columns: var(--notch-side-slot) 1fr var(--notch-side-slot);
+    width: var(--notifywidth);
+    height: var(--height);
+    border-radius: var(--br);
+    animation:
+        slidein var(--transition) forwards,
+        slideout var(--transition) calc(var(--displaytime) - var(--transition)) forwards;
+}
+
+body[ss] .wrapper#achcont {
+    --translate: 0 0 !important;
+}
+
+@keyframes slidein {
+    from { translate: var(--translate); }
+    to {
+        opacity: var(--achcontopacity);
+        translate: 0;
+    }
+}
+
+@keyframes slideout {
+    from { translate: 0; }
+    to {
+        opacity: 0;
+        translate: var(--translate);
+    }
+}
+
+body[bgonly] .wrapper#achcont {
+    --achcontopacity: 1;
+}
+
+body[bgonly] .wrapper#bg {
+    opacity: var(--opacity);
+}
+
+.wrapper#bg {
+    width: var(--notifywidth);
+    height: var(--height);
+    border-radius: var(--br) !important;
+}
+
+.wrapper#bg,
+.wrapper#achcontent {
+    width: 100%;
+}
+
+body[topleft] .wrapper#achcont,
+body[bottomleft] .wrapper#achcont {
+    --translate: calc(var(--notifywidth) * -1) 0;
+    --br: 0 var(--roundness) var(--roundness) 0;
+    --margin: calc(var(--notifywidth) / 8) calc(10px * var(--scale));
+    --achiconstart: 1;
+    --logostart: 3;
+}
+
+body[topcenter] .wrapper#achcont {
+    --translate: 0 calc(var(--notifyheight) * -1);
+    --br: 0 0 var(--roundness) var(--roundness);
+    --margin: calc(10px * var(--scale));
+    --achiconstart: 1;
+    --logostart: 3;
+}
+
+body[bottomcenter] .wrapper#achcont {
+    --translate: 0 var(--notifywidth);
+    --br: var(--roundness) var(--roundness) 0 0;
+    --margin: calc(10px * var(--scale));
+    --achiconstart: 1;
+    --logostart: 3;
+}
+
+.wrapper#achiconwrapper {
+    scale: 1;
+    width: var(--notch-media-size);
+    height: var(--notch-media-size);
+    margin-inline: 0;
+    place-self: center;
+    grid-column-start: var(--achiconstart);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    border-radius: 50%;
+    overflow: hidden;
+}
+
+.wrapper#achiconwrapper img {
+    scale: var(--iconzoom, 1);
+}
+
+@keyframes fadein {
+    to { opacity: 1; }
+}
+
+.wrapper#achcontent {
+    column-gap: 0;
+    padding-inline: calc(4px * var(--scale));
+}
+
+.wrapper#achcontent::before {
+    display: none !important;
+    content: none;
+}
+
+.wrapper#logo {
+    display: grid;
+    place-items: center;
+    grid-column-start: var(--logostart);
+    margin-inline: 0;
+    width: var(--notch-media-size);
+    height: var(--notch-media-size);
+    place-self: center;
+    isolation: isolate;
+    border-radius: 50%;
+    overflow: hidden;
+    background: transparent;
+    border: none;
+    box-sizing: border-box;
+}
+
+.wrapper#logo::before {
+    content: "";
+    width: var(--notch-logo-w, 72%);
+    height: var(--notch-logo-h, 72%);
+    background: var(--gamelogo) center / contain no-repeat;
+    transform: scale(var(--logoscale));
+}
+
+@keyframes expandcircle {
+    1% { opacity: 1; }
+    to { opacity: 0; }
+}
+
+.wrapper#logo::before,
+.wrapper#logo::after {
+    grid-column-start: 1;
+    grid-row-start: 1;
+    place-self: center;
+}
+
+body[alldetails] .wrapper#achcontent::before {
+    scale: 1.35;
+}
+
+.wrapper#achcontent > span {
+    display: block !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    max-width: 100%;
+    line-height: calc(1.12rem * var(--fontsize));
+    grid-column: 1 / -1 !important;
+    text-align: center;
+}
+
+body[alldetails] .wrapper#achcontent > span {
+    font-size: calc(0.85rem * var(--fontsize));
+    -webkit-line-clamp: 1;
+}
+
+body[alldetails] .wrapper#achcontent > span:not(#title),
+body .wrapper#achcontent > span:not(#title) {
+    grid-column: 1 / span 2;
+}
+
+body:not([alldetails]) #desc {
+    display: none;
+}
+
+#unlockmsg {
+    font-family: "customfont", "Titillium Web", "Roboto";
+    font-weight: 700;
+    font-size: calc(0.84rem * var(--fontsize));
+    opacity: 1;
+    place-self: center;
+}
+
+#title,
+#desc {
+    font-family: "customfont", "Titillium Web Regular", "Roboto";
+    font-weight: 400;
+    font-size: calc(0.7rem * var(--fontsize));
+    opacity: 0.78 !important;
+    place-self: center;
+}
+
+/* [USER_MOD:NOTCH_DESC_CLAMP2] */
+html body .wrapper#achcontent#achcontent > span#title#title {
+    display: -webkit-box !important;
+    -webkit-box-orient: vertical !important;
+    -webkit-line-clamp: 2 !important;
+    white-space: normal !important;
+    text-wrap: wrap !important;
+    overflow: hidden !important;
+    text-overflow: clip !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+    max-width: 100%;
+}
+html body .wrapper#achcontent#achcontent > span#title#title .scroller {
+    display: inline !important;
+    white-space: normal !important;
+    text-wrap: wrap !important;
+    animation: none !important;
+    translate: none !important;
+}
+/* [USER_MOD:NOTCH_DESC_TUNE] */
+html body .wrapper#achcontent#achcontent > span#desc#desc {
+    opacity: 0.85 !important;
+    font-weight: 300 !important;
+}

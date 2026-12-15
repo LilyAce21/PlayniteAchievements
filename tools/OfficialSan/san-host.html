@@ -220,8 +220,10 @@
     
       /* Xbox presets: laurels and the rarity pill hang below the card, so the card must not clip them.
          The background keeps its own rounded clipping. */
-      body[san-preset="xboxone"] .wrapper#achcont { overflow: visible; }
-      body[san-preset="xboxone"] .wrapper#achcontent { overflow: hidden; }
+      body[san-preset="xboxone"] .wrapper#achcont,
+      body[san-preset="tbhb-xboxone"] .wrapper#achcont { overflow: visible; }
+      body[san-preset="xboxone"] .wrapper#achcontent,
+      body[san-preset="tbhb-xboxone"] .wrapper#achcontent { overflow: hidden; }
 
       /* Rarity pill (same look as the Achievements app's own notification badge). */
       #pa-rarity-pill {
@@ -275,6 +277,11 @@
       function cssUrl(value) {
         const url = fileUrl(value);
         return url ? `url("${url.replace(/"/g, '\\"')}")` : "none";
+      }
+
+      // The "tbhb-" variants of Default, Epic, PS5 and Xbox are built on those presets and get the same handling.
+      function basePreset(customisation) {
+        return String((customisation && customisation.preset) || "").replace(/^tbhb-/, "");
       }
 
       function setVar(name, value) {
@@ -552,9 +559,7 @@
         if (payload?.isPsnPlatinum === true) body.setAttribute("rare", "");
         if (payload?.isPlatinum) body.setAttribute("plat", "");
         if (customisation.preset === "aether") {
-          // Aether is the capstone look in this fork: the PSN-style Platinum takes the plat layout
-          // (achievement icon hidden behind the trophy). A Steam-style achievement set
-          // (payload.paAether.isSet) takes the set look.
+          // A Steam-style achievement set (payload.paAether.isSet) takes the set look.
           // A capstone keeps the achievement icon: the Platinum trophy plays once, freezes, then hands over to
           // the icon like every other tier (the stylesheet times it under body[capstone]).
           if (payload?.isPsnPlatinum === true) body.setAttribute("capstone", "");
@@ -603,7 +608,7 @@
         };
         const filter = elems.filter((elem) => elem !== null);
 
-        const offset = ["steamdeck", "epicgames", "ps5"].includes(customisation.preset) &&
+        const offset = ["steamdeck", "epicgames", "ps5"].includes(basePreset(customisation)) &&
           filter.length < 3
           ? 1
           : 0;
@@ -793,10 +798,10 @@
         setVar("--decoration", cssUrl(decoration));
         const decorationPosition = getSanDecorationPosition(payload, customisation);
         const hasDecorationPosition = decorationPosition > 0;
-        const shouldShowDecoration = decoration && (hasDecorationPosition || customisation.preset === "epicgames");
+        const shouldShowDecoration = decoration && (hasDecorationPosition || basePreset(customisation) === "epicgames");
         setVar("--decorationdisplaytype", shouldShowDecoration ? "block" : "none");
         document.body.toggleAttribute("nodecoration", !shouldShowDecoration);
-        if (customisation.preset === "aether") applyAetherVariables(payload, customisation, percent);
+        if (isTbhbPreset(customisation)) applyTbhbVariables(payload, customisation, percent);
         setVar("--hiddenicon", cssUrl(customisation.hiddenicon));
         setVar("--primarycolor", customisation.primarycolor || "#203e7a");
         setVar("--secondarycolor", customisation.secondarycolor || "#0c2a66");
@@ -962,7 +967,7 @@
           // Xbox presets: a theme that sets a custom image icon (the Xbox animation) keeps it in
           // the icon slot. The real achievement icon moves to a circle on the far right.
           const useThemeIcon =
-            customisation.preset === "xboxone" &&
+            basePreset(customisation) === "xboxone" &&
             customisation.usecustomimgicon === true &&
             !!customisation.customimgicon &&
             !isScreenshotSanMode(payload, customisation);
@@ -1192,22 +1197,55 @@
       // the one Playnite Achievements already resolved for the unlock (native PlayStation grade,
       // Exophase or estimated), the title icon is the Playnite game icon, and the colours are read
       // from the card's own background art.
-      function applyAetherVariables(payload, customisation, percent) {
-        const ae = payload?.paAether || {};
+      // The community presets (Aether, Notch, Prism and the TBHB builds of Default, Epic, PS5 and Xbox) were
+      // written against a core that computes a few variables from Steam. Here they come from Playnite
+      // Achievements: the game logo is the Playnite game icon, the trophy is PA's, the rarity colours follow
+      // the unlock's tier.
+      function isTbhbPreset(customisation) {
+        const p = String((customisation && customisation.preset) || "");
+        return p === "aether" || p === "notch" || p === "prism" || p.startsWith("tbhb-");
+      }
+
+      function applyTbhbVariables(payload, customisation, percent) {
+        const ae = payload?.paTbhb || payload?.paAether || {};
+        const body = document.body;
+        const base = basePreset(customisation);
         const grade = String(ae.grade || "").toLowerCase();
         const key = grade === "bronze" || grade === "silver" || grade === "gold"
           ? grade
           : percent.tier === "bronze" ? "bronze" : percent.tier === "silver" ? "silver" : "gold";
         const rc = {
-          bronze: ["#cd7f32", "#a05526"],
-          silver: ["#e0e0e0", "#9e9e9e"],
-          gold: ["#ffd700", "#d4af37"],
+          bronze: ["#cd7f32", "#a05526", "#6e3914"],
+          silver: ["#e0e0e0", "#9e9e9e", "#616161"],
+          gold: ["#ffd700", "#d4af37", "#996515"],
         }[key];
         setVar("--raritycolor1", rc[0]);
         setVar("--raritycolor2", rc[1]);
+        setVar("--raritycolor3", rc[2]);
         if (ae.trophyPath) setVar("--decoration", cssUrl(ae.trophyPath));
         setVar("--gamelogo", ae.logoPath ? cssUrl(ae.logoPath) : "none");
-        document.body.toggleAttribute("nogamelogo", !ae.logoPath);
+        body.toggleAttribute("nogamelogo", !ae.logoPath);
+
+        const tier = body.hasAttribute("plat") ? "plat" : key;
+        body.setAttribute("tier", tier);
+        if (customisation.glow) body.setAttribute("glow", "");
+        if (customisation.glowrarity) body.setAttribute("glowrarity", "");
+        if (customisation.glow && customisation.glowanim && customisation.glowanim !== "off") {
+          body.setAttribute("glowanim", customisation.glowanim);
+        }
+
+        const pctTier = percent.tier === "bronze" ? "bronze" : percent.tier === "silver" ? "silver" : "gold";
+        if (base === "epicgames") {
+          const epic = body.hasAttribute("set") ? "#b952d1"
+            : body.hasAttribute("plat") ? "#5855ff"
+            : pctTier === "bronze" ? "#CA512B" : pctTier === "silver" ? "#AFB4BD" : "#FFE83C";
+          setVar("--epictrophycolor", epic);
+        } else if (base === "default") {
+          setVar("--badgecolor", pctTier === "gold" ? "#b4904a" : pctTier === "silver" ? "#828282" : "#a05526");
+          setVar("--badgefontcolor", pctTier === "silver" ? "#000000" : "#ffffff");
+          const badge = document.getElementById("badge");
+          if (badge && !badge.hasAttribute("rarity")) badge.setAttribute("rarity", pctTier);
+        }
       }
 
       function paAetherLoadImage(url) {
@@ -1399,6 +1437,77 @@
         }
       }
 
+      // Notch sizes the game logo to its trimmed artwork; the other presets just use it as is.
+      function paTbhbLogo(payload, customisation) {
+        const logo = (payload.paTbhb || payload.paAether || {}).logoPath;
+        if (!logo) return Promise.resolve();
+        return paAetherLoadImage(fileUrl(logo)).then((img) => {
+          if (!img || !img.naturalWidth) return;
+          try {
+            const nw = img.naturalWidth, nh = img.naturalHeight;
+            const s = Math.min(1, 640 / Math.max(nw, nh));
+            const w = Math.max(1, Math.round(nw * s)), h = Math.max(1, Math.round(nh * s));
+            const lc = document.createElement("canvas");
+            lc.width = w; lc.height = h;
+            const ctx = lc.getContext("2d", { willReadFrequently: true });
+            ctx.drawImage(img, 0, 0, w, h);
+            const data = ctx.getImageData(0, 0, w, h).data;
+            let minX = w, minY = h, maxX = -1, maxY = -1;
+            for (let y = 0; y < h; y++) {
+              for (let x = 0; x < w; x++) {
+                if (data[(y * w + x) * 4 + 3] > 12) {
+                  if (x < minX) minX = x; if (x > maxX) maxX = x;
+                  if (y < minY) minY = y; if (y > maxY) maxY = y;
+                }
+              }
+            }
+            const fit = (fw, fh) => {
+              if (!fw || !fh) return;
+              const r = fw / fh;
+              const wPct = Math.min(96, 96 / Math.sqrt(1 + 1 / (r * r)));
+              const hPct = Math.min(96, wPct / r);
+              setVar("--notch-logo-w", wPct.toFixed(1) + "%");
+              setVar("--notch-logo-h", hPct.toFixed(1) + "%");
+            };
+            fit(nw, nh);
+            if (maxX > minX && maxY > minY) {
+              minX = Math.max(0, minX - 2); minY = Math.max(0, minY - 2);
+              maxX = Math.min(w - 1, maxX + 2); maxY = Math.min(h - 1, maxY + 2);
+              const cw = maxX - minX + 1, ch = maxY - minY + 1;
+              if (cw > 4 && ch > 4) fit(cw, ch);
+              if (cw > 4 && ch > 4 && (cw < w * 0.94 || ch < h * 0.94)) {
+                const out = document.createElement("canvas");
+                out.width = cw; out.height = ch;
+                out.getContext("2d").drawImage(lc, minX, minY, cw, ch, 0, 0, cw, ch);
+                setVar("--gamelogo", "url('" + out.toDataURL("image/png") + "')");
+              }
+            }
+          } catch (e) {}
+        });
+      }
+
+      // A transparent achievement icon needs different CSS (round vs square clipping), so the page flags it.
+      function paTbhbIconAlpha(payload) {
+        if (!payload.iconPath) return Promise.resolve();
+        return paAetherLoadImage(fileUrl(payload.iconPath)).then((img) => {
+          if (!img || !img.naturalWidth) return;
+          try {
+            const c = document.createElement("canvas");
+            c.width = img.naturalWidth; c.height = img.naturalHeight;
+            const ctx = c.getContext("2d");
+            ctx.drawImage(img, 0, 0);
+            const d = ctx.getImageData(0, 0, c.width, c.height).data;
+            for (let i = 3; i < d.length; i += 4) {
+              if (d[i] < 245) {
+                ["xqjan", "prism", "xboxone", "epicgames", "default", "aether", "notch", "ps5"]
+                  .forEach((p) => document.body.setAttribute(p + "-achicon-alpha", ""));
+                return;
+              }
+            }
+          } catch (e) {}
+        });
+      }
+
       // Runs before the card is shown (capped) so the colours are in place for the entrance.
       function paAetherColors(payload) {
         const ae = payload && payload.paAether;
@@ -1440,6 +1549,22 @@
         return Promise.race([
           Promise.all(jobs).then(fillGaps, fillGaps),
           new Promise((resolve) => setTimeout(() => { fillGaps(); resolve(); }, 300)),
+        ]);
+      }
+
+      function paTbhbAsync(payload) {
+        const customisation = (payload.sanTheme && payload.sanTheme.customisation) || {};
+        const jobs = [paTbhbLogo(payload, customisation), paTbhbIconAlpha(payload)];
+        if (payload.paAether) jobs.push(paAetherColors(payload));
+        const finish = () => {
+          // Epic's glow is its trophy colour, unless the theme's glow follows rarity.
+          if (basePreset(customisation) === "epicgames" && !customisation.glowrarity) {
+            setVar("--glowcolor", "var(--epictrophycolor)");
+          }
+        };
+        return Promise.race([
+          Promise.all(jobs).then(finish, finish),
+          new Promise((resolve) => setTimeout(() => { finish(); resolve(); }, 350)),
         ]);
       }
 
@@ -1754,7 +1879,7 @@
         customisation.preset = String(customisation.preset || theme.preset || "default").toLowerCase();
         // Mythic Xbox themes enlarge the animated emblem, which then completely covers the laurel
         // behind it. The Achievements app draws that laurel in front of the emblem, so do the same.
-        if (customisation.preset === "xboxone" && customisation.showiconborder &&
+        if (basePreset(customisation) === "xboxone" && customisation.showiconborder &&
             /mythic/i.test(`${theme.label || ""} ${String(theme.cacheDir || "").split(/[\\/]/).pop()}`)) {
           customisation.iconborderpos = "front";
         }
@@ -1797,7 +1922,7 @@
           try { paApplyStyle(payload); } catch (e) {}
           try { paSetupBackdropReporter(payload); } catch (e) {}
           try { paApplyHdr(payload); } catch (e) {}
-          window.__paPreload = [payload.headerPath, payload.gameIconPath, payload.iconPath, payload.paAether && payload.paAether.trophyPath, payload.paAether && payload.paAether.logoPath]
+          window.__paPreload = [payload.headerPath, payload.gameIconPath, payload.iconPath, (payload.paTbhb || payload.paAether || {}).trophyPath, (payload.paTbhb || payload.paAether || {}).logoPath]
             .filter(Boolean).map((p) => fileUrl(p));
           const xb = payload.paXbox;
           const finish = () => {
@@ -1816,8 +1941,9 @@
             } catch (e) {}
             try { paStyleRightCircle(payload); } catch (e) {}
             try { paFitXbox(payload); } catch (e) {}
-            if (payload.paAether) paAetherColors(payload).then(notifyReady, notifyReady);
-            else notifyReady();
+            if (isTbhbPreset((payload.sanTheme && payload.sanTheme.customisation) || {})) {
+              paTbhbAsync(payload).then(notifyReady, notifyReady);
+            } else notifyReady();
           };
           // text widths depend on the theme font, so wait for it (briefly) before measuring
           const fontsLoaded = () => {

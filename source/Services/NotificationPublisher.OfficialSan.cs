@@ -575,11 +575,20 @@ namespace PlayniteAchievements.Services
         }
 
         /// <summary>The SAN presets that show Bronze / Silver / Gold trophies (the PlayStation ones).</summary>
+        /// <summary>
+        /// The preset a "tbhb-" variant is built on. The TBHB versions of Default, Epic, PS5 and Xbox ship as
+        /// separate presets so the originals keep working, and get the same handling as the originals.
+        /// </summary>
+        internal static string BasePresetKey(string preset)
+        {
+            var key = (preset ?? string.Empty).Trim().ToLowerInvariant();
+            return key.StartsWith("tbhb-", StringComparison.Ordinal) ? key.Substring(5) : key;
+        }
+
         private static bool IsPlayStationPreset(string preset)
         {
-            return string.Equals(preset, "ps5", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(preset, "ps4", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(preset, "ps3", StringComparison.OrdinalIgnoreCase);
+            var key = BasePresetKey(preset);
+            return key == "ps5" || key == "ps4" || key == "ps3";
         }
 
         private static string ToSanTier(RarityTier tier, bool capstone, double percent = double.NaN)
@@ -941,6 +950,17 @@ namespace PlayniteAchievements.Services
             }
         }
 
+        /// <summary>
+        /// The community presets that were written against the TBHB core (Aether, Notch, Prism and the "tbhb-"
+        /// builds of Default, Epic, PS5 and Xbox). They get PA's trophy, the Playnite game icon as the game
+        /// logo, and the background-art option.
+        /// </summary>
+        private static bool IsTbhbStyleTheme(OfficialSanTheme theme)
+        {
+            var key = (theme?.Preset ?? string.Empty).Trim().ToLowerInvariant();
+            return key == "aether" || key == "notch" || key == "prism" || key.StartsWith("tbhb-", StringComparison.Ordinal);
+        }
+
         /// <summary>The Aether preset (the TBHB SAN 2.0 theme).</summary>
         private static bool IsAetherTheme(OfficialSanTheme theme)
         {
@@ -1034,7 +1054,7 @@ namespace PlayniteAchievements.Services
         /// <summary>The XB Modern preset with an animated emblem set as the theme's logo.</summary>
         private static bool IsXboxEmblemTheme(OfficialSanTheme theme)
         {
-            if (theme == null || !string.Equals(theme.Preset, "xboxone", StringComparison.OrdinalIgnoreCase))
+            if (theme == null || BasePresetKey(theme.Preset) != "xboxone")
             {
                 return false;
             }
@@ -1418,7 +1438,8 @@ namespace PlayniteAchievements.Services
                 var gameIcon = ResolveGameImagePath(context?.GameIconPath ?? game?.Icon);
                 var header = DownscaleForNotification(ResolveGameImagePath(context?.GameCoverPath ?? game?.BackgroundImage ?? game?.CoverImage));
                 var aether = IsAetherTheme(theme);
-                if (aether)
+                var tbhbStyle = IsTbhbStyleTheme(theme);
+                if (tbhbStyle)
                 {
                     header = ResolveAetherHeader(settings, game, header);
                 }
@@ -1497,9 +1518,9 @@ namespace PlayniteAchievements.Services
                 var aetherTrophyPath = string.Empty;
                 var aetherGrade = string.Empty;
                 // A theme with "aetherlook": "plat" (the Ultra Rare variant) keeps its own platinum trophy art.
-                var aetherKeepsOwnTrophy = aether &&
+                var aetherKeepsOwnTrophy = tbhbStyle &&
                     string.Equals(theme.Customisation?["aetherlook"]?.ToString(), "plat", StringComparison.OrdinalIgnoreCase);
-                if (aether && settings.OfficialSanAetherPaTrophy && !aetherKeepsOwnTrophy)
+                if (tbhbStyle && settings.OfficialSanAetherPaTrophy && !aetherKeepsOwnTrophy)
                 {
                     aetherGrade = trophy;
                     if (settings.OfficialSanAetherTrophyStyle == OfficialSanXboxTrophyStyle.PlayStation && !completion && !capstone)
@@ -1585,6 +1606,16 @@ namespace PlayniteAchievements.Services
                 }
 
                 var pillTier = ToSanTier(tier, false, hasPercent ? percent : double.NaN);
+                // Data for the community presets: PA's trophy, the Playnite game icon as the game logo and the grade
+                // that colours the tip. The host takes the remaining colours from the background art itself.
+                var tbhbData = new JObject
+                {
+                    ["trophyPath"] = aetherTrophyPath,
+                    ["grade"] = aetherGrade,
+                    ["logoPath"] = gameIcon ?? string.Empty,
+                    // A Steam achievement set completion. Not detected yet, so it stays off.
+                    ["isSet"] = false
+                };
                 var payload = new JObject
                 {
                     ["paPill"] = new JObject
@@ -1616,16 +1647,8 @@ namespace PlayniteAchievements.Services
                     },
                     // Aether theme data: PA's trophy, the Playnite game icon as the title icon, the grade that
                     // colours the tip. The host takes the colours from the background art itself.
-                    ["paAether"] = aether
-                        ? (JToken)new JObject
-                        {
-                            ["trophyPath"] = aetherTrophyPath,
-                            ["grade"] = aetherGrade,
-                            ["logoPath"] = gameIcon ?? string.Empty,
-                            // A Steam achievement set completion. Not detected yet, so it stays off.
-                            ["isSet"] = false
-                        }
-                        : JValue.CreateNull(),
+                    ["paAether"] = aether ? (JToken)tbhbData.DeepClone() : JValue.CreateNull(),
+                    ["paTbhb"] = tbhbStyle ? (JToken)tbhbData : JValue.CreateNull(),
                     // Glow colour for themes whose glow follows rarity: the rarity badge colours, never the trophy grade.
                     ["paGlow"] = new JObject { ["color"] = ResolveRarityGlowColor(settings, tier, completion, capstone) },
                     // HDR correction for the card (SDR windows look washed out on an HDR display).

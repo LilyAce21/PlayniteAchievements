@@ -11,5 +11,11 @@
     "windows": "Square",
     "gfwl": "Aero",
     "aether": "Aether",
+    "notch": "Notch",
+    "prism": "Prism",
+    "tbhb-default": "Default (TBHB)",
+    "tbhb-epicgames": "Epic (TBHB)",
+    "tbhb-ps5": "PS5 (TBHB)",
+    "tbhb-xboxone": "Xbox (TBHB)",
     "os": "Native OS"
 }
