@@ -2716,6 +2716,27 @@
                                                Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <Border Style="{StaticResource SettingGroupCardStyle}" Margin="0,0,0,10">
                                         <StackPanel>
+                                            <TextBlock Text="Saved setups" Style="{StaticResource SubSectionHeaderStyle}" Margin="0,0,0,8"/>
+                                            <TextBlock Text="Save everything on this page (the theme and sound of every tier, trophy mode and the Xbox / Aether / HDR options) under a name, and come back to it whenever you change themes. Quick start fills the tiers from one of the themes that come with the addon."
+                                                       Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                                                <Button Content="Quick start..." Click="SanQuickStart_Click" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="12,3"
+                                                        ToolTip="Fill the tiers from a bundled theme family (Main, Rare and Platinum variants). Your sounds and other options stay as they are."/>
+                                                <ComboBox x:Name="SanPresetCombo" Loaded="SanPresetCombo_Loaded" MinWidth="220"/>
+                                            </DockPanel>
+                                            <WrapPanel>
+                                                <Button Content="Load" Click="SanPresetApply_Click" Margin="0,0,6,4" Padding="12,3" ToolTip="Replace the current setup with the selected saved one"/>
+                                                <Button Content="Save as..." Click="SanPresetSave_Click" Margin="0,0,6,4" Padding="12,3" ToolTip="Save the current setup under a name"/>
+                                                <Button Content="Update" Click="SanPresetUpdate_Click" Margin="0,0,6,4" Padding="12,3" ToolTip="Overwrite the selected saved setup with the current one"/>
+                                                <Button Content="Rename..." Click="SanPresetRename_Click" Margin="0,0,6,4" Padding="12,3"/>
+                                                <Button Content="Delete" Click="SanPresetDelete_Click" Margin="0,0,6,4" Padding="12,3"/>
+                                                <Button Content="Export..." Click="SanPresetExport_Click" Margin="0,0,6,4" Padding="12,3" ToolTip="Save the setup to a file you can share"/>
+                                                <Button Content="Import..." Click="SanPresetImport_Click" Margin="0,0,6,4" Padding="12,3"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource SettingGroupCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
                                             <TextBlock Text="Notification tiers" Style="{StaticResource SubSectionHeaderStyle}" Margin="0,0,0,8"/>
                                             <CheckBox Content="Trophy mode: tiers follow trophy grades"
                                                       IsChecked="{Binding OfficialSanTrophyMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -2737,6 +2758,7 @@
                                         <DockPanel LastChildFill="True">
                                             <Button Content="Clear" Tag="Default.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <Button Content="Browse..." Tag="Default.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Library" Tag="Default.Primary" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Default.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Default.Primary.ThemePath}"/>
                                         </DockPanel>
                                         <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -2898,6 +2920,7 @@
                                         <DockPanel LastChildFill="True">
                                             <Button Content="Clear" Tag="Bronze.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <Button Content="Browse..." Tag="Bronze.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Library" Tag="Bronze.Primary" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Bronze.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Bronze.Primary.ThemePath}"/>
                                         </DockPanel>
                                         <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -3057,6 +3080,7 @@
                                             <DockPanel LastChildFill="True">
                                                 <Button Content="Clear" Tag="Bronze.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <Button Content="Browse..." Tag="Bronze.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Library" Tag="Bronze.Alt" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Bronze.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Bronze.Alt.ThemePath}"/>
                                             </DockPanel>
                                             <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -3123,6 +3147,7 @@
                                         <DockPanel LastChildFill="True">
                                             <Button Content="Clear" Tag="Silver.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <Button Content="Browse..." Tag="Silver.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Library" Tag="Silver.Primary" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Silver.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Silver.Primary.ThemePath}"/>
                                         </DockPanel>
                                         <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -3282,6 +3307,7 @@
                                             <DockPanel LastChildFill="True">
                                                 <Button Content="Clear" Tag="Silver.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <Button Content="Browse..." Tag="Silver.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Library" Tag="Silver.Alt" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Silver.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Silver.Alt.ThemePath}"/>
                                             </DockPanel>
                                             <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -3348,6 +3374,7 @@
                                         <DockPanel LastChildFill="True">
                                             <Button Content="Clear" Tag="Gold.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <Button Content="Browse..." Tag="Gold.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Library" Tag="Gold.Primary" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Gold.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Gold.Primary.ThemePath}"/>
                                         </DockPanel>
                                         <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -3507,6 +3534,7 @@
                                             <DockPanel LastChildFill="True">
                                                 <Button Content="Clear" Tag="Gold.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <Button Content="Browse..." Tag="Gold.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Library" Tag="Gold.Alt" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Gold.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Gold.Alt.ThemePath}"/>
                                             </DockPanel>
                                             <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -3573,6 +3601,7 @@
                                         <DockPanel LastChildFill="True">
                                             <Button Content="Clear" Tag="Common.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <Button Content="Browse..." Tag="Common.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Library" Tag="Common.Primary" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Common.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Common.Primary.ThemePath}"/>
                                         </DockPanel>
                                         <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -3732,6 +3761,7 @@
                                             <DockPanel LastChildFill="True">
                                                 <Button Content="Clear" Tag="Common.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <Button Content="Browse..." Tag="Common.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Library" Tag="Common.Alt" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Common.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Common.Alt.ThemePath}"/>
                                             </DockPanel>
                                             <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -3798,6 +3828,7 @@
                                         <DockPanel LastChildFill="True">
                                             <Button Content="Clear" Tag="Uncommon.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <Button Content="Browse..." Tag="Uncommon.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Library" Tag="Uncommon.Primary" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Uncommon.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Uncommon.Primary.ThemePath}"/>
                                         </DockPanel>
                                         <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -3957,6 +3988,7 @@
                                             <DockPanel LastChildFill="True">
                                                 <Button Content="Clear" Tag="Uncommon.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <Button Content="Browse..." Tag="Uncommon.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Library" Tag="Uncommon.Alt" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Uncommon.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Uncommon.Alt.ThemePath}"/>
                                             </DockPanel>
                                             <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -4023,6 +4055,7 @@
                                         <DockPanel LastChildFill="True">
                                             <Button Content="Clear" Tag="Rare.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <Button Content="Browse..." Tag="Rare.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Library" Tag="Rare.Primary" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Rare.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Rare.Primary.ThemePath}"/>
                                         </DockPanel>
                                         <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -4182,6 +4215,7 @@
                                             <DockPanel LastChildFill="True">
                                                 <Button Content="Clear" Tag="Rare.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <Button Content="Browse..." Tag="Rare.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Library" Tag="Rare.Alt" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Rare.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Rare.Alt.ThemePath}"/>
                                             </DockPanel>
                                             <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -4248,6 +4282,7 @@
                                         <DockPanel LastChildFill="True">
                                             <Button Content="Clear" Tag="UltraRare.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <Button Content="Browse..." Tag="UltraRare.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Library" Tag="UltraRare.Primary" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.UltraRare.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.UltraRare.Primary.ThemePath}"/>
                                         </DockPanel>
                                         <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -4407,6 +4442,7 @@
                                             <DockPanel LastChildFill="True">
                                                 <Button Content="Clear" Tag="UltraRare.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <Button Content="Browse..." Tag="UltraRare.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Library" Tag="UltraRare.Alt" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.UltraRare.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.UltraRare.Alt.ThemePath}"/>
                                             </DockPanel>
                                             <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -4487,6 +4523,7 @@
                                         <DockPanel LastChildFill="True">
                                             <Button Content="Clear" Tag="Capstone.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <Button Content="Browse..." Tag="Capstone.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Library" Tag="Capstone.Primary" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Capstone.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Capstone.Primary.ThemePath}"/>
                                         </DockPanel>
                                         <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -4646,6 +4683,7 @@
                                             <DockPanel LastChildFill="True">
                                                 <Button Content="Clear" Tag="Capstone.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <Button Content="Browse..." Tag="Capstone.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Library" Tag="Capstone.Alt" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Capstone.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Capstone.Alt.ThemePath}"/>
                                             </DockPanel>
                                             <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -4726,6 +4764,7 @@
                                         <DockPanel LastChildFill="True">
                                             <Button Content="Clear" Tag="Completion.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <Button Content="Browse..." Tag="Completion.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Library" Tag="Completion.Primary" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                             <TextBox Text="{Binding OfficialSanProfiles.Completion.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Completion.Primary.ThemePath}"/>
                                         </DockPanel>
                                         <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
@@ -4885,6 +4924,7 @@
                                             <DockPanel LastChildFill="True">
                                                 <Button Content="Clear" Tag="Completion.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <Button Content="Browse..." Tag="Completion.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Library" Tag="Completion.Alt" Click="OfficialSanThemeLibrary_Click" ToolTip="Pick one of the themes that come with the addon, or one you imported earlier" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
                                                 <TextBox Text="{Binding OfficialSanProfiles.Completion.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Completion.Alt.ThemePath}"/>
                                             </DockPanel>
                                             <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"

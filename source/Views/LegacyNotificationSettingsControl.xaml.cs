@@ -1345,8 +1345,72 @@ namespace PlayniteAchievements.Views
             var selectedPath = _plugin?.PlayniteApi?.Dialogs?.SelectFile("Steam Achievement Notifier themes|*.san|All files|*.*");
             if (!string.IsNullOrWhiteSpace(selectedPath))
             {
-                slot.ThemePath = selectedPath;
+                slot.ThemePath = ImportSanTheme(selectedPath);
             }
+        }
+
+        /// <summary>Copies a picked .san into the library so the slot does not depend on the original file.</summary>
+        private string ImportSanTheme(string path)
+        {
+            try
+            {
+                return Services.Notifications.SanThemeLibrary.Import(path, _plugin.GetPluginUserDataPath());
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn("[OfficialSan] Could not copy the theme into the library; using it in place: " + ex.Message);
+                return path;
+            }
+        }
+
+        /// <summary>Lists the bundled themes by family and the imported ones, and puts the picked one in the slot.</summary>
+        private void OfficialSanThemeLibrary_Click(object sender, RoutedEventArgs e)
+        {
+            var button = sender as FrameworkElement;
+            var localSettings = _providerRegistry?.GetSettingsForEdit("Local") as Providers.Local.LocalSettings;
+            var slot = ResolveOfficialSanSlot(localSettings, button?.Tag as string);
+            if (slot == null || button == null)
+            {
+                return;
+            }
+
+            var userData = _plugin.GetPluginUserDataPath();
+            var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = button };
+            var themes = Services.Notifications.SanThemeLibrary.List(userData);
+
+            foreach (var family in themes.GroupBy(t => t.Family))
+            {
+                var group = new System.Windows.Controls.MenuItem { Header = family.Key };
+                foreach (var theme in family)
+                {
+                    var item = new System.Windows.Controls.MenuItem { Header = theme.Label };
+                    var chosen = theme;
+                    item.Click += (s, args) =>
+                    {
+                        try
+                        {
+                            slot.ThemePath = Services.Notifications.SanThemeLibrary.Use(chosen, userData);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.Warn("[OfficialSan] Could not use library theme '" + chosen.Label + "': " + ex.Message);
+                        }
+                    };
+                    group.Items.Add(item);
+                }
+
+                menu.Items.Add(group);
+            }
+
+            if (menu.Items.Count > 0)
+            {
+                menu.Items.Add(new System.Windows.Controls.Separator());
+            }
+
+            var import = new System.Windows.Controls.MenuItem { Header = "Import a .san file..." };
+            import.Click += (s, args) => OfficialSanThemeBrowse_Click(button, args);
+            menu.Items.Add(import);
+            menu.IsOpen = true;
         }
 
         private void OfficialSanThemeClear_Click(object sender, RoutedEventArgs e)
