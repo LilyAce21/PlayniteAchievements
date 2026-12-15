@@ -113,6 +113,15 @@ namespace PlayniteAchievements.Providers.Local
         Always = 2
     }
 
+    /// <summary>Where a SAN notification's glow takes its colour from.</summary>
+    public enum OfficialSanGlowColor
+    {
+        /// <summary>The achievement's rarity badge colour from the Display colour settings.</summary>
+        Rarity = 0,
+        /// <summary>The theme's own glow colour (for Aether, taken from the game's art).</summary>
+        Theme = 1
+    }
+
     /// <summary>When SAN notifications get the HDR colour correction.</summary>
     public enum OfficialSanHdrMode
     {
@@ -530,6 +539,7 @@ namespace PlayniteAchievements.Providers.Local
         private OfficialSanXboxTrophyStyle _officialSanAetherTrophyStyle = OfficialSanXboxTrophyStyle.PlayStation;
         private OfficialSanAetherBackground _officialSanAetherBackground = OfficialSanAetherBackground.Steam;
         private OfficialSanHdrMode _officialSanHdrMode = OfficialSanHdrMode.Auto;
+        private OfficialSanGlowColor _officialSanGlowColorSource = OfficialSanGlowColor.Rarity;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
         private int _officialSanHdrStrength = 50;
@@ -634,6 +644,9 @@ namespace PlayniteAchievements.Providers.Local
         /// completion as Mythic) instead of its rarity. The grade is the achievement's real trophy metadata.
         /// </summary>
         public bool OfficialSanTrophyMode { get => _officialSanTrophyMode; set => SetValue(ref _officialSanTrophyMode, value); }
+
+        /// <summary>The glow colour of every SAN theme that has its glow on: rarity badge colours (default) or the theme's own.</summary>
+        public OfficialSanGlowColor OfficialSanGlowColorSource { get => _officialSanGlowColorSource; set => SetValue(ref _officialSanGlowColorSource, value); }
 
         /// <summary>The capstone's glow takes the completion badge colours instead of its own rarity badge colour.</summary>
         public bool OfficialSanCapstoneGlowFromCompletion { get => _officialSanCapstoneGlowFromCompletion; set => SetValue(ref _officialSanCapstoneGlowFromCompletion, value); }
