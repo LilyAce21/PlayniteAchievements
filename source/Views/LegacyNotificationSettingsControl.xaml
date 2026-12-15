@@ -23,6 +23,7 @@
             <conv:EnumToBoolConverter x:Key="EnumToBool"/>
             <conv:BooleanConverter x:Key="BoolToVis" Mode="ToVisibility"/>
             <conv:BooleanConverter x:Key="BoolToVisInv" Mode="InvertedToVisibility"/>
+            <conv:SanPresetVisibilityConverter x:Key="SanPresetVis"/>
             <conv:ProviderIconConverter x:Key="ProviderIconConverter"/>
 
             <Style x:Key="PreviewThemeControlStyle"
@@ -2663,6 +2664,42 @@
                                                VerticalAlignment="Center"/>
                                 </Grid>
                             </ListBoxItem>
+                            <ListBoxItem x:Name="SanThemesNavigationItem"
+                                         Style="{StaticResource ProviderNavigationItemContainerStyle}"
+                                         Visibility="{Binding UseOfficialSanTemplate, Converter={StaticResource BoolToVis}}">
+                                <Grid Margin="8,3" MinHeight="32">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="&#xE790;" FontFamily="Segoe MDL2 Assets" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="SAN: Themes &amp; tiers" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </Grid>
+                            </ListBoxItem>
+                            <ListBoxItem x:Name="SanDisplayNavigationItem"
+                                         Style="{StaticResource ProviderNavigationItemContainerStyle}"
+                                         Visibility="{Binding UseOfficialSanTemplate, Converter={StaticResource BoolToVis}}">
+                                <Grid Margin="8,3" MinHeight="32">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="SAN: Display &amp; behavior" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </Grid>
+                            </ListBoxItem>
+                            <ListBoxItem x:Name="SanStyleNavigationItem"
+                                         Style="{StaticResource ProviderNavigationItemContainerStyle}"
+                                         Visibility="{Binding UseOfficialSanTemplate, Converter={StaticResource BoolToVis}}">
+                                <Grid Margin="8,3" MinHeight="32">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="&#xE771;" FontFamily="Segoe MDL2 Assets" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="SAN: Style options" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </Grid>
+                            </ListBoxItem>
                             
                             
                         </ListBox>
@@ -2711,9 +2748,13 @@
                                           Margin="0,0,0,4"/>
                                 <TextBlock Text="Draws an imported .san theme exactly as Steam Achievement Notifier does (its own layout, animation and styling), filled with this addon's achievement data. Replaces the Santodan-fork template; mutually exclusive with the upstream template. Every setting below belongs to this template only."
                                            Style="{StaticResource MutedTextStyle}" Margin="18,0,0,8" TextWrapping="Wrap"/>
-                                <StackPanel Margin="18,0,0,12" Visibility="{Binding UseOfficialSanTemplate, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="Unlock detection follows &quot;Monitor Achievements While a Game Is Running&quot; and its fallback interval in the main settings."
-                                               Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Visibility="{Binding IsSelected, ElementName=SanThemesNavigationItem, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="SAN notifications: themes and tiers" Style="{StaticResource SectionHeaderStyle}" Margin="0,0,0,12"/>
+                                    <TextBlock Text="Pick a theme and sound for each tier, switch between rarity and trophy tiers, and save or load whole setups." Style="{StaticResource MutedTextStyle}" Margin="0,0,0,16" TextWrapping="Wrap"/>
                                     <Border Style="{StaticResource SettingGroupCardStyle}" Margin="0,0,0,10">
                                         <StackPanel>
                                             <TextBlock Text="Saved setups" Style="{StaticResource SubSectionHeaderStyle}" Margin="0,0,0,8"/>
@@ -2743,6 +2784,9 @@
                                                       Click="OfficialSanTrophyMode_Click" Margin="0,0,0,4"/>
                                             <TextBlock Text="On: the tabs below become Bronze, Silver, Gold, Platinum (capstone) and Mythic (100% completion), and each unlock uses the tab of its own trophy grade (the achievement's real trophy data, never its rarity). Off: the Common / Uncommon / Rare / Ultra Rare tabs by rarity. The settings you made on either set of tabs are kept when you switch."
                                                        Style="{StaticResource MutedTextStyle}" Margin="18,0,0,10" TextWrapping="Wrap"/>
+                                            <Button Content="Copy rarity tabs into the trophy tabs" Click="OfficialSanCopyRarityToTrophy_Click"
+                                                    HorizontalAlignment="Left" Margin="18,0,0,10" Padding="12,3"
+                                                    ToolTip="Fills Bronze, Silver and Gold from your Common, Uncommon and Rare tabs (themes, sounds and options), so switching to trophy mode does not start from blank tabs."/>
                                             <CheckBox Content="Capstone glow uses the completion badge colours"
                                                       IsChecked="{Binding OfficialSanCapstoneGlowFromCompletion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"/>
                                             <TextBlock Text="Glows on themes that follow rarity always use the achievement's rarity (not its trophy grade) and the rarity badge colours from the Display colour settings. With this on, a capstone's glow uses the completion badge colours instead of its own rarity colour."
@@ -2815,6 +2859,12 @@
                                                     ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
                                         </StackPanel>
                                         <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+<Expander.Visibility>
+<MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+    <Binding Path="OfficialSanProfiles.Default.Primary.ThemePath"/>
+    <Binding Path="OfficialSanProfiles.Default.Alt.ThemePath"/>
+</MultiBinding>
+</Expander.Visibility>
                                             <StackPanel Margin="8,6,0,0">
                                             <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,0,0,4" LastChildFill="False">
@@ -2977,6 +3027,12 @@
                                                     ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
                                         </StackPanel>
                                         <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+<Expander.Visibility>
+<MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+    <Binding Path="OfficialSanProfiles.Bronze.Primary.ThemePath"/>
+    <Binding Path="OfficialSanProfiles.Bronze.Alt.ThemePath"/>
+</MultiBinding>
+</Expander.Visibility>
                                             <StackPanel Margin="8,6,0,0">
                                             <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,0,0,4" LastChildFill="False">
@@ -3204,6 +3260,12 @@
                                                     ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
                                         </StackPanel>
                                         <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+<Expander.Visibility>
+<MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+    <Binding Path="OfficialSanProfiles.Silver.Primary.ThemePath"/>
+    <Binding Path="OfficialSanProfiles.Silver.Alt.ThemePath"/>
+</MultiBinding>
+</Expander.Visibility>
                                             <StackPanel Margin="8,6,0,0">
                                             <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,0,0,4" LastChildFill="False">
@@ -3431,6 +3493,12 @@
                                                     ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
                                         </StackPanel>
                                         <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+<Expander.Visibility>
+<MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+    <Binding Path="OfficialSanProfiles.Gold.Primary.ThemePath"/>
+    <Binding Path="OfficialSanProfiles.Gold.Alt.ThemePath"/>
+</MultiBinding>
+</Expander.Visibility>
                                             <StackPanel Margin="8,6,0,0">
                                             <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,0,0,4" LastChildFill="False">
@@ -3658,6 +3726,12 @@
                                                     ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
                                         </StackPanel>
                                         <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+<Expander.Visibility>
+<MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+    <Binding Path="OfficialSanProfiles.Common.Primary.ThemePath"/>
+    <Binding Path="OfficialSanProfiles.Common.Alt.ThemePath"/>
+</MultiBinding>
+</Expander.Visibility>
                                             <StackPanel Margin="8,6,0,0">
                                             <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,0,0,4" LastChildFill="False">
@@ -3885,6 +3959,12 @@
                                                     ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
                                         </StackPanel>
                                         <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+<Expander.Visibility>
+<MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+    <Binding Path="OfficialSanProfiles.Uncommon.Primary.ThemePath"/>
+    <Binding Path="OfficialSanProfiles.Uncommon.Alt.ThemePath"/>
+</MultiBinding>
+</Expander.Visibility>
                                             <StackPanel Margin="8,6,0,0">
                                             <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,0,0,4" LastChildFill="False">
@@ -4112,6 +4192,12 @@
                                                     ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
                                         </StackPanel>
                                         <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+<Expander.Visibility>
+<MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+    <Binding Path="OfficialSanProfiles.Rare.Primary.ThemePath"/>
+    <Binding Path="OfficialSanProfiles.Rare.Alt.ThemePath"/>
+</MultiBinding>
+</Expander.Visibility>
                                             <StackPanel Margin="8,6,0,0">
                                             <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,0,0,4" LastChildFill="False">
@@ -4339,6 +4425,12 @@
                                                     ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
                                         </StackPanel>
                                         <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+<Expander.Visibility>
+<MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+    <Binding Path="OfficialSanProfiles.UltraRare.Primary.ThemePath"/>
+    <Binding Path="OfficialSanProfiles.UltraRare.Alt.ThemePath"/>
+</MultiBinding>
+</Expander.Visibility>
                                             <StackPanel Margin="8,6,0,0">
                                             <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,0,0,4" LastChildFill="False">
@@ -4580,6 +4672,12 @@
                                                     ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
                                         </StackPanel>
                                         <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+<Expander.Visibility>
+<MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+    <Binding Path="OfficialSanProfiles.Capstone.Primary.ThemePath"/>
+    <Binding Path="OfficialSanProfiles.Capstone.Alt.ThemePath"/>
+</MultiBinding>
+</Expander.Visibility>
                                             <StackPanel Margin="8,6,0,0">
                                             <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,0,0,4" LastChildFill="False">
@@ -4821,6 +4919,12 @@
                                                     ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
                                         </StackPanel>
                                         <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+<Expander.Visibility>
+<MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+    <Binding Path="OfficialSanProfiles.Completion.Primary.ThemePath"/>
+    <Binding Path="OfficialSanProfiles.Completion.Alt.ThemePath"/>
+</MultiBinding>
+</Expander.Visibility>
                                             <StackPanel Margin="8,6,0,0">
                                             <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,0,0,4" LastChildFill="False">
@@ -4984,6 +5088,12 @@
                                         </StackPanel>
                                     </TabItem>
                                     </TabControl>
+                                </StackPanel>
+                                <StackPanel Visibility="{Binding IsSelected, ElementName=SanDisplayNavigationItem, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="SAN notifications: display and behavior" Style="{StaticResource SectionHeaderStyle}" Margin="0,0,0,12"/>
+                                    <TextBlock Text="Where the notification appears and how it reads." Style="{StaticResource MutedTextStyle}" Margin="0,0,0,16" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Unlock detection follows &quot;Monitor Achievements While a Game Is Running&quot; and its fallback interval in the main settings."
+                                               Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <TextBlock Text="General" FontWeight="SemiBold" Margin="0,4,0,6" Foreground="{DynamicResource TextBrush}"/>
                                     <CheckBox Content="Show on the active game's monitor"
                                               IsChecked="{Binding OfficialSanShowOnActiveGameMonitor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"/>
@@ -4999,6 +5109,58 @@
                                             <ComboBoxItem Content="Never show" Tag="{x:Static local:OfficialSanPercentMode.Never}"/>
                                         </ComboBox>
                                     </DockPanel>
+                                    <CheckBox Content="Use my custom rarity / trophy / capstone Platinum icons (Display settings)"
+                                              IsChecked="{Binding OfficialSanUseCustomRarityIcons, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
+                                    <CheckBox Content="Show the theme's hidden-achievement icon for hidden achievements"
+                                              IsChecked="{Binding OfficialSanShowHiddenAsLocked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
+                                    <CheckBox Content="Apply the upstream notification element settings (shown lines, text sizes, font, rarity-coloured name, rarity glow) on top of the theme"
+                                              IsChecked="{Binding OfficialSanApplyUpstreamElements, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
+                                    <TextBlock Text="HDR" FontWeight="SemiBold" Margin="0,10,0,6" Foreground="{DynamicResource TextBrush}"/>
+                                    <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                        <TextBlock Text="HDR correction:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                        <ComboBox SelectedValue="{Binding OfficialSanHdrMode, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="200"
+                                                  ToolTip="Windows draws SDR windows flat and washed out over an HDR display. Auto adds a contrast and saturation correction to the notification only while the game's display has HDR on. Always lets you preview it on an SDR display.">
+                                            <ComboBoxItem Content="Off" Tag="{x:Static local:OfficialSanHdrMode.Off}"/>
+                                            <ComboBoxItem Content="Auto (when HDR is on)" Tag="{x:Static local:OfficialSanHdrMode.Auto}"/>
+                                            <ComboBoxItem Content="Always" Tag="{x:Static local:OfficialSanHdrMode.Always}"/>
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,8" LastChildFill="False">
+                                        <TextBlock Text="HDR correction strength:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                        <Slider Minimum="0" Maximum="100" Width="200" TickFrequency="10" IsSnapToTickEnabled="True"
+                                                Value="{Binding OfficialSanHdrStrength, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <TextBlock Text="{Binding OfficialSanHdrStrength}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                    </DockPanel>
+                                </StackPanel>
+                                <StackPanel Visibility="{Binding IsSelected, ElementName=SanStyleNavigationItem, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="SAN notifications: style options" Style="{StaticResource SectionHeaderStyle}" Margin="0,0,0,12"/>
+                                    <TextBlock Text="Extra options for the presets your themes are built on." Style="{StaticResource MutedTextStyle}" Margin="0,0,0,16" TextWrapping="Wrap"/>
+                                <TextBlock Text="Options for a preset appear here only while one of your selected themes uses it." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <StackPanel>
+                                    <StackPanel.Visibility>
+                                        <MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="xboxone,tbhb-xboxone">
+                                            <Binding Path="OfficialSanProfiles.Default.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Default.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Bronze.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Bronze.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Silver.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Silver.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Gold.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Gold.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Common.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Common.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Uncommon.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Uncommon.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Rare.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Rare.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.UltraRare.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.UltraRare.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Capstone.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Capstone.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Completion.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Completion.Alt.ThemePath"/>
+                                        </MultiBinding>
+                                    </StackPanel.Visibility>
                                     <TextBlock Text="Xbox-style themes (XB Modern with an animated emblem): defaults for every tier. Each tier tab below can override them." FontWeight="SemiBold" Margin="0,4,0,6" Foreground="{DynamicResource TextBrush}"/>
                                     <TextBlock Text="These are the defaults for every notification tier. To change one tier only (for example no trophy on Mythic), open that tier's tab and use its 'Xbox-style options for this tier' section." TextWrapping="Wrap" Margin="0,0,0,8" Opacity="0.8" Foreground="{DynamicResource TextBrush}"/>
                                     <CheckBox Content="Keep the theme's own rarity percentage (no rarity bubble over the emblem)"
@@ -5056,8 +5218,34 @@
                                             <ComboBoxItem Content="Show no score" Tag="{x:Static local:OfficialSanScoreFallback.None}"/>
                                         </ComboBox>
                                     </DockPanel>
-                                    <TextBlock Text="Aether theme" FontWeight="SemiBold" Margin="0,10,0,6" Foreground="{DynamicResource TextBrush}"/>
-                                    <TextBlock Text="Applies to any .san theme built on the Aether preset. The achievement title, description and unlock text always come from Playnite Achievements; the title icon on the right is the game's Playnite icon." TextWrapping="Wrap" Margin="0,0,0,8" Opacity="0.8" Foreground="{DynamicResource TextBrush}"/>
+                                </StackPanel>
+                                <StackPanel>
+                                    <StackPanel.Visibility>
+                                        <MultiBinding Converter="{StaticResource SanPresetVis}" ConverterParameter="aether,notch,prism,tbhb-default,tbhb-epicgames,tbhb-ps5,tbhb-xboxone">
+                                            <Binding Path="OfficialSanProfiles.Default.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Default.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Bronze.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Bronze.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Silver.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Silver.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Gold.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Gold.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Common.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Common.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Uncommon.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Uncommon.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Rare.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Rare.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.UltraRare.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.UltraRare.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Capstone.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Capstone.Alt.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Completion.Primary.ThemePath"/>
+                                            <Binding Path="OfficialSanProfiles.Completion.Alt.ThemePath"/>
+                                        </MultiBinding>
+                                    </StackPanel.Visibility>
+                                    <TextBlock Text="Community themes (Aether, Notch, Prism, TBHB)" FontWeight="SemiBold" Margin="0,10,0,6" Foreground="{DynamicResource TextBrush}"/>
+                                    <TextBlock Text="Applies to .san themes built on the Aether, Notch, Prism and TBHB presets. The achievement title, description and unlock text always come from Playnite Achievements; the title icon on the right is the game's Playnite icon." TextWrapping="Wrap" Margin="0,0,0,8" Opacity="0.8" Foreground="{DynamicResource TextBrush}"/>
                                     <CheckBox Content="Use PA's trophy for the floating trophy and the inline trophy"
                                               IsChecked="{Binding OfficialSanAetherPaTrophy, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                                               ToolTip="On: both come from the achievement's trophy data in PA (native PlayStation, Exophase or the estimated grades), and a capstone shows the Capstone Platinum trophy. Off: the trophy art inside the .san theme."/>
@@ -5077,32 +5265,9 @@
                                             <ComboBoxItem Content="Playnite background" Tag="{x:Static local:OfficialSanAetherBackground.Playnite}"/>
                                         </ComboBox>
                                     </DockPanel>
-                                    <TextBlock Text="HDR" FontWeight="SemiBold" Margin="0,10,0,6" Foreground="{DynamicResource TextBrush}"/>
-                                    <DockPanel Margin="0,0,0,6" LastChildFill="False">
-                                        <TextBlock Text="HDR correction:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
-                                        <ComboBox SelectedValue="{Binding OfficialSanHdrMode, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="200"
-                                                  ToolTip="Windows draws SDR windows flat and washed out over an HDR display. Auto adds a contrast and saturation correction to the notification only while the game's display has HDR on. Always lets you preview it on an SDR display.">
-                                            <ComboBoxItem Content="Off" Tag="{x:Static local:OfficialSanHdrMode.Off}"/>
-                                            <ComboBoxItem Content="Auto (when HDR is on)" Tag="{x:Static local:OfficialSanHdrMode.Auto}"/>
-                                            <ComboBoxItem Content="Always" Tag="{x:Static local:OfficialSanHdrMode.Always}"/>
-                                        </ComboBox>
-                                    </DockPanel>
-                                    <DockPanel Margin="0,0,0,8" LastChildFill="False">
-                                        <TextBlock Text="HDR correction strength:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
-                                        <Slider Minimum="0" Maximum="100" Width="200" TickFrequency="10" IsSnapToTickEnabled="True"
-                                                Value="{Binding OfficialSanHdrStrength, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
-                                        <TextBlock Text="{Binding OfficialSanHdrStrength}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
-                                    </DockPanel>
-                                    <CheckBox Content="Use my custom rarity / trophy / capstone Platinum icons (Display settings)"
-                                              IsChecked="{Binding OfficialSanUseCustomRarityIcons, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
-                                    <CheckBox Content="Show the theme's hidden-achievement icon for hidden achievements"
-                                              IsChecked="{Binding OfficialSanShowHiddenAsLocked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
-                                    <CheckBox Content="Apply the upstream notification element settings (shown lines, text sizes, font, rarity-coloured name, rarity glow) on top of the theme"
-                                              IsChecked="{Binding OfficialSanApplyUpstreamElements, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
+                                </StackPanel>
                                 </StackPanel>
 
-                                    </StackPanel>
-                                </Border>
 
                                 <Border Style="{StaticResource SettingGroupCardStyle}" Margin="0,0,0,12">
                                     <StackPanel>

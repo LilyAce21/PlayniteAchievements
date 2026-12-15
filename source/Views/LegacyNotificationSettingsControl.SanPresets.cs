@@ -228,6 +228,39 @@ namespace PlayniteAchievements.Views
             }
         }
 
+        /// <summary>Fills the Bronze / Silver / Gold tabs from the Common / Uncommon / Rare tabs.</summary>
+        private void OfficialSanCopyRarityToTrophy_Click(object sender, RoutedEventArgs e)
+        {
+            var profiles = SanLocalSettings?.OfficialSanProfiles;
+            if (profiles == null)
+            {
+                return;
+            }
+
+            if (_plugin.PlayniteApi.Dialogs.ShowMessage(
+                    "Copy the Common, Uncommon and Rare tabs (themes, sounds and options) into Bronze, Silver and Gold? This replaces what is on those three trophy tabs.",
+                    "SAN tiers", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                profiles.Bronze = CloneSanProfile(profiles.Common);
+                profiles.Silver = CloneSanProfile(profiles.Uncommon);
+                profiles.Gold = CloneSanProfile(profiles.Rare);
+            }
+            catch (Exception ex)
+            {
+                ShowSanMessage("Could not copy the tabs: " + ex.Message);
+            }
+        }
+
+        private static OfficialSanProfile CloneSanProfile(OfficialSanProfile source)
+        {
+            return Newtonsoft.Json.Linq.JObject.FromObject(source).ToObject<OfficialSanProfile>();
+        }
+
         // ---- Quick starts: a bundled theme family assigned to the tiers in one click ----
 
         private void SanQuickStart_Click(object sender, RoutedEventArgs e)
