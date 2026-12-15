@@ -1376,8 +1376,17 @@ namespace PlayniteAchievements.Views
             }
         }
 
+        /// <summary>The visible tier tabs change with trophy mode, so go back to the first (Default) tab.</summary>
+        private void OfficialSanTrophyMode_Click(object sender, RoutedEventArgs e)
+        {
+            if (OfficialSanTierTabs != null)
+            {
+                OfficialSanTierTabs.SelectedIndex = 0;
+            }
+        }
+
         private static readonly string[] OfficialSanProfileKeys =
-            { "Default", "Common", "Uncommon", "Rare", "UltraRare", "Capstone", "Completion" };
+            { "Default", "Bronze", "Silver", "Gold", "Common", "Uncommon", "Rare", "UltraRare", "Capstone", "Completion" };
 
         private void OfficialSanStyleEdit_Click(object sender, RoutedEventArgs e)
         {

@@ -1114,3 +1114,34 @@ body[aether-achicon-alpha] #achicon { border: none !important; box-shadow: none 
 body {
     --glowcolor: var(--aether-accent) !important;
 }
+
+/* ---- Capstone (PSN Platinum) ----
+   The Platinum trophy plays once from a frame strip (aether_plat_sprite.png, 67 frames at 30 ms) on the
+   card's own clock, so it cannot loop, and holds its last frame. A second after it finishes the card hands
+   over to the achievement icon, exactly like the other tiers, and the final frame (aether_plat_final.png)
+   moves inline beside the title. */
+body[capstone] {
+    --aether-tip: #33C6FF;
+    --aether-orbit-tip: #33C6FF;
+    --aether-plat-start: calc(var(--transition) * 0.45);
+    --aether-plat-play: 1.98s;
+    --aether-swap: min(calc(var(--aether-plat-start) + var(--aether-plat-play) + 1s), calc(var(--displaytime) * 0.6));
+}
+
+body[capstone] .aether-trophy {
+    background: url("../../../img/aether_plat_sprite.png") 0% 50% / 6700% 100% no-repeat;
+    animation:
+        aether-trophy-in calc(var(--transition) * 2.5) var(--aether-plat-start) cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        aether-plat-frames var(--aether-plat-play) steps(66, end) var(--aether-plat-start) forwards,
+        aether-trophy-float 1.4s calc(var(--transition) * 2.6) ease-in-out infinite alternate,
+        aether-trophy-phaseout var(--aether-morph) var(--aether-swap) cubic-bezier(0.55, 0, 0.3, 1) forwards;
+}
+
+body[capstone] .wrapper#achcontent::before {
+    background-image: url("../../../img/aether_plat_final.png");
+}
+
+@keyframes aether-plat-frames {
+    from { background-position: 0% 50%; }
+    to { background-position: 100% 50%; }
+}

@@ -184,6 +184,9 @@ namespace PlayniteAchievements.Models.Settings
     public sealed class OfficialSanProfiles : ObservableObject
     {
         private OfficialSanProfile _default = new OfficialSanProfile();
+        private OfficialSanProfile _bronze = new OfficialSanProfile();
+        private OfficialSanProfile _silver = new OfficialSanProfile();
+        private OfficialSanProfile _gold = new OfficialSanProfile();
         private OfficialSanProfile _common = new OfficialSanProfile();
         private OfficialSanProfile _uncommon = new OfficialSanProfile();
         private OfficialSanProfile _rare = new OfficialSanProfile();
@@ -192,6 +195,15 @@ namespace PlayniteAchievements.Models.Settings
         private OfficialSanProfile _completion = new OfficialSanProfile();
 
         public OfficialSanProfile Default { get => _default; set => SetValue(ref _default, value ?? new OfficialSanProfile()); }
+        /// <summary>Trophy mode: achievements with a Bronze trophy.</summary>
+        public OfficialSanProfile Bronze { get => _bronze; set => SetValue(ref _bronze, value ?? new OfficialSanProfile()); }
+
+        /// <summary>Trophy mode: achievements with a Silver trophy.</summary>
+        public OfficialSanProfile Silver { get => _silver; set => SetValue(ref _silver, value ?? new OfficialSanProfile()); }
+
+        /// <summary>Trophy mode: achievements with a Gold trophy.</summary>
+        public OfficialSanProfile Gold { get => _gold; set => SetValue(ref _gold, value ?? new OfficialSanProfile()); }
+
         public OfficialSanProfile Common { get => _common; set => SetValue(ref _common, value ?? new OfficialSanProfile()); }
         public OfficialSanProfile Uncommon { get => _uncommon; set => SetValue(ref _uncommon, value ?? new OfficialSanProfile()); }
         public OfficialSanProfile Rare { get => _rare; set => SetValue(ref _rare, value ?? new OfficialSanProfile()); }
@@ -207,6 +219,9 @@ namespace PlayniteAchievements.Models.Settings
         {
             switch ((key ?? string.Empty).Trim().ToLowerInvariant())
             {
+                case "bronze": return Bronze;
+                case "silver": return Silver;
+                case "gold": return Gold;
                 case "common": return Common;
                 case "uncommon": return Uncommon;
                 case "rare": return Rare;

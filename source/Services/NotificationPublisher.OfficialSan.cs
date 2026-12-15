@@ -250,6 +250,71 @@ namespace PlayniteAchievements.Services
             }
         }
 
+        /// <summary>
+        /// The profile for an unlock. In trophy mode a normal achievement takes the profile of its trophy grade
+        /// (Bronze / Silver / Gold) rather than of its rarity; a capstone stays the Platinum (Capstone) profile
+        /// and full completion the Mythic (Completion) one. The grade is the unlock's own, then the merged
+        /// achievement data (native PlayStation, Exophase or the estimated grades).
+        /// </summary>
+        private string ResolveOfficialSanProfileKey(LocalSettings settings, Game game,
+            AchievementUnlockNotificationItem context, RarityTier tier, string achievementName)
+        {
+            var key = OfficialSanProfileKey(context, tier);
+            if (settings == null || !settings.OfficialSanTrophyMode || key == "completion" || key == "capstone")
+            {
+                return key;
+            }
+
+            var grade = (context?.Trophy ?? string.Empty).Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(grade))
+            {
+                grade = LookUpTrophyGrade(game, context?.ApiName, achievementName);
+            }
+
+            return TrophyProfileKey(grade, tier);
+        }
+
+        private static string TrophyProfileKey(string grade, RarityTier tier)
+        {
+            switch ((grade ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case "bronze": return "bronze";
+                case "silver": return "silver";
+                case "gold": return "gold";
+                case "platinum": return "capstone";
+            }
+
+            // No trophy metadata at all: the grade the estimator would give this rarity.
+            switch (tier)
+            {
+                case RarityTier.UltraRare:
+                case RarityTier.Rare: return "gold";
+                case RarityTier.Uncommon: return "silver";
+                default: return "bronze";
+            }
+        }
+
+        /// <summary>
+        /// The glow colour for a card whose theme follows rarity: always the achievement's rarity (never its
+        /// trophy grade), taken from the rarity badge colours in the Display colour settings. A capstone can
+        /// take the completion badge colours instead, and so does full completion.
+        /// </summary>
+        private string ResolveRarityGlowColor(LocalSettings settings, RarityTier tier, bool completion, bool capstone)
+        {
+            try
+            {
+                var persisted = _settings?.Persisted;
+                var color = completion || (capstone && settings.OfficialSanCapstoneGlowFromCompletion)
+                    ? RarityAppearanceHelper.GetCompletedStartColor(persisted)
+                    : RarityAppearanceHelper.GetBaseColor(tier, persisted);
+                return "#" + color.R.ToString("X2") + color.G.ToString("X2") + color.B.ToString("X2");
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
         private static bool ThemeFileUsable(OfficialSanSlot slot)
         {
             return slot != null && !string.IsNullOrWhiteSpace(slot.ThemePath) && File.Exists(slot.ThemePath);
@@ -399,8 +464,8 @@ namespace PlayniteAchievements.Services
             {
                 IsCapstone = key == "capstone",
                 IsCompletion = key == "completion",
-                RarityTier = key == "ultrarare" ? "UltraRare" : key == "rare" ? "Rare" : key == "uncommon" ? "Uncommon" : "Common",
-                GlobalPercent = key == "ultrarare" ? 1.8 : key == "rare" ? 9.5 : key == "uncommon" ? 27.0 : key == "common" ? 64.0 : 3.0
+                RarityTier = key == "ultrarare" ? "UltraRare" : key == "rare" || key == "gold" ? "Rare" : key == "uncommon" || key == "silver" ? "Uncommon" : "Common",
+                GlobalPercent = key == "ultrarare" ? 1.8 : key == "rare" || key == "gold" ? 9.5 : key == "uncommon" || key == "silver" ? 27.0 : key == "common" || key == "bronze" ? 64.0 : 3.0
             };
             RememberOfficialSanContext(gameName, context);
             return TryShowOfficialSanNotification(
@@ -463,7 +528,7 @@ namespace PlayniteAchievements.Services
                 {
                     Game = safeGameName,
                     Label = name,
-                    ProfileKey = OfficialSanProfileKey(current, tier),
+                    ProfileKey = ResolveOfficialSanProfileKey(settings, game, current, tier, name),
                     Kind = current.IsCompletion
                         ? SanNotificationScheduler.TicketKind.Completion
                         : current.IsCapstone
@@ -594,7 +659,9 @@ namespace PlayniteAchievements.Services
             }
 
             var index = PlayStationGradeSlot(grade);
-            var gradeProfileKey = grade == "gold" ? "rare" : grade == "silver" ? "uncommon" : "common";
+            var gradeProfileKey = settings.OfficialSanTrophyMode
+                ? grade
+                : grade == "gold" ? "rare" : grade == "silver" ? "uncommon" : "common";
             if (string.Equals(gradeProfileKey, currentProfileKey, StringComparison.OrdinalIgnoreCase) || forcedProfileKey != null)
             {
                 var own = ReadDecorationSlot(currentTheme, index);
@@ -1015,7 +1082,9 @@ namespace PlayniteAchievements.Services
             switch ((profileKey ?? string.Empty).Trim().ToLowerInvariant())
             {
                 case "capstone": return "platinum";
+                case "gold":
                 case "ultrarare": return "gold";
+                case "silver": return "silver";
                 case "rare": return "gold";
                 case "uncommon": return "silver";
                 default: return "bronze";
@@ -1169,7 +1238,7 @@ namespace PlayniteAchievements.Services
             }
 
             var key = (profileKey ?? string.Empty).Trim().ToLowerInvariant();
-            var rareUp = key == "rare" || key == "ultrarare" || key == "capstone" || key == "completion";
+            var rareUp = key == "rare" || key == "gold" || key == "ultrarare" || key == "capstone" || key == "completion";
             baseline["paXboxTrophy"] = settings.OfficialSanXboxInlineTrophy;
             baseline["paXboxTrophyStyle"] = settings.OfficialSanXboxTrophyStyle == OfficialSanXboxTrophyStyle.PlayStation ? "playstation" : "rarity";
             baseline["paXboxLaurel"] = settings.OfficialSanXboxLaurel == OfficialSanXboxLaurelMode.Always ||
@@ -1225,7 +1294,7 @@ namespace PlayniteAchievements.Services
                 var capstone = context?.IsCapstone == true;
                 var completion = context?.IsCompletion == true;
                 var profileKey = string.IsNullOrWhiteSpace(forcedProfileKey)
-                    ? OfficialSanProfileKey(context, tier)
+                    ? ResolveOfficialSanProfileKey(settings, game, context, tier, achievementName)
                     : forcedProfileKey;
                 var slot = PickOfficialSanSlot(settings, profileKey, forcedAlt, out var usedAlt);
                 if (slot == null)
@@ -1557,6 +1626,8 @@ namespace PlayniteAchievements.Services
                             ["isSet"] = false
                         }
                         : JValue.CreateNull(),
+                    // Glow colour for themes whose glow follows rarity: the rarity badge colours, never the trophy grade.
+                    ["paGlow"] = new JObject { ["color"] = ResolveRarityGlowColor(settings, tier, completion, capstone) },
                     // HDR correction for the card (SDR windows look washed out on an HDR display).
                     ["paHdr"] = new JObject
                     {

@@ -555,7 +555,9 @@
           // Aether is the capstone look in this fork: the PSN-style Platinum takes the plat layout
           // (achievement icon hidden behind the trophy). A Steam-style achievement set
           // (payload.paAether.isSet) takes the set look.
-          if (payload?.isPsnPlatinum === true) body.setAttribute("plat", "");
+          // A capstone keeps the achievement icon: the Platinum trophy plays once, freezes, then hands over to
+          // the icon like every other tier (the stylesheet times it under body[capstone]).
+          if (payload?.isPsnPlatinum === true) body.setAttribute("capstone", "");
           if (payload?.paAether?.isSet === true) body.setAttribute("set", "");
           if (customisation.aetherlook === "plat") body.setAttribute("platlook", "");
         }
@@ -809,7 +811,10 @@
         setVar("--glowsize", `${(safeNumber(customisation.glowsize, 50) / 100) * 0.6}rem`);
         setVar(
           "--glowcolor",
-          getSanTierValue(customisation, "glowrarity", "glowcolor", customisation.glowcolor || "#8a2be2", percent.tier),
+          // A rarity glow takes the rarity badge colours from the Display colour settings (always the
+          // achievement's rarity, whatever the notification mode); otherwise the theme's own colours.
+          (customisation.glowrarity && payload?.paGlow?.color) ||
+            getSanTierValue(customisation, "glowrarity", "glowcolor", customisation.glowcolor || "#8a2be2", percent.tier),
         );
         setVar(
           "--glowanim",

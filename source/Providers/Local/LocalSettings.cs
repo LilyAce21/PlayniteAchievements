@@ -530,6 +530,8 @@ namespace PlayniteAchievements.Providers.Local
         private OfficialSanXboxTrophyStyle _officialSanAetherTrophyStyle = OfficialSanXboxTrophyStyle.PlayStation;
         private OfficialSanAetherBackground _officialSanAetherBackground = OfficialSanAetherBackground.Steam;
         private OfficialSanHdrMode _officialSanHdrMode = OfficialSanHdrMode.Auto;
+        private bool _officialSanTrophyMode;
+        private bool _officialSanCapstoneGlowFromCompletion;
         private int _officialSanHdrStrength = 50;
         private bool _officialSanXboxTintEmblem = true;
         private bool _officialSanXboxRarityText = true;
@@ -625,6 +627,16 @@ namespace PlayniteAchievements.Providers.Local
 
         /// <summary>Xbox-style SAN themes: a rarity trophy inline, left of the "Achievement unlocked" text.</summary>
         public bool OfficialSanXboxInlineTrophy { get => _officialSanXboxInlineTrophy; set => SetValue(ref _officialSanXboxInlineTrophy, value); }
+
+        /// <summary>
+        /// Trophy mode: the notification's tier (theme, sound, position and the rest of its profile) follows the
+        /// achievement's trophy grade (Bronze / Silver / Gold, with the capstone as Platinum and full
+        /// completion as Mythic) instead of its rarity. The grade is the achievement's real trophy metadata.
+        /// </summary>
+        public bool OfficialSanTrophyMode { get => _officialSanTrophyMode; set => SetValue(ref _officialSanTrophyMode, value); }
+
+        /// <summary>The capstone's glow takes the completion badge colours instead of its own rarity badge colour.</summary>
+        public bool OfficialSanCapstoneGlowFromCompletion { get => _officialSanCapstoneGlowFromCompletion; set => SetValue(ref _officialSanCapstoneGlowFromCompletion, value); }
 
         /// <summary>SAN notifications over an HDR display: Windows shows SDR windows flat and washed out, so the card gets a contrast and saturation correction.</summary>
         public OfficialSanHdrMode OfficialSanHdrMode { get => _officialSanHdrMode; set => SetValue(ref _officialSanHdrMode, value); }

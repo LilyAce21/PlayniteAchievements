@@ -35,8 +35,12 @@ namespace PlayniteAchievements.Services
             {
                 switch ((profileKey ?? string.Empty).ToLowerInvariant())
                 {
+                    // Trophy mode tiers stack like the rarity tier they sit beside.
+                    case "bronze":
                     case "common": return StackCommon;
+                    case "silver":
                     case "uncommon": return StackUncommon;
+                    case "gold":
                     case "rare": return StackRare;
                     case "ultrarare": return StackUltraRare;
                     case "capstone": return StackCapstone;

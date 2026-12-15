@@ -22,6 +22,7 @@
             <conv:NullableIntTextConverter x:Key="NullableIntTextConverter"/>
             <conv:EnumToBoolConverter x:Key="EnumToBool"/>
             <conv:BooleanConverter x:Key="BoolToVis" Mode="ToVisibility"/>
+            <conv:BooleanConverter x:Key="BoolToVisInv" Mode="InvertedToVisibility"/>
             <conv:ProviderIconConverter x:Key="ProviderIconConverter"/>
 
             <Style x:Key="PreviewThemeControlStyle"
@@ -2713,7 +2714,21 @@
                                 <StackPanel Margin="18,0,0,12" Visibility="{Binding UseOfficialSanTemplate, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="Unlock detection follows &quot;Monitor Achievements While a Game Is Running&quot; and its fallback interval in the main settings."
                                                Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <TabControl Margin="0,0,0,10">
+                                    <Border Style="{StaticResource SettingGroupCardStyle}" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <TextBlock Text="Notification tiers" Style="{StaticResource SubSectionHeaderStyle}" Margin="0,0,0,8"/>
+                                            <CheckBox Content="Trophy mode: tiers follow trophy grades"
+                                                      IsChecked="{Binding OfficialSanTrophyMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      Click="OfficialSanTrophyMode_Click" Margin="0,0,0,4"/>
+                                            <TextBlock Text="On: the tabs below become Bronze, Silver, Gold, Platinum (capstone) and Mythic (100% completion), and each unlock uses the tab of its own trophy grade (the achievement's real trophy data, never its rarity). Off: the Common / Uncommon / Rare / Ultra Rare tabs by rarity. The settings you made on either set of tabs are kept when you switch."
+                                                       Style="{StaticResource MutedTextStyle}" Margin="18,0,0,10" TextWrapping="Wrap"/>
+                                            <CheckBox Content="Capstone glow uses the completion badge colours"
+                                                      IsChecked="{Binding OfficialSanCapstoneGlowFromCompletion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"/>
+                                            <TextBlock Text="Glows on themes that follow rarity always use the achievement's rarity (not its trophy grade) and the rarity badge colours from the Display colour settings. With this on, a capstone's glow uses the completion badge colours instead of its own rarity colour."
+                                                       Style="{StaticResource MutedTextStyle}" Margin="18,0,0,4" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <TabControl x:Name="OfficialSanTierTabs" Margin="0,0,0,10">
                                     <TabItem Header="Default">
                                         <StackPanel Margin="8,8,8,4">
                                         <TextBlock Text="Used by any rarity, capstone or completion tab that has no theme of its own." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
@@ -2875,7 +2890,682 @@
                                         </Expander>
                                         </StackPanel>
                                     </TabItem>
-                                    <TabItem Header="Common">
+                                    <TabItem Header="Bronze" Visibility="{Binding OfficialSanTrophyMode, Converter={StaticResource BoolToVis}}">
+                                        <StackPanel Margin="8,8,8,4">
+                                        <TextBlock Text="Achievements with a Bronze trophy (trophy mode)." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
+                                        <TextBlock Text=".san theme" Margin="0,6,0,2" Foreground="{DynamicResource TextBrush}"/>
+                                        <DockPanel LastChildFill="True">
+                                            <Button Content="Clear" Tag="Bronze.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Browse..." Tag="Bronze.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Bronze.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Bronze.Primary.ThemePath}"/>
+                                        </DockPanel>
+                                        <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
+                                                  IsChecked="{Binding OfficialSanProfiles.Bronze.Primary.UseThemePosition, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Position (when the box above is off):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.Primary.Position, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                <ComboBoxItem Content="Top right" Tag="{x:Static local:LocalUnlockOverlayPosition.TopRight}"/>
+                                                <ComboBoxItem Content="Top left" Tag="{x:Static local:LocalUnlockOverlayPosition.TopLeft}"/>
+                                                <ComboBoxItem Content="Top center" Tag="{x:Static local:LocalUnlockOverlayPosition.TopCenter}"/>
+                                                <ComboBoxItem Content="Bottom right" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomRight}"/>
+                                                <ComboBoxItem Content="Bottom left" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomLeft}"/>
+                                                <ComboBoxItem Content="Bottom center" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomCenter}"/>
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Sound:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.Primary.SoundMode, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                <ComboBoxItem Content="Silent" Tag="{x:Static settings:OfficialSanSoundMode.Silent}"/>
+                                                <ComboBoxItem Content="The theme's own sound" Tag="{x:Static settings:OfficialSanSoundMode.Theme}"/>
+                                                <ComboBoxItem Content="A sound file" Tag="{x:Static settings:OfficialSanSoundMode.File}"/>
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                                            <Button Content="Browse..." Tag="Bronze.Primary" Click="OfficialSanSoundBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Bronze.Primary.SoundPath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Bronze.Primary.SoundPath}"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Sound volume:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                    Value="{Binding OfficialSanProfiles.Bronze.Primary.SoundVolume, Mode=TwoWay}"/>
+                                            <TextBlock Text="{Binding OfficialSanProfiles.Bronze.Primary.SoundVolume, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Bronze.Primary.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Bronze.Primary.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
+                                                  IsChecked="{Binding OfficialSanProfiles.Bronze.Primary.LiveBlurEnabled, Mode=TwoWay}"
+                                                  ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False" IsEnabled="{Binding OfficialSanProfiles.Bronze.Primary.LiveBlurEnabled}">
+                                            <TextBlock Text="Blur strength:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                    Value="{Binding OfficialSanProfiles.Bronze.Primary.LiveBlurStrength, Mode=TwoWay}"/>
+                                            <TextBlock Text="{Binding OfficialSanProfiles.Bronze.Primary.LiveBlurStrength, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        </DockPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,8">
+                                            <Button Content="Test this theme" Tag="Bronze|Primary" Click="OfficialSanTest_Click" Padding="12,3"/>
+                                            <Button Content="Edit style..." Tag="Bronze|Primary" Click="OfficialSanStyleEdit_Click" Margin="8,0,0,0" Padding="12,3"
+                                                    ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
+                                        </StackPanel>
+                                        <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+                                            <StackPanel Margin="8,6,0,0">
+                                            <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Trophy before the unlock text" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxTrophy, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Trophy shown" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxTrophyStyle, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxTrophyChoice.Default}"/>
+                                                    <ComboBoxItem Content="Rarity based" Tag="{x:Static settings:OfficialSanXboxTrophyChoice.Rarity}"/>
+                                                    <ComboBoxItem Content="PlayStation trophy" Tag="{x:Static settings:OfficialSanXboxTrophyChoice.PlayStation}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Unlock text by rarity" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxRarityText, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170" ToolTip="Rare Achievement unlocked, Ultra-Rare Achievement unlocked, Mythic Achievement unlocked. Common and Uncommon keep the base text.">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="&quot;Trophy&quot; instead of &quot;Achievement&quot;" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxTrophyWord, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Laurel around the emblem" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxLaurel, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Recolour emblem, glow and laurel" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxTint, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Keep the theme's own rarity percentage" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxKeepPercent, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Rarity percent bubble on the emblem" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}" ToolTip="Draws the rarity percentage in a bubble centred on the bottom edge of the emblem circle (in the opening of the laurel when there is one), in the card's colours. It replaces the other two percentage places."/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxLaurelPercent, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Dark rim around the laurel leaves" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}" ToolTip="A thin dark outline that keeps the laurel apart from the emblem ring. Off is the original look."/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxLaurelRim, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Achievement icon art (right side)" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxIconFit, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170"
+                                                          ToolTip="Fill crops the art to the shape. Balanced and Fit scale it down so less or none of it is cut off by the circle.">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Default}"/>
+                                                    <ComboBoxItem Content="Fill (crop to shape)" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Fill}"/>
+                                                    <ComboBoxItem Content="Balanced" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Balanced}"/>
+                                                    <ComboBoxItem Content="Fit (show all of it)" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Fit}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Score without Xbox gamerscore" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.XboxScore, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxScoreChoice.Default}"/>
+                                                    <ComboBoxItem Content="Collection score points" Tag="{x:Static settings:OfficialSanXboxScoreChoice.Collection}"/>
+                                                    <ComboBoxItem Content="Prestige points" Tag="{x:Static settings:OfficialSanXboxScoreChoice.Prestige}"/>
+                                                    <ComboBoxItem Content="Show no score" Tag="{x:Static settings:OfficialSanXboxScoreChoice.None}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            </StackPanel>
+                                        </Expander>
+                                        <CheckBox Content="Add a second theme (50/50 chance of either one on each unlock)" Margin="0,8,0,4"
+                                                  IsChecked="{Binding OfficialSanProfiles.Bronze.AltEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <StackPanel Visibility="{Binding OfficialSanProfiles.Bronze.AltEnabled, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Second theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBlock Text=".san theme" Margin="0,6,0,2" Foreground="{DynamicResource TextBrush}"/>
+                                            <DockPanel LastChildFill="True">
+                                                <Button Content="Clear" Tag="Bronze.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Browse..." Tag="Bronze.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Bronze.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Bronze.Alt.ThemePath}"/>
+                                            </DockPanel>
+                                            <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
+                                                      IsChecked="{Binding OfficialSanProfiles.Bronze.Alt.UseThemePosition, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Position (when the box above is off):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.Alt.Position, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                    <ComboBoxItem Content="Top right" Tag="{x:Static local:LocalUnlockOverlayPosition.TopRight}"/>
+                                                    <ComboBoxItem Content="Top left" Tag="{x:Static local:LocalUnlockOverlayPosition.TopLeft}"/>
+                                                    <ComboBoxItem Content="Top center" Tag="{x:Static local:LocalUnlockOverlayPosition.TopCenter}"/>
+                                                    <ComboBoxItem Content="Bottom right" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomRight}"/>
+                                                    <ComboBoxItem Content="Bottom left" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomLeft}"/>
+                                                    <ComboBoxItem Content="Bottom center" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomCenter}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Sound:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Bronze.Alt.SoundMode, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                    <ComboBoxItem Content="Silent" Tag="{x:Static settings:OfficialSanSoundMode.Silent}"/>
+                                                    <ComboBoxItem Content="The theme's own sound" Tag="{x:Static settings:OfficialSanSoundMode.Theme}"/>
+                                                    <ComboBoxItem Content="A sound file" Tag="{x:Static settings:OfficialSanSoundMode.File}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                                                <Button Content="Browse..." Tag="Bronze.Alt" Click="OfficialSanSoundBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Bronze.Alt.SoundPath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Bronze.Alt.SoundPath}"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Sound volume:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                        Value="{Binding OfficialSanProfiles.Bronze.Alt.SoundVolume, Mode=TwoWay}"/>
+                                                <TextBlock Text="{Binding OfficialSanProfiles.Bronze.Alt.SoundVolume, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Bronze.Alt.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Bronze.Alt.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
+                                            <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
+                                                      IsChecked="{Binding OfficialSanProfiles.Bronze.Alt.LiveBlurEnabled, Mode=TwoWay}"
+                                                      ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False" IsEnabled="{Binding OfficialSanProfiles.Bronze.Alt.LiveBlurEnabled}">
+                                                <TextBlock Text="Blur strength:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                        Value="{Binding OfficialSanProfiles.Bronze.Alt.LiveBlurStrength, Mode=TwoWay}"/>
+                                                <TextBlock Text="{Binding OfficialSanProfiles.Bronze.Alt.LiveBlurStrength, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                            </DockPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
+                                                <Button Content="Test second theme" Tag="Bronze|Alt" Click="OfficialSanTest_Click" Padding="12,3"/>
+                                                <Button Content="Edit style..." Tag="Bronze|Alt" Click="OfficialSanStyleEdit_Click" Margin="8,0,0,0" Padding="12,3"
+                                                        ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        </StackPanel>
+                                    </TabItem>
+                                    <TabItem Header="Silver" Visibility="{Binding OfficialSanTrophyMode, Converter={StaticResource BoolToVis}}">
+                                        <StackPanel Margin="8,8,8,4">
+                                        <TextBlock Text="Achievements with a Silver trophy (trophy mode)." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
+                                        <TextBlock Text=".san theme" Margin="0,6,0,2" Foreground="{DynamicResource TextBrush}"/>
+                                        <DockPanel LastChildFill="True">
+                                            <Button Content="Clear" Tag="Silver.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Browse..." Tag="Silver.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Silver.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Silver.Primary.ThemePath}"/>
+                                        </DockPanel>
+                                        <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
+                                                  IsChecked="{Binding OfficialSanProfiles.Silver.Primary.UseThemePosition, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Position (when the box above is off):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.Primary.Position, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                <ComboBoxItem Content="Top right" Tag="{x:Static local:LocalUnlockOverlayPosition.TopRight}"/>
+                                                <ComboBoxItem Content="Top left" Tag="{x:Static local:LocalUnlockOverlayPosition.TopLeft}"/>
+                                                <ComboBoxItem Content="Top center" Tag="{x:Static local:LocalUnlockOverlayPosition.TopCenter}"/>
+                                                <ComboBoxItem Content="Bottom right" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomRight}"/>
+                                                <ComboBoxItem Content="Bottom left" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomLeft}"/>
+                                                <ComboBoxItem Content="Bottom center" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomCenter}"/>
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Sound:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.Primary.SoundMode, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                <ComboBoxItem Content="Silent" Tag="{x:Static settings:OfficialSanSoundMode.Silent}"/>
+                                                <ComboBoxItem Content="The theme's own sound" Tag="{x:Static settings:OfficialSanSoundMode.Theme}"/>
+                                                <ComboBoxItem Content="A sound file" Tag="{x:Static settings:OfficialSanSoundMode.File}"/>
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                                            <Button Content="Browse..." Tag="Silver.Primary" Click="OfficialSanSoundBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Silver.Primary.SoundPath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Silver.Primary.SoundPath}"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Sound volume:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                    Value="{Binding OfficialSanProfiles.Silver.Primary.SoundVolume, Mode=TwoWay}"/>
+                                            <TextBlock Text="{Binding OfficialSanProfiles.Silver.Primary.SoundVolume, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Silver.Primary.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Silver.Primary.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
+                                                  IsChecked="{Binding OfficialSanProfiles.Silver.Primary.LiveBlurEnabled, Mode=TwoWay}"
+                                                  ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False" IsEnabled="{Binding OfficialSanProfiles.Silver.Primary.LiveBlurEnabled}">
+                                            <TextBlock Text="Blur strength:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                    Value="{Binding OfficialSanProfiles.Silver.Primary.LiveBlurStrength, Mode=TwoWay}"/>
+                                            <TextBlock Text="{Binding OfficialSanProfiles.Silver.Primary.LiveBlurStrength, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        </DockPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,8">
+                                            <Button Content="Test this theme" Tag="Silver|Primary" Click="OfficialSanTest_Click" Padding="12,3"/>
+                                            <Button Content="Edit style..." Tag="Silver|Primary" Click="OfficialSanStyleEdit_Click" Margin="8,0,0,0" Padding="12,3"
+                                                    ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
+                                        </StackPanel>
+                                        <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+                                            <StackPanel Margin="8,6,0,0">
+                                            <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Trophy before the unlock text" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxTrophy, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Trophy shown" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxTrophyStyle, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxTrophyChoice.Default}"/>
+                                                    <ComboBoxItem Content="Rarity based" Tag="{x:Static settings:OfficialSanXboxTrophyChoice.Rarity}"/>
+                                                    <ComboBoxItem Content="PlayStation trophy" Tag="{x:Static settings:OfficialSanXboxTrophyChoice.PlayStation}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Unlock text by rarity" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxRarityText, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170" ToolTip="Rare Achievement unlocked, Ultra-Rare Achievement unlocked, Mythic Achievement unlocked. Common and Uncommon keep the base text.">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="&quot;Trophy&quot; instead of &quot;Achievement&quot;" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxTrophyWord, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Laurel around the emblem" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxLaurel, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Recolour emblem, glow and laurel" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxTint, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Keep the theme's own rarity percentage" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxKeepPercent, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Rarity percent bubble on the emblem" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}" ToolTip="Draws the rarity percentage in a bubble centred on the bottom edge of the emblem circle (in the opening of the laurel when there is one), in the card's colours. It replaces the other two percentage places."/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxLaurelPercent, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Dark rim around the laurel leaves" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}" ToolTip="A thin dark outline that keeps the laurel apart from the emblem ring. Off is the original look."/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxLaurelRim, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Achievement icon art (right side)" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxIconFit, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170"
+                                                          ToolTip="Fill crops the art to the shape. Balanced and Fit scale it down so less or none of it is cut off by the circle.">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Default}"/>
+                                                    <ComboBoxItem Content="Fill (crop to shape)" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Fill}"/>
+                                                    <ComboBoxItem Content="Balanced" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Balanced}"/>
+                                                    <ComboBoxItem Content="Fit (show all of it)" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Fit}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Score without Xbox gamerscore" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.XboxScore, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxScoreChoice.Default}"/>
+                                                    <ComboBoxItem Content="Collection score points" Tag="{x:Static settings:OfficialSanXboxScoreChoice.Collection}"/>
+                                                    <ComboBoxItem Content="Prestige points" Tag="{x:Static settings:OfficialSanXboxScoreChoice.Prestige}"/>
+                                                    <ComboBoxItem Content="Show no score" Tag="{x:Static settings:OfficialSanXboxScoreChoice.None}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            </StackPanel>
+                                        </Expander>
+                                        <CheckBox Content="Add a second theme (50/50 chance of either one on each unlock)" Margin="0,8,0,4"
+                                                  IsChecked="{Binding OfficialSanProfiles.Silver.AltEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <StackPanel Visibility="{Binding OfficialSanProfiles.Silver.AltEnabled, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Second theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBlock Text=".san theme" Margin="0,6,0,2" Foreground="{DynamicResource TextBrush}"/>
+                                            <DockPanel LastChildFill="True">
+                                                <Button Content="Clear" Tag="Silver.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Browse..." Tag="Silver.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Silver.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Silver.Alt.ThemePath}"/>
+                                            </DockPanel>
+                                            <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
+                                                      IsChecked="{Binding OfficialSanProfiles.Silver.Alt.UseThemePosition, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Position (when the box above is off):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.Alt.Position, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                    <ComboBoxItem Content="Top right" Tag="{x:Static local:LocalUnlockOverlayPosition.TopRight}"/>
+                                                    <ComboBoxItem Content="Top left" Tag="{x:Static local:LocalUnlockOverlayPosition.TopLeft}"/>
+                                                    <ComboBoxItem Content="Top center" Tag="{x:Static local:LocalUnlockOverlayPosition.TopCenter}"/>
+                                                    <ComboBoxItem Content="Bottom right" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomRight}"/>
+                                                    <ComboBoxItem Content="Bottom left" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomLeft}"/>
+                                                    <ComboBoxItem Content="Bottom center" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomCenter}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Sound:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Silver.Alt.SoundMode, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                    <ComboBoxItem Content="Silent" Tag="{x:Static settings:OfficialSanSoundMode.Silent}"/>
+                                                    <ComboBoxItem Content="The theme's own sound" Tag="{x:Static settings:OfficialSanSoundMode.Theme}"/>
+                                                    <ComboBoxItem Content="A sound file" Tag="{x:Static settings:OfficialSanSoundMode.File}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                                                <Button Content="Browse..." Tag="Silver.Alt" Click="OfficialSanSoundBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Silver.Alt.SoundPath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Silver.Alt.SoundPath}"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Sound volume:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                        Value="{Binding OfficialSanProfiles.Silver.Alt.SoundVolume, Mode=TwoWay}"/>
+                                                <TextBlock Text="{Binding OfficialSanProfiles.Silver.Alt.SoundVolume, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Silver.Alt.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Silver.Alt.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
+                                            <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
+                                                      IsChecked="{Binding OfficialSanProfiles.Silver.Alt.LiveBlurEnabled, Mode=TwoWay}"
+                                                      ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False" IsEnabled="{Binding OfficialSanProfiles.Silver.Alt.LiveBlurEnabled}">
+                                                <TextBlock Text="Blur strength:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                        Value="{Binding OfficialSanProfiles.Silver.Alt.LiveBlurStrength, Mode=TwoWay}"/>
+                                                <TextBlock Text="{Binding OfficialSanProfiles.Silver.Alt.LiveBlurStrength, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                            </DockPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
+                                                <Button Content="Test second theme" Tag="Silver|Alt" Click="OfficialSanTest_Click" Padding="12,3"/>
+                                                <Button Content="Edit style..." Tag="Silver|Alt" Click="OfficialSanStyleEdit_Click" Margin="8,0,0,0" Padding="12,3"
+                                                        ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        </StackPanel>
+                                    </TabItem>
+                                    <TabItem Header="Gold" Visibility="{Binding OfficialSanTrophyMode, Converter={StaticResource BoolToVis}}">
+                                        <StackPanel Margin="8,8,8,4">
+                                        <TextBlock Text="Achievements with a Gold trophy (trophy mode)." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
+                                        <TextBlock Text=".san theme" Margin="0,6,0,2" Foreground="{DynamicResource TextBrush}"/>
+                                        <DockPanel LastChildFill="True">
+                                            <Button Content="Clear" Tag="Gold.Primary" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <Button Content="Browse..." Tag="Gold.Primary" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Gold.Primary.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Gold.Primary.ThemePath}"/>
+                                        </DockPanel>
+                                        <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
+                                                  IsChecked="{Binding OfficialSanProfiles.Gold.Primary.UseThemePosition, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Position (when the box above is off):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.Primary.Position, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                <ComboBoxItem Content="Top right" Tag="{x:Static local:LocalUnlockOverlayPosition.TopRight}"/>
+                                                <ComboBoxItem Content="Top left" Tag="{x:Static local:LocalUnlockOverlayPosition.TopLeft}"/>
+                                                <ComboBoxItem Content="Top center" Tag="{x:Static local:LocalUnlockOverlayPosition.TopCenter}"/>
+                                                <ComboBoxItem Content="Bottom right" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomRight}"/>
+                                                <ComboBoxItem Content="Bottom left" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomLeft}"/>
+                                                <ComboBoxItem Content="Bottom center" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomCenter}"/>
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Sound:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.Primary.SoundMode, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                <ComboBoxItem Content="Silent" Tag="{x:Static settings:OfficialSanSoundMode.Silent}"/>
+                                                <ComboBoxItem Content="The theme's own sound" Tag="{x:Static settings:OfficialSanSoundMode.Theme}"/>
+                                                <ComboBoxItem Content="A sound file" Tag="{x:Static settings:OfficialSanSoundMode.File}"/>
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                                            <Button Content="Browse..." Tag="Gold.Primary" Click="OfficialSanSoundBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Gold.Primary.SoundPath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Gold.Primary.SoundPath}"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Sound volume:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                    Value="{Binding OfficialSanProfiles.Gold.Primary.SoundVolume, Mode=TwoWay}"/>
+                                            <TextBlock Text="{Binding OfficialSanProfiles.Gold.Primary.SoundVolume, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Gold.Primary.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBox Text="{Binding OfficialSanProfiles.Gold.Primary.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                        </DockPanel>
+                                        <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
+                                                  IsChecked="{Binding OfficialSanProfiles.Gold.Primary.LiveBlurEnabled, Mode=TwoWay}"
+                                                  ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False" IsEnabled="{Binding OfficialSanProfiles.Gold.Primary.LiveBlurEnabled}">
+                                            <TextBlock Text="Blur strength:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                    Value="{Binding OfficialSanProfiles.Gold.Primary.LiveBlurStrength, Mode=TwoWay}"/>
+                                            <TextBlock Text="{Binding OfficialSanProfiles.Gold.Primary.LiveBlurStrength, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        </DockPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,8">
+                                            <Button Content="Test this theme" Tag="Gold|Primary" Click="OfficialSanTest_Click" Padding="12,3"/>
+                                            <Button Content="Edit style..." Tag="Gold|Primary" Click="OfficialSanStyleEdit_Click" Margin="8,0,0,0" Padding="12,3"
+                                                    ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
+                                        </StackPanel>
+                                        <Expander Header="Xbox-style options for this tier" Margin="0,8,0,4" Foreground="{DynamicResource TextBrush}">
+                                            <StackPanel Margin="8,6,0,0">
+                                            <TextBlock Text="Only for Xbox-style themes (XB Modern with an animated emblem). 'Settings-page default' follows the Default tab, then the setting at the top of this page." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Trophy before the unlock text" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxTrophy, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Trophy shown" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxTrophyStyle, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxTrophyChoice.Default}"/>
+                                                    <ComboBoxItem Content="Rarity based" Tag="{x:Static settings:OfficialSanXboxTrophyChoice.Rarity}"/>
+                                                    <ComboBoxItem Content="PlayStation trophy" Tag="{x:Static settings:OfficialSanXboxTrophyChoice.PlayStation}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Unlock text by rarity" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxRarityText, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170" ToolTip="Rare Achievement unlocked, Ultra-Rare Achievement unlocked, Mythic Achievement unlocked. Common and Uncommon keep the base text.">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="&quot;Trophy&quot; instead of &quot;Achievement&quot;" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxTrophyWord, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Laurel around the emblem" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxLaurel, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Recolour emblem, glow and laurel" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxTint, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Keep the theme's own rarity percentage" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxKeepPercent, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Rarity percent bubble on the emblem" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}" ToolTip="Draws the rarity percentage in a bubble centred on the bottom edge of the emblem circle (in the opening of the laurel when there is one), in the card's colours. It replaces the other two percentage places."/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxLaurelPercent, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Dark rim around the laurel leaves" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}" ToolTip="A thin dark outline that keeps the laurel apart from the emblem ring. Off is the original look."/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxLaurelRim, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxToggle.Default}"/>
+                                                    <ComboBoxItem Content="On" Tag="{x:Static settings:OfficialSanXboxToggle.On}"/>
+                                                    <ComboBoxItem Content="Off" Tag="{x:Static settings:OfficialSanXboxToggle.Off}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Achievement icon art (right side)" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxIconFit, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170"
+                                                          ToolTip="Fill crops the art to the shape. Balanced and Fit scale it down so less or none of it is cut off by the circle.">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Default}"/>
+                                                    <ComboBoxItem Content="Fill (crop to shape)" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Fill}"/>
+                                                    <ComboBoxItem Content="Balanced" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Balanced}"/>
+                                                    <ComboBoxItem Content="Fit (show all of it)" Tag="{x:Static settings:OfficialSanXboxIconFitChoice.Fit}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
+                                                <TextBlock Text="Score without Xbox gamerscore" VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="230" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.XboxScore, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="170">
+                                                    <ComboBoxItem Content="Settings-page default" Tag="{x:Static settings:OfficialSanXboxScoreChoice.Default}"/>
+                                                    <ComboBoxItem Content="Collection score points" Tag="{x:Static settings:OfficialSanXboxScoreChoice.Collection}"/>
+                                                    <ComboBoxItem Content="Prestige points" Tag="{x:Static settings:OfficialSanXboxScoreChoice.Prestige}"/>
+                                                    <ComboBoxItem Content="Show no score" Tag="{x:Static settings:OfficialSanXboxScoreChoice.None}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            </StackPanel>
+                                        </Expander>
+                                        <CheckBox Content="Add a second theme (50/50 chance of either one on each unlock)" Margin="0,8,0,4"
+                                                  IsChecked="{Binding OfficialSanProfiles.Gold.AltEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <StackPanel Visibility="{Binding OfficialSanProfiles.Gold.AltEnabled, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Second theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
+                                            <TextBlock Text=".san theme" Margin="0,6,0,2" Foreground="{DynamicResource TextBrush}"/>
+                                            <DockPanel LastChildFill="True">
+                                                <Button Content="Clear" Tag="Gold.Alt" Click="OfficialSanThemeClear_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <Button Content="Browse..." Tag="Gold.Alt" Click="OfficialSanThemeBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Gold.Alt.ThemePath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Gold.Alt.ThemePath}"/>
+                                            </DockPanel>
+                                            <CheckBox Content="Use the screen position stored in the theme" Margin="0,8,0,4"
+                                                      IsChecked="{Binding OfficialSanProfiles.Gold.Alt.UseThemePosition, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Position (when the box above is off):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.Alt.Position, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                    <ComboBoxItem Content="Top right" Tag="{x:Static local:LocalUnlockOverlayPosition.TopRight}"/>
+                                                    <ComboBoxItem Content="Top left" Tag="{x:Static local:LocalUnlockOverlayPosition.TopLeft}"/>
+                                                    <ComboBoxItem Content="Top center" Tag="{x:Static local:LocalUnlockOverlayPosition.TopCenter}"/>
+                                                    <ComboBoxItem Content="Bottom right" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomRight}"/>
+                                                    <ComboBoxItem Content="Bottom left" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomLeft}"/>
+                                                    <ComboBoxItem Content="Bottom center" Tag="{x:Static local:LocalUnlockOverlayPosition.BottomCenter}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Sound:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <ComboBox SelectedValue="{Binding OfficialSanProfiles.Gold.Alt.SoundMode, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                                    <ComboBoxItem Content="Silent" Tag="{x:Static settings:OfficialSanSoundMode.Silent}"/>
+                                                    <ComboBoxItem Content="The theme's own sound" Tag="{x:Static settings:OfficialSanSoundMode.Theme}"/>
+                                                    <ComboBoxItem Content="A sound file" Tag="{x:Static settings:OfficialSanSoundMode.File}"/>
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                                                <Button Content="Browse..." Tag="Gold.Alt" Click="OfficialSanSoundBrowse_Click" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Gold.Alt.SoundPath, Mode=OneWay}" IsReadOnly="True" ToolTip="{Binding OfficialSanProfiles.Gold.Alt.SoundPath}"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Sound volume:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                        Value="{Binding OfficialSanProfiles.Gold.Alt.SoundVolume, Mode=TwoWay}"/>
+                                                <TextBlock Text="{Binding OfficialSanProfiles.Gold.Alt.SoundVolume, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Display time in seconds (0 = theme's own):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Gold.Alt.DurationSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                                <TextBlock Text="Size, % of theme (0 = use the general scale):" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <TextBox Text="{Binding OfficialSanProfiles.Gold.Alt.ScalePercent, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="60"/>
+                                            </DockPanel>
+                                            <CheckBox Content="Live blur behind the notification" Margin="0,2,0,4"
+                                                      IsChecked="{Binding OfficialSanProfiles.Gold.Alt.LiveBlurEnabled, Mode=TwoWay}"
+                                                      ToolTip="Blurs the live game picture behind the card, like the native toast does. The theme's own blur setting cannot do this, because the notification window is transparent."/>
+                                            <DockPanel Margin="0,0,0,6" LastChildFill="False" IsEnabled="{Binding OfficialSanProfiles.Gold.Alt.LiveBlurEnabled}">
+                                                <TextBlock Text="Blur strength:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                                                <Slider Minimum="0" Maximum="100" Width="170" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"
+                                                        Value="{Binding OfficialSanProfiles.Gold.Alt.LiveBlurStrength, Mode=TwoWay}"/>
+                                                <TextBlock Text="{Binding OfficialSanProfiles.Gold.Alt.LiveBlurStrength, StringFormat={}{0}%}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                            </DockPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
+                                                <Button Content="Test second theme" Tag="Gold|Alt" Click="OfficialSanTest_Click" Padding="12,3"/>
+                                                <Button Content="Edit style..." Tag="Gold|Alt" Click="OfficialSanStyleEdit_Click" Margin="8,0,0,0" Padding="12,3"
+                                                        ToolTip="Override this theme's colours, text, glow, outline, icon and tint for this notification only."/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        </StackPanel>
+                                    </TabItem>
+                                    <TabItem Header="Common" Visibility="{Binding OfficialSanTrophyMode, Converter={StaticResource BoolToVisInv}}">
                                         <StackPanel Margin="8,8,8,4">
                                         <TextBlock Text="Common unlocks." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
                                         <TextBlock Text="Theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
@@ -3100,7 +3790,7 @@
                                         </StackPanel>
                                         </StackPanel>
                                     </TabItem>
-                                    <TabItem Header="Uncommon">
+                                    <TabItem Header="Uncommon" Visibility="{Binding OfficialSanTrophyMode, Converter={StaticResource BoolToVisInv}}">
                                         <StackPanel Margin="8,8,8,4">
                                         <TextBlock Text="Uncommon unlocks." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
                                         <TextBlock Text="Theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
@@ -3325,7 +4015,7 @@
                                         </StackPanel>
                                         </StackPanel>
                                     </TabItem>
-                                    <TabItem Header="Rare">
+                                    <TabItem Header="Rare" Visibility="{Binding OfficialSanTrophyMode, Converter={StaticResource BoolToVisInv}}">
                                         <StackPanel Margin="8,8,8,4">
                                         <TextBlock Text="Rare unlocks." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
                                         <TextBlock Text="Theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
@@ -3550,7 +4240,7 @@
                                         </StackPanel>
                                         </StackPanel>
                                     </TabItem>
-                                    <TabItem Header="Ultra Rare">
+                                    <TabItem Header="Ultra Rare" Visibility="{Binding OfficialSanTrophyMode, Converter={StaticResource BoolToVisInv}}">
                                         <StackPanel Margin="8,8,8,4">
                                         <TextBlock Text="Ultra Rare unlocks." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
                                         <TextBlock Text="Theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
@@ -3775,7 +4465,21 @@
                                         </StackPanel>
                                         </StackPanel>
                                     </TabItem>
-                                    <TabItem Header="Capstone">
+                                    <TabItem>
+                                        <TabItem.Header>
+                                            <TextBlock>
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Text" Value="Capstone"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding OfficialSanTrophyMode}" Value="True">
+                                                                <Setter Property="Text" Value="Platinum (capstone)"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </TabItem.Header>
                                         <StackPanel Margin="8,8,8,4">
                                         <TextBlock Text="Capstone achievements (the game's final, completion-grade achievement). Kept separate from the 100% completion notification." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
                                         <TextBlock Text="Theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
@@ -4000,7 +4704,21 @@
                                         </StackPanel>
                                         </StackPanel>
                                     </TabItem>
-                                    <TabItem Header="100% Completion">
+                                    <TabItem>
+                                        <TabItem.Header>
+                                            <TextBlock>
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Text" Value="100% Completion"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding OfficialSanTrophyMode}" Value="True">
+                                                                <Setter Property="Text" Value="Mythic (100%)"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </TabItem.Header>
                                         <StackPanel Margin="8,8,8,4">
                                         <TextBlock Text="The notification shown when every achievement of a game is unlocked." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4"/>
                                         <TextBlock Text="Theme" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextBrush}"/>
