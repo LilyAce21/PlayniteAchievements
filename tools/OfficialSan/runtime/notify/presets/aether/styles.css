@@ -34,10 +34,16 @@
 
 /* platlook: the platinum colours on a normal card (the achievement icon stays), for a
    theme that sets "aetherlook": "plat" - the Ultra Rare variant. */
-body[plat],
-body[platlook] {
+body[plat] {
     --aether-tip: #33C6FF;
     --aether-orbit-tip: #33C6FF;
+}
+
+/* The Ultra Rare variant keeps the platinum trophy and effects but is a sapphire: its tip follows the
+   Ultra Rare badge colour from the Display settings (--pa-glow) and falls back to sapphire. */
+body[platlook] {
+    --aether-tip: var(--pa-glow, #3D7BFF);
+    --aether-orbit-tip: var(--pa-glow, #3D7BFF);
 }
 
 body[set] {
@@ -308,7 +314,7 @@ body[gameart] .wrapper#bg::before {
         var(--aether-accent) 324deg,
         var(--aether-orbit-tip) 339deg,
         var(--aether-orbit-tip) 347deg,
-        color-mix(in srgb, var(--aether-orbit-tip) 60%, var(--aether-accent)) 354deg,
+        color-mix(in srgb, var(--pa-glow2, var(--aether-orbit-tip)) 60%, var(--aether-accent)) 354deg,
         transparent 360deg
     );
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -487,7 +493,7 @@ body:not([plat]):not([set]) .aether-reticle > span {
     background: radial-gradient(
         circle,
         color-mix(in srgb, var(--aether-tip) 46%, transparent) 0%,
-        color-mix(in srgb, var(--aether-tip) 26%, transparent) 48%,
+        color-mix(in srgb, var(--pa-glow2, var(--aether-tip)) 26%, transparent) 48%,
         transparent 74%
     );
     opacity: 0;

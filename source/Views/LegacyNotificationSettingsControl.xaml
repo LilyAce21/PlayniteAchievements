@@ -2894,9 +2894,9 @@
                                                       IsChecked="{Binding OfficialSanIconGlowFollowsRarity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"/>
                                             <TextBlock Text="The glow behind the achievement icon (the icon shadow and animation colour, and Aether's trophy aura) takes the rarity badge colour from the Display colour settings. It always follows the achievement's rarity, never its trophy grade, in either tier mode. The glow effect stays the theme's own; only its colour changes. The glow around the whole notification is not touched."
                                                        Style="{StaticResource MutedTextStyle}" Margin="18,0,0,10" TextWrapping="Wrap"/>
-                                            <CheckBox Content="Capstone icon glow uses the completion badge colours"
+                                            <CheckBox Content="Capstone icon glow uses both completion badge colours"
                                                       IsChecked="{Binding OfficialSanCapstoneGlowFromCompletion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"/>
-                                            <TextBlock Text="Glows on themes that follow rarity always use the achievement's rarity (not its trophy grade) and the rarity badge colours from the Display colour settings. With this on, a capstone's glow uses the completion badge colours instead of its own rarity colour."
+                                            <TextBlock Text="With this on, a capstone's icon glow uses the two gradient colours of the completed-game badge instead of its own rarity badge colour. Ultra Rare uses the Ultra Rare badge colour, a sapphire by default (a colour chosen in the Display settings is used as is)."
                                                        Style="{StaticResource MutedTextStyle}" Margin="18,0,0,4" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Border>

@@ -299,20 +299,49 @@ namespace PlayniteAchievements.Services
         /// trophy grade), taken from the rarity badge colours in the Display colour settings. A capstone can
         /// take the completion badge colours instead, and so does full completion.
         /// </summary>
-        private string ResolveRarityGlowColor(LocalSettings settings, RarityTier tier, bool completion, bool capstone)
+        private (string first, string second) ResolveRarityGlowColors(LocalSettings settings, RarityTier tier, bool completion, bool capstone)
         {
             try
             {
                 var persisted = _settings?.Persisted;
-                var color = completion || (capstone && settings.OfficialSanCapstoneGlowFromCompletion)
-                    ? RarityAppearanceHelper.GetCompletedStartColor(persisted)
-                    : RarityAppearanceHelper.GetBaseColor(tier, persisted);
-                return "#" + color.R.ToString("X2") + color.G.ToString("X2") + color.B.ToString("X2");
+                if (completion || (capstone && settings.OfficialSanCapstoneGlowFromCompletion))
+                {
+                    // The completed-game badge is a two colour gradient; the glow uses both ends of it.
+                    return (HexColor(RarityAppearanceHelper.GetCompletedStartColor(persisted)),
+                            HexColor(RarityAppearanceHelper.GetCompletedEndColor(persisted)));
+                }
+
+                var hex = HexColor(RarityAppearanceHelper.GetBaseColor(tier, persisted));
+                // The Ultra Rare badge used to default to the Platinum trophy's light blue; Ultra Rare is a sapphire.
+                // Any colour chosen in the Display settings other than that old default is used as is.
+                if (tier == RarityTier.UltraRare && string.Equals(hex, "#86C8FF", StringComparison.OrdinalIgnoreCase))
+                {
+                    hex = RarityColorSettings.DefaultUltraRare;
+                }
+
+                return (hex, string.Empty);
             }
             catch
             {
-                return string.Empty;
+                return (string.Empty, string.Empty);
             }
+        }
+
+        private static string HexColor(System.Windows.Media.Color color)
+        {
+            return "#" + color.R.ToString("X2") + color.G.ToString("X2") + color.B.ToString("X2");
+        }
+
+        private JObject BuildGlowPayload(LocalSettings settings, RarityTier tier, bool completion, bool capstone)
+        {
+            var colors = ResolveRarityGlowColors(settings, tier, completion, capstone);
+            return new JObject
+            {
+                ["color"] = colors.first,
+                // Only a completion-coloured glow has a second colour (the other end of the badge gradient).
+                ["color2"] = colors.second,
+                ["follow"] = settings.OfficialSanIconGlowFollowsRarity
+            };
         }
 
         private static bool ThemeFileUsable(OfficialSanSlot slot)
@@ -1650,11 +1679,7 @@ namespace PlayniteAchievements.Services
                     ["paAether"] = aether ? (JToken)tbhbData.DeepClone() : JValue.CreateNull(),
                     ["paTbhb"] = tbhbStyle ? (JToken)tbhbData : JValue.CreateNull(),
                     // Glow colour for themes whose glow follows rarity: the rarity badge colours, never the trophy grade.
-                    ["paGlow"] = new JObject
-                    {
-                        ["color"] = ResolveRarityGlowColor(settings, tier, completion, capstone),
-                        ["follow"] = settings.OfficialSanIconGlowFollowsRarity
-                    },
+                    ["paGlow"] = BuildGlowPayload(settings, tier, completion, capstone),
                     // HDR correction for the card (SDR windows look washed out on an HDR display).
                     ["paHdr"] = new JObject
                     {

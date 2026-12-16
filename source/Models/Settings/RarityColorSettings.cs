@@ -7,7 +7,7 @@ namespace PlayniteAchievements.Models.Settings
         public const string DefaultCommon = "#B56A37";
         public const string DefaultUncommon = "#A6B1BF";
         public const string DefaultRare = "#CF9B1F";
-        public const string DefaultUltraRare = "#86C8FF";
+        public const string DefaultUltraRare = "#3D7BFF";
         public const string DefaultCompletedStart = "#9C27B0";
         public const string DefaultCompletedEnd = "#2196F3";
         public const string DefaultTrophyBronze = "#B56A37";

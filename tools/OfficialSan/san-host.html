@@ -800,9 +800,19 @@
         if (payload?.paGlow?.follow === true && /^#[0-9a-f]{6}$/i.test(payload.paGlow.color || "")) {
           const own = String(customisation.iconshadowcolor || "#ffb84e99");
           const alpha = /^#[0-9a-f]{8}$/i.test(own) ? own.slice(7) : "99";
-          setVar("--pa-glow", payload.paGlow.color);
-          setVar("--iconanimcolor", payload.paGlow.color);
-          setVar("--iconshadowcolor", payload.paGlow.color + alpha);
+          const c1 = payload.paGlow.color;
+          const c2 = /^#[0-9a-f]{6}$/i.test(payload.paGlow.color2 || "") ? payload.paGlow.color2 : "";
+          setVar("--pa-glow", c1);
+          setVar("--iconanimcolor", c1);
+          setVar("--iconshadowcolor", c1 + alpha);
+          if (c2) {
+            // A two colour glow (the completed-game badge gradient): inner glow and animation start in the first
+            // colour and end in the second.
+            setVar("--pa-glow2", c2);
+            setVar("--iconshadow", "drop-shadow(0 0 0.25rem " + c1 + alpha + ") drop-shadow(0 0 0.5rem " + c2 + alpha + ")");
+            setVar("--iconbefore", "radial-gradient(circle," + c1 + "," + c2 + ",transparent)");
+            setVar("--iconafter", "repeating-conic-gradient(" + c1 + "," + c2 + ",transparent)");
+          }
         }
         setVar("--logo", cssUrl(logo));
         setVar("--decoration", cssUrl(decoration));
