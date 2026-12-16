@@ -240,6 +240,32 @@
       #pa-rarity-pill.t-diamond { border-color: rgba(92,225,255,.88); color: #b8f1ff; }
       #pa-rarity-pill.t-sapphire { border-color: rgba(61,123,255,.88); color: #a9c4ff; }
       #pa-rarity-pill.t-bronze { border-color: rgba(205,127,50,.88); color: #efb475; }
+
+      /* Aether's version: a glass tag on the lower edge of the icon, inside the card, in the theme's type and
+         easing, with a small diamond (the trophy's own shape) in the glow colour. It rises in when the icon
+         appears after the trophy hands over. */
+      #pa-rarity-pill.aether {
+        --pa-tip: var(--pa-glow, var(--raritycolor1, #ffd700));
+        min-width: 0; padding: .2em .7em .2em .58em;
+        font-family: "Inter", "Noto Sans", "Segoe UI", sans-serif; font-weight: 650; font-size: 11px;
+        letter-spacing: .05em; line-height: 1.2; color: #fff; text-shadow: none;
+        border-radius: .6em; border: 1px solid color-mix(in srgb, var(--pa-tip) 55%, transparent);
+        background: linear-gradient(180deg, rgba(8,12,22,.5), rgba(8,12,22,.8));
+        -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+        box-shadow: 0 0 .9em color-mix(in srgb, var(--pa-tip) 30%, transparent), inset 0 1px 0 rgba(255,255,255,.14);
+        display: inline-flex; align-items: center; gap: .45em;
+        transform: translateX(-50%) translateY(.4em) scale(.86);
+      }
+      #pa-rarity-pill.aether.capstone { --pa-tip: var(--pa-glow, #33C6FF); }
+      #pa-rarity-pill.aether::before {
+        content: ""; flex: none; width: .42em; height: .42em; background: var(--pa-tip);
+        transform: rotate(45deg); box-shadow: 0 0 .65em var(--pa-tip);
+      }
+      #pa-rarity-pill.aether.in { animation: pa-aether-pill-in .6s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+      @keyframes pa-aether-pill-in {
+        from { transform: translateX(-50%) translateY(.4em) scale(.86); letter-spacing: .16em; }
+        to { transform: translateX(-50%) translateY(0) scale(1); letter-spacing: .05em; }
+      }
     </style>
   </head>
   <body>
@@ -1102,7 +1128,14 @@
         const pill = document.createElement("div");
         pill.id = "pa-rarity-pill";
         pill.textContent = paFormatPercent(cfg.percent);
-        if (cfg.tier) pill.classList.add("t-" + cfg.tier);
+        const customisation = (payload.sanTheme && payload.sanTheme.customisation) || {};
+        const aetherPill = customisation.preset === "aether";
+        if (aetherPill) {
+          pill.classList.add("aether");
+          if (payload.isPsnPlatinum === true) pill.classList.add("capstone");
+        } else if (cfg.tier) {
+          pill.classList.add("t-" + cfg.tier);
+        }
         document.documentElement.appendChild(pill);
         const tick = () => {
           if (!icon.isConnected || !pill.isConnected) return;
@@ -1120,7 +1153,14 @@
           if (o > 0.01) {
             const h = pill.offsetHeight || 18;
             pill.style.left = (r.left + r.width / 2) + "px";
-            pill.style.top = Math.min(r.bottom + 4, Math.max(0, window.innerHeight - h - 2)) + "px";
+            if (aetherPill) {
+              // On the lower edge of the icon, inside the card, sized with the icon.
+              pill.style.fontSize = Math.max(8.5, Math.min(14, r.width * 0.16)).toFixed(1) + "px";
+              pill.style.top = Math.max(0, r.bottom - h - Math.max(4, r.height * 0.07)) + "px";
+              if (!pill.classList.contains("in")) pill.classList.add("in");
+            } else {
+              pill.style.top = Math.min(r.bottom + 4, Math.max(0, window.innerHeight - h - 2)) + "px";
+            }
           }
           requestAnimationFrame(tick);
         };
