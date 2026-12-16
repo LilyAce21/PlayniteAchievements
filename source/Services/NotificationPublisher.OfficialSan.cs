@@ -1650,12 +1650,7 @@ namespace PlayniteAchievements.Services
                     ["paAether"] = aether ? (JToken)tbhbData.DeepClone() : JValue.CreateNull(),
                     ["paTbhb"] = tbhbStyle ? (JToken)tbhbData : JValue.CreateNull(),
                     // Glow colour for themes whose glow follows rarity: the rarity badge colours, never the trophy grade.
-                    ["paGlow"] = new JObject
-                    {
-                        ["color"] = ResolveRarityGlowColor(settings, tier, completion, capstone),
-                        // On: every theme with its glow on uses that colour, not only the ones flagged "glow follows rarity".
-                        ["follow"] = settings.OfficialSanGlowColorSource == OfficialSanGlowColor.Rarity
-                    },
+                    ["paGlow"] = new JObject { ["color"] = ResolveRarityGlowColor(settings, tier, completion, capstone) },
                     // HDR correction for the card (SDR windows look washed out on an HDR display).
                     ["paHdr"] = new JObject
                     {

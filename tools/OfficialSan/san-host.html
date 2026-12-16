@@ -818,7 +818,7 @@
           "--glowcolor",
           // A rarity glow takes the rarity badge colours from the Display colour settings (always the
           // achievement's rarity, whatever the notification mode); otherwise the theme's own colours.
-          ((customisation.glowrarity || payload?.paGlow?.follow === true) && payload?.paGlow?.color) ||
+          (customisation.glowrarity && payload?.paGlow?.color) ||
             getSanTierValue(customisation, "glowrarity", "glowcolor", customisation.glowcolor || "#8a2be2", percent.tier),
         );
         setVar(
@@ -1523,9 +1523,7 @@
             // The theme's glow follows the art unless it is set to follow rarity. The host sets
             // --glowcolor on the root (the glow filter reads it there), so it is replaced there.
             const cust = (payload.sanTheme && payload.sanTheme.customisation) || {};
-            if (glow && !cust.glowrarity && cust.bgstyle === "gameart" && !(payload.paGlow && payload.paGlow.follow === true)) {
-              setVar("--glowcolor", "rgb(" + glow + ")");
-            }
+            if (glow && !cust.glowrarity && cust.bgstyle === "gameart") setVar("--glowcolor", "rgb(" + glow + ")");
           }),
           paAetherLoadImage(payload.iconPath ? fileUrl(payload.iconPath) : "").then((img) => {
             if (!img || !img.naturalWidth) return;
@@ -1560,7 +1558,7 @@
         if (payload.paAether) jobs.push(paAetherColors(payload));
         const finish = () => {
           // Epic's glow is its trophy colour, unless the theme's glow follows rarity.
-          if (basePreset(customisation) === "epicgames" && !customisation.glowrarity && !(payload.paGlow && payload.paGlow.follow === true)) {
+          if (basePreset(customisation) === "epicgames" && !customisation.glowrarity) {
             setVar("--glowcolor", "var(--epictrophycolor)");
           }
         };

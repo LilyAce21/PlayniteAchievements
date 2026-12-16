@@ -2890,19 +2890,9 @@
                                             <Button Content="Copy rarity tabs into the trophy tabs" Click="OfficialSanCopyRarityToTrophy_Click"
                                                     HorizontalAlignment="Left" Margin="18,0,0,10" Padding="12,3"
                                                     ToolTip="Fills Bronze, Silver and Gold from your Common, Uncommon and Rare tabs (themes, sounds and options), so switching to trophy mode does not start from blank tabs."/>
-                                            <DockPanel Margin="0,0,0,4" LastChildFill="False">
-                                                <TextBlock Text="Glow colour:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
-                                                <ComboBox SelectedValue="{Binding OfficialSanGlowColorSource, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="220"
-                                                          ToolTip="Rarity: the glow of every theme that has its glow on takes the rarity badge colour from the Display colour settings, always by rarity (never by trophy grade). Theme: the colour the theme itself uses (Aether takes it from the game's art).">
-                                                    <ComboBoxItem Content="Rarity badge colours" Tag="{x:Static local:OfficialSanGlowColor.Rarity}"/>
-                                                    <ComboBoxItem Content="The theme's own colour" Tag="{x:Static local:OfficialSanGlowColor.Theme}"/>
-                                                </ComboBox>
-                                            </DockPanel>
-                                            <TextBlock Text="Only themes that have their glow turned on glow at all (a theme's glow is set in its style). The glow effect itself is the theme's own; only its colour changes."
-                                                       Style="{StaticResource MutedTextStyle}" Margin="0,2,0,10" TextWrapping="Wrap"/>
                                             <CheckBox Content="Capstone glow uses the completion badge colours"
                                                       IsChecked="{Binding OfficialSanCapstoneGlowFromCompletion, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"/>
-                                            <TextBlock Text="The glow always follows the achievement's rarity, never its trophy grade, whatever the tier mode. With this on, a capstone's glow uses the completion badge colours instead of its own rarity colour."
+                                            <TextBlock Text="Glows on themes that follow rarity always use the achievement's rarity (not its trophy grade) and the rarity badge colours from the Display colour settings. With this on, a capstone's glow uses the completion badge colours instead of its own rarity colour."
                                                        Style="{StaticResource MutedTextStyle}" Margin="18,0,0,4" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Border>
