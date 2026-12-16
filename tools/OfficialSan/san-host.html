@@ -794,6 +794,16 @@
         );
         setVar("--iconanimcolor", customisation.iconanimcolor || "#ffb84e");
         setVar("--iconshadowcolor", customisation.iconshadowcolor || "#ffb84e99");
+        // The glow behind the achievement icon follows the rarity badge colour from the Display colour
+        // settings (always the achievement's rarity, never its trophy grade). The theme keeps its own glow
+        // effect and its own shadow strength; only the colour changes.
+        if (payload?.paGlow?.follow === true && /^#[0-9a-f]{6}$/i.test(payload.paGlow.color || "")) {
+          const own = String(customisation.iconshadowcolor || "#ffb84e99");
+          const alpha = /^#[0-9a-f]{8}$/i.test(own) ? own.slice(7) : "99";
+          setVar("--pa-glow", payload.paGlow.color);
+          setVar("--iconanimcolor", payload.paGlow.color);
+          setVar("--iconshadowcolor", payload.paGlow.color + alpha);
+        }
         setVar("--logo", cssUrl(logo));
         setVar("--decoration", cssUrl(decoration));
         const decorationPosition = getSanDecorationPosition(payload, customisation);
@@ -816,10 +826,7 @@
         setVar("--glowsize", `${(safeNumber(customisation.glowsize, 50) / 100) * 0.6}rem`);
         setVar(
           "--glowcolor",
-          // A rarity glow takes the rarity badge colours from the Display colour settings (always the
-          // achievement's rarity, whatever the notification mode); otherwise the theme's own colours.
-          (customisation.glowrarity && payload?.paGlow?.color) ||
-            getSanTierValue(customisation, "glowrarity", "glowcolor", customisation.glowcolor || "#8a2be2", percent.tier),
+          getSanTierValue(customisation, "glowrarity", "glowcolor", customisation.glowcolor || "#8a2be2", percent.tier),
         );
         setVar(
           "--glowanim",
@@ -1210,15 +1217,19 @@
         const ae = payload?.paTbhb || payload?.paAether || {};
         const body = document.body;
         const base = basePreset(customisation);
-        const grade = String(ae.grade || "").toLowerCase();
-        const key = grade === "bronze" || grade === "silver" || grade === "gold"
-          ? grade
-          : percent.tier === "bronze" ? "bronze" : percent.tier === "silver" ? "silver" : "gold";
-        const rc = {
+        // The rarity colours (Aether's tip and trophy aura, Prism's rings) follow the achievement's rarity badge
+        // colour from the Display colour settings, never its trophy grade. Without it, the original
+        // bronze / silver / gold palette by rarity percentage.
+        const key = percent.tier === "bronze" ? "bronze" : percent.tier === "silver" ? "silver" : "gold";
+        let rc = {
           bronze: ["#cd7f32", "#a05526", "#6e3914"],
           silver: ["#e0e0e0", "#9e9e9e", "#616161"],
           gold: ["#ffd700", "#d4af37", "#996515"],
         }[key];
+        if (payload?.paGlow?.follow === true && /^#[0-9a-f]{6}$/i.test(payload.paGlow.color || "")) {
+          const c = payload.paGlow.color;
+          rc = [c, "color-mix(in srgb, " + c + " 78%, black)", "color-mix(in srgb, " + c + " 50%, black)"];
+        }
         setVar("--raritycolor1", rc[0]);
         setVar("--raritycolor2", rc[1]);
         setVar("--raritycolor3", rc[2]);

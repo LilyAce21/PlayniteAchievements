@@ -530,6 +530,7 @@ namespace PlayniteAchievements.Providers.Local
         private OfficialSanXboxTrophyStyle _officialSanAetherTrophyStyle = OfficialSanXboxTrophyStyle.PlayStation;
         private OfficialSanAetherBackground _officialSanAetherBackground = OfficialSanAetherBackground.Steam;
         private OfficialSanHdrMode _officialSanHdrMode = OfficialSanHdrMode.Auto;
+        private bool _officialSanIconGlowFollowsRarity = true;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
         private int _officialSanHdrStrength = 50;
@@ -635,7 +636,13 @@ namespace PlayniteAchievements.Providers.Local
         /// </summary>
         public bool OfficialSanTrophyMode { get => _officialSanTrophyMode; set => SetValue(ref _officialSanTrophyMode, value); }
 
-        /// <summary>The capstone's glow takes the completion badge colours instead of its own rarity badge colour.</summary>
+        /// <summary>
+        /// The glow behind the achievement icon (the icon shadow and animation colour; Aether's trophy aura) takes the
+        /// rarity badge colour from the Display colour settings. Always the achievement's rarity, never its trophy grade.
+        /// </summary>
+        public bool OfficialSanIconGlowFollowsRarity { get => _officialSanIconGlowFollowsRarity; set => SetValue(ref _officialSanIconGlowFollowsRarity, value); }
+
+        /// <summary>The capstone's icon glow takes the completion badge colours instead of its own rarity badge colour.</summary>
         public bool OfficialSanCapstoneGlowFromCompletion { get => _officialSanCapstoneGlowFromCompletion; set => SetValue(ref _officialSanCapstoneGlowFromCompletion, value); }
 
         /// <summary>SAN notifications over an HDR display: Windows shows SDR windows flat and washed out, so the card gets a contrast and saturation correction.</summary>

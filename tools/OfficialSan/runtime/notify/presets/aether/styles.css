@@ -1121,8 +1121,9 @@ body {
    over to the achievement icon, exactly like the other tiers, and the final frame (aether_plat_final.png)
    moves inline beside the title. */
 body[capstone] {
-    --aether-tip: #33C6FF;
-    --aether-orbit-tip: #33C6FF;
+    /* The icon glow follows the rarity / completion badge colour when the host supplies it (--pa-glow). */
+    --aether-tip: var(--pa-glow, #33C6FF);
+    --aether-orbit-tip: var(--pa-glow, #33C6FF);
     --aether-plat-start: calc(var(--transition) * 0.45);
     --aether-plat-play: 1.98s;
     --aether-swap: min(calc(var(--aether-plat-start) + var(--aether-plat-play) + 1s), calc(var(--displaytime) * 0.6));
