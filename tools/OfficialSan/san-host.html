@@ -246,15 +246,19 @@
          appears after the trophy hands over. */
       #pa-rarity-pill.aether {
         --pa-tip: var(--pa-glow, var(--raritycolor1, #ffd700));
-        min-width: 0; padding: 0; white-space: nowrap;
+        --pa-pill-bg: .55; --pa-pill-border: 12;
+        min-width: 0; padding: .17em .66em .17em .56em; white-space: nowrap;
         font-family: "Inter", "Noto Sans", "Segoe UI", sans-serif; font-weight: 600; font-size: 11px;
         letter-spacing: .06em; line-height: 1.2;
-        /* No bubble: just the number, a soft tint of the glow colour, with a faint shadow so it reads over art. */
-        color: color-mix(in srgb, var(--pa-tip) 30%, white); opacity: .85;
-        text-shadow: 0 1px 5px rgba(0,0,0,.65), 0 0 2px rgba(0,0,0,.45);
-        border: 0; background: none; box-shadow: none;
-        -webkit-backdrop-filter: none; backdrop-filter: none;
-        display: inline-flex; align-items: center; gap: .4em;
+        color: color-mix(in srgb, var(--pa-tip) 25%, white);
+        text-shadow: 0 1px 4px rgba(0,0,0,.5);
+        border-radius: .7em;
+        /* The bubble blends into the card: translucent fill with a feathered edge, and an edge line that is
+           off or barely there (settings). */
+        background: rgba(8,12,22,var(--pa-pill-bg));
+        border: 1px solid color-mix(in srgb, var(--pa-tip) calc(var(--pa-pill-border) * 1%), transparent);
+        box-shadow: 0 0 .75em .1em rgba(8,12,22,calc(var(--pa-pill-bg) * .8));
+        display: inline-flex; align-items: center; gap: .42em;
         transform: translateX(-50%) translateY(.4em) scale(.9);
       }
       #pa-rarity-pill.aether.capstone { --pa-tip: var(--pa-glow, #33C6FF); }
@@ -1165,6 +1169,11 @@
         } else if (cfg.tier) {
           pill.classList.add("t-" + cfg.tier);
         }
+        if (aetherPill) {
+          const clamp = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.max(lo, Math.min(hi, Number(v))) : d);
+          pill.style.setProperty("--pa-pill-bg", (clamp(cfg.opacity, 0, 100, 55) / 100).toFixed(2));
+          pill.style.setProperty("--pa-pill-border", String(Math.round(clamp(cfg.border, 0, 100, 12))));
+        }
         if (aetherPill && cfg.icon === "rarity") {
           const glow = payload.paGlow || {};
           pill.classList.add("rarity-icon");
@@ -1190,8 +1199,9 @@
             if (aetherPill) {
               // In the clear space between the two bottom corner brackets of the icon's reticle, centred on their
               // line and no wider than the icon, so it stays inside the card and clear of the icon's artwork.
-              pill.style.fontSize = Math.max(8, Math.min(13, r.width * 0.15)).toFixed(1) + "px";
-              pill.style.maxWidth = r.width.toFixed(1) + "px";
+              const k = Math.max(0.6, Math.min(1.6, (Number(cfg.size) || 100) / 100));
+              pill.style.fontSize = (Math.max(8, Math.min(13, r.width * 0.15)) * k).toFixed(1) + "px";
+              pill.style.maxWidth = (r.width * Math.max(1, k)).toFixed(1) + "px";
               const reticle = document.querySelector(".aether-reticle");
               const lineY = reticle ? reticle.getBoundingClientRect().bottom : r.bottom + r.height * 0.12;
               pill.style.top = Math.max(0, lineY - h / 2) + "px";

@@ -5356,6 +5356,24 @@
                                     <CheckBox Content="Aether percent tag shows the rarity icon instead of the diamond"
                                               IsChecked="{Binding OfficialSanAetherPillRarityIcon, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                                               ToolTip="The small tag under the icon: a diamond in the glow colour, or the rarity badge shape for the achievement's rarity (triangle, diamond, pentagon, hexagon) in its Display colour."/>
+                                    <DockPanel Margin="18,0,0,4" LastChildFill="False">
+                                        <TextBlock Text="Percent tag size" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        <Slider Minimum="60" Maximum="160" Width="180" TickFrequency="5" IsSnapToTickEnabled="True" ToolTip="Size of the percentage under the icon, as a percentage of the default."
+                                                Value="{Binding OfficialSanAetherPillSize, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <TextBlock Text="{Binding OfficialSanAetherPillSize}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="18,0,0,4" LastChildFill="False">
+                                        <TextBlock Text="Percent tag opacity" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        <Slider Minimum="0" Maximum="100" Width="180" TickFrequency="5" IsSnapToTickEnabled="True" ToolTip="How solid the bubble behind the percentage is. 0 leaves just the number."
+                                                Value="{Binding OfficialSanAetherPillOpacity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <TextBlock Text="{Binding OfficialSanAetherPillOpacity}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="18,0,0,4" LastChildFill="False">
+                                        <TextBlock Text="Percent tag border" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        <Slider Minimum="0" Maximum="100" Width="180" TickFrequency="5" IsSnapToTickEnabled="True" ToolTip="How visible the bubble's edge line is. 0 removes it."
+                                                Value="{Binding OfficialSanAetherPillBorder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <TextBlock Text="{Binding OfficialSanAetherPillBorder}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                    </DockPanel>
                                     <CheckBox Content="Use PA's trophy for the floating trophy and the inline trophy"
                                               IsChecked="{Binding OfficialSanAetherPaTrophy, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                                               ToolTip="On: both come from the achievement's trophy data in PA (native PlayStation, Exophase or the estimated grades), and a capstone shows the Capstone Platinum trophy. Off: the trophy art inside the .san theme."/>

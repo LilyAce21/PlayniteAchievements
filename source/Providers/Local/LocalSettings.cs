@@ -532,6 +532,9 @@ namespace PlayniteAchievements.Providers.Local
         private OfficialSanHdrMode _officialSanHdrMode = OfficialSanHdrMode.Auto;
         private bool _officialSanIconGlowFollowsRarity = true;
         private bool _officialSanAetherPillRarityIcon;
+        private int _officialSanAetherPillSize = 100;
+        private int _officialSanAetherPillOpacity = 55;
+        private int _officialSanAetherPillBorder = 12;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
         private int _officialSanHdrStrength = 50;
@@ -654,6 +657,15 @@ namespace PlayniteAchievements.Providers.Local
 
         /// <summary>Aether SAN theme: the percent tag shows the rarity icon (PA's rarity badge shape) instead of a small diamond.</summary>
         public bool OfficialSanAetherPillRarityIcon { get => _officialSanAetherPillRarityIcon; set => SetValue(ref _officialSanAetherPillRarityIcon, value); }
+
+        /// <summary>Aether percent tag: size in percent of the default (60-160).</summary>
+        public int OfficialSanAetherPillSize { get => _officialSanAetherPillSize; set => SetValue(ref _officialSanAetherPillSize, Math.Max(60, Math.Min(160, value))); }
+
+        /// <summary>Aether percent tag: opacity of the bubble behind the number, 0-100.</summary>
+        public int OfficialSanAetherPillOpacity { get => _officialSanAetherPillOpacity; set => SetValue(ref _officialSanAetherPillOpacity, Math.Max(0, Math.Min(100, value))); }
+
+        /// <summary>Aether percent tag: how visible the bubble's edge is, 0 (none) to 100.</summary>
+        public int OfficialSanAetherPillBorder { get => _officialSanAetherPillBorder; set => SetValue(ref _officialSanAetherPillBorder, Math.Max(0, Math.Min(100, value))); }
 
         /// <summary>Aether SAN theme: use PA's trophy for the floating trophy and the inline one (off keeps the theme's own trophy art).</summary>
         public bool OfficialSanAetherPaTrophy { get => _officialSanAetherPaTrophy; set => SetValue(ref _officialSanAetherPaTrophy, value); }

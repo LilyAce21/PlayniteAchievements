@@ -1657,7 +1657,10 @@ namespace PlayniteAchievements.Services
                         ["percent"] = hasPercent ? (JToken)new JValue(percent) : JValue.CreateNull(),
                         ["tier"] = pillTier,
                         // Aether's percent tag: the small diamond, or the achievement's rarity icon.
-                        ["icon"] = settings.OfficialSanAetherPillRarityIcon ? "rarity" : "diamond"
+                        ["icon"] = settings.OfficialSanAetherPillRarityIcon ? "rarity" : "diamond",
+                        ["size"] = settings.OfficialSanAetherPillSize,
+                        ["opacity"] = settings.OfficialSanAetherPillOpacity,
+                        ["border"] = settings.OfficialSanAetherPillBorder
                     },
                     // Xbox-style theme layout handled by the host page.
                     ["paXbox"] = new JObject
