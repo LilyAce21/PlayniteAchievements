@@ -335,8 +335,12 @@ namespace PlayniteAchievements.Services
         private JObject BuildGlowPayload(LocalSettings settings, RarityTier tier, bool completion, bool capstone)
         {
             var colors = ResolveRarityGlowColors(settings, tier, completion, capstone);
+            // The rarity icon's own colour: always the achievement's rarity badge colour, whatever colour the glow takes.
+            var badge = ResolveRarityGlowColors(settings, tier, false, false).first;
             return new JObject
             {
+                ["badgeColor"] = badge,
+                ["tier"] = completion ? "completion" : tier.ToString().ToLowerInvariant(),
                 ["color"] = colors.first,
                 // Only a completion-coloured glow has a second colour (the other end of the badge gradient).
                 ["color2"] = colors.second,
@@ -1651,7 +1655,9 @@ namespace PlayniteAchievements.Services
                     {
                         ["show"] = pillShow,
                         ["percent"] = hasPercent ? (JToken)new JValue(percent) : JValue.CreateNull(),
-                        ["tier"] = pillTier
+                        ["tier"] = pillTier,
+                        // Aether's percent tag: the small diamond, or the achievement's rarity icon.
+                        ["icon"] = settings.OfficialSanAetherPillRarityIcon ? "rarity" : "diamond"
                     },
                     // Xbox-style theme layout handled by the host page.
                     ["paXbox"] = new JObject

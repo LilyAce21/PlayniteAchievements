@@ -531,6 +531,7 @@ namespace PlayniteAchievements.Providers.Local
         private OfficialSanAetherBackground _officialSanAetherBackground = OfficialSanAetherBackground.Steam;
         private OfficialSanHdrMode _officialSanHdrMode = OfficialSanHdrMode.Auto;
         private bool _officialSanIconGlowFollowsRarity = true;
+        private bool _officialSanAetherPillRarityIcon;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
         private int _officialSanHdrStrength = 50;
@@ -650,6 +651,9 @@ namespace PlayniteAchievements.Providers.Local
 
         /// <summary>Strength of the HDR correction, 0-100.</summary>
         public int OfficialSanHdrStrength { get => _officialSanHdrStrength; set => SetValue(ref _officialSanHdrStrength, Math.Max(0, Math.Min(100, value))); }
+
+        /// <summary>Aether SAN theme: the percent tag shows the rarity icon (PA's rarity badge shape) instead of a small diamond.</summary>
+        public bool OfficialSanAetherPillRarityIcon { get => _officialSanAetherPillRarityIcon; set => SetValue(ref _officialSanAetherPillRarityIcon, value); }
 
         /// <summary>Aether SAN theme: use PA's trophy for the floating trophy and the inline one (off keeps the theme's own trophy art).</summary>
         public bool OfficialSanAetherPaTrophy { get => _officialSanAetherPaTrophy; set => SetValue(ref _officialSanAetherPaTrophy, value); }

@@ -5353,6 +5353,9 @@
                                     </StackPanel.Visibility>
                                     <TextBlock Text="Community themes (Aether, Notch, Prism, TBHB)" FontWeight="SemiBold" Margin="0,10,0,6" Foreground="{DynamicResource TextBrush}"/>
                                     <TextBlock Text="Applies to .san themes built on the Aether, Notch, Prism and TBHB presets. The achievement title, description and unlock text always come from Playnite Achievements; the title icon on the right is the game's Playnite icon." TextWrapping="Wrap" Margin="0,0,0,8" Opacity="0.8" Foreground="{DynamicResource TextBrush}"/>
+                                    <CheckBox Content="Aether percent tag shows the rarity icon instead of the diamond"
+                                              IsChecked="{Binding OfficialSanAetherPillRarityIcon, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
+                                              ToolTip="The small tag under the icon: a diamond in the glow colour, or the rarity badge shape for the achievement's rarity (triangle, diamond, pentagon, hexagon) in its Display colour."/>
                                     <CheckBox Content="Use PA's trophy for the floating trophy and the inline trophy"
                                               IsChecked="{Binding OfficialSanAetherPaTrophy, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                                               ToolTip="On: both come from the achievement's trophy data in PA (native PlayStation, Exophase or the estimated grades), and a capstone shows the Capstone Platinum trophy. Off: the trophy art inside the .san theme."/>

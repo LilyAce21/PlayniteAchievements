@@ -246,7 +246,7 @@
          appears after the trophy hands over. */
       #pa-rarity-pill.aether {
         --pa-tip: var(--pa-glow, var(--raritycolor1, #ffd700));
-        min-width: 0; padding: .2em .7em .2em .58em;
+        min-width: 0; padding: .12em .6em .12em .5em; white-space: nowrap;
         font-family: "Inter", "Noto Sans", "Segoe UI", sans-serif; font-weight: 650; font-size: 11px;
         letter-spacing: .05em; line-height: 1.2; color: #fff; text-shadow: none;
         border-radius: .6em; border: 1px solid color-mix(in srgb, var(--pa-tip) 55%, transparent);
@@ -261,6 +261,8 @@
         content: ""; flex: none; width: .42em; height: .42em; background: var(--pa-tip);
         transform: rotate(45deg); box-shadow: 0 0 .65em var(--pa-tip);
       }
+      #pa-rarity-pill.aether.rarity-icon::before { display: none; }
+      #pa-rarity-pill.aether svg.pa-rarity-icon { flex: none; width: 1.25em; height: 1.25em; filter: drop-shadow(0 0 .25em color-mix(in srgb, var(--pa-tip) 45%, transparent)); }
       #pa-rarity-pill.aether.in { animation: pa-aether-pill-in .6s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
       @keyframes pa-aether-pill-in {
         from { transform: translateX(-50%) translateY(.4em) scale(.86); letter-spacing: .16em; }
@@ -1119,6 +1121,32 @@
         return text + "%";
       }
 
+      // PA's rarity badge shapes (Common triangle, Uncommon diamond, Rare pentagon, Ultra Rare hexagon, completion
+      // star), filled with the rarity badge colour in the same dark / base / light / dark metal ramp.
+      function paRarityIconSvg(tier, color) {
+        const shapes = {
+          common: "M 64,12 L 116,110 12,110 Z",
+          uncommon: "M 64,10 L 118,64 64,118 10,64 Z",
+          rare: "M 64,12 L 112,44 94,106 34,106 16,44 Z",
+          ultrarare: "M 64,10 L 110,37 110,91 64,118 18,91 18,37 Z",
+          completion: "M 64,6 L 76,52 122,64 76,76 64,122 52,76 6,64 52,52 Z",
+        };
+        const d = shapes[tier] || shapes.ultrarare;
+        const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color || "");
+        const rgb = m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [255, 215, 0];
+        const mix = (k, t) => "rgb(" + rgb.map((v) => Math.round(v * k + t * (1 - k))).join(",") + ")";
+        const dark = mix(0.3, 0), light = mix(0.45, 255), dark2 = mix(0.58, 0);
+        const id = "pri" + Math.random().toString(36).slice(2, 7);
+        return '<svg class="pa-rarity-icon" viewBox="0 0 128 128" aria-hidden="true">' +
+          '<defs><linearGradient id="' + id + '" x1="0" y1="0" x2="1" y2="1">' +
+          '<stop offset="0" stop-color="' + dark + '"/><stop offset=".35" stop-color="rgb(' + rgb.join(",") + ')"/>' +
+          '<stop offset=".55" stop-color="' + light + '"/><stop offset="1" stop-color="' + dark2 + '"/></linearGradient>' +
+          '<linearGradient id="' + id + 's" x1="0" y1="0" x2="1" y2="1"><stop offset=".45" stop-color="#fff" stop-opacity="0"/>' +
+          '<stop offset=".55" stop-color="#fff" stop-opacity=".4"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>' +
+          '<path d="' + d + '" fill="url(#' + id + ')" stroke="rgba(255,255,255,.7)" stroke-width="3" stroke-linejoin="round"/>' +
+          '<path d="' + d + '" fill="url(#' + id + 's)"/></svg>';
+      }
+
       function paSetupPill(payload) {
         const cfg = payload && payload.paPill;
         document.getElementById("pa-rarity-pill")?.remove();
@@ -1135,6 +1163,11 @@
           if (payload.isPsnPlatinum === true) pill.classList.add("capstone");
         } else if (cfg.tier) {
           pill.classList.add("t-" + cfg.tier);
+        }
+        if (aetherPill && cfg.icon === "rarity") {
+          const glow = payload.paGlow || {};
+          pill.classList.add("rarity-icon");
+          pill.insertAdjacentHTML("afterbegin", paRarityIconSvg(glow.tier, glow.badgeColor || glow.color));
         }
         document.documentElement.appendChild(pill);
         const tick = () => {
@@ -1154,9 +1187,13 @@
             const h = pill.offsetHeight || 18;
             pill.style.left = (r.left + r.width / 2) + "px";
             if (aetherPill) {
-              // On the lower edge of the icon, inside the card, sized with the icon.
-              pill.style.fontSize = Math.max(8.5, Math.min(14, r.width * 0.16)).toFixed(1) + "px";
-              pill.style.top = Math.max(0, r.bottom - h - Math.max(4, r.height * 0.07)) + "px";
+              // In the clear space between the two bottom corner brackets of the icon's reticle, centred on their
+              // line and no wider than the icon, so it stays inside the card and clear of the icon's artwork.
+              pill.style.fontSize = Math.max(8, Math.min(13, r.width * 0.15)).toFixed(1) + "px";
+              pill.style.maxWidth = r.width.toFixed(1) + "px";
+              const reticle = document.querySelector(".aether-reticle");
+              const lineY = reticle ? reticle.getBoundingClientRect().bottom : r.bottom + r.height * 0.12;
+              pill.style.top = Math.max(0, lineY - h / 2) + "px";
               if (!pill.classList.contains("in")) pill.classList.add("in");
             } else {
               pill.style.top = Math.min(r.bottom + 4, Math.max(0, window.innerHeight - h - 2)) + "px";
