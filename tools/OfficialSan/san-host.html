@@ -246,27 +246,28 @@
          appears after the trophy hands over. */
       #pa-rarity-pill.aether {
         --pa-tip: var(--pa-glow, var(--raritycolor1, #ffd700));
-        min-width: 0; padding: .12em .6em .12em .5em; white-space: nowrap;
-        font-family: "Inter", "Noto Sans", "Segoe UI", sans-serif; font-weight: 650; font-size: 11px;
-        letter-spacing: .05em; line-height: 1.2; color: #fff; text-shadow: none;
-        border-radius: .6em; border: 1px solid color-mix(in srgb, var(--pa-tip) 55%, transparent);
-        background: linear-gradient(180deg, rgba(8,12,22,.5), rgba(8,12,22,.8));
-        -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
-        box-shadow: 0 0 .9em color-mix(in srgb, var(--pa-tip) 30%, transparent), inset 0 1px 0 rgba(255,255,255,.14);
-        display: inline-flex; align-items: center; gap: .45em;
-        transform: translateX(-50%) translateY(.4em) scale(.86);
+        min-width: 0; padding: 0; white-space: nowrap;
+        font-family: "Inter", "Noto Sans", "Segoe UI", sans-serif; font-weight: 600; font-size: 11px;
+        letter-spacing: .06em; line-height: 1.2;
+        /* No bubble: just the number, a soft tint of the glow colour, with a faint shadow so it reads over art. */
+        color: color-mix(in srgb, var(--pa-tip) 30%, white); opacity: .85;
+        text-shadow: 0 1px 5px rgba(0,0,0,.65), 0 0 2px rgba(0,0,0,.45);
+        border: 0; background: none; box-shadow: none;
+        -webkit-backdrop-filter: none; backdrop-filter: none;
+        display: inline-flex; align-items: center; gap: .4em;
+        transform: translateX(-50%) translateY(.4em) scale(.9);
       }
       #pa-rarity-pill.aether.capstone { --pa-tip: var(--pa-glow, #33C6FF); }
       #pa-rarity-pill.aether::before {
-        content: ""; flex: none; width: .42em; height: .42em; background: var(--pa-tip);
-        transform: rotate(45deg); box-shadow: 0 0 .65em var(--pa-tip);
+        content: ""; flex: none; width: .32em; height: .32em; background: var(--pa-tip);
+        transform: rotate(45deg); box-shadow: 0 0 .5em color-mix(in srgb, var(--pa-tip) 70%, transparent);
       }
       #pa-rarity-pill.aether.rarity-icon::before { display: none; }
-      #pa-rarity-pill.aether svg.pa-rarity-icon { flex: none; width: 1.25em; height: 1.25em; filter: drop-shadow(0 0 .25em color-mix(in srgb, var(--pa-tip) 45%, transparent)); }
+      #pa-rarity-pill.aether svg.pa-rarity-icon { flex: none; width: 1.05em; height: 1.05em; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
       #pa-rarity-pill.aether.in { animation: pa-aether-pill-in .6s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
       @keyframes pa-aether-pill-in {
-        from { transform: translateX(-50%) translateY(.4em) scale(.86); letter-spacing: .16em; }
-        to { transform: translateX(-50%) translateY(0) scale(1); letter-spacing: .05em; }
+        from { transform: translateX(-50%) translateY(.4em) scale(.9); letter-spacing: .16em; }
+        to { transform: translateX(-50%) translateY(0) scale(1); letter-spacing: .06em; }
       }
     </style>
   </head>
