@@ -973,7 +973,7 @@ namespace PlayniteAchievements.Services
                     return false;
                 }
 
-                var hdr = PlayniteAchievements.Services.Capture.HdrDisplayDetector.IsHdrActive(GetForegroundWindow());
+                var hdr = PlayniteAchievements.Services.Capture.HdrDisplayDetector.IsHdrActiveCached(GetForegroundWindow());
                 ForkLog.Wrap(_logger)?.Debug("[OfficialSan] HDR display under the foreground window: " + hdr);
                 return hdr;
             }
@@ -1323,6 +1323,9 @@ namespace PlayniteAchievements.Services
             Action onSlotReleased = null,
             SanCaptureTap captureTap = null)
         {
+            // Everything before the card's own stopwatch starts: choosing the theme, the PA data, the payload and
+            // the window. It is logged with the on-screen time so a slow preparation is visible.
+            var prepWatch = System.Diagnostics.Stopwatch.StartNew();
             if (settings == null || !settings.UseOfficialSanTemplate)
             {
                 return false;
@@ -1750,6 +1753,7 @@ namespace PlayniteAchievements.Services
                     }
                 }
 
+                var payloadReadyMs = prepWatch.ElapsedMilliseconds;
                 var hostPath = Path.Combine(GetPluginAssemblyDirectory(), "Resources", "Tools", "OfficialSan", "san-host.html");
                 if (!File.Exists(hostPath))
                 {
@@ -1848,6 +1852,7 @@ namespace PlayniteAchievements.Services
                 // itself out at the end of its display time; the window only has to outlive that, with
                 // a little slack for the exit animation.
                 var started = false;
+                var prepMs = prepWatch.ElapsedMilliseconds;
                 var showStopwatch = System.Diagnostics.Stopwatch.StartNew();
                 DispatcherTimer readyFallback = null;
                 void StartPlayback()
@@ -1858,7 +1863,7 @@ namespace PlayniteAchievements.Services
                     }
 
                     started = true;
-                    ForkLog.Wrap(_logger)?.Info($"[OfficialSan] '{achievementName}' on screen {showStopwatch.ElapsedMilliseconds} ms after the unlock reached the notifier ({(warm != null ? "warm" : "cold")}).");
+                    ForkLog.Wrap(_logger)?.Info($"[OfficialSan] '{achievementName}' on screen {prepMs + showStopwatch.ElapsedMilliseconds} ms after the unlock reached the notifier ({prepMs} ms preparing - payload ready at {payloadReadyMs} ms - and {showStopwatch.ElapsedMilliseconds} ms showing; {(warm != null ? "warm" : "cold")}).");
                     try { readyFallback?.Stop(); } catch { }
 
                     // The card's first visible frame: the capture pipeline's unlock-moment pop-up.
