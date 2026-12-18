@@ -113,15 +113,13 @@ namespace PlayniteAchievements.Providers.Local
         Always = 2
     }
 
-    /// <summary>When SAN notifications get the HDR colour correction.</summary>
-    public enum OfficialSanHdrMode
+    /// <summary>Where the community SAN themes (Aether, Notch, Prism, ...) take their game logo from.</summary>
+    public enum OfficialSanAetherLogo
     {
-        /// <summary>Never.</summary>
-        Off = 0,
-        /// <summary>Only while the display the game is on has HDR on.</summary>
-        Auto = 1,
-        /// <summary>Always (to preview the correction on an SDR display).</summary>
-        Always = 2
+        /// <summary>The game's Playnite icon.</summary>
+        PlayniteIcon = 0,
+        /// <summary>The theme's original source: the game's logo from the local Steam install (the Playnite icon when the game has none).</summary>
+        SteamLogo = 1
     }
 
     /// <summary>Where the Aether SAN theme takes its background art from.</summary>
@@ -529,15 +527,14 @@ namespace PlayniteAchievements.Providers.Local
         private bool _officialSanAetherPaTrophy = true;
         private OfficialSanXboxTrophyStyle _officialSanAetherTrophyStyle = OfficialSanXboxTrophyStyle.PlayStation;
         private OfficialSanAetherBackground _officialSanAetherBackground = OfficialSanAetherBackground.Steam;
-        private OfficialSanHdrMode _officialSanHdrMode = OfficialSanHdrMode.Auto;
         private bool _officialSanIconGlowFollowsRarity = true;
         private bool _officialSanAetherPillRarityIcon;
+        private OfficialSanAetherLogo _officialSanAetherLogoSource = OfficialSanAetherLogo.PlayniteIcon;
         private int _officialSanAetherPillSize = 100;
         private int _officialSanAetherPillOpacity = 55;
         private int _officialSanAetherPillBorder = 12;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
-        private int _officialSanHdrStrength = 50;
         private bool _officialSanXboxTintEmblem = true;
         private bool _officialSanXboxRarityText = true;
         private OfficialSanXboxIconFit _officialSanXboxIconFit = OfficialSanXboxIconFit.Balanced;
@@ -649,11 +646,8 @@ namespace PlayniteAchievements.Providers.Local
         /// <summary>The capstone's icon glow takes the completion badge colours instead of its own rarity badge colour.</summary>
         public bool OfficialSanCapstoneGlowFromCompletion { get => _officialSanCapstoneGlowFromCompletion; set => SetValue(ref _officialSanCapstoneGlowFromCompletion, value); }
 
-        /// <summary>SAN notifications over an HDR display: Windows shows SDR windows flat and washed out, so the card gets a contrast and saturation correction.</summary>
-        public OfficialSanHdrMode OfficialSanHdrMode { get => _officialSanHdrMode; set => SetValue(ref _officialSanHdrMode, value); }
-
-        /// <summary>Strength of the HDR correction, 0-100.</summary>
-        public int OfficialSanHdrStrength { get => _officialSanHdrStrength; set => SetValue(ref _officialSanHdrStrength, Math.Max(0, Math.Min(100, value))); }
+        /// <summary>Community SAN themes: the logo on the right side of the card (and Default's logo splash) - the Playnite game icon, or the Steam library logo the themes originally used.</summary>
+        public OfficialSanAetherLogo OfficialSanAetherLogoSource { get => _officialSanAetherLogoSource; set => SetValue(ref _officialSanAetherLogoSource, value); }
 
         /// <summary>Aether SAN theme: the percent tag shows the rarity icon (PA's rarity badge shape) instead of a small diamond.</summary>
         public bool OfficialSanAetherPillRarityIcon { get => _officialSanAetherPillRarityIcon; set => SetValue(ref _officialSanAetherPillRarityIcon, value); }

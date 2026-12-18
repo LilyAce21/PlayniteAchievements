@@ -956,34 +956,6 @@ namespace PlayniteAchievements.Services
         }
 
         /// <summary>
-        /// Whether the card gets the HDR correction: always, or when the display under the foreground
-        /// window (the game being played) has HDR on.
-        /// </summary>
-        private bool ShouldApplyHdrCorrection(LocalSettings settings)
-        {
-            try
-            {
-                if (settings.OfficialSanHdrMode == OfficialSanHdrMode.Always)
-                {
-                    return true;
-                }
-
-                if (settings.OfficialSanHdrMode == OfficialSanHdrMode.Off)
-                {
-                    return false;
-                }
-
-                var hdr = PlayniteAchievements.Services.Capture.HdrDisplayDetector.IsHdrActiveCached(GetForegroundWindow());
-                ForkLog.Wrap(_logger)?.Debug("[OfficialSan] HDR display under the foreground window: " + hdr);
-                return hdr;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        /// <summary>
         /// The community presets that were written against the TBHB core (Aether, Notch, Prism and the "tbhb-"
         /// builds of Default, Epic, PS5 and Xbox). They get PA's trophy, the Playnite game icon as the game
         /// logo, and the background-art option.
@@ -1049,6 +1021,107 @@ namespace PlayniteAchievements.Services
             }
 
             return string.Empty;
+        }
+
+        /// <summary>
+        /// The game's logo from the local Steam install, the file SAN's own game art uses: a custom logo from a
+        /// Steam user's grid folder first, then appcache/librarycache. Nothing is downloaded. Empty when Steam is not
+        /// installed or the game's logo has not been cached.
+        /// </summary>
+        private static string FindSteamLibraryLogo(int appId)
+        {
+            if (appId <= 0)
+            {
+                return string.Empty;
+            }
+
+            var steamPath = PlayniteAchievements.Providers.Steam.Local.SteamInstallLocator.ResolveSteamPath(null);
+            if (string.IsNullOrWhiteSpace(steamPath))
+            {
+                return string.Empty;
+            }
+
+            var id = appId.ToString(CultureInfo.InvariantCulture);
+            var extensions = new[] { "png", "jpg", "jpeg", "webp" };
+
+            var userdata = Path.Combine(steamPath, "userdata");
+            if (Directory.Exists(userdata))
+            {
+                foreach (var user in Directory.EnumerateDirectories(userdata))
+                {
+                    var grid = Path.Combine(user, "config", "grid");
+                    foreach (var ext in extensions)
+                    {
+                        var custom = Path.Combine(grid, id + "_logo." + ext);
+                        if (File.Exists(custom))
+                        {
+                            return custom;
+                        }
+                    }
+                }
+            }
+
+            var cache = Path.Combine(steamPath, "appcache", "librarycache");
+            if (!Directory.Exists(cache))
+            {
+                return string.Empty;
+            }
+
+            var folder = Path.Combine(cache, id);
+            if (Directory.Exists(folder))
+            {
+                foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                {
+                    var name = Path.GetFileNameWithoutExtension(file);
+                    var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
+                    if (extensions.Contains(ext) &&
+                        (string.Equals(name, "logo", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(name, id + "_logo", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        return file;
+                    }
+                }
+            }
+
+            foreach (var ext in extensions)
+            {
+                var flat = Path.Combine(cache, id + "_logo." + ext);
+                if (File.Exists(flat))
+                {
+                    return flat;
+                }
+            }
+
+            return string.Empty;
+        }
+
+        /// <summary>The game logo a community theme shows: the Playnite icon, or the Steam library logo when chosen and present.</summary>
+        private string ResolveTbhbLogo(LocalSettings settings, Game game, string playniteIcon)
+        {
+            if (settings.OfficialSanAetherLogoSource != OfficialSanAetherLogo.SteamLogo)
+            {
+                return playniteIcon;
+            }
+
+            try
+            {
+                if (PlayniteAchievements.Providers.Steam.SteamGameIdentity.TryGetSteamAppId(game, out var appId))
+                {
+                    var logo = FindSteamLibraryLogo(appId);
+                    if (!string.IsNullOrEmpty(logo))
+                    {
+                        return logo;
+                    }
+
+                    ForkLog.Wrap(_logger)?.Info("[OfficialSan] No Steam library logo cached for app " + appId + "; using the Playnite icon.");
+                }
+            }
+            catch (Exception ex)
+            {
+                ForkLog.Wrap(_logger)?.Warn("[OfficialSan] Reading the Steam library logo failed (" + ex.Message + "); using the Playnite icon.");
+            }
+
+            return playniteIcon;
         }
 
         /// <summary>
@@ -1648,7 +1721,7 @@ namespace PlayniteAchievements.Services
                 {
                     ["trophyPath"] = aetherTrophyPath,
                     ["grade"] = aetherGrade,
-                    ["logoPath"] = gameIcon ?? string.Empty,
+                    ["logoPath"] = (tbhbStyle ? ResolveTbhbLogo(settings, game, gameIcon) : gameIcon) ?? string.Empty,
                     // A Steam achievement set completion. Not detected yet, so it stays off.
                     ["isSet"] = false
                 };
@@ -1692,12 +1765,6 @@ namespace PlayniteAchievements.Services
                     ["paTbhb"] = tbhbStyle ? (JToken)tbhbData : JValue.CreateNull(),
                     // Glow colour for themes whose glow follows rarity: the rarity badge colours, never the trophy grade.
                     ["paGlow"] = BuildGlowPayload(settings, tier, completion, capstone),
-                    // HDR correction for the card (SDR windows look washed out on an HDR display).
-                    ["paHdr"] = new JObject
-                    {
-                        ["on"] = ShouldApplyHdrCorrection(settings),
-                        ["strength"] = settings.OfficialSanHdrStrength
-                    },
                     // The host page reports its card's rect to the live blur backdrop, a window under this
                     // one, while the live blur is on.
                     ["paBlur"] = new JObject

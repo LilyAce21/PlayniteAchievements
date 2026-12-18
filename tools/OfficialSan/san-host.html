@@ -1677,33 +1677,6 @@
         ]);
       }
 
-      /* ---- HDR correction ---- */
-      // Windows draws an SDR window over an HDR display flat and washed out (blacks lifted, colours
-      // dull). A gamma curve that darkens the shadows plus a little saturation and contrast puts
-      // the card back close to how it looks on an SDR display. Strength 0-100 comes from settings.
-      function paApplyHdr(payload) {
-        const cfg = payload && payload.paHdr;
-        if (!cfg || cfg.on !== true) return;
-        const t = Math.max(0, Math.min(100, Number(cfg.strength) || 0)) / 100;
-        if (t <= 0) return;
-        const gamma = 1 + 0.30 * t;
-        const sat = 1 + 0.25 * t;
-        const contrast = 1 + 0.08 * t;
-        const ns = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(ns, "svg");
-        svg.setAttribute("style", "position:absolute;width:0;height:0;pointer-events:none;");
-        svg.innerHTML =
-          '<filter id="pa-hdr" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">' +
-          '<feComponentTransfer><feFuncR type="gamma" amplitude="1" exponent="' + gamma.toFixed(3) + '" offset="0"/>' +
-          '<feFuncG type="gamma" amplitude="1" exponent="' + gamma.toFixed(3) + '" offset="0"/>' +
-          '<feFuncB type="gamma" amplitude="1" exponent="' + gamma.toFixed(3) + '" offset="0"/></feComponentTransfer>' +
-          '<feColorMatrix type="saturate" values="' + sat.toFixed(3) + '"/>' +
-          '</filter>';
-        document.body.appendChild(svg);
-        // On the root, so it cannot replace the glow filter themes put on their own wrapper.
-        document.documentElement.style.filter = "url(#pa-hdr) contrast(" + contrast.toFixed(3) + ")";
-      }
-
       function notifyReady() {
         const urls = window.__paPreload || [];
         window.__paPreload = null;
@@ -2030,7 +2003,6 @@
           try { paSetupPill(payload); } catch (e) {}
           try { paApplyStyle(payload); } catch (e) {}
           try { paSetupBackdropReporter(payload); } catch (e) {}
-          try { paApplyHdr(payload); } catch (e) {}
           window.__paPreload = [payload.headerPath, payload.gameIconPath, payload.iconPath, (payload.paTbhb || payload.paAether || {}).trophyPath, (payload.paTbhb || payload.paAether || {}).logoPath]
             .filter(Boolean).map((p) => fileUrl(p));
           const xb = payload.paXbox;
