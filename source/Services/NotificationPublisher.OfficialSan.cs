@@ -482,6 +482,29 @@ namespace PlayniteAchievements.Services
         /// Sends a test notification through the official SAN template for one profile (and,
         /// optionally, its second slot).
         /// </summary>
+        private bool _hdrProbeNext;
+
+        /// <summary>
+        /// Shows the HDR probe (experimental): a test card in the same kind of window as a real notification that
+        /// reports what the browser can do with HDR and draws patches that are only brighter than white when HDR
+        /// output really works. Its report goes to the log and the clipboard.
+        /// </summary>
+        public bool ShowHdrProbe(LocalSettings settings, Game game)
+        {
+            _hdrProbeNext = true;
+            var shown = false;
+            try
+            {
+                shown = ShowOfficialSanTest(settings, "default", false, game?.Name ?? "HDR probe", "HDR probe", "HDR probe", null, game);
+            }
+            finally
+            {
+                _hdrProbeNext = false;
+            }
+
+            return shown;
+        }
+
         public bool ShowOfficialSanTest(
             LocalSettings settings,
             string profileKey,
@@ -1488,6 +1511,15 @@ namespace PlayniteAchievements.Services
                     SetPlayStationTrophySlots(theme, psGradeArt);
                 }
 
+                // The HDR probe needs more room than a card and stays up for a while.
+                var hdrProbe = _hdrProbeNext;
+                _hdrProbeNext = false;
+                if (hdrProbe)
+                {
+                    theme.BaseWidth = 640;
+                    theme.BaseHeight = 300;
+                }
+
                 // Each slot (the primary theme and the 50/50 second one) can have its own size; 0 follows the general scale.
                 var scalePercent = slot.ScalePercent > 0 ? slot.ScalePercent : settings.OfficialSanScalePercent;
                 var scale = theme.ThemeScale * (scalePercent / 100.0);
@@ -1499,6 +1531,11 @@ namespace PlayniteAchievements.Services
 
                 // SAN themes time their own animations from the theme's display time (the Xbox presets
                 // hold, swap and close on it), so the chosen duration has to go into the theme itself.
+                if (hdrProbe)
+                {
+                    displaySeconds = 45;
+                }
+
                 theme.Customisation["displaytime"] = displaySeconds;
 
                 // The profile's own style settings win over the theme's values. Scale, display time
@@ -1787,6 +1824,7 @@ namespace PlayniteAchievements.Services
                     ["hidden"] = settings.OfficialSanShowHiddenAsLocked && context?.IsHidden == true,
                     ["position"] = PositionToSan(position),
                     ["durationMs"] = (int)Math.Round(displaySeconds * 1000.0),
+                    ["hdrProbe"] = hdrProbe,
                     ["showRarityPercentage"] = showPercent.HasValue ? (JToken)new JValue(showPercent.Value) : JValue.CreateNull(),
                     ["sanTheme"] = new JObject
                     {
@@ -2054,6 +2092,12 @@ namespace PlayniteAchievements.Services
                         {
                             ForkLog.Wrap(_logger)?.Debug($"[OfficialSan] Page timings ({message}); {showStopwatch.ElapsedMilliseconds} ms since hand-off.");
                             window.Dispatcher.BeginInvoke(new Action(StartPlayback));
+                        }
+                        else if (message != null && message.StartsWith("hdr-probe|", StringComparison.Ordinal))
+                        {
+                            var probeReport = message.Substring("hdr-probe|".Length);
+                            ForkLog.Wrap(_logger)?.Info("[HdrProbe] " + probeReport);
+                            try { System.Windows.Clipboard.SetText("[HdrProbe] " + probeReport); } catch { }
                         }
                         else if (SanLiveBackdrop.IsCardReport(message))
                         {

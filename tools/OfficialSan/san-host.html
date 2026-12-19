@@ -1947,7 +1947,97 @@
         }
       }
 
+      /* ---- HDR probe (experimental) ----
+         Finds out what this window can do with HDR: what the browser reports about the display, and a row of
+         patches that are only brighter than the white one if HDR output really works here. It draws nothing
+         else, keeps itself on screen for a while and sends its report to the plugin log and the clipboard. */
+      function paRunHdrProbe(payload) {
+        const PQ = { n203: 0.5807, n400: 0.6526, n1000: 0.7518, n4000: 0.9026 };
+        const png = { p203: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQEAIAAADAAbR1AAAABGNJQ1AJEAABTSMj/gAAABxJREFUeNpjmLKctpBh1IJRC0YtGLVg1IKhYAEAGW+xLg/ru64AAAAASUVORK5CYII=", p1000: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQEAIAAADAAbR1AAAABGNJQ1AJEAABTSMj/gAAABxJREFUeNpjOFBOW8gwasGoBaMWjFowasFQsAAAQVOlLvmL6UAAAAAASUVORK5CYII=" };
+        const mq = (q) => { try { return matchMedia(q).matches; } catch (e) { return "error"; } };
+        const sup = (p, v) => { try { return CSS.supports(p, v); } catch (e) { return "error"; } };
+        const report = {
+          chromium: (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1] || "?",
+          dpr: window.devicePixelRatio,
+          viewport: innerWidth + "x" + innerHeight,
+          "dynamic-range:high": mq("(dynamic-range: high)"),
+          "video-dynamic-range:high": mq("(video-dynamic-range: high)"),
+          "color-gamut:p3": mq("(color-gamut: p3)"),
+          "color-gamut:rec2020": mq("(color-gamut: rec2020)"),
+          "css color(rec2100-pq)": sup("color", "color(rec2100-pq 0.5 0.5 0.5)"),
+          "css dynamic-range-limit": sup("dynamic-range-limit", "no-limit"),
+        };
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 48;
+        canvas.style.cssText = "width:48px;height:48px;display:block;border-radius:4px;background:#3a3f4a";
+        // Two ways to ask for a canvas that can go past SDR white; the first that the browser accepts is used.
+        const attempts = [
+          { name: "p3 float16 extended", opts: { colorSpace: "display-p3", colorType: "float16", toneMapping: { mode: "extended" } }, fill: "color(display-p3 4 4 4)" },
+          { name: "rec2100-pq float16 extended", opts: { colorSpace: "rec2100-pq", colorType: "float16", toneMapping: { mode: "extended" } }, fill: "color(rec2100-pq " + PQ.n1000 + " " + PQ.n1000 + " " + PQ.n1000 + ")" },
+          { name: "p3 pixelFormat float16 (old API)", opts: { colorSpace: "display-p3", pixelFormat: "float16" }, fill: "color(display-p3 4 4 4)" },
+        ];
+        report["canvas HDR mode"] = typeof canvas.configureHighDynamicRange === "function" ? "configureHighDynamicRange present" : "configureHighDynamicRange missing";
+        let used = "none";
+        let slotCanvas = canvas;
+        for (const attempt of attempts) {
+          try {
+            const c = document.createElement("canvas");
+            c.width = c.height = 48;
+            const ctx = c.getContext("2d", attempt.opts);
+            if (!ctx) { report["canvas " + attempt.name] = "no context"; continue; }
+            if (typeof c.configureHighDynamicRange === "function") c.configureHighDynamicRange({ mode: "default" });
+            ctx.fillStyle = attempt.fill;
+            ctx.fillRect(0, 0, 48, 48);
+            report["canvas " + attempt.name] = "ok " + JSON.stringify(ctx.getContextAttributes ? ctx.getContextAttributes() : {});
+            if (used === "none") {
+              used = attempt.name;
+              c.style.cssText = "width:48px;height:48px;display:block;border-radius:4px";
+              slotCanvas = c;
+            }
+          } catch (e) { report["canvas " + attempt.name] = "error: " + String(e && e.message || e).slice(0, 80); }
+        }
+        report["canvas used for E"] = used;
+
+        document.documentElement.style.cssText = "background:transparent;margin:0;height:100%";
+        document.body.style.cssText = "margin:0;height:100%;background:transparent;overflow:hidden";
+        document.body.innerHTML = "";
+        const root = document.createElement("div");
+        root.style.cssText = "position:fixed;inset:14px;border-radius:14px;background:#0d1016;color:#fff;" +
+          "font:12px/1.35 'Segoe UI',Arial,sans-serif;padding:12px 16px;box-sizing:border-box;overflow:auto";
+        const patch = (label, caption, fill, extra) =>
+          '<div style="text-align:center;width:66px"><div style="width:48px;height:48px;border-radius:4px;margin:0 auto 4px;' +
+          (fill ? "background:#3a3f4a;background:" + fill + ";" : "") + (extra || "") + '"></div><b>' + label + '</b><div style="opacity:.7;font-size:10px">' + caption + '</div></div>';
+        root.innerHTML =
+          '<div style="font-weight:700;font-size:14px;margin-bottom:2px">HDR probe</div>' +
+          '<div style="opacity:.8;margin-bottom:8px">With HDR on, A is about as bright as W; B, C and D should look clearly brighter than W. If every patch looks the same as W (or a dull grey), this window is SDR-only.</div>' +
+          '<div id="pa-probe-row" style="display:flex;gap:6px;align-items:flex-start;margin-bottom:12px">' +
+            patch("W", "SDR white", "#ffffff") +
+            patch("A", "CSS 203 nit", "color(rec2100-pq " + PQ.n203 + " " + PQ.n203 + " " + PQ.n203 + ")") +
+            patch("B", "CSS 400 nit", "color(rec2100-pq " + PQ.n400 + " " + PQ.n400 + " " + PQ.n400 + ")") +
+            patch("C", "CSS 1000 nit", "color(rec2100-pq " + PQ.n1000 + " " + PQ.n1000 + " " + PQ.n1000 + ")") +
+            patch("D", "CSS 4000 nit", "color(rec2100-pq " + PQ.n4000 + " " + PQ.n4000 + " " + PQ.n4000 + ")") +
+            '<div id="pa-probe-canvas" style="text-align:center;width:66px"><div id="pa-probe-canvas-slot" style="margin:0 auto 4px;width:48px"></div><b>E</b><div style="opacity:.7;font-size:10px">canvas 1000 nit</div></div>' +
+            patch("F", "PNG 203 nit", "", "background:url(" + png.p203 + ") center/cover") +
+            patch("G", "PNG 1000 nit", "", "background:url(" + png.p1000 + ") center/cover") +
+          '</div>' +
+          '<div id="pa-probe-info" style="font:10.5px/1.4 Consolas,monospace;opacity:.85;white-space:pre-wrap;column-count:2;column-gap:18px"></div>';
+        document.body.appendChild(root);
+        document.getElementById("pa-probe-canvas-slot").appendChild(slotCanvas);
+        document.getElementById("pa-probe-info").textContent = Object.keys(report).map((k) => k + ": " + report[k]).join("\n");
+
+        const text = "chromium=" + report.chromium + "; " + Object.keys(report).map((k) => k + "=" + report[k]).join("; ");
+        try { window.chrome.webview.postMessage("hdr-probe|" + text); } catch (e) {}
+        setVar("--bodyopacity", "1");
+        document.body.removeAttribute("paused");
+        window.__paTimings = { start: performance.now() };
+        window.api?.notificationRenderReady?.();
+      }
+
       window.api?.onNotification?.((payload) => {
+        if (payload && payload.hdrProbe === true) {
+          paRunHdrProbe(payload);
+          return;
+        }
         window.__paTimings = { start: performance.now() };
         // The pill replaces whatever percentage the theme would draw itself.
         // (Unless the Xbox-theme option keeps the theme's own percentage and drops the pill.)

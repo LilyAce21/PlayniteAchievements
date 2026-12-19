@@ -261,6 +261,35 @@ namespace PlayniteAchievements.Views
             return Newtonsoft.Json.Linq.JObject.FromObject(source).ToObject<OfficialSanProfile>();
         }
 
+        /// <summary>Experimental: shows the HDR probe card (see NotificationPublisher.ShowHdrProbe).</summary>
+        private void SanHdrProbe_Click(object sender, RoutedEventArgs e)
+        {
+            var localSettings = SanLocalSettings;
+            if (localSettings == null)
+            {
+                return;
+            }
+
+            if (!localSettings.UseOfficialSanTemplate)
+            {
+                ShowSanMessage("Turn on the official SAN template first.");
+                return;
+            }
+
+            try
+            {
+                var publisher = new NotificationPublisher(_plugin?.PlayniteApi, _settingsViewModel?.Settings, _logger);
+                if (!publisher.ShowHdrProbe(localSettings, GetSelectedNotificationPreviewGame()))
+                {
+                    ShowSanMessage("The probe needs a .san theme on the Default tab (or any tab it falls back to).");
+                }
+            }
+            catch (Exception ex)
+            {
+                ShowSanMessage("Could not show the HDR probe: " + ex.Message);
+            }
+        }
+
         // ---- Quick starts: a bundled theme family assigned to the tiers in one click ----
 
         private void SanQuickStart_Click(object sender, RoutedEventArgs e)
