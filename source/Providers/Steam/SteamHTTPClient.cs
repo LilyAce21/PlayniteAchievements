@@ -1286,8 +1286,8 @@ namespace PlayniteAchievements.Providers.Steam
 
         private void RebuildAuthenticatedHttpClient()
         {
-            _http?.Dispose();
-            _handler?.Dispose();
+            var oldHttp = _http;
+            var oldHandler = _handler;
 
             _cookieJar.PerDomainCapacity = 300;
 
@@ -1299,6 +1299,28 @@ namespace PlayniteAchievements.Providers.Steam
                 UseCookies = true
             };
             _http = new HttpClient(_handler) { Timeout = TimeSpan.FromSeconds(30) };
+
+            RetireHttpClient(oldHttp, oldHandler);
+        }
+
+        /// <summary>
+        /// The client that was just replaced may still be carrying requests (the friends refresh fetches a dozen
+        /// pages in parallel, and any of them can trigger a session refresh), so it is disposed after they have had
+        /// time to finish rather than at once. Disposing it straight away cancelled those requests and made their
+        /// retries fail with "Cannot access a disposed object".
+        /// </summary>
+        private static void RetireHttpClient(HttpClient http, HttpMessageHandler handler)
+        {
+            if (http == null && handler == null)
+            {
+                return;
+            }
+
+            Task.Delay(TimeSpan.FromSeconds(60)).ContinueWith(_ =>
+            {
+                try { http?.Dispose(); } catch { }
+                try { handler?.Dispose(); } catch { }
+            });
         }
 
         private void ResetAuthenticatedHttpClientState()
