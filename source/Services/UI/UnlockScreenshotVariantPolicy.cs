@@ -37,6 +37,13 @@ namespace PlayniteAchievements.Services.UI
                 return ScreenshotVariants.None;
             }
 
+            // bypassRarity is only ever set for a retrigger, which has its own switch: off makes the
+            // retrigger a plain notification test with no screenshot.
+            if (bypassRarity && !persisted.RetriggerCaptureScreenshots)
+            {
+                return ScreenshotVariants.None;
+            }
+
             var effective = ProviderNotificationPolicy.Resolve(persisted, providerKey, gameData);
             var captures = effective.Captures;
             var variants = ScreenshotVariants.None;

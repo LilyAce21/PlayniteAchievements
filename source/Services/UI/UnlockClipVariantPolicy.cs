@@ -29,6 +29,13 @@ namespace PlayniteAchievements.Services.UI
             GameCustomDataFile gameData = null,
             bool bypassRarity = false)
         {
+            // bypassRarity is only ever set for a retrigger, which has its own switch: off makes the
+            // retrigger a plain notification test with no recording.
+            if (bypassRarity && persisted != null && !persisted.RetriggerCaptureRecordings)
+            {
+                return ScreenshotVariants.None;
+            }
+
             var effective = ProviderNotificationPolicy.Resolve(persisted, providerKey, gameData);
             if (!effective.RecordingsEnabled)
             {

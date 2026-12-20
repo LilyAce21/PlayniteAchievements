@@ -290,6 +290,16 @@
                                              Hint="{DynamicResource LOCPlayAch_Settings_EnableCaptureTestFolderHelp}">
                             <CheckBox IsChecked="{Binding Persisted.EnableCaptureTestFolder}"/>
                         </controls:SettingRow>
+
+                        <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_RetriggerCaptureScreenshots}"
+                                             Hint="{DynamicResource LOCPlayAch_Settings_RetriggerCaptureScreenshotsHelp}">
+                            <CheckBox IsChecked="{Binding Persisted.RetriggerCaptureScreenshots}"/>
+                        </controls:SettingRow>
+
+                        <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_RetriggerCaptureRecordings}"
+                                             Hint="{DynamicResource LOCPlayAch_Settings_RetriggerCaptureRecordingsHelp}">
+                            <CheckBox IsChecked="{Binding Persisted.RetriggerCaptureRecordings}"/>
+                        </controls:SettingRow>
                     </StackPanel>
 
                     <TextBlock Text="{Binding HotkeyCaptureStatusText, ElementName=HotkeySettingsSectionRoot}"

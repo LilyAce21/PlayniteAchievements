@@ -127,6 +127,8 @@ namespace PlayniteAchievements.Models.Settings
 
             target.HiddenManageSidebarStatGroups = source.HiddenManageSidebarStatGroups;
             target.EnableCaptureTestFolder = source.EnableCaptureTestFolder;
+            target.RetriggerCaptureScreenshots = source.RetriggerCaptureScreenshots;
+            target.RetriggerCaptureRecordings = source.RetriggerCaptureRecordings;
 
             // Notification Settings
             target.EnableNotifications = source.EnableNotifications;

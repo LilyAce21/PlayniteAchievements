@@ -887,6 +887,10 @@
     <sys:String x:Key="LOCPlayAch_Hotkeys_FireTestNotificationHelp">Re-fires the notification, screenshot and recording for the running game's most recently earned achievement.</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_EnableCaptureTestFolder">Write retriggers to a test folder</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_EnableCaptureTestFolderHelp">Retriggered captures go to a shared "Test" subfolder, so they never appear alongside a game's own captures. Enabling this also lets the retrigger shortcut work when no game is running.</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_RetriggerCaptureScreenshots">Retriggers take screenshots</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_RetriggerCaptureScreenshotsHelp">Turn off to use Retrigger notification as a plain notification test with no screenshot. Real unlocks are not affected.</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_RetriggerCaptureRecordings">Retriggers record clips</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_RetriggerCaptureRecordingsHelp">Turn off to use Retrigger notification as a plain notification test with no clip recording. Real unlocks are not affected.</sys:String>
     <sys:String x:Key="LOCPlayAch_Hotkeys_GlobalHelp">Global hotkeys work outside Playnite for function keys and shortcuts with modifiers. Plain letters and digits only work while Playnite is focused. Controller combinations also work while a game is focused, except for the Workshop and Achievement Editor.</sys:String>
     <sys:String x:Key="LOCPlayAch_Hotkeys_GlobalRegistrationFailed">Global shortcut unavailable: {0}. Another app may already be using the same key.</sys:String>
     <sys:String x:Key="LOCPlayAch_Hotkeys_InvalidShortcut">Unsupported shortcut. Press a letter, digit, function key, or a modified shortcut.</sys:String>

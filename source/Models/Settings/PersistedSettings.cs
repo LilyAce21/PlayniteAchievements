@@ -202,6 +202,8 @@ namespace PlayniteAchievements.Models.Settings
         private bool _enableWorkshopHotkey = true;
         private bool _enableAchievementEditorHotkey = true;
         private bool _enableCaptureTestFolder = false;
+        private bool _retriggerCaptureScreenshots = true;
+        private bool _retriggerCaptureRecordings = true;
         private string _viewAchievementsHotkey = DefaultViewAchievementsHotkey;
         private string _manageAchievementsHotkey = DefaultManageAchievementsHotkey;
         private string _overviewHotkey = DefaultOverviewHotkey;
@@ -1319,6 +1321,26 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _enableCaptureTestFolder;
             set => SetValue(ref _enableCaptureTestFolder, value);
+        }
+
+        /// <summary>
+        /// Whether a retriggered notification may take screenshots. Turn off to use the retrigger as
+        /// a plain notification test with no screenshot. Real unlocks are not affected.
+        /// </summary>
+        public bool RetriggerCaptureScreenshots
+        {
+            get => _retriggerCaptureScreenshots;
+            set => SetValue(ref _retriggerCaptureScreenshots, value);
+        }
+
+        /// <summary>
+        /// Whether a retriggered notification may record clips. Turn off to use the retrigger as a
+        /// plain notification test with no recording. Real unlocks are not affected.
+        /// </summary>
+        public bool RetriggerCaptureRecordings
+        {
+            get => _retriggerCaptureRecordings;
+            set => SetValue(ref _retriggerCaptureRecordings, value);
         }
 
         /// <summary>
@@ -4025,6 +4047,8 @@ namespace PlayniteAchievements.Models.Settings
                 WorkshopControllerHotkey = this.WorkshopControllerHotkey,
                 AchievementEditorControllerHotkey = this.AchievementEditorControllerHotkey,
                 EnableCaptureTestFolder = this.EnableCaptureTestFolder,
+                RetriggerCaptureScreenshots = this.RetriggerCaptureScreenshots,
+                RetriggerCaptureRecordings = this.RetriggerCaptureRecordings,
 
                 HiddenManageSidebarStatGroups = this.HiddenManageSidebarStatGroups,
 
