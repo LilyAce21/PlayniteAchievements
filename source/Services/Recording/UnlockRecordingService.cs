@@ -1539,11 +1539,21 @@ namespace PlayniteAchievements.Services.Recording
                     return;
                 }
 
-                var track = await WaitForTrackAsync(request).ConfigureAwait(false);
-                lock (_gate)
+                // NVIDIA mode never composites a card (Instant Replay captured the real notification),
+                // so there is no overlay track to wait for.
+                ToastOverlayTrack track = null;
+                if (session.NvidiaMode)
                 {
-                    // A clean-only request's wait resolved at once and was never matched.
-                    _awaitingTrack.Remove(request);
+                    AbandonTrackWait(request);
+                }
+                else
+                {
+                    track = await WaitForTrackAsync(request).ConfigureAwait(false);
+                    lock (_gate)
+                    {
+                        // A clean-only request's wait resolved at once and was never matched.
+                        _awaitingTrack.Remove(request);
+                    }
                 }
 
                 // NVIDIA mode can hold the encode until the game has closed: the clip is already saved
@@ -1680,6 +1690,15 @@ namespace PlayniteAchievements.Services.Recording
 
             if (session.NvidiaMode)
             {
+                // Instant Replay records the real notification itself, so the clip has to run past
+                // the moment it was shown (which can trail the unlock by the provider's detection lag).
+                var nativeEndUtc = request.ObservedUtc.AddSeconds(
+                    request.TotalDelaySeconds + toastSlotSeconds + ToastTailSeconds);
+                if (nativeEndUtc > window.EndUtc)
+                {
+                    window.EndUtc = nativeEndUtc;
+                }
+
                 return await ExportNvidiaClipBaseAsync(request, persisted, window, outputPaths)
                     .ConfigureAwait(false);
             }
@@ -1751,6 +1770,12 @@ namespace PlayniteAchievements.Services.Recording
             var videoLeadSeconds = clipBase.VideoLeadSeconds;
             var outputPaths = clipBase.OutputPaths;
 
+            if (session.NvidiaMode)
+            {
+                await EncodeNvidiaTrimAsync(session, request, clipBase).ConfigureAwait(false);
+                return;
+            }
+
             // The composition's chime decision reads the flag this base's own extraction set.
             lock (_gate)
             {
@@ -1803,6 +1828,54 @@ namespace PlayniteAchievements.Services.Recording
                     .ConfigureAwait(false);
                 PlaceClip(request, framed, outputPaths.Framed, fromBase: false);
             }
+        }
+
+        /// <summary>
+        /// NVIDIA Instant Replay clips already show the real notification, so nothing is drawn onto
+        /// them: the saved clip is only cut to the configured seconds before the unlock through the
+        /// end of the notification and, for an HDR clip, converted to SDR. One clip is saved, at the
+        /// notification-clip path (or the clean / framed path when that is the only one requested).
+        /// </summary>
+        private async Task EncodeNvidiaTrimAsync(
+            CaptureSession session, ClipRequest request, ClipBase clipBase)
+        {
+            var outputPaths = clipBase.OutputPaths;
+            var desiredPath = outputPaths.WithToast ?? outputPaths.Clean ?? outputPaths.Framed;
+            if (desiredPath == null)
+            {
+                return;
+            }
+
+            var window = clipBase.Window;
+            var clipOrigin = clipBase.ClipStartUtc == default(DateTime) ? window.StartUtc : clipBase.ClipStartUtc;
+            var endSeconds = clipBase.VideoLeadSeconds + (window.EndUtc - clipOrigin).TotalSeconds + PostFadeTailSeconds;
+            var composition = new ClipComposition
+            {
+                ToastStartSeconds = clipBase.VideoLeadSeconds + (window.ToastAnchorUtc - clipOrigin).TotalSeconds,
+                EndSeconds = endSeconds,
+                ChimePcm = null,
+                ChimeStartSeconds = 0,
+            };
+
+            _logger?.Info(
+                $"[Recording] Trimming the Instant Replay clip for '{request.AchievementName}': " +
+                $"{clipBase.VideoLeadSeconds.ToString("F2", CultureInfo.InvariantCulture)}s to " +
+                $"{endSeconds.ToString("F2", CultureInfo.InvariantCulture)}s of the saved clip " +
+                $"(unlock at {composition.ToastStartSeconds.ToString("F2", CultureInfo.InvariantCulture)}s).");
+
+            var trimmed = await EncodeVariantAsync(
+                    session, clipBase.BasePath, new IFrameOverlaySource[0], clipBase.VideoLeadSeconds,
+                    composition, withChime: false)
+                .ConfigureAwait(false);
+            if (trimmed == null)
+            {
+                // Falling back to the base would save the whole multi-minute Instant Replay clip.
+                _logger?.Warn(
+                    $"[Recording] Could not trim the Instant Replay clip for '{request.AchievementName}'; no clip saved.");
+                return;
+            }
+
+            PlaceClip(request, trimmed, desiredPath, fromBase: false);
         }
 
         /// <summary>
