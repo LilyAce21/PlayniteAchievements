@@ -708,6 +708,57 @@ namespace PlayniteAchievements.Providers.Exophase
             }, ct).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Cloudflare sometimes challenges the offscreen browser and it cannot answer the check. A game whose page
+        /// is not found by name makes PA try a dozen alternate addresses, each fetched twice, so one game became
+        /// about twenty challenged requests in a few seconds, which keeps the challenge in place and made a refresh
+        /// of one game take around nine seconds. After a few challenged pages in a row, page requests pause for a
+        /// short while; the next refresh after that tries again.
+        /// </summary>
+        private static class ChallengeBreaker
+        {
+            private const int Threshold = 3;
+            private static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(2);
+            private static readonly object Gate = new object();
+            private static int _streak;
+            private static DateTime _openUntilUtc = DateTime.MinValue;
+
+            public static bool IsOpen
+            {
+                get
+                {
+                    lock (Gate)
+                    {
+                        return DateTime.UtcNow < _openUntilUtc;
+                    }
+                }
+            }
+
+            public static void RecordChallenge(ILogger logger)
+            {
+                lock (Gate)
+                {
+                    _streak++;
+                    if (_streak >= Threshold && DateTime.UtcNow >= _openUntilUtc)
+                    {
+                        _openUntilUtc = DateTime.UtcNow + Cooldown;
+                        _streak = 0;
+                        logger?.Warn("[Exophase] Cloudflare challenged " + Threshold + " pages in a row; pausing Exophase page requests for " +
+                                     (int)Cooldown.TotalMinutes + " minutes. Signing in again from the Exophase settings passes the check in a visible window.");
+                    }
+                }
+            }
+
+            public static void RecordSuccess()
+            {
+                lock (Gate)
+                {
+                    _streak = 0;
+                    _openUntilUtc = DateTime.MinValue;
+                }
+            }
+        }
+
         // Plain text on the award pages' origin: a public client's view opens it when it is not
         // already on that origin, then reads award pages with in-page fetches from there.
         private const string PublicOrigin = "https://www.exophase.com/";
@@ -725,7 +776,7 @@ namespace PlayniteAchievements.Providers.Exophase
             System.Runtime.CompilerServices.StrongBox<int?> httpStatus,
             CancellationToken ct)
         {
-            if (_cookieSnapshotStore != null)
+            if (_cookieSnapshotStore != null || ChallengeBreaker.IsOpen)
             {
                 return null;
             }
@@ -753,6 +804,7 @@ namespace PlayniteAchievements.Providers.Exophase
                     return null;
                 }
 
+                ChallengeBreaker.RecordSuccess();
                 httpStatus.Value = response.Status;
                 return response.Body;
             }
@@ -779,6 +831,11 @@ namespace PlayniteAchievements.Providers.Exophase
             bool waitForImages = false,
             System.Runtime.CompilerServices.StrongBox<int?> httpStatus = null)
         {
+            if (ChallengeBreaker.IsOpen)
+            {
+                return null;
+            }
+
             // Load cookies before creating the WebView. Reuses the per-refresh cache when a cookie
             // session is active; otherwise loads the snapshot for this call.
             var (snapshotLoaded, snapshotCookies) = AcquireFetchCookies();
@@ -882,8 +939,11 @@ namespace PlayniteAchievements.Providers.Exophase
                 html.Contains("Verifying you are human"))
             {
                 _logger?.Warn("[Exophase] Cloudflare challenge detected on achievement page");
+                ChallengeBreaker.RecordChallenge(_logger);
                 return null;
             }
+
+            ChallengeBreaker.RecordSuccess();
 
             // Warm Exophase's CDN before callers download award thumbnails over HTTP.
             // Award images carry the real CDN URL only in data-normal (src is empty or a
