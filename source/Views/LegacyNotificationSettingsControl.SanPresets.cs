@@ -278,7 +278,7 @@ namespace PlayniteAchievements.Views
 
             try
             {
-                var publisher = new NotificationPublisher(_plugin?.PlayniteApi, _settingsViewModel?.Settings, _logger);
+                var publisher = new PlayniteAchievements.Services.NotificationPublisher(_plugin?.PlayniteApi, _settingsViewModel?.Settings, _logger);
                 if (!publisher.ShowHdrProbe(localSettings, GetSelectedNotificationPreviewGame()))
                 {
                     ShowSanMessage("The probe needs a .san theme on the Default tab (or any tab it falls back to).");
