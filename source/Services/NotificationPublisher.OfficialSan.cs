@@ -1517,7 +1517,7 @@ namespace PlayniteAchievements.Services
                 if (hdrProbe)
                 {
                     theme.BaseWidth = 640;
-                    theme.BaseHeight = 300;
+                    theme.BaseHeight = 340;
                 }
 
                 // Each slot (the primary theme and the 50/50 second one) can have its own size; 0 follows the general scale.

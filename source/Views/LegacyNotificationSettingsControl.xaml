@@ -5227,6 +5227,10 @@
                                             <TextBlock Text="HDR probe (experimental)" Style="{StaticResource SubSectionHeaderStyle}" Margin="0,0,0,8"/>
                                             <TextBlock Text="Shows a test card that reports what the notification window can do with HDR and draws patches that are only brighter than white when HDR output really works. Turn HDR on in Windows first. The report goes to the log and the clipboard."
                                                        Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <CheckBox Content="Turn on Chromium's experimental web features in the notification browser"
+                                                      IsChecked="{Binding OfficialSanExperimentalWebFeatures, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"
+                                                      ToolTip="HDR canvas and HDR CSS colours are experimental in Chromium. This lets the probe test whether they work. It applies the next time Playnite starts."/>
+                                            <TextBlock Text="Restart Playnite after changing this, then run the probe again." Style="{StaticResource MutedTextStyle}" Margin="18,0,0,8" TextWrapping="Wrap"/>
                                             <Button Content="Show HDR probe" Click="SanHdrProbe_Click" HorizontalAlignment="Left" Padding="14,4"/>
                                         </StackPanel>
                                     </Border>

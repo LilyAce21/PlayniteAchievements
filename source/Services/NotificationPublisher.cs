@@ -55,6 +55,12 @@ namespace PlayniteAchievements.Services
         private static bool _webView2LoaderConfigured;
         private static bool _sanWebViewWarmupStarted;
         private static Task<CoreWebView2Environment> _sanWebViewEnvironmentTask;
+
+        /// <summary>
+        /// Adds Chromium's experimental web platform features to the notification browser (HDR canvas and HDR CSS
+        /// colours live behind them). Read when the browser starts, so a change needs a Playnite restart.
+        /// </summary>
+        internal static volatile bool ExperimentalWebFeatures;
         private static Window _sanWebViewWarmupWindow;
         private static WebView2 _sanWebViewWarmupControl;
 
@@ -1011,7 +1017,7 @@ namespace PlayniteAchievements.Services
                 if (_sanWebViewEnvironmentTask == null)
                 {
                     ConfigureWebView2LoaderDirectory();
-                    _sanWebViewEnvironmentTask = CoreWebView2Environment.CreateAsync(null, null, new CoreWebView2EnvironmentOptions("--allow-file-access-from-files --disable-features=CalculateNativeWinOcclusion --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"));
+                    _sanWebViewEnvironmentTask = CoreWebView2Environment.CreateAsync(null, null, new CoreWebView2EnvironmentOptions("--allow-file-access-from-files --disable-features=CalculateNativeWinOcclusion --disable-renderer-backgrounding --disable-backgrounding-occluded-windows" + (ExperimentalWebFeatures ? " --enable-experimental-web-platform-features" : string.Empty)));
                 }
 
                 return _sanWebViewEnvironmentTask;

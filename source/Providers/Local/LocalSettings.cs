@@ -533,6 +533,7 @@ namespace PlayniteAchievements.Providers.Local
         private int _officialSanAetherPillSize = 100;
         private int _officialSanAetherPillOpacity = 55;
         private int _officialSanAetherPillBorder = 12;
+        private bool _officialSanExperimentalWebFeatures;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
         private bool _officialSanXboxTintEmblem = true;
@@ -648,6 +649,17 @@ namespace PlayniteAchievements.Providers.Local
 
         /// <summary>Community SAN themes: the logo on the right side of the card (and Default's logo splash) - the Playnite game icon, or the Steam library logo the themes originally used.</summary>
         public OfficialSanAetherLogo OfficialSanAetherLogoSource { get => _officialSanAetherLogoSource; set => SetValue(ref _officialSanAetherLogoSource, value); }
+
+        /// <summary>Notification browser: turn on Chromium's experimental web features (HDR canvas / HDR CSS colours). Applies after a Playnite restart.</summary>
+        public bool OfficialSanExperimentalWebFeatures
+        {
+            get => _officialSanExperimentalWebFeatures;
+            set
+            {
+                SetValue(ref _officialSanExperimentalWebFeatures, value);
+                PlayniteAchievements.Services.NotificationPublisher.ExperimentalWebFeatures = value;
+            }
+        }
 
         /// <summary>Aether SAN theme: the percent tag shows the rarity icon (PA's rarity badge shape) instead of a small diamond.</summary>
         public bool OfficialSanAetherPillRarityIcon { get => _officialSanAetherPillRarityIcon; set => SetValue(ref _officialSanAetherPillRarityIcon, value); }
