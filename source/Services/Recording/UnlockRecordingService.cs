@@ -1539,10 +1539,10 @@ namespace PlayniteAchievements.Services.Recording
                     return;
                 }
 
-                // NVIDIA mode never composites a card (Instant Replay captured the real notification),
-                // so there is no overlay track to wait for.
+                // NVIDIA mode never composites a card (Instant Replay captured the real notification).
+                // Only a framed clip still needs the track, for its frame chrome.
                 ToastOverlayTrack track = null;
-                if (session.NvidiaMode)
+                if (session.NvidiaMode && (request.Variants & ScreenshotVariants.Framed) == 0)
                 {
                     AbandonTrackWait(request);
                 }
@@ -1772,7 +1772,7 @@ namespace PlayniteAchievements.Services.Recording
 
             if (session.NvidiaMode)
             {
-                await EncodeNvidiaTrimAsync(session, request, clipBase).ConfigureAwait(false);
+                await EncodeNvidiaTrimAsync(session, request, clipBase, track, toastSlotSeconds).ConfigureAwait(false);
                 return;
             }
 
@@ -1831,21 +1831,17 @@ namespace PlayniteAchievements.Services.Recording
         }
 
         /// <summary>
-        /// NVIDIA Instant Replay clips already show the real notification, so nothing is drawn onto
-        /// them: the saved clip is only cut to the configured seconds before the unlock through the
-        /// end of the notification and, for an HDR clip, converted to SDR. One clip is saved, at the
-        /// notification-clip path (or the clean / framed path when that is the only one requested).
+        /// NVIDIA Instant Replay clips already show the real notification, so no card is drawn onto
+        /// them. The saved clip is cut to the configured seconds before the unlock through the end of
+        /// the notification and, for an HDR clip, converted to SDR. A framed clip also gets the PA
+        /// frame drawn over it (never the notification). The notification clip and the clean clip are
+        /// the same trimmed video, since the notification cannot be taken out of it.
         /// </summary>
         private async Task EncodeNvidiaTrimAsync(
-            CaptureSession session, ClipRequest request, ClipBase clipBase)
+            CaptureSession session, ClipRequest request, ClipBase clipBase, ToastOverlayTrack track,
+            double toastSlotSeconds)
         {
             var outputPaths = clipBase.OutputPaths;
-            var desiredPath = outputPaths.WithToast ?? outputPaths.Clean ?? outputPaths.Framed;
-            if (desiredPath == null)
-            {
-                return;
-            }
-
             var window = clipBase.Window;
             var clipOrigin = clipBase.ClipStartUtc == default(DateTime) ? window.StartUtc : clipBase.ClipStartUtc;
             var endSeconds = clipBase.VideoLeadSeconds + (window.EndUtc - clipOrigin).TotalSeconds + PostFadeTailSeconds;
@@ -1863,19 +1859,54 @@ namespace PlayniteAchievements.Services.Recording
                 $"{endSeconds.ToString("F2", CultureInfo.InvariantCulture)}s of the saved clip " +
                 $"(unlock at {composition.ToastStartSeconds.ToString("F2", CultureInfo.InvariantCulture)}s).");
 
-            var trimmed = await EncodeVariantAsync(
-                    session, clipBase.BasePath, new IFrameOverlaySource[0], clipBase.VideoLeadSeconds,
-                    composition, withChime: false)
-                .ConfigureAwait(false);
-            if (trimmed == null)
+            var plainPath = outputPaths.WithToast ?? outputPaths.Clean;
+            var wantFramed = (request.Variants & ScreenshotVariants.Framed) != 0 && outputPaths.Framed != null;
+            string framed = null;
+            if (wantFramed)
             {
-                // Falling back to the base would save the whole multi-minute Instant Replay clip.
-                _logger?.Warn(
-                    $"[Recording] Could not trim the Instant Replay clip for '{request.AchievementName}'; no clip saved.");
-                return;
+                framed = await EncodeFramedAsync(
+                        session, request, clipBase.BasePath, track, clipBase.VideoLeadSeconds, composition,
+                        toastSlotSeconds, drawToast: false)
+                    .ConfigureAwait(false);
             }
 
-            PlaceClip(request, trimmed, desiredPath, fromBase: false);
+            // Without the frame (no chrome arrived, or its encode failed) the framed slot still gets
+            // the trimmed clip rather than nothing.
+            var needPlain = plainPath != null || (wantFramed && framed == null);
+            string trimmed = null;
+            if (needPlain)
+            {
+                trimmed = await EncodeVariantAsync(
+                        session, clipBase.BasePath, new IFrameOverlaySource[0], clipBase.VideoLeadSeconds,
+                        composition, withChime: false)
+                    .ConfigureAwait(false);
+                if (trimmed == null)
+                {
+                    // Falling back to the base would save the whole multi-minute Instant Replay clip.
+                    _logger?.Warn(
+                        $"[Recording] Could not trim the Instant Replay clip for '{request.AchievementName}'.");
+                }
+            }
+
+            if (plainPath != null && trimmed != null)
+            {
+                // Moved last when it is the only consumer, copied when the framed slot needs it too.
+                PlaceClip(request, trimmed, plainPath, fromBase: wantFramed && framed == null);
+            }
+
+            if (wantFramed)
+            {
+                if (framed != null)
+                {
+                    PlaceClip(request, framed, outputPaths.Framed, fromBase: false);
+                }
+                else if (trimmed != null)
+                {
+                    _logger?.Warn(
+                        $"[Recording] No frame for '{request.AchievementName}'; the framed clip is the trimmed clip without it.");
+                    PlaceClip(request, trimmed, outputPaths.Framed, fromBase: false);
+                }
+            }
         }
 
         /// <summary>
@@ -2206,7 +2237,8 @@ namespace PlayniteAchievements.Services.Recording
         /// </summary>
         private async Task<string> EncodeFramedAsync(
             CaptureSession session, ClipRequest request, string basePath, ToastOverlayTrack track,
-            double videoLeadSeconds, ClipComposition composition, double toastSlotSeconds)
+            double videoLeadSeconds, ClipComposition composition, double toastSlotSeconds,
+            bool drawToast = true)
         {
             var chrome = track?.FrameChrome;
             if (chrome == null || !chrome.IsValid)
@@ -2238,7 +2270,7 @@ namespace PlayniteAchievements.Services.Recording
                         hold),
             };
 
-            var includesToast = FramedClipTiming.IncludesToast(hold, frameStart, composition.ToastStartSeconds);
+            var includesToast = drawToast && FramedClipTiming.IncludesToast(hold, frameStart, composition.ToastStartSeconds);
             if (includesToast)
             {
                 var toast = MediaFoundationOverlayReencoder.CreateToastSource(
