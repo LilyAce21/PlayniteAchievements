@@ -35,6 +35,13 @@
                             </ComboBox>
                         </controls:SettingRow>
 
+                        <controls:SettingRow DockPanel.Dock="Top"
+                                             Label="{DynamicResource LOCPlayAch_Settings_Metadata_KeepGameLockedIcons}"
+                                             Hint="{DynamicResource LOCPlayAch_Settings_Metadata_KeepGameLockedIconsHint}"
+                                             Margin="{StaticResource PlayAch.Thickness.Bottom.Md}">
+                            <CheckBox IsChecked="{Binding Settings.Persisted.MetadataKeepGameLockedIcons}"/>
+                        </controls:SettingRow>
+
                         <TextBlock DockPanel.Dock="Top"
                                    Text="{DynamicResource LOCPlayAch_Settings_Metadata_Sources}"
                                    Style="{StaticResource SectionHeaderStyle}"

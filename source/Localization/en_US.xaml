@@ -1285,6 +1285,8 @@
 
     <!-- Metadata tab (tab title reuses Playnite's LOCSettingsMetadataLabel) -->
     <sys:String x:Key="LOCPlayAch_Settings_Metadata_ConsoleVersion">Console version</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_Metadata_KeepGameLockedIcons">Keep the game's own locked icons</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_Metadata_KeepGameLockedIconsHint">When a source such as PlayStation or Xbox supplies the unlocked icons but no locked ones, keep the game's own locked icons (Steam's, for a Steam game) instead of clearing them. Takes effect the next time the game's metadata is applied.</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_Metadata_ConsoleVersionHint">When a game is on several PlayStation or Xbox consoles, take its list from the newest or the oldest.</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_Metadata_Sources">Sources</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_Metadata_SourcesHint">Default follows the top row. Set a game's own sources and matches in Manage Achievements.</sys:String>

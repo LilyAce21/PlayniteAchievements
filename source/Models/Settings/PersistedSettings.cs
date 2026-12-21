@@ -4039,6 +4039,7 @@ namespace PlayniteAchievements.Models.Settings
                 MetadataPlatformChoices = ClonePlatformChoices(this.MetadataPlatformChoices),
                 MetadataChoicesSeeded = this.MetadataChoicesSeeded,
                 MetadataConsoleVersion = this.MetadataConsoleVersion,
+                MetadataKeepGameLockedIcons = this.MetadataKeepGameLockedIcons,
                 InGamePollIntervalSeconds = this.InGamePollIntervalSeconds,
                 InGamePollRefreshFriends = this.InGamePollRefreshFriends,
                 InGameFriendRefreshMultiplier = this.InGameFriendRefreshMultiplier,

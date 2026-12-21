@@ -394,7 +394,8 @@ namespace PlayniteAchievements.Services.Metadata
                 }
             }
 
-            var iconSource = ApplyIcons(plan.IconKeys, sets, drafts);
+            var iconSource = ApplyIcons(
+                plan.IconKeys, sets, drafts, _settings?.MetadataKeepGameLockedIcons ?? true);
             if (iconSource == null && plan.IconKeys.Any(failed.Contains) &&
                 previous?.IconSourceKey != null && failed.Contains(previous.IconSourceKey))
             {
@@ -1161,7 +1162,8 @@ namespace PlayniteAchievements.Services.Metadata
         private static string ApplyIcons(
             IReadOnlyList<string> keys,
             IReadOnlyDictionary<string, MatchedSet> sets,
-            IReadOnlyDictionary<AchievementDetail, LayerDraft> drafts)
+            IReadOnlyDictionary<AchievementDetail, LayerDraft> drafts,
+            bool keepGameLockedIcon)
         {
             string firstApplied = null;
             var done = new HashSet<AchievementDetail>();
@@ -1184,7 +1186,11 @@ namespace PlayniteAchievements.Services.Metadata
 
                     draft.UnlockedIconPath = unlocked;
                     draft.LockedIconPath = string.IsNullOrWhiteSpace(icons.Locked) || Unsaved(icons.Locked) ? null : icons.Locked;
-                    draft.Cleared |= draft.LockedIconPath == null ? AchievementField.LockedIcon : AchievementField.None;
+                    // A source with no locked icon of its own leaves the game's (a Steam game's, say)
+                    // showing when asked to, instead of clearing it.
+                    draft.Cleared |= draft.LockedIconPath == null && !keepGameLockedIcon
+                        ? AchievementField.LockedIcon
+                        : AchievementField.None;
                     firstApplied = firstApplied ?? key;
                 }
             }

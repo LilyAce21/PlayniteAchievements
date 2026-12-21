@@ -185,6 +185,7 @@ namespace PlayniteAchievements.Models.Settings
             new Dictionary<string, MetadataChoices>(StringComparer.OrdinalIgnoreCase);
         private bool _metadataChoicesSeeded = true;
         private MetadataConsoleVersion _metadataConsoleVersion = MetadataConsoleVersion.Newest;
+        private bool _metadataKeepGameLockedIcons = true;
 
         public MetadataChoices MetadataDefaults
         {
@@ -207,6 +208,16 @@ namespace PlayniteAchievements.Models.Settings
         {
             get => _metadataConsoleVersion;
             set => SetValue(ref _metadataConsoleVersion, value);
+        }
+
+        /// <summary>
+        /// When a metadata source supplies an unlocked icon but no locked one, keep the game's own
+        /// locked icon (a Steam game's locked icon, say) instead of clearing it.
+        /// </summary>
+        public bool MetadataKeepGameLockedIcons
+        {
+            get => _metadataKeepGameLockedIcons;
+            set => SetValue(ref _metadataKeepGameLockedIcons, value);
         }
 
         /// <summary>
