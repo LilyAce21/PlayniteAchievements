@@ -403,6 +403,19 @@ namespace PlayniteAchievements.Services.Metadata
                 KeepStored(true, AchievementField.Icons);
             }
 
+            if (_settings?.MetadataKeepGameLockedIcons ?? true)
+            {
+                // A layer kept from an earlier refresh (a source that could not answer this time)
+                // may still carry the old "locked icon cleared" mark; the game's own shows instead.
+                foreach (var draft in drafts.Values)
+                {
+                    if (draft.LockedIconPath == null)
+                    {
+                        draft.Cleared &= ~AchievementField.LockedIcon;
+                    }
+                }
+            }
+
             Replace(plan.CategoryKeys, sets, drafts, ApplyCategory, MetadataField.Categories);
             FileUnmatched(plan.CategoryKeys, sets, drafts);
             KeepStored(Failed(plan.CategoryKeys, MetadataField.Categories), AchievementField.Categories);
