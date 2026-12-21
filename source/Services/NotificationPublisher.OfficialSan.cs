@@ -1934,6 +1934,7 @@ namespace PlayniteAchievements.Services
                         // On screen so the browser keeps painting, but not visible and under everything.
                         window.Topmost = false;
                         window.Opacity = 0.01;
+                        KeepReplayWindowBehind(window);
                     }
                 }
                 else
@@ -2374,6 +2375,45 @@ namespace PlayniteAchievements.Services
                 ForkLog.Wrap(_logger)?.Warn(ex, $"[OfficialSan] The card replay for '{achievementName}' failed.");
                 return null;
             }
+        }
+
+        private static readonly IntPtr HwndBottom = new IntPtr(1);
+
+        /// <summary>
+        /// Keeps a replay's hidden card window under every other window, so the only place it can
+        /// show is a bare desktop. It has to be on screen for the browser to keep painting, and a
+        /// window's own opacity does not reach a WebView2, so its place in the stacking order is
+        /// what keeps it out of the way. Re-applied now and then because showing a window raises it.
+        /// </summary>
+        private static void KeepReplayWindowBehind(Window window)
+        {
+            void Push()
+            {
+                try
+                {
+                    var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+                    if (handle != IntPtr.Zero)
+                    {
+                        SetWindowPos(
+                            handle, HwndBottom, 0, 0, 0, 0,
+                            SetWindowPosNoSize | SetWindowPosNoMove | SetWindowPosNoActivate);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            timer.Tick += (_, __) => Push();
+            window.SourceInitialized += (_, __) => Push();
+            window.Loaded += (_, __) =>
+            {
+                Push();
+                timer.Start();
+            };
+            window.ContentRendered += (_, __) => Push();
+            window.Closed += (_, __) => timer.Stop();
         }
 
         // ---- Warm WebView2 host + window helpers -----------------------------------------------
