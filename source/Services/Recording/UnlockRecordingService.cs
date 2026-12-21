@@ -1058,8 +1058,28 @@ namespace PlayniteAchievements.Services.Recording
         /// Whether a clip with these variants composites anything from the overlay track: the
         /// notification card, or the frame chrome the track carries. A clean-only clip does not.
         /// </summary>
-        private static bool VariantsNeedTrack(ScreenshotVariants variants) =>
-            (variants & (ScreenshotVariants.WithToast | ScreenshotVariants.Framed)) != 0;
+        private static bool VariantsNeedTrack(ScreenshotVariants variants, CaptureSession session = null) =>
+            session != null && session.NvidiaMode
+                // Instant Replay already holds the real notification, so only a framed clip still
+                // uses the track, and only for its frame chrome.
+                ? (variants & ScreenshotVariants.Framed) != 0
+                : (variants & (ScreenshotVariants.WithToast | ScreenshotVariants.Framed)) != 0;
+
+        /// <summary>
+        /// True while the current capture session is NVIDIA Instant Replay mode, where the clip is
+        /// the saved Instant Replay video and no notification card is ever drawn onto it, so the
+        /// notification's frames are not recorded.
+        /// </summary>
+        internal bool IsNvidiaInstantReplayMode
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _session != null && _session.NvidiaMode && !_session.Stopping;
+                }
+            }
+        }
 
         /// <summary>
         /// Whether this unlock would produce a clip right now that composites from the overlay
@@ -1071,8 +1091,8 @@ namespace PlayniteAchievements.Services.Recording
         /// or a track wait that times out as it already would.
         /// </summary>
         internal bool WouldRequestClip(AchievementUnlockedEventArgs e) =>
-            EvaluateClipEligibility(e, out _, out var variants) == ClipEligibility.Eligible &&
-            VariantsNeedTrack(variants);
+            EvaluateClipEligibility(e, out var session, out var variants) == ClipEligibility.Eligible &&
+            VariantsNeedTrack(variants, session);
 
         /// <summary>
         /// Decodes the frame at an unlock's video anchor out of the rolling buffer, so the unlock
@@ -1333,7 +1353,7 @@ namespace PlayniteAchievements.Services.Recording
             // A clean-only clip composites nothing from a track, and the toast pipeline records
             // none for it, so its wait resolves at once. The request still joins the list, which
             // is also where a delayed request's display instant is matched.
-            if (!VariantsNeedTrack(variants))
+            if (!VariantsNeedTrack(variants, session))
             {
                 request.TrackTcs.TrySetResult(null);
             }

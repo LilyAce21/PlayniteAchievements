@@ -779,7 +779,10 @@ namespace PlayniteAchievements
                                 GameCoverPath = args.GameCoverPath,
                                 // The SAN card records itself only when a screenshot or clip owes it.
                                 RecordForCapture = _toastNotifications?.WouldCaptureNotification(args) == true,
-                                RecordForClip = _toastNotifications?.WouldRecordClip(args) == true
+                                // Instant Replay mode holds the real notification already, so the card's
+                                // frames are not recorded for a clip (a screenshot is still taken).
+                                RecordForClip = _toastNotifications?.WouldRecordClip(args) == true &&
+                                    _unlockRecordings?.IsNvidiaInstantReplayMode != true
                             }
                         },
                         notificationProviderKey: args.ProviderKey,
