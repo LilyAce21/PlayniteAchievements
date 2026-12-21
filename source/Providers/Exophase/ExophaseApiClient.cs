@@ -601,11 +601,19 @@ namespace PlayniteAchievements.Providers.Exophase
                 }
 
                 // Any other error answer (a rate limit, a server error) says nothing about the
-                // page, so it is a failed load, not a page without awards.
+                // page, so it is a failed load, not a page without awards. But the status is taken
+                // as the page starts loading, and Cloudflare's own check page answers 403 before it
+                // clears itself and the real page appears: a page that rendered its award list is a
+                // good page whatever that first answer was.
                 if (status.Value is int code && (code < 200 || code >= 300))
                 {
-                    _logger?.Debug($"[Exophase] Award page {achievementUrl} answered HTTP {code}; not read.");
-                    return null;
+                    if (!ContainsAchievementMarkup(html))
+                    {
+                        _logger?.Debug($"[Exophase] Award page {achievementUrl} answered HTTP {code}; not read.");
+                        return null;
+                    }
+
+                    _logger?.Debug($"[Exophase] Award page {achievementUrl} first answered HTTP {code} but rendered its awards; reading it.");
                 }
 
                 var isChallenge = html.IndexOf("Just a moment", StringComparison.OrdinalIgnoreCase) >= 0 ||
