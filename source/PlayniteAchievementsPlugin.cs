@@ -1471,6 +1471,7 @@ namespace PlayniteAchievements
                         gameId => _gameCustomDataStore != null && _gameCustomDataStore.TryLoad(gameId, out var data) ? data : null);
                     // Instant Replay mode with the card drawn on afterwards replays each unlock's card
                     // once the game has closed.
+                    _unlockRecordings.IsAnyGameRunning = () => PlayniteApi.Database.Games.Any(g => g.IsRunning);
                     _unlockRecordings.CardReplayProvider = (gameId, name, fps) =>
                         _notifications != null
                             ? _notifications.ReplaySanCardAsync(gameId, name, fps)

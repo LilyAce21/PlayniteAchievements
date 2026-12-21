@@ -1068,6 +1068,21 @@ namespace PlayniteAchievements.Services.Recording
                 ? (variants & ScreenshotVariants.Framed) != 0
                 : (variants & (ScreenshotVariants.WithToast | ScreenshotVariants.Framed)) != 0;
 
+        /// <summary>Whether any game is running; set by the plugin. Used to hold queued clips.</summary>
+        internal Func<bool> IsAnyGameRunning { get; set; }
+
+        private bool SafeIsAnyGameRunning()
+        {
+            try
+            {
+                return IsAnyGameRunning?.Invoke() == true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         /// <summary>
         /// Supplies a replayed card for an unlock: its frames as a track (null when it cannot be
         /// replayed). Set by the plugin; used after the game has closed.
@@ -1675,6 +1690,23 @@ namespace PlayniteAchievements.Services.Recording
                 }
 
                 var serialize = session.NvidiaMode;
+                if (serialize && session.EffectiveSettings?.NvidiaInstantReplayPauseWhileGaming == true)
+                {
+                    // A game was launched before these finished: hold them until nothing is running.
+                    var loggedHold = false;
+                    while (IsAnyGameRunning != null && SafeIsAnyGameRunning())
+                    {
+                        if (!loggedHold)
+                        {
+                            loggedHold = true;
+                            _logger?.Info(
+                                $"[Recording] '{request.AchievementName}' is held until every game has closed.");
+                        }
+
+                        await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                    }
+                }
+
                 if (serialize)
                 {
                     await _nvidiaEncodeLock.WaitAsync().ConfigureAwait(false);

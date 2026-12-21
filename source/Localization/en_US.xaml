@@ -857,6 +857,8 @@
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayTempDirectory">NVIDIA temporary buffer folder</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayTempDirectoryHint">Optional. Used only to check that Instant Replay is running before the hotkey is pressed. Blank skips the check.</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayAfterGame">Process clips after the game closes</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayPauseWhileGaming">Hold queued clips while any game is running</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayPauseWhileGamingHelp">Clips left over from an earlier game wait until every game has closed instead of processing in the background while you play. A clip that is already being processed finishes first.</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayConvertHdr">Convert HDR clips to SDR</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayDrawCards">Draw notification cards onto clips afterwards</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayDrawCardsHelp">After the game closes, each unlock's SAN card is replayed in a hidden window and drawn onto its trimmed clip. Leave off when your recording already contains the notification (desktop capture). Experimental.</sys:String>

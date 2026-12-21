@@ -175,6 +175,7 @@ namespace PlayniteAchievements.Models.Settings
         private bool _nvidiaInstantReplayDrawCards = false;
         private int _nvidiaInstantReplayCardFps = 30;
         private bool _nvidiaInstantReplayProcessAfterGame = true;
+        private bool _nvidiaInstantReplayPauseWhileGaming = false;
         private bool _nvidiaInstantReplayConvertHdr = true;
         private RaritySelection _unlockRecordingRarities = RaritySelection.All;
         private bool _unlockRecordingAlwaysCaptureCompletion = true;
@@ -2268,6 +2269,16 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// When true, queued Instant Replay clips are not started while any game is running; they
+        /// wait and carry on once every game has closed. A clip already being processed finishes first.
+        /// </summary>
+        public bool NvidiaInstantReplayPauseWhileGaming
+        {
+            get => _nvidiaInstantReplayPauseWhileGaming;
+            set => SetValue(ref _nvidiaInstantReplayPauseWhileGaming, value);
+        }
+
+        /// <summary>
         /// When true, an HDR10 (10-bit HEVC) Instant Replay clip is tone-mapped to SDR as it is processed, so it
         /// does not look washed out in SDR players. 8-bit clips are left as they are.
         /// </summary>
@@ -4152,6 +4163,7 @@ namespace PlayniteAchievements.Models.Settings
                 NvidiaInstantReplayDrawCards = this.NvidiaInstantReplayDrawCards,
                 NvidiaInstantReplayCardFps = this.NvidiaInstantReplayCardFps,
                 NvidiaInstantReplayProcessAfterGame = this.NvidiaInstantReplayProcessAfterGame,
+                NvidiaInstantReplayPauseWhileGaming = this.NvidiaInstantReplayPauseWhileGaming,
                 NvidiaInstantReplayConvertHdr = this.NvidiaInstantReplayConvertHdr,
                 UnlockRecordingRarities = this.UnlockRecordingRarities,
                 UnlockRecordingAlwaysCaptureCompletion = this.UnlockRecordingAlwaysCaptureCompletion,

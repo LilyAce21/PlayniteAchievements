@@ -476,6 +476,11 @@
                                 <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayAfterGame}">
                                     <CheckBox IsChecked="{Binding Persisted.NvidiaInstantReplayProcessAfterGame}"/>
                                 </controls:SettingRow>
+                                <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayPauseWhileGaming}"
+                                                     Hint="{DynamicResource LOCPlayAch_Settings_NvidiaReplayPauseWhileGamingHelp}"
+                                                     IsEnabled="{Binding Persisted.NvidiaInstantReplayProcessAfterGame}">
+                                    <CheckBox IsChecked="{Binding Persisted.NvidiaInstantReplayPauseWhileGaming}"/>
+                                </controls:SettingRow>
                                 <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayConvertHdr}">
                                     <CheckBox IsChecked="{Binding Persisted.NvidiaInstantReplayConvertHdr}"/>
                                 </controls:SettingRow>
