@@ -1418,10 +1418,13 @@ namespace PlayniteAchievements.Providers.Exophase
                 return false;
             }
 
+            // Only what an interstitial itself carries. The word "Cloudflare" and the challenge-platform
+            // script appear on ordinary pages (and on the "no such page" answers for a game's other
+            // console versions), which made those wait out the full delay and count as blocks.
             return html.Contains("Just a moment") ||
                    html.Contains("Verifying you are human") ||
-                   html.Contains("challenge-platform") ||
-                   html.Contains("Cloudflare");
+                   html.Contains("_cf_chl_opt") ||
+                   html.Contains("cf-challenge");
         }
 
         /// <summary>A short description of a page for the log: its title and size.</summary>
