@@ -933,12 +933,22 @@ namespace PlayniteAchievements.Providers.Exophase
                 return null;
             }
 
-            // Check if we got a Cloudflare challenge page
-            if (html.Contains("Just a moment") ||
-                html.Contains("Cloudflare") ||
-                html.Contains("Verifying you are human"))
+            // A Cloudflare "Just a moment" page clears itself after a few seconds in a real browser,
+            // so give it that long before calling it a challenge (it was judged within a fraction
+            // of a second before, and never had the chance to pass).
+            for (var wait = 0; wait < ChallengeClearSeconds && LooksLikeChallengePage(html); wait++)
             {
-                _logger?.Warn("[Exophase] Cloudflare challenge detected on achievement page");
+                await Task.Delay(1000, ct).ConfigureAwait(false);
+                var again = await view.GetPageSourceAsync().ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(again))
+                {
+                    html = again;
+                }
+            }
+
+            if (LooksLikeChallengePage(html))
+            {
+                _logger?.Warn("[Exophase] Cloudflare challenge detected on achievement page: " + DescribePage(html));
                 ChallengeBreaker.RecordChallenge(_logger);
                 return null;
             }
@@ -1057,11 +1067,9 @@ namespace PlayniteAchievements.Providers.Exophase
                         return null;
                     }
 
-                    if (html.Contains("Just a moment") ||
-                        html.Contains("Cloudflare") ||
-                        html.Contains("Verifying you are human"))
+                    if (LooksLikeChallengePage(html))
                     {
-                        _logger?.Warn("[Exophase] Cloudflare challenge detected on rendered page");
+                        _logger?.Warn("[Exophase] Cloudflare challenge detected on rendered page: " + DescribePage(html));
                         return null;
                     }
 
@@ -1394,6 +1402,44 @@ namespace PlayniteAchievements.Providers.Exophase
             }
 
             return -1;
+        }
+
+        /// <summary>How long a Cloudflare interstitial gets to clear itself before it counts as a block.</summary>
+        private const int ChallengeClearSeconds = 15;
+
+        /// <summary>
+        /// Whether the page is a Cloudflare interstitial. A page that carries an award list is a real
+        /// one, whatever else it mentions (a real page can name Cloudflare in an analytics comment).
+        /// </summary>
+        private static bool LooksLikeChallengePage(string html)
+        {
+            if (string.IsNullOrWhiteSpace(html) || ContainsAchievementMarkup(html))
+            {
+                return false;
+            }
+
+            return html.Contains("Just a moment") ||
+                   html.Contains("Verifying you are human") ||
+                   html.Contains("challenge-platform") ||
+                   html.Contains("Cloudflare");
+        }
+
+        /// <summary>A short description of a page for the log: its title and size.</summary>
+        private static string DescribePage(string html)
+        {
+            if (string.IsNullOrEmpty(html))
+            {
+                return "(empty)";
+            }
+
+            var match = Regex.Match(html, "<title[^>]*>(.*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            var title = match.Success ? match.Groups[1].Value.Trim() : "(no title)";
+            if (title.Length > 80)
+            {
+                title = title.Substring(0, 80);
+            }
+
+            return $"title='{title}', {html.Length} chars.";
         }
 
         private static bool ContainsAchievementMarkup(string html)
