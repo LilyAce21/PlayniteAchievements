@@ -479,6 +479,17 @@
                                 <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayConvertHdr}">
                                     <CheckBox IsChecked="{Binding Persisted.NvidiaInstantReplayConvertHdr}"/>
                                 </controls:SettingRow>
+                                <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayDrawCards}"
+                                                     Hint="{DynamicResource LOCPlayAch_Settings_NvidiaReplayDrawCardsHelp}">
+                                    <CheckBox IsChecked="{Binding Persisted.NvidiaInstantReplayDrawCards}"/>
+                                </controls:SettingRow>
+                                <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayCardFps}"
+                                                     Hint="{DynamicResource LOCPlayAch_Settings_NvidiaReplayCardFpsHelp}"
+                                                     IsEnabled="{Binding Persisted.NvidiaInstantReplayDrawCards}">
+                                    <TextBox Text="{Binding Persisted.NvidiaInstantReplayCardFps, UpdateSourceTrigger=LostFocus}"
+                                             Width="{StaticResource PlayAch.Size.Input.NarrowWidth}"
+                                             TextAlignment="Right"/>
+                                </controls:SettingRow>
                                 <controls:SettingRow Label="{DynamicResource LOCPlayAch_Settings_NvidiaReplayHotkey}">
                                     <TextBox Text="{Binding Persisted.NvidiaInstantReplayHotkey, UpdateSourceTrigger=LostFocus}"
                                              Width="{StaticResource PlayAch.Size.Input.NarrowWidth}"

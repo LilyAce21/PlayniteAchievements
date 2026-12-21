@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -81,6 +82,14 @@ namespace PlayniteAchievements.Services.UI
             replaced?.Dispose();
             tap._expiry = new System.Threading.Timer(
                 _ => tap.Expire(), null, ExpirySeconds * 1000, Timeout.Infinite);
+            return tap;
+        }
+
+        /// <summary>A tap for a replay: never registered or expired, owned by the caller.</summary>
+        internal static SanCaptureTap CreateDetached(Guid gameId, string achievementName, ILogger logger)
+        {
+            var tap = new SanCaptureTap(logger, achievementName, MakeKey(gameId, achievementName));
+            tap._recordForClip = true;
             return tap;
         }
 
@@ -278,6 +287,140 @@ namespace PlayniteAchievements.Services.UI
             _clock.Start();
             _ = ResolveSettleFromPageAsync(view);
             _ = RunCaptureLoopAsync(_cts.Token);
+        }
+
+        // ---- replay: stepped capture after the game has closed -----------------------------
+
+        // Pauses every animation on the page and puts each at the same moment, so the card can be
+        // photographed at exact times instead of in real time.
+        private const string SeekScriptHead =
+            "(function(t){try{var a=document.getAnimations?document.getAnimations({subtree:true}):[];" +
+            "for(var i=0;i<a.length;i++){try{a[i].pause();a[i].currentTime=t;}catch(e){}}return a.length;}" +
+            "catch(e){return -1;}})(";
+
+        /// <summary>The frames and sample times of a finished replay (card time zero is its first frame).</summary>
+        internal ToastOverlayTrack ReplayTrack
+        {
+            get
+            {
+                lock (_trackLock)
+                {
+                    return _track;
+                }
+            }
+        }
+
+        /// <summary>Whether the replay stored at least one frame.</summary>
+        internal bool HasFrames => _stored > 0;
+
+        /// <summary>
+        /// Plays the card back at exact times and stores each distinct frame: every frame of the
+        /// entrance and of the exit at <paramref name="fps"/>, the held middle at a lower rate. UI
+        /// thread, the card's window must be on screen (invisible is fine). Returns whether any frame
+        /// was stored.
+        /// </summary>
+        internal async Task<bool> RunReplayAsync(
+            WebView2 view, double windowDipWidth, double windowDipHeight, double insetDip,
+            double displayMs, double settleMs, int fps, CancellationToken token)
+        {
+            var core = view?.CoreWebView2;
+            if (core == null || _started || _disposed)
+            {
+                return false;
+            }
+
+            _started = true;
+            _view = view;
+            WindowDipWidth = windowDipWidth;
+            WindowDipHeight = windowDipHeight;
+            InsetDip = Math.Max(0, insetDip);
+            DisplayMs = Math.Max(1000, displayMs);
+            SettleMs = Math.Max(0, Math.Min(settleMs, DisplayMs * 0.5));
+            fps = Math.Max(10, Math.Min(60, fps));
+
+            var interval = 1000.0 / fps;
+            var holdInterval = Math.Max(interval, 1000.0 / 15.0);
+            var entranceEnd = SettleMs + 700;
+            var exitStart = Math.Max(entranceEnd, DisplayMs - 300);
+            var totalMs = TotalDurationMs;
+            var steps = 0;
+            var watch = Stopwatch.StartNew();
+            var t = 0.0;
+            try
+            {
+                while (t <= totalMs && !token.IsCancellationRequested && !_disposed && !_capped)
+                {
+                    await core.ExecuteScriptAsync(
+                        SeekScriptHead + t.ToString("F1", CultureInfo.InvariantCulture) + ")");
+                    // One frame for the browser to paint the new moment before it is photographed.
+                    await Task.Delay(35, token);
+                    while (_pendingJobs >= MaxPendingJobs)
+                    {
+                        await Task.Delay(10, token);
+                    }
+
+                    var png = RentStream();
+                    try
+                    {
+                        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
+                    }
+                    catch
+                    {
+                        ReleaseStream(png);
+                        throw;
+                    }
+
+                    _captured++;
+                    Enqueue(png, t);
+                    steps++;
+                    t += t < entranceEnd || t >= exitStart ? interval : holdInterval;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _logger?.Debug(ex, $"[SanTap] Replay of '{_name}' ended early.");
+            }
+            finally
+            {
+                _finished = true;
+                lock (_queueLock)
+                {
+                    _workerStop = true;
+                    Monitor.PulseAll(_queueLock);
+                    if (!_workerRunning)
+                    {
+                        LogSummary();
+                    }
+                }
+
+                _firstFrame.TrySetResult(_stored > 0);
+            }
+
+            // The worker still has the last few frames to store.
+            var wait = Stopwatch.StartNew();
+            while (wait.ElapsedMilliseconds < 30000)
+            {
+                bool idle;
+                lock (_queueLock)
+                {
+                    idle = _pendingJobs == 0 && !_workerRunning;
+                }
+
+                if (idle)
+                {
+                    break;
+                }
+
+                await Task.Delay(25);
+            }
+
+            _logger?.Info(
+                $"[SanTap] Replayed '{_name}': {steps} steps in {watch.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)}s at {fps} fps, " +
+                $"{_stored} distinct frames stored.");
+            return _stored > 0;
         }
 
         /// <summary>Marks a card that will never record (the SAN renderer failed), so a waiting wave falls back.</summary>

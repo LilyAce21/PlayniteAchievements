@@ -782,7 +782,9 @@ namespace PlayniteAchievements
                                 // Instant Replay mode holds the real notification already, so the card's
                                 // frames are not recorded for a clip (a screenshot is still taken).
                                 RecordForClip = _toastNotifications?.WouldRecordClip(args) == true &&
-                                    _unlockRecordings?.IsNvidiaInstantReplayMode != true
+                                    _unlockRecordings?.IsNvidiaInstantReplayMode != true,
+                                RecordForReplay = _toastNotifications?.WouldRecordClip(args) == true &&
+                                    _unlockRecordings?.IsCardReplayWanted == true
                             }
                         },
                         notificationProviderKey: args.ProviderKey,
@@ -1467,6 +1469,12 @@ namespace PlayniteAchievements
                         id => _unlockSounds?.TryGetAudibleOnsetUtc(id),
                         // Each game's own capture settings, read per session and per unlock.
                         gameId => _gameCustomDataStore != null && _gameCustomDataStore.TryLoad(gameId, out var data) ? data : null);
+                    // Instant Replay mode with the card drawn on afterwards replays each unlock's card
+                    // once the game has closed.
+                    _unlockRecordings.CardReplayProvider = (gameId, name, fps) =>
+                        _notifications != null
+                            ? _notifications.ReplaySanCardAsync(gameId, name, fps)
+                            : System.Threading.Tasks.Task.FromResult<Services.Capture.ToastOverlayTrack>(null);
                     _captureLibraryService = new Services.Captures.CaptureLibraryService(
                         () => _settingsViewModel?.Settings?.Persisted,
                         _logger,

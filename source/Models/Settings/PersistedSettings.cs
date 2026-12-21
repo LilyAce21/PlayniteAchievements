@@ -172,6 +172,8 @@ namespace PlayniteAchievements.Models.Settings
         private string _nvidiaInstantReplayTempDirectory;
         private string _nvidiaInstantReplayHotkey = "Alt+F10";
         private int _nvidiaInstantReplayTimingOffsetMs = -1500;
+        private bool _nvidiaInstantReplayDrawCards = false;
+        private int _nvidiaInstantReplayCardFps = 30;
         private bool _nvidiaInstantReplayProcessAfterGame = true;
         private bool _nvidiaInstantReplayConvertHdr = true;
         private RaritySelection _unlockRecordingRarities = RaritySelection.All;
@@ -2226,6 +2228,25 @@ namespace PlayniteAchievements.Models.Settings
         }
 
         /// <summary>
+        /// When true, an Instant Replay clip gets the SAN notification drawn onto it afterwards: once
+        /// the game has closed, each unlock's card is replayed frame by frame in a hidden window and
+        /// composited onto the trimmed clip. Leave off when the notification is already in the
+        /// recording (desktop capture).
+        /// </summary>
+        public bool NvidiaInstantReplayDrawCards
+        {
+            get => _nvidiaInstantReplayDrawCards;
+            set => SetValue(ref _nvidiaInstantReplayDrawCards, value);
+        }
+
+        /// <summary>Frames per second the replayed card is drawn at (10-60).</summary>
+        public int NvidiaInstantReplayCardFps
+        {
+            get => _nvidiaInstantReplayCardFps;
+            set => SetValue(ref _nvidiaInstantReplayCardFps, Math.Max(10, Math.Min(60, value)));
+        }
+
+        /// <summary>
         /// Shifts where the saved clip is assumed to end, in milliseconds, to correct a consistent
         /// timing difference between the unlock and the clip. Positive moves the clip later.
         /// </summary>
@@ -4128,6 +4149,8 @@ namespace PlayniteAchievements.Models.Settings
                 NvidiaInstantReplayTempDirectory = this.NvidiaInstantReplayTempDirectory,
                 NvidiaInstantReplayHotkey = this.NvidiaInstantReplayHotkey,
                 NvidiaInstantReplayTimingOffsetMs = this.NvidiaInstantReplayTimingOffsetMs,
+                NvidiaInstantReplayDrawCards = this.NvidiaInstantReplayDrawCards,
+                NvidiaInstantReplayCardFps = this.NvidiaInstantReplayCardFps,
                 NvidiaInstantReplayProcessAfterGame = this.NvidiaInstantReplayProcessAfterGame,
                 NvidiaInstantReplayConvertHdr = this.NvidiaInstantReplayConvertHdr,
                 UnlockRecordingRarities = this.UnlockRecordingRarities,

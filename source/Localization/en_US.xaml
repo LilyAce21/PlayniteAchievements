@@ -858,6 +858,10 @@
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayTempDirectoryHint">Optional. Used only to check that Instant Replay is running before the hotkey is pressed. Blank skips the check.</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayAfterGame">Process clips after the game closes</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayConvertHdr">Convert HDR clips to SDR</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayDrawCards">Draw notification cards onto clips afterwards</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayDrawCardsHelp">After the game closes, each unlock's SAN card is replayed in a hidden window and drawn onto its trimmed clip. Leave off when your recording already contains the notification (desktop capture). Experimental.</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayCardFps">Card frame rate (FPS)</sys:String>
+    <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayCardFpsHelp">How many frames per second the replayed card is drawn at, 10 to 60. Higher is smoother but takes longer to process after the game.</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayHotkey">Instant Replay save hotkey</sys:String>
     <sys:String x:Key="LOCPlayAch_Settings_NvidiaReplayTimingOffset">Clip timing offset (ms)</sys:String>
     <sys:String x:Key="LOCPlayAch_Notification_RecordingUnavailable">Unlock recording was turned off for this session. Check the free disk space and the plugin log.</sys:String>

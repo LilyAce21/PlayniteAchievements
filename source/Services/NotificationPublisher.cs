@@ -1318,6 +1318,12 @@ namespace PlayniteAchievements.Services
         /// </summary>
         public bool RecordForClip { get; set; }
 
+        /// <summary>
+        /// Set when the clip has this card drawn onto it afterwards (Instant Replay mode), so the card
+        /// is remembered to be replayed once the game has closed.
+        /// </summary>
+        public bool RecordForReplay { get; set; }
+
         public string GameIconPath { get; set; }
 
         public string GameCoverPath { get; set; }

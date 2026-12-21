@@ -580,6 +580,24 @@ namespace PlayniteAchievements.Services
                     ? SanCaptureTap.Create(game.Id, name, _logger, current.RecordForClip)
                     : null;
 
+                // Remembered so the card can be replayed after the game closes, for a clip that has it
+                // drawn on afterwards (Instant Replay mode).
+                var replayRecipe = current.RecordForReplay && game != null
+                    ? new SanReplayRecipe
+                    {
+                        GameName = safeGameName,
+                        AchievementName = name,
+                        IconPath = current.IconPath,
+                        ProviderKey = providerKey,
+                        Settings = settings,
+                        Game = game,
+                        Description = current.Description,
+                        Rarity = current.Rarity,
+                        Trophy = current.Trophy,
+                        Item = current,
+                    }
+                    : null;
+
                 var ticket = new SanNotificationScheduler.Ticket
                 {
                     Game = safeGameName,
@@ -603,10 +621,15 @@ namespace PlayniteAchievements.Services
                             current.Rarity,
                             current.Trophy,
                             onSlotReleased: release,
-                            captureTap: captureTap);
+                            captureTap: captureTap,
+                            recipe: replayRecipe);
                         if (!shown)
                         {
                             captureTap?.MarkFailed();
+                        }
+                        else if (replayRecipe != null)
+                        {
+                            SanReplayRegistry.Add(game.Id, name, replayRecipe);
                         }
 
                         return shown;
@@ -1417,8 +1440,17 @@ namespace PlayniteAchievements.Services
             string forcedProfileKey = null,
             bool? forcedAlt = null,
             Action onSlotReleased = null,
-            SanCaptureTap captureTap = null)
+            SanCaptureTap captureTap = null,
+            SanReplayRecipe recipe = null)
         {
+            // A replay re-shows an unlock's card (after the game closed) in a hidden window that is
+            // stepped through its animation instead of played, and never plays sound or takes a slot.
+            var replaying = recipe != null && recipe.Replaying;
+            if (replaying && recipe.UsedAlt.HasValue)
+            {
+                forcedAlt = recipe.UsedAlt;
+            }
+
             // Everything before the card's own stopwatch starts: choosing the theme, the PA data, the payload and
             // the window. It is logged with the on-screen time so a slow preparation is visible.
             var prepWatch = System.Diagnostics.Stopwatch.StartNew();
@@ -1456,6 +1488,11 @@ namespace PlayniteAchievements.Services
                 }
 
                 var themePath = slot.ThemePath;
+                if (recipe != null && !replaying)
+                {
+                    // Which of the two themes the live card used, so its replay picks the same one.
+                    recipe.UsedAlt = usedAlt;
+                }
 
                 var theme = OfficialSanThemeService.Load(themePath, runtimeRoot, OfficialSanCacheRoot());
 
@@ -1881,7 +1918,7 @@ namespace PlayniteAchievements.Services
                 // A warm host is a WebView2 window that already loaded the host page, so the unlock only
                 // has to hand it the payload. Without one (first notification after start-up) a fresh
                 // window is created, which takes noticeably longer.
-                var warm = TakeWarmSanHost();
+                var warm = replaying ? null : TakeWarmSanHost();
                 var window = warm?.Window;
                 var webView = warm?.View;
                 var htmlPath = warm?.HtmlPath;
@@ -1891,7 +1928,13 @@ namespace PlayniteAchievements.Services
                         .Replace("<!--PA_PAYLOAD-->", "<script>window.__SAN_PAYLOAD__ = " + json + ";</script>" + SantodanReducedEffectsStyleTag());
                     htmlPath = WriteSanWebViewDocumentToTempFile(html);
                     webView = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.Transparent };
-                    window = CreateSanOverlayWindow(webView, windowWidth, windowHeight);
+                    window = CreateSanOverlayWindow(webView, windowWidth, windowHeight, parked: replaying);
+                    if (replaying)
+                    {
+                        // On screen so the browser keeps painting, but not visible and under everything.
+                        window.Topmost = false;
+                        window.Opacity = 0.01;
+                    }
                 }
                 else
                 {
@@ -1899,14 +1942,17 @@ namespace PlayniteAchievements.Services
                     window.Height = windowHeight;
                 }
 
-                AttachOverlayTopmostGuard(window, debug);
+                if (!replaying)
+                {
+                    AttachOverlayTopmostGuard(window, debug);
+                }
 
                 // Moves the cards already showing one slot over. Run when this card becomes visible
                 // (StartPlayback), not here: the new window is transparent until then, so the old card
                 // is still where it should be, and the slide then happens together with this card's own
                 // entrance instead of while its page is still loading and the unlock is being handed over.
                 Action reflowOthers = null;
-                var overlayState = RegisterOverlayWindow(window, position);
+                var overlayState = replaying ? null : RegisterOverlayWindow(window, position);
                 if (overlayState != null)
                 {
                     overlayState.Renderer = "OfficialSAN";
@@ -1917,7 +1963,7 @@ namespace PlayniteAchievements.Services
                     // This card took the first slot, so the ones already showing slide one slot over.
                     reflowOthers = () => RepositionActiveOverlayWindows(position, animate: true, skip: overlayState);
                 }
-                else
+                else if (!replaying)
                 {
                     PositionOverlayWindow(window, position, 0, followMonitor, debug);
                 }
@@ -1929,6 +1975,11 @@ namespace PlayniteAchievements.Services
 
                 window.Closed += (_, __) =>
                 {
+                    if (replaying)
+                    {
+                        recipe.Done?.TrySetResult(false);
+                    }
+
                     captureTap?.Stop();
                     if (liveBackdrop != null)
                     {
@@ -1970,6 +2021,33 @@ namespace PlayniteAchievements.Services
                     started = true;
                     ForkLog.Wrap(_logger)?.Info($"[OfficialSan] '{achievementName}' on screen {prepMs + showStopwatch.ElapsedMilliseconds} ms after the unlock reached the notifier ({prepMs} ms preparing - payload ready at {payloadReadyMs} ms - and {showStopwatch.ElapsedMilliseconds} ms showing; {(warm != null ? "warm" : "cold")}).");
                     try { readyFallback?.Stop(); } catch { }
+
+                    if (replaying)
+                    {
+                        var replayTransition = Math.Max(50.0, theme.Customisation?["transition"]?.Value<double?>() ?? 150.0);
+                        var replayTransitionMs = Math.Max(50.0, Math.Min(replayTransition, Math.Floor(displaySeconds * 1000.0 / 16.0)));
+                        async System.Threading.Tasks.Task RunSanReplay()
+                        {
+                            var replayOk = false;
+                            try
+                            {
+                                replayOk = await recipe.ReplayTap.RunReplayAsync(
+                                    webView, windowWidth, windowHeight, theme.Offset * scale,
+                                    displaySeconds * 1000.0, Math.Max(900.0, replayTransitionMs * 9.0),
+                                    recipe.Fps, recipe.Token);
+                            }
+                            catch (Exception ex)
+                            {
+                                ForkLog.Wrap(_logger)?.Warn(ex, "[OfficialSan] The card replay failed.");
+                            }
+
+                            recipe.Done?.TrySetResult(replayOk);
+                            try { window.Close(); } catch { }
+                        }
+
+                        _ = RunSanReplay();
+                        return;
+                    }
 
                     // The card's first visible frame: the capture pipeline's unlock-moment pop-up.
                     // The page animates in --transition steps and has finished opening after eight, so
@@ -2154,9 +2232,12 @@ namespace PlayniteAchievements.Services
                 // Get the next warm host ready while this one is on screen.
                 try
                 {
-                    Application.Current?.Dispatcher.BeginInvoke(
-                        new Action(PrewarmOfficialSan),
-                        DispatcherPriority.ApplicationIdle);
+                    if (!replaying)
+                    {
+                        Application.Current?.Dispatcher.BeginInvoke(
+                            new Action(PrewarmOfficialSan),
+                            DispatcherPriority.ApplicationIdle);
+                    }
                 }
                 catch
                 {
@@ -2168,6 +2249,130 @@ namespace PlayniteAchievements.Services
             {
                 ForkLog.Wrap(_logger)?.Warn(ex, "[OfficialSan] Failed to render the official SAN notification; using the regular renderer.");
                 return false;
+            }
+        }
+
+        // ---- Card replay (Instant Replay clips with the card drawn on afterwards) ----------------
+
+        /// <summary>Everything needed to show an unlock's SAN card again, and the state of a replay run.</summary>
+        internal sealed class SanReplayRecipe
+        {
+            public string GameName;
+            public string AchievementName;
+            public string IconPath;
+            public string ProviderKey;
+            public string Description;
+            public string Rarity;
+            public string Trophy;
+            public LocalSettings Settings;
+            public Game Game;
+            public AchievementUnlockNotificationItem Item;
+
+            /// <summary>Which of the two themes the live card used; null when it did not say.</summary>
+            public bool? UsedAlt;
+
+            // Set for a replay run.
+            public bool Replaying;
+            public int Fps;
+            public System.Threading.CancellationToken Token;
+            public SanCaptureTap ReplayTap;
+            public System.Threading.Tasks.TaskCompletionSource<bool> Done;
+        }
+
+        private static class SanReplayRegistry
+        {
+            private static readonly object Gate = new object();
+            private static readonly Dictionary<string, SanReplayRecipe> Recipes =
+                new Dictionary<string, SanReplayRecipe>(StringComparer.Ordinal);
+
+            private static string Key(Guid gameId, string name) =>
+                gameId.ToString("N") + "|" + (name ?? string.Empty).Trim().ToLowerInvariant();
+
+            public static void Add(Guid gameId, string name, SanReplayRecipe recipe)
+            {
+                lock (Gate)
+                {
+                    if (Recipes.Count > 200)
+                    {
+                        Recipes.Clear();
+                    }
+
+                    Recipes[Key(gameId, name)] = recipe;
+                }
+            }
+
+            public static SanReplayRecipe Take(Guid gameId, string name)
+            {
+                lock (Gate)
+                {
+                    var key = Key(gameId, name);
+                    if (Recipes.TryGetValue(key, out var recipe))
+                    {
+                        Recipes.Remove(key);
+                        return recipe;
+                    }
+                }
+
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Plays an unlock's SAN card back in a hidden window at exact times and returns its frames,
+        /// or null when it cannot be replayed (no recipe, the card failed, nothing was captured).
+        /// Used after the game has closed, one card at a time.
+        /// </summary>
+        internal async System.Threading.Tasks.Task<PlayniteAchievements.Services.Capture.ToastOverlayTrack> ReplaySanCardAsync(
+            Guid gameId, string achievementName, int fps)
+        {
+            var recipe = SanReplayRegistry.Take(gameId, achievementName);
+            if (recipe == null)
+            {
+                ForkLog.Wrap(_logger)?.Info($"[OfficialSan] No card to replay for '{achievementName}'.");
+                return null;
+            }
+
+            recipe.Replaying = true;
+            recipe.Fps = fps;
+            recipe.Token = System.Threading.CancellationToken.None;
+            recipe.ReplayTap = SanCaptureTap.CreateDetached(gameId, achievementName, _logger);
+            recipe.Done = new System.Threading.Tasks.TaskCompletionSource<bool>(
+                System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // The live show consumed the unlock's context; the replay needs it again.
+            RememberOfficialSanContext(recipe.GameName, recipe.Item);
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                var shown = await dispatcher.InvokeAsync(() => TryShowOfficialSanNotification(
+                    recipe.GameName, recipe.AchievementName, recipe.IconPath, recipe.ProviderKey,
+                    recipe.Settings, recipe.Game, recipe.Description, recipe.Rarity, recipe.Trophy,
+                    recipe: recipe));
+                if (!shown)
+                {
+                    return null;
+                }
+
+                var finished = await System.Threading.Tasks.Task.WhenAny(
+                    recipe.Done.Task, System.Threading.Tasks.Task.Delay(TimeSpan.FromMinutes(6)));
+                if (finished != recipe.Done.Task || !recipe.Done.Task.Result || !recipe.ReplayTap.HasFrames)
+                {
+                    ForkLog.Wrap(_logger)?.Warn($"[OfficialSan] The card replay for '{achievementName}' produced no frames.");
+                    return null;
+                }
+
+                return recipe.ReplayTap.ReplayTrack;
+            }
+            catch (Exception ex)
+            {
+                ForkLog.Wrap(_logger)?.Warn(ex, $"[OfficialSan] The card replay for '{achievementName}' failed.");
+                return null;
             }
         }
 

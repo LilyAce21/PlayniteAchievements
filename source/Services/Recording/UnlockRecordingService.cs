@@ -280,6 +280,8 @@ namespace PlayniteAchievements.Services.Recording
             public Guid PlayniteGameId;
             public string ProviderKey;
             public string GameName;
+            /// <summary>Set once this unlock's card has been replayed into its track (Instant Replay mode).</summary>
+            public bool CardReplayed;
             // The game's own capture folder, written into as is; null uses the global layout.
             public string GameDirectory;
             public string AchievementName;
@@ -1059,11 +1061,97 @@ namespace PlayniteAchievements.Services.Recording
         /// notification card, or the frame chrome the track carries. A clean-only clip does not.
         /// </summary>
         private static bool VariantsNeedTrack(ScreenshotVariants variants, CaptureSession session = null) =>
-            session != null && session.NvidiaMode
+            session != null && session.NvidiaMode && session.EffectiveSettings?.NvidiaInstantReplayDrawCards != true
                 // Instant Replay already holds the real notification, so only a framed clip still
-                // uses the track, and only for its frame chrome.
+                // uses the track, and only for its frame chrome. With the card drawn on afterwards
+                // the notification clip needs it too.
                 ? (variants & ScreenshotVariants.Framed) != 0
                 : (variants & (ScreenshotVariants.WithToast | ScreenshotVariants.Framed)) != 0;
+
+        /// <summary>
+        /// Supplies a replayed card for an unlock: its frames as a track (null when it cannot be
+        /// replayed). Set by the plugin; used after the game has closed.
+        /// </summary>
+        internal Func<Guid, string, int, Task<ToastOverlayTrack>> CardReplayProvider { get; set; }
+
+        /// <summary>True while Instant Replay mode is on with the card drawn onto the clip afterwards.</summary>
+        internal bool IsCardReplayWanted
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _session != null && _session.NvidiaMode && !_session.Stopping &&
+                        _session.EffectiveSettings?.NvidiaInstantReplayDrawCards == true &&
+                        CardReplayProvider != null;
+                }
+            }
+        }
+
+        private bool CardReplayWanted(CaptureSession session, ClipRequest request) =>
+            session != null && session.NvidiaMode && CardReplayProvider != null &&
+            session.EffectiveSettings?.NvidiaInstantReplayDrawCards == true &&
+            (request.Variants & (ScreenshotVariants.WithToast | ScreenshotVariants.Framed)) != 0;
+
+        /// <summary>
+        /// Puts a replayed card's frames into the live track, which keeps its own placement, frame
+        /// size and frame chrome. Samples are regenerated at the replay's rate.
+        /// </summary>
+        private static bool ApplyReplayFrames(ToastOverlayTrack live, ToastOverlayTrack replay, int fps)
+        {
+            if (live == null || replay == null || live.Samples.Count == 0 ||
+                replay.Frames.Count == 0 || replay.Samples.Count == 0)
+            {
+                return false;
+            }
+
+            // The live sample with the card fully opaque carries the card's size and frame metrics.
+            var template = live.Samples[0];
+            foreach (var sample in live.Samples)
+            {
+                if (sample.HostOpacity > template.HostOpacity)
+                {
+                    template = sample;
+                }
+            }
+
+            var interval = 1000.0 / Math.Max(10, Math.Min(60, fps));
+            var lastMs = replay.Samples[replay.Samples.Count - 1].ElapsedMs;
+            var frames = new List<ToastOverlayTrack.Frame>(replay.Frames);
+            var samples = new List<ToastOverlayTrack.Sample>();
+            var at = 0;
+            for (var t = 0.0; t <= lastMs + interval; t += interval)
+            {
+                while (at + 1 < replay.Samples.Count && replay.Samples[at + 1].ElapsedMs <= t)
+                {
+                    at++;
+                }
+
+                samples.Add(new ToastOverlayTrack.Sample
+                {
+                    ElapsedMs = (int)Math.Round(t),
+                    FrameIndex = replay.Samples[at].FrameIndex,
+                    SlideXPhys = 0,
+                    SlideYPhys = 0,
+                    GlowScale = template.GlowScale,
+                    CardWPhys = template.CardWPhys,
+                    CardHPhys = template.CardHPhys,
+                    HostOpacity = template.HostOpacity > 0 ? template.HostOpacity : 1,
+                    HostScale = template.HostScale > 0 ? template.HostScale : 1,
+                    ClientW = template.ClientW,
+                    ClientH = template.ClientH,
+                });
+            }
+
+            live.Frames.Clear();
+            live.Frames.AddRange(frames);
+            live.Samples.Clear();
+            live.Samples.AddRange(samples);
+            live.ShadowLayer = null;
+            live.RayLayers.Clear();
+            live.DurationSeconds = (lastMs + interval) / 1000.0;
+            return true;
+        }
 
         /// <summary>
         /// True while the current capture session is NVIDIA Instant Replay mode, where the clip is
@@ -1562,7 +1650,8 @@ namespace PlayniteAchievements.Services.Recording
                 // NVIDIA mode never composites a card (Instant Replay captured the real notification).
                 // Only a framed clip still needs the track, for its frame chrome.
                 ToastOverlayTrack track = null;
-                if (session.NvidiaMode && (request.Variants & ScreenshotVariants.Framed) == 0)
+                if (session.NvidiaMode && !CardReplayWanted(session, request) &&
+                    (request.Variants & ScreenshotVariants.Framed) == 0)
                 {
                     AbandonTrackWait(request);
                 }
@@ -1593,6 +1682,31 @@ namespace PlayniteAchievements.Services.Recording
 
                 try
                 {
+                    if (CardReplayWanted(session, request) && track != null)
+                    {
+                        // The game is closed: play this unlock's card back at exact times, then use
+                        // its frames in place of the live ones.
+                        var cardFps = session.EffectiveSettings?.NvidiaInstantReplayCardFps ?? 30;
+                        ToastOverlayTrack replayed = null;
+                        try
+                        {
+                            replayed = await CardReplayProvider(
+                                    request.PlayniteGameId, request.AchievementName, cardFps)
+                                .ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger?.Debug(ex, $"[Recording] Card replay failed for '{request.AchievementName}'.");
+                        }
+
+                        request.CardReplayed = ApplyReplayFrames(track, replayed, cardFps);
+                        if (!request.CardReplayed)
+                        {
+                            _logger?.Warn(
+                                $"[Recording] No card could be replayed for '{request.AchievementName}'; saving the trimmed clip without it.");
+                        }
+                    }
+
                     foreach (var clipBase in bases)
                     {
                         await EncodeAndPlaceVariantsAsync(session, request, clipBase, track, toastSlotSeconds)
@@ -1790,7 +1904,7 @@ namespace PlayniteAchievements.Services.Recording
             var videoLeadSeconds = clipBase.VideoLeadSeconds;
             var outputPaths = clipBase.OutputPaths;
 
-            if (session.NvidiaMode)
+            if (session.NvidiaMode && !request.CardReplayed)
             {
                 await EncodeNvidiaTrimAsync(session, request, clipBase, track, toastSlotSeconds).ConfigureAwait(false);
                 return;
@@ -1805,6 +1919,12 @@ namespace PlayniteAchievements.Services.Recording
             var composition = ResolveComposition(
                 session, request, track, clipBase.Window, toastSlotSeconds, videoLeadSeconds,
                 clipBase.ClipStartUtc);
+            if (session.NvidiaMode)
+            {
+                // The Instant Replay video carries its own sound; the card is silent.
+                composition.ChimePcm = null;
+            }
+
             var cleanWanted = (request.Variants & ScreenshotVariants.Clean) != 0;
 
             // The notification clip first: it is the one most setups ask for, and the others
