@@ -409,6 +409,14 @@ namespace PlayniteAchievements.Services.Metadata
                 // may still carry the old "locked icon cleared" mark; the game's own shows instead.
                 foreach (var draft in drafts.Values)
                 {
+                    // A source with one image per achievement (Exophase's PlayStation and Xbox pages)
+                    // is saved under the locked name too, as a copy of the unlocked image. That copy
+                    // is no locked icon of the source's: the game's own stays in its place.
+                    if (draft.LockedIconPath != null && SameImage(draft.LockedIconPath, draft.UnlockedIconPath))
+                    {
+                        draft.LockedIconPath = null;
+                    }
+
                     if (draft.LockedIconPath == null)
                     {
                         draft.Cleared &= ~AchievementField.LockedIcon;
@@ -1209,6 +1217,40 @@ namespace PlayniteAchievements.Services.Metadata
             }
 
             return firstApplied;
+        }
+
+        /// <summary>Whether two saved icons are the same image (the same file, or two files with identical bytes).</summary>
+        private static bool SameImage(string first, string second)
+        {
+            if (string.IsNullOrWhiteSpace(first) || string.IsNullOrWhiteSpace(second))
+            {
+                return false;
+            }
+
+            if (string.Equals(first, second, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            try
+            {
+                if (!System.IO.File.Exists(first) || !System.IO.File.Exists(second))
+                {
+                    return false;
+                }
+
+                if (new System.IO.FileInfo(first).Length != new System.IO.FileInfo(second).Length)
+                {
+                    return false;
+                }
+
+                return System.Linq.Enumerable.SequenceEqual(
+                    System.IO.File.ReadAllBytes(first), System.IO.File.ReadAllBytes(second));
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool IsWebPath(string path) =>
