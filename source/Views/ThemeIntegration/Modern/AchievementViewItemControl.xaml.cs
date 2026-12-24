@@ -108,9 +108,22 @@ namespace PlayniteAchievements.Views.ThemeIntegration.Modern
             }
         }
 
+        private Game _deferredGame;
+
         public override void GameContextChanged(Game oldContext, Game newContext)
         {
+            _deferredGame = newContext;
+            if (TryDeferWhileHidden())
+            {
+                return;
+            }
+
             _loader.GameContextChanged(newContext);
+        }
+
+        protected override void OnDeferredShown()
+        {
+            _loader.GameContextChanged(_deferredGame);
         }
     }
 }

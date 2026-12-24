@@ -318,6 +318,58 @@ namespace PlayniteAchievements.Views.ThemeIntegration.Base
         }
 
         /// <summary>
+        /// A theme opts a control into deferral by setting this as the Tag of the element that hosts it.
+        /// Such a control does no data work while the host is hidden, and catches up when it is shown.
+        /// </summary>
+        private const string DeferWhenHiddenTag = "PlayAch.DeferWhenHidden";
+
+        private FrameworkElement _deferHost;
+        private bool _deferredWork;
+
+        /// <summary>
+        /// True when the caller should skip its work because the host is hidden.
+        /// </summary>
+        protected bool TryDeferWhileHidden()
+        {
+            // The host, not this control, so a control that hides itself can still update.
+            if (!(Parent is FrameworkElement host) || !Equals(host.Tag, DeferWhenHiddenTag) || host.IsVisible)
+            {
+                return false;
+            }
+
+            if (!ReferenceEquals(_deferHost, host))
+            {
+                if (_deferHost != null)
+                {
+                    _deferHost.IsVisibleChanged -= DeferHost_IsVisibleChanged;
+                }
+
+                _deferHost = host;
+                host.IsVisibleChanged += DeferHost_IsVisibleChanged;
+            }
+
+            _deferredWork = true;
+            return true;
+        }
+
+        private void DeferHost_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (_deferredWork && _deferHost.IsVisible)
+            {
+                _deferredWork = false;
+                OnDeferredShown();
+            }
+        }
+
+        /// <summary>
+        /// Runs the work skipped while hidden.
+        /// </summary>
+        protected virtual void OnDeferredShown()
+        {
+            OnThemeDataUpdated();
+        }
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="ThemeControlBase"/> class.
         /// Derived classes must call InitializeComponent in their constructors.
         /// </summary>
@@ -569,7 +621,7 @@ namespace PlayniteAchievements.Views.ThemeIntegration.Base
         private void ExecuteQueuedThemeDataUpdate()
         {
             _themeUpdateQueued = false;
-            if (!IsLoaded || !EnableAutomaticThemeDataUpdates)
+            if (!IsLoaded || !EnableAutomaticThemeDataUpdates || TryDeferWhileHidden())
             {
                 return;
             }

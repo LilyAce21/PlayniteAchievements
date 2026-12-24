@@ -348,6 +348,11 @@ namespace PlayniteAchievements.Views.ThemeIntegration.Modern
 
         private void LoadData(bool useSourceOrder = false, bool forceReload = false)
         {
+            if (TryDeferWhileHidden())
+            {
+                return;
+            }
+
             var theme = EffectiveTheme;
             if (!IsEffectiveModernThemeCurrentForContext())
             {
