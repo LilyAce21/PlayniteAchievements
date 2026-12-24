@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using PlayniteAchievements.Models.Achievements;
 using PlayniteAchievements.Models.Settings;
@@ -82,6 +83,11 @@ namespace PlayniteAchievements.Views.ThemeIntegration.Modern
             return base.GetOrderedAchievements(theme);
         }
 
+        // The row keeps one collection for the life of the control. Handing the ItemsControl a new list
+        // on every refresh would rebuild every icon, restarting its image and glow loading.
+        private readonly ObservableCollection<AchievementDisplayItem> _rowItems =
+            new ObservableCollection<AchievementDisplayItem>();
+
         /// <summary>
         /// Refreshes the ItemsControl ItemsSource binding.
         /// </summary>
@@ -91,11 +97,33 @@ namespace PlayniteAchievements.Views.ThemeIntegration.Modern
                 ? DisplayItems.FirstOrDefault()
                 : null;
 
-            if (AchievementsList != null)
+            SynchronizeRowItems(ShowFeaturedItem ? 1 : 0);
+
+            if (AchievementsList != null && !ReferenceEquals(AchievementsList.ItemsSource, _rowItems))
             {
-                AchievementsList.ItemsSource = ShowFeaturedItem
-                    ? DisplayItems.Skip(1).ToList()
-                    : DisplayItems.ToList();
+                AchievementsList.ItemsSource = _rowItems;
+            }
+        }
+
+        private void SynchronizeRowItems(int skip)
+        {
+            var count = System.Math.Max(0, DisplayItems.Count - skip);
+            for (var i = 0; i < count; i++)
+            {
+                var item = DisplayItems[i + skip];
+                if (i == _rowItems.Count)
+                {
+                    _rowItems.Add(item);
+                }
+                else if (!ReferenceEquals(_rowItems[i], item))
+                {
+                    _rowItems[i] = item;
+                }
+            }
+
+            while (_rowItems.Count > count)
+            {
+                _rowItems.RemoveAt(_rowItems.Count - 1);
             }
         }
     }
