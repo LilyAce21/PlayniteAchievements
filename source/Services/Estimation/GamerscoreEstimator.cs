@@ -101,7 +101,7 @@ namespace PlayniteAchievements.Services.Estimation
 
                 var rest = chunk.Where(s => !special.ContainsKey(s.ApiName)).ToList();
                 var values = AllocateBlock(
-                    rest.Select(s => weights[s.ApiName]).ToList(),
+                    SoftenPeaks(rest.Select(s => weights[s.ApiName]).ToList()),
                     rest.Select(s => milestone[s.ApiName]).ToList(),
                     total - special.Values.Sum(),
                     game.IsUniformSet,
@@ -257,6 +257,50 @@ namespace PlayniteAchievements.Services.Estimation
 
             ApplySeriesShape(targets, weights);
             return weights;
+        }
+
+        // How far above its list's average a top value usually sits, by list size. From 355 native base lists of 1,000 G
+        // (median top/average: about 1.8 up to 20 achievements, 2.8 to 35, 3.6 to 70, higher beyond), checked against
+        // 19 blind tests.
+        private static readonly double[] PeakSizes = { 12, 28, 42, 60, 90 };
+        private static readonly double[] PeakCeilings = { 2.0, 3.0, 3.6, 4.0, 5.0 };
+
+        private const double PeakKnee = 1.5;
+
+        internal static double PeakCeiling(int count)
+        {
+            if (count <= PeakSizes[0]) return PeakCeilings[0];
+            for (var i = 1; i < PeakSizes.Length; i++)
+            {
+                if (count > PeakSizes[i]) continue;
+                var t = (count - PeakSizes[i - 1]) / (PeakSizes[i] - PeakSizes[i - 1]);
+                return PeakCeilings[i - 1] + t * (PeakCeilings[i] - PeakCeilings[i - 1]);
+            }
+
+            return PeakCeilings[PeakCeilings.Length - 1];
+        }
+
+        /// <summary>
+        /// Boosts stack (capstone, series, ending, tags), which can push one value far above what real lists do. Weights up
+        /// to 1.5 times the average are kept, so an ordinary tag boost still shows. Above that each extra step counts for less, approaching the usual peak for this list
+        /// size. This is a curve, not a cut-off: a stronger achievement still gets more than a weaker one.
+        /// </summary>
+        public static List<double> SoftenPeaks(IList<double> weights)
+        {
+            var result = weights.ToList();
+            if (result.Count == 0) return result;
+
+            var average = result.Average();
+            if (average <= 0) return result;
+
+            var room = PeakCeiling(result.Count) - PeakKnee;
+            for (var i = 0; i < result.Count; i++)
+            {
+                var ratio = result[i] / average;
+                if (ratio > PeakKnee) result[i] = average * (PeakKnee + room * (1.0 - Math.Exp(-(ratio - PeakKnee) / room)));
+            }
+
+            return result;
         }
 
         /// <summary>The ending's share of the full capstone spike: by role, then moved by how hard it is to reach.</summary>
