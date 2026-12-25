@@ -262,10 +262,13 @@ namespace PlayniteAchievements.Services.Estimation
         // How far above its list's average a top value usually sits, by list size. From 355 native base lists of 1,000 G
         // (median top/average: about 1.8 up to 20 achievements, 2.8 to 35, 3.6 to 70, higher beyond), checked against
         // 19 blind tests.
-        private static readonly double[] PeakSizes = { 12, 28, 42, 60, 90 };
-        private static readonly double[] PeakCeilings = { 2.0, 3.0, 3.6, 4.0, 5.0 };
+        private static readonly double[] PeakSizes = { 28, 42, 60, 90 };
+        private static readonly double[] PeakCeilings = { 3.0, 3.6, 4.0, 5.0 };
 
         private const double PeakKnee = 1.5;
+
+        // Short lists really are uneven (a few achievements carry large shares), and blind tests did worse when curved.
+        private const int PeakMinimumListSize = 31;
 
         internal static double PeakCeiling(int count)
         {
@@ -288,7 +291,7 @@ namespace PlayniteAchievements.Services.Estimation
         public static List<double> SoftenPeaks(IList<double> weights)
         {
             var result = weights.ToList();
-            if (result.Count == 0) return result;
+            if (result.Count < PeakMinimumListSize) return result;
 
             var average = result.Average();
             if (average <= 0) return result;
