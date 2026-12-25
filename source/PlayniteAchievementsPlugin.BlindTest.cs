@@ -53,7 +53,7 @@ namespace PlayniteAchievements
             _estimationRunning = true;
             try
             {
-                var client = new GeminiClient(EstimationHttp, EstimatedValuesConfig.ToClientOptions(() => EstimationPersisted), message => _logger?.Info(message));
+                var client = new GeminiClient(EstimationHttp, EstimatedValuesConfig.ToClientOptions(() => EstimationPersisted), message => _logger?.Info(message)) { AskEffort = true };
                 var options = EstimatedValuesConfig.ToRunOptions(persisted);
                 if (webSearch)
                 {

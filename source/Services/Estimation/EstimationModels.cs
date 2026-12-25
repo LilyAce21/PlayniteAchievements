@@ -119,6 +119,9 @@ namespace PlayniteAchievements.Services.Estimation
         /// <summary>Position inside the series (1 = first). Zero when unknown.</summary>
         public int SeriesPosition { get; set; }
 
+        /// <summary>1 to 10, only asked for in blind tests; zero when not asked. No estimate uses it.</summary>
+        public int Effort { get; set; }
+
         /// <summary>The model's confidence in this one score, 0 to 1.</summary>
         public double Confidence { get; set; } = 1.0;
 

@@ -316,11 +316,29 @@ namespace PlayniteAchievements.Services.Estimation
             return SafeModel.IsMatch(name) ? name : null;
         }
 
+        /// <summary>
+        /// Blind test only: also ask for a 1 to 10 effort rating. It is written to the test file and no estimate uses it.
+        /// </summary>
+        public bool AskEffort { get; set; }
+
+        private const string EffortInstruction =
+            " Also return effort (1 to 10): how much work and skill this achievement takes compared with the other " +
+            "achievements in this list. Use the whole range and judge it separately from difficulty.";
+
         private string BuildBody(string requestJson)
         {
+            var schema = EstimationPrompt.ResponseSchema();
+            if (AskEffort)
+            {
+                var item = (JObject)schema["properties"]["achievements"]["items"];
+                item["properties"]["effort"] = new JObject { ["type"] = "INTEGER" };
+                ((JArray)item["required"]).Add("effort");
+            }
+
+            var instruction = EstimationPrompt.SystemInstruction + (AskEffort ? EffortInstruction : string.Empty);
             var body = new JObject
             {
-                ["systemInstruction"] = new JObject { ["parts"] = new JArray(new JObject { ["text"] = EstimationPrompt.SystemInstruction }) },
+                ["systemInstruction"] = new JObject { ["parts"] = new JArray(new JObject { ["text"] = instruction }) },
                 ["contents"] = new JArray(new JObject
                 {
                     ["role"] = "user",
@@ -331,7 +349,7 @@ namespace PlayniteAchievements.Services.Estimation
                     ["temperature"] = _options.Temperature,
                     ["maxOutputTokens"] = _options.MaxOutputTokens,
                     ["responseMimeType"] = "application/json",
-                    ["responseSchema"] = EstimationPrompt.ResponseSchema()
+                    ["responseSchema"] = schema
                 }
             };
             return body.ToString(Newtonsoft.Json.Formatting.None);

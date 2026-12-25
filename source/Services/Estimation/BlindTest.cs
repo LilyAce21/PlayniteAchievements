@@ -160,7 +160,10 @@ namespace PlayniteAchievements.Services.Estimation
             var realPointsAreGamerscore = real.PointsAreGamerscore || real.PointsFromXboxMetadata;
             var totalError = 0.0;
             var csv = new StringBuilder();
-            csv.AppendLine("Game,Hidden,Achievement,Description,RealTrophy,EstimatedTrophy,TrophyResult,RealGamerscore,EstimatedGamerscore,GamerscoreDifference,TrophyReason,GamerscoreReason,ResearchNotes");
+            csv.AppendLine("Game,Hidden,Achievement,Description,RealTrophy,EstimatedTrophy,TrophyResult,RealGamerscore,EstimatedGamerscore,GamerscoreDifference,TrophyReason,GamerscoreReason,ResearchNotes,Rarity,Difficulty,Type,Phase,Score,Effort");
+            var scores = (run.Scoring?.Scores ?? new List<AchievementScore>())
+                .GroupBy(s => s.ApiName ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
             foreach (var a in real.Achievements.Where(a => a != null && !IsPlatinum(a)))
             {
@@ -190,11 +193,16 @@ namespace PlayniteAchievements.Services.Estimation
 
                 string note = null;
                 notes?.TryGetValue(a.ApiName ?? string.Empty, out note);
+                scores.TryGetValue(a.ApiName ?? string.Empty, out var score);
                 csv.AppendLine(string.Join(",", new[]
                 {
                     Cell(real.Title), Cell(mode.ToString()), Cell(a.DisplayName), Cell(a.Description), Cell(realGrade), Cell(grade),
                     Cell(trophyResult), Number(realPoints), Number(points), Number(difference),
-                    Cell(row?.TrophyReason), Cell(row?.PointsReason), Cell(note)
+                    Cell(row?.TrophyReason), Cell(row?.PointsReason), Cell(note),
+                    a.RarityPercent?.ToString("0.##", CultureInfo.InvariantCulture) ?? string.Empty,
+                    Number(score?.Difficulty), Cell(score?.Kind.ToString()), Cell(score?.Phase.ToString()),
+                    score == null ? string.Empty : ValueScoring.Raw(score).ToString("0.###", CultureInfo.InvariantCulture),
+                    Number(score?.Effort > 0 ? score.Effort : (int?)null)
                 }));
             }
 
