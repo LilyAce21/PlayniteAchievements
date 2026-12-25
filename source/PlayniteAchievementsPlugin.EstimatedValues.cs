@@ -615,7 +615,7 @@ namespace PlayniteAchievements
             if (gameIds == null || gameIds.Count == 0) return;
 
             ConfigureResearchStorage();
-            var withResearch = gameIds.Distinct().Count(ResearchNotesCache.HasSaved);
+            var withResearch = gameIds.Distinct().Count(id => ResearchNotesCache.HasSaved(id) || ResearchNotesCache.HasSaved(BlindTest.ResearchId(id)));
             var scope = gameIds.Count == 1 ? "this game" : gameIds.Count + " selected games";
             if (withResearch == 0)
             {
@@ -632,7 +632,8 @@ namespace PlayniteAchievements
             }
 
             var cleared = 0;
-            var ok = RunMaintenance(() => { cleared = ResearchNotesCache.ClearGames(gameIds); }, "clear saved research for selected games");
+            var ok = RunMaintenance(() => { cleared = withResearch;
+                ResearchNotesCache.ClearGames(gameIds.Concat(gameIds.Select(BlindTest.ResearchId))); }, "clear saved research for selected games");
             if (ok)
             {
                 _logger?.Info("[EstimatedValues] Deleted saved research for " + cleared + " selected game(s).");

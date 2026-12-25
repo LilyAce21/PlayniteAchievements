@@ -65,27 +65,28 @@ namespace PlayniteAchievements.Services.Estimation
             options.GenerateTrophies = hideTrophies;
             options.GenerateGamerscore = hidePoints;
 
-            EstimationRunResult run;
-            try
-            {
-                run = await EstimationRunner.RunAsync(copy, client, options, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                // The copy has its own throwaway id, so this removes only what the test itself saved.
-                ResearchNotesCache.Clear(copy.PlayniteGameId);
-            }
+            // Research is saved under the test's own id and reused by later tests, the same way normal runs reuse theirs.
+            var run = await EstimationRunner.RunAsync(copy, client, options, cancellationToken).ConfigureAwait(false);
 
             var result = new BlindTestResult { Run = run };
             Compare(result, real, run, filter?.Notes, mode);
             return result;
         }
 
+        /// <summary>Where a game's test research is saved: fixed per game, and never the id normal research uses.</summary>
+        public static Guid ResearchId(Guid gameId)
+        {
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+            {
+                return new Guid(md5.ComputeHash(Encoding.UTF8.GetBytes("blind-test:" + gameId.ToString("N"))));
+            }
+        }
+
         public static EstimationSourceGame Hide(EstimationSourceGame real, bool trophies, bool points)
         {
             var copy = new EstimationSourceGame
             {
-                PlayniteGameId = Guid.NewGuid(),
+                PlayniteGameId = ResearchId(real.PlayniteGameId),
                 Title = real.Title,
                 ReleaseYear = real.ReleaseYear,
                 Genre = real.Genre,

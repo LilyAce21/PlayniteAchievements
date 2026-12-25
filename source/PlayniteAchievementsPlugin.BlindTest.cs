@@ -98,8 +98,10 @@ namespace PlayniteAchievements
                   (result.TrophiesCompared > 0 ? "\n\nTrophy grades matched: " + result.TrophiesMatched + " of " + result.TrophiesCompared : string.Empty) +
                   (result.PointsCompared > 0 ? "\n\nGamerscore matched exactly: " + result.PointsMatched + " of " + result.PointsCompared +
                                                ", off by " + result.PointsMeanError.ToString("0.0") + " G on average" : string.Empty) +
+                  (string.IsNullOrWhiteSpace(result.Run.Message) ? string.Empty : "\n\n" + result.Run.Message) +
                   (string.IsNullOrWhiteSpace(result.Run.ResearchSkippedReason) ? string.Empty : "\n\nRan without research: " + result.Run.ResearchSkippedReason) +
                   (result.Run.Status == EstimationRunStatus.GeneratedWithFallback ? "\n\nGemini's answer was partly unusable, so don't judge the engine by this run." : string.Empty);
+            _logger?.Info("[EstimatedValues] Blind test (" + mode + "): " + result.Run.Message);
             _logger?.Info("[EstimatedValues] Blind test (" + mode + "): trophies " + result.TrophiesMatched + "/" + result.TrophiesCompared +
                           ", Gamerscore " + result.PointsMatched + "/" + result.PointsCompared + ".");
             PlayniteApi.Dialogs.ShowMessage(text, PluginTitle);
