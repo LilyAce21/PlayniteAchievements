@@ -258,6 +258,11 @@ namespace PlayniteAchievements
                     Description = "-",
                     MenuSection = PluginGameMenuSection,
                 };
+                foreach (var item in BlindTestMenuItems(selectedGames.Select(g => g.Id).ToList()))
+                {
+                    yield return item;
+                }
+
                 foreach (var item in EstimatedValuesMenuItems(selectedGames.Select(g => g.Id).ToList()))
                 {
                     yield return item;
@@ -344,7 +349,7 @@ namespace PlayniteAchievements
                 };
             }
 
-            foreach (var item in BlindTestMenuItems(game.Id))
+            foreach (var item in BlindTestMenuItems(new List<Guid> { game.Id }))
             {
                 yield return item;
             }

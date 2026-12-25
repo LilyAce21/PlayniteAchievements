@@ -92,7 +92,6 @@ namespace PlayniteAchievements.Services.Estimation
                     EndingRole = ParseEndingRole((string)item["endingRole"]),
                     SeriesId = string.IsNullOrWhiteSpace(seriesId) || seriesId.Equals("null", StringComparison.OrdinalIgnoreCase) ? null : seriesId.Trim(),
                     SeriesPosition = Math.Max(0, ReadInt(item["seriesPosition"]) ?? 0),
-                    Effort = Math.Max(0, Math.Min(10, ReadInt(item["effort"]) ?? 0)),
                     Confidence = ValueScoring.Clamp01(ReadDouble(item["confidence"]) ?? 0.5),
                     SpecialKind = ParseSpecialKind((string)item["specialKind"]),
                     SpecialValue = ReadInt(item["specialValue"]),

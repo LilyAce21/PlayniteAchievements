@@ -29,22 +29,33 @@ namespace PlayniteAchievements.Services.Estimation
     public static class BlindTest
     {
         /// <summary>Calibration from the library without the tested game, including other entries with the same title.</summary>
-        public static CalibrationProfile Calibration(IEstimationHost host, EstimationSourceGame tested)
+        public static CalibrationProfile Calibration(IEstimationHost host, EstimationSourceGame tested, IList<EstimationSourceGame> library)
         {
             var title = Key(tested.Title);
             var excluded = new HashSet<Guid> { tested.PlayniteGameId };
             var sources = new List<EstimationSourceGame>();
-            foreach (var id in host.GetGameIds() ?? new List<Guid>())
+            foreach (var source in library)
             {
-                var source = host.LoadSource(id);
-                if (source == null) continue;
-                if (id == tested.PlayniteGameId || (title.Length > 0 && Key(source.Title) == title)) excluded.Add(id);
+                if (source.PlayniteGameId == tested.PlayniteGameId || (title.Length > 0 && Key(source.Title) == title)) excluded.Add(source.PlayniteGameId);
                 else sources.Add(source);
             }
 
             var lists = (host as IEstimationStatisticsHost)?.LoadSourceLists()?.Where(l => !excluded.Contains(l.GameId)).ToList();
             var profile = CalibrationProfile.FromSources(sources, lists);
             return profile.IsEmpty ? null : profile;
+        }
+
+        /// <summary>
+        /// Whether a game can be compared in this mode. Hiding one side needs real values on both: the hidden side to
+        /// compare with, and the other for the estimator to work from. Checked first so no requests are wasted.
+        /// </summary>
+        public static bool CanTest(EstimationSourceGame game, BlindTestMode mode)
+        {
+            if (game?.Achievements == null || game.Achievements.Count == 0) return false;
+
+            var trophies = game.Achievements.Any(a => a != null && !IsPlatinum(a) && !string.IsNullOrWhiteSpace(a.NativeTrophyType));
+            var points = (game.PointsAreGamerscore || game.PointsFromXboxMetadata) && game.Achievements.Any(a => a?.NativePoints > 0);
+            return mode == BlindTestMode.HideBoth ? trophies || points : trophies && points;
         }
 
         public static async Task<BlindTestResult> RunAsync(
@@ -160,7 +171,7 @@ namespace PlayniteAchievements.Services.Estimation
             var realPointsAreGamerscore = real.PointsAreGamerscore || real.PointsFromXboxMetadata;
             var totalError = 0.0;
             var csv = new StringBuilder();
-            csv.AppendLine("Game,Hidden,Achievement,Description,RealTrophy,EstimatedTrophy,TrophyResult,RealGamerscore,EstimatedGamerscore,GamerscoreDifference,TrophyReason,GamerscoreReason,ResearchNotes,Rarity,Difficulty,Type,Phase,Score,Effort");
+            csv.AppendLine("Game,Hidden,Achievement,Description,RealTrophy,EstimatedTrophy,TrophyResult,RealGamerscore,EstimatedGamerscore,GamerscoreDifference,TrophyReason,GamerscoreReason,ResearchNotes,Rarity,Difficulty,Type,Phase,Score,Category");
             var scores = (run.Scoring?.Scores ?? new List<AchievementScore>())
                 .GroupBy(s => s.ApiName ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -202,7 +213,7 @@ namespace PlayniteAchievements.Services.Estimation
                     a.RarityPercent?.ToString("0.##", CultureInfo.InvariantCulture) ?? string.Empty,
                     Number(score?.Difficulty), Cell(score?.Kind.ToString()), Cell(score?.Phase.ToString()),
                     score == null ? string.Empty : ValueScoring.Raw(score).ToString("0.###", CultureInfo.InvariantCulture),
-                    Number(score?.Effort > 0 ? score.Effort : (int?)null)
+                    Cell(a.Category)
                 }));
             }
 
