@@ -344,6 +344,11 @@ namespace PlayniteAchievements
                 };
             }
 
+            foreach (var item in BlindTestMenuItems(game.Id))
+            {
+                yield return item;
+            }
+
             foreach (var item in EstimatedValuesMenuItems(new List<Guid> { game.Id }))
             {
                 yield return item;
