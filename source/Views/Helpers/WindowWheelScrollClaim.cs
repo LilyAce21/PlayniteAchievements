@@ -159,8 +159,8 @@ namespace PlayniteAchievements.Views.Helpers
         private const string PageScrollFirstUid = "PlayAch.PageScrollFirst";
 
         /// <summary>
-        /// For opted-in hosts: scrolling down moves the surrounding page until it ends, then the list.
-        /// Scrolling up moves the list to its top, then the page.
+        /// For opted-in hosts: scrolling up moves the list to its top, then the surrounding page,
+        /// so the user can get back to the header. Scrolling down is left to the list.
         /// </summary>
         private bool TryScrollPageFirst(ScrollViewer list, MouseWheelEventArgs e)
         {
@@ -175,10 +175,8 @@ namespace PlayniteAchievements.Views.Helpers
                 return false;
             }
 
-            var pageHasRoom = e.Delta < 0
-                ? page.VerticalOffset < page.ScrollableHeight - 0.5
-                : list.VerticalOffset <= 0 && page.VerticalOffset > 0;
-            if (!pageHasRoom)
+            var handOverToPage = e.Delta > 0 && list.VerticalOffset <= 0 && page.VerticalOffset > 0;
+            if (!handOverToPage)
             {
                 return false;
             }
