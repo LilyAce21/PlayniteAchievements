@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace PlayniteAchievements.Views.Helpers
 {
@@ -63,6 +64,51 @@ namespace PlayniteAchievements.Views.Helpers
             _window?.AddHandler(
                 UIElement.PreviewMouseWheelEvent,
                 new MouseWheelEventHandler(OnWindowPreviewMouseWheel));
+
+            RevealOwner();
+        }
+
+        /// <summary>
+        /// For opted-in hosts: when the control appears (its tab is opened), scroll the page so the
+        /// whole control is in view. Runs once layout has settled, and again shortly after because
+        /// the list grows when its rows arrive.
+        /// </summary>
+        private void RevealOwner()
+        {
+            if (!(_owner.Parent is FrameworkElement host) || host.Uid != PageScrollFirstUid)
+            {
+                return;
+            }
+
+            _owner.Dispatcher.BeginInvoke(new Action(ScrollOwnerIntoView), DispatcherPriority.ContextIdle);
+
+            var timer = new DispatcherTimer(DispatcherPriority.Background, _owner.Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(250)
+            };
+            timer.Tick += (sender, args) =>
+            {
+                timer.Stop();
+                ScrollOwnerIntoView();
+            };
+            timer.Start();
+        }
+
+        private void ScrollOwnerIntoView()
+        {
+            var page = _owner.IsVisible ? FindPageScrollViewer() : null;
+            if (page == null)
+            {
+                return;
+            }
+
+            // Far enough to show the bottom edge, but never past the top edge.
+            var top = _owner.TransformToAncestor(page).Transform(new Point(0, 0)).Y;
+            var move = Math.Min(top, top + _owner.ActualHeight - page.ViewportHeight);
+            if (move > 0)
+            {
+                page.ScrollToVerticalOffset(page.VerticalOffset + move);
+            }
         }
 
         public void Detach()
