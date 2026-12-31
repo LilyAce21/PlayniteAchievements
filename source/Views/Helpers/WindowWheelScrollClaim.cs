@@ -96,12 +96,66 @@ namespace PlayniteAchievements.Views.Helpers
                 return;
             }
 
+            if (TryScrollPageFirst(scrollViewer, e))
+            {
+                return;
+            }
+
             if (scrollViewer.ScrollableHeight > 0)
             {
                 e.Handled = true;
                 scrollViewer.ScrollToVerticalOffset(
                     scrollViewer.VerticalOffset - (e.Delta / WheelDeltaDivisor));
             }
+        }
+
+        /// <summary>A theme sets this as the Uid of the hosting element to opt in.</summary>
+        private const string PageScrollFirstUid = "PlayAch.PageScrollFirst";
+
+        /// <summary>
+        /// For opted-in hosts: scrolling down moves the surrounding page until it ends, then the list.
+        /// Scrolling up moves the list to its top, then the page.
+        /// </summary>
+        private bool TryScrollPageFirst(ScrollViewer list, MouseWheelEventArgs e)
+        {
+            if (!(_owner.Parent is FrameworkElement host) || host.Uid != PageScrollFirstUid)
+            {
+                return false;
+            }
+
+            var page = FindPageScrollViewer();
+            if (page == null)
+            {
+                return false;
+            }
+
+            var pageHasRoom = e.Delta < 0
+                ? page.VerticalOffset < page.ScrollableHeight - 0.5
+                : list.VerticalOffset <= 0 && page.VerticalOffset > 0;
+            if (!pageHasRoom)
+            {
+                return false;
+            }
+
+            e.Handled = true;
+            page.ScrollToVerticalOffset(page.VerticalOffset - (e.Delta / WheelDeltaDivisor));
+            return true;
+        }
+
+        private ScrollViewer FindPageScrollViewer()
+        {
+            var current = VisualTreeHelper.GetParent(_owner);
+            while (current != null)
+            {
+                if (current is ScrollViewer viewer && viewer.ScrollableHeight > 0)
+                {
+                    return viewer;
+                }
+
+                current = VisualTreeHelper.GetParent(current);
+            }
+
+            return null;
         }
 
         /// <summary>
