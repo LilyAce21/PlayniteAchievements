@@ -38,3 +38,10 @@ are still created when the theme loads.
 
 The marker's name, `PageScrollFirst`, comes from an earlier version that also moved the page first
 when scrolling down. That behaviour was removed.
+
+## 4. Achievement grid starts at the top for a different game
+
+`AchievementDataGridControl.xaml.cs`
+
+Switching games returns the grid to the top. Leaving the view and coming back with the same game
+selected keeps its scroll position. No opt-in needed.

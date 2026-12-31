@@ -6,6 +6,8 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 using Playnite.SDK;
 using Playnite.SDK.Models;
 using PlayniteAchievements.Common;
@@ -353,6 +355,8 @@ namespace PlayniteAchievements.Views.ThemeIntegration.Modern
                 return;
             }
 
+            QueuePendingScrollReset();
+
             var theme = EffectiveTheme;
             if (!IsEffectiveModernThemeCurrentForContext())
             {
@@ -499,6 +503,44 @@ namespace PlayniteAchievements.Views.ThemeIntegration.Modern
             if ((oldContext?.Id ?? Guid.Empty) != (newContext?.Id ?? Guid.Empty))
             {
                 ResetSortState();
+
+                // A different game starts at the top; the same game keeps its place.
+                _scrollResetPending = true;
+                QueuePendingScrollReset();
+            }
+        }
+
+        private bool _scrollResetPending;
+
+        private void QueuePendingScrollReset()
+        {
+            if (!_scrollResetPending)
+            {
+                return;
+            }
+
+            // Stays pending while hidden, and is applied when the list next loads on screen.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_scrollResetPending && IsVisible)
+                {
+                    _scrollResetPending = false;
+                    ScrollToTopWithin(this);
+                }
+            }), DispatcherPriority.ContextIdle);
+        }
+
+        private static void ScrollToTopWithin(DependencyObject root)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is ScrollViewer viewer)
+                {
+                    viewer.ScrollToTop();
+                }
+
+                ScrollToTopWithin(child);
             }
         }
 
