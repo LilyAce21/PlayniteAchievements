@@ -2032,8 +2032,6 @@ namespace PlayniteAchievements
                 // Santodan: overrides of games removed before they were archived on removal.
                 LocalSavesProvider.ArchiveOrphanedOverrides(
                     new HashSet<Guid>(PlayniteApi.Database.Games.Select(game => game.Id)));
-                // Keep the fork release check off the startup UI thread (including proxy discovery).
-                _ = Task.Run(() => _forkReleaseMonitor?.CheckForForkReleaseAsync() ?? Task.CompletedTask);
 
                 // Launch and preload the sound host off the UI thread so the first unlock plays with
                 // no device-open or decode cost; a settings save re-applies the same step.
