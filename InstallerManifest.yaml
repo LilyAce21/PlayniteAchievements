@@ -1,5 +1,58 @@
 AddonId: PlayniteAchievements
 Packages:
+  - Version: 4.3.4.3
+    RequiredApiVersion: 6.14.0
+    ReleaseDate: 2026-12-30
+    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v4.3.4.3/PlayniteAchievementsSantodan_4_3_4_3.pext
+    Changelog:
+    - "Fixed `Exophase` Cloudflare challenge issue"
+    - "Fixed Xbox 360 definition downloads failing silently on a slow dbox.tools (#93)"
+    - "Fixed Local overrides and unlocks being lost when a game is removed and added again (#93)"
+    - "Fixed Exophase pages being requested repeatedly while Cloudflare blocks them (#93)"
+    - "Fixed GameJolt hidden trophies keeping their placeholder icon after unlocking (#93)"
+    - "Fixed a disabled RecompLauncher source still being detected and read (#93)"
+    - "Fixed manual Exophase refreshes not loading the page during the Cloudflare pause (#93)"
+    - "Added `Local` native sources for Zelda: Breath of the Wild (Savage Wind), Super Mario Galaxy (SuperNova1 and Nebula) and Super Mario Galaxy 2 (SuperNova2) (#93)"
+    - "Added `Local` support for God of War Collection PC, Killzone 2 (K2XPC) and The Order: 1886 PC ports (#93)"
+    - "Added `Local` support for more Grand Theft Auto VI PC runtimes and achievement mods (#93)"
+    - "Added `Local` support for SteamFix (FreeTP.Org) saves (#93)"
+    - "Fixed older PS3 trophy packages failing to load in `Local` native sources (#93)"
+
+  - Version: 4.3.4.2
+    RequiredApiVersion: 6.14.0
+    ReleaseDate: 2026-12-14
+    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v4.3.4.2/PlayniteAchievementsSantodan_4_3_4_2.pext
+    Changelog:
+    - "Fixed the multiple Local save folders notification opening the `Editor` tab in `Manage Achievements` instead of the `Local Saves & Schema`"
+    - "Added a deep search for native sources: when the standard paths find no unlock or definition file, the install folder is searched recursively (e.g. Forza Horizon PinyonShift's `source\0.1.1\.local\preview\user\achievements\<TITLEID>.toml`), the found path is remembered and searched again if it moves, and **Inspect files** can detect an Xbox 360 or PS3 recomp this way [#93](https://github.com/Santodan/PlayniteAchievements/issues/93)"
+    - "Fixed Local games storing 0 unlocked achievements in their progress row, even when their achievements show as unlocked"
+    - "Fixed OnlineFix achievements in Stats.ini not unlocking without the Steam client, and not being notified while playing [#97](https://github.com/Santodan/PlayniteAchievements/issues/97)"
+    - "Added the save files to the `Local save folder override` picker, so a single file can be chosen when a folder holds several, and made the file browser show every recognized save file"
+    - "Fixed the `Local save folder override` picker and its refresh button staying empty for games without a Steam App ID, even when a save folder was found"
+    - "Added native sources from Achievement Watcher Next 3.13: the Prototype ProtoAchievements mod, the Grand Theft Auto VI Meritline mod, the EVAC collection launcher (its PS4 and Xbox 360 games), the Gears of War COGBox collection, and RecompLauncher's own achievements for the ports it installs"
+    - "Added XEXRecomp's `hdd\achievements.bin` (Saints Row), GOW3rehooked, Lantern Engine (Bloodborne) and the xlive-steamworks bridge to the Xbox 360, PS4 and Games for Windows - LIVE native sources"
+    - "Fixed Forza Horizon ReImagined, the Uncharted ports that dump each game on its own, and PS3 recomp ports that keep their trophy set beside the unlocks or copy it to `dev_hdd0` not finding their achievements"
+    - "Fixed a RUNE save that keeps an achievement under two spellings showing it as locked"
+
+  - Version: 4.3.4.1
+    RequiredApiVersion: 6.14.0
+    ReleaseDate: 2026-12-04
+    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v4.3.4.1/PlayniteAchievementsSantodan_4_3_4_1.pext
+    Changelog:
+    - "v4.3.4 merge"
+    - "Fixed PS3 Recomp unlock files not being found outside gamedata/trophies and tick unlock dates being ignored #93"
+    - "Added Project Dream (Sonic Dream Team) as a Local native source, reading `PCSaveData/achievements.txt` #93"
+    - "Bundled the full Project Dream achievement list (46) with Exophase icons and rarity, so no `achievements-schema.json` is needed #93"
+    - "Native console sources (PS3/PS4/PS5 and Xbox 360 recomps and ports) now take icons and rarity from their Exophase console page by default, instead of every achievement showing as Common #93"
+    - "Added **Local Saves > Refresh from local files (offline)**, which refreshes a Local game from its save and cached definitions without any network request #93"
+
+  - Version: 4.3.3.1
+    RequiredApiVersion: 6.14.0
+    ReleaseDate: 2026-11-26
+    PackageUrl: https://github.com/santodan/PlayniteAchievements/releases/download/v4.3.3.1/PlayniteAchievementsSantodan_4_3_3_1.pext
+    Changelog:
+    - "v4.3.3 merge"
+    - "Fixed Local achievement names and descriptions falling back to English from the Steam appcache schema #96"
 
   - Version: 4.3.4
     RequiredApiVersion: 6.14.0
@@ -636,7 +689,7 @@ Packages:
         - "Rare startup crashes should be fixed."
         - "Daylight Savings Time bugs fixed for Steam achievements, refreshes will fix any incorrect unlock times"
         - "Additional Fullscreen theme integration implemented for upcoming AnikiReMake update"
-  
+
   - Version: 1.6.0
     RequiredApiVersion: 6.14.0
     ReleaseDate: 2026-03-01
@@ -666,7 +719,7 @@ Packages:
       - Fixed startup crashes
       - Experimental - Added option in Xbox settings to download lower resolution images. May help in cases where Xbox icon downloads are very slow.
       - Experimental - RPCS3 suppport for unlaunched games
-      - SuccessStory theme integration improvements - Hidden achievements now hide and can be clicked to reveal 
+      - SuccessStory theme integration improvements - Hidden achievements now hide and can be clicked to reveal
 
   - Version: 1.5.0
     RequiredApiVersion: 6.14.0
@@ -730,8 +783,8 @@ Packages:
     PackageUrl: https://github.com/justin-delano/PlayniteAchievements/releases/download/v1.3.0/PlayniteAchievements_1_3_0.pext
     Changelog:
       - Epic Games support! XP is being tracked, but UI is not quite prepared for displaying it yet.
-      - Critical Fix - database syncing fix, where scans could show achievements for single games, but not appear in the overview overview, or disappear completely.
-      - The database has changed again, and data should automatically migrate. If you encounter any issues, please report them, and try clearing your cache from settings and rescanning for achievements. 
+      - Critical Fix - database syncing fix, where scans could show achievements for single games, but not appear in the sidebar overview, or disappear completely.
+      - The database has changed again, and data should automatically migrate. If you encounter any issues, please report them, and try clearing your cache from settings and rescanning for achievements.
       - Steam - progress bar fallback should actually work now.
       - More language fixes and global language setting. Please report any other datetime parsing issues you encounter.
       - Per-provider disable options for scanning.
@@ -830,7 +883,7 @@ Packages:
       - First public release
       - Multi-platform support for Steam and RetroAchievements
       - Beautiful achievement progression timelines and rarity breakdowns
-      - Theme migration and reversion functions, to quickly update existing themes. 
+      - Theme migration and reversion functions, to quickly update existing themes.
       - SuccessStory legacy compatibility and modern native theme controls
       - Intelligent caching with background updates
       - Flexible scanning options including Quick Scan, Full Scan, favorites, single game, and auto-scan

@@ -369,6 +369,16 @@ namespace PlayniteAchievements
                 }
             };
 
+            if (!refreshInProgress)
+            {
+                yield return new GameMenuItem
+                {
+                    Description = ResourceProvider.GetString("LOCPlayAch_Menu_LocalOfflineRefresh"),
+                    MenuSection = PluginLocalGameMenuSection,
+                    Action = _ => RefreshLocalGameOffline(game)
+                };
+            }
+
             // Fork: Local provider overrides (AppID, Steam user, folder, preferred provider).
             yield return new GameMenuItem
             {

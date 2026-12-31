@@ -1,5 +1,267 @@
 # Santodan fork feature checklist
 
+## Issue #93 follow-up fixes - 2026-12-21
+
+- A disabled RecompLauncher source is not detected automatically, and Inspect reads nothing
+  from any disabled source.
+- A GameJolt hidden trophy's cached placeholder icon is replaced after it is unlocked.
+- After 3 Cloudflare-challenged pages in a row, Exophase pages are skipped for 10 minutes
+  and one warning is logged. A successful page resets the count.
+- Manual refreshes ignore the pause and try the page first; passing verification ends it.
+- A removed game's Local overrides and unlocks are restored when the same game is added again;
+  orphaned overrides are archived at startup. Unlock restore follows cached-unlock protection.
+- Xbox 360 definitions from dbox.tools are waited for 30 seconds and tried twice; the
+  `NATIVE SOURCE:` log entry says why a list was not downloaded.
+- Metadata lookups blocked by Cloudflare offer verification too: a manual single-game refresh
+  opens the window and refreshes again; bulk and automatic refreshes show one notification that
+  opens it on click.
+
+## Achievement Watcher Next compatibility - 2026-11-23
+
+- Local save handling follows Achievement Watcher Next (AWN) commit `f9903eb`
+  (3.12.8). `source/Providers/Local/Santodan/AWN_SYNC.md` maps each AWN file to the
+  fork code and lists what is deliberately not ported; the upstream-update skill
+  compares against AWN on every upstream update and updates that file.
+- `LocalSavesProvider.AwnCompat.cs`: RLD! hex values, ALI213, 3DM, Hoodlum times,
+  SKIDROW `achieve.dat`, CreamAPI cfg (7-digit times), SmartSteamEmu `stats.bin`
+  (CRC32 names), RAZOR1911, CODEX/TENOKE progress, lenient JSON, GreenLuma
+  registry, portable saves named by emulator configs, `Stats.ini` counters linked
+  by the Steam schema (#97: `LocalSavesProvider.StatLinks.cs`, `AwnStatLinkInference.cs`;
+  OnlineFix `[Stats]` with an empty or absent `Achievements.ini` must still unlock
+  without the Steam appcache, through saved links, games-infos-datas or counter-goal
+  inference, and polling must fingerprint `Stats.ini`; 2026-12-13: Release rebuild,
+  `AwnStatLinkInferenceTests` 7/7, full suite 6442 passed with 2 failures that also fail
+  without the change, bundle replayed on v4.3.4 `3aa3354`; live Playnite check pending). An explicit Achieved=0 must win over an unlock time;
+  TENOKE `[STATS]` counters must never become unlocks. Generic file names
+  (`achievement`, `stats.bin`, `stats.ini`, `achievement.dat`) only count inside
+  their own emulator root or layout (`IsAwnSaveFileAccepted`).
+- `LocalSavesProvider.AwnPlatforms.cs`: GOG (Nemirtingas Galaxy, UniverseLAN) and
+  Ubisoft (Goldberg Uplay) saves keep the store product id as save identity and
+  read the Steam schema mapped through gamesdb.gog.com (cached) or the bundled
+  `AwnUplaySteam.json`, then name search. A forced Steam App ID still wins.
+  SocialClub folders match by game name; FF7 (2013) reads `achievement.dat`.
+- Native sources: ten more AWN ports, the Xbox 360 recomp port table
+  (`NativeX360Ports.json`, regenerate by parsing AWN's `PORTS` literal as text,
+  never by running it), re:Blue bonus achievements and the `xlln` source
+  (SPAFILE definitions in the exe). Every profile's list is merged for table ports
+  and XLLN. Keep `THIRD-PARTY.txt`, `AWN-NOTICE.txt` and `AWN-LICENSE.txt`.
+- Platforms lists PC ports A-Z after the emulators (`NativeSourceCatalog.DisplayOrder`,
+  also the per-game dropdown). Native source path rows match the Local page:
+  buttons at least 90 px wide and as tall as their field.
+- Verification: Release rebuild passed; full MSTest suite 6357 passed, 1 skipped,
+  2 failed. Both failures are upstream tests unchanged by the fork:
+  `DayCounts_FollowUnlockTimeOverrides_AndSkipAManuallyLinkedGames` depends on a
+  timezone behind UTC, and `BundledToastTemplate_LoadsThroughTheRuntimeXamlParser`
+  cannot resolve `RoundedClip` in the test assembly since upstream's 2026-11-18
+  template change. Parsers were also checked against AWN's own test samples.
+  Live checks pending: real saves for each new format, GOG/Ubisoft mapping,
+  SocialClub, XLLN, x360 table ports, and the settings layout in Playnite.
+- Bundle refreshed against v4.3.2 (`9ae07a4d`): 274 overlays (9 new), three-way
+  patch and 3 localization recipes. Preflight and actual replay passed in a clean
+  baseline clone, and all 2834 captured files matched the working tree
+  (newline-normalized; localization compared by parsed value). The overlay skill
+  files equal `.agents/skills/`. Protected manifests are not carried, by design.
+
+## Memories capture delay and dead monitor cleanup - 2026-11-22
+
+- The Memories **Capture delay (ms)** field (0-10,000, default 750) applies to
+  live unlock screenshots while Memories screenshots are enabled. It is resolved
+  by `source/Services/UI/SantodanMemoriesCapturePolicy.cs`, called from
+  `ToastNotificationService`. Precedence: a game's own capture settings
+  (Manage Achievements > Notifications), then the Memories delay with the
+  upstream "capture at unlock and after delay" option forced off, then the
+  upstream globals when Memories screenshots are off. Previews and retriggers
+  capture immediately. Clips keep their own delay; a Memories screenshot delay
+  must not move a clip's anchor. Regression coverage:
+  `SantodanMemoriesCapturePolicyTests`.
+- The never-instantiated `ActiveGameAchievementMonitor`,
+  `ExophaseGameAchievementMonitor` and `RetroAchievementsGameAchievementMonitor`
+  were removed, together with the full-desktop/active-window and JPEG capture
+  path and the `ScreenshotCaptureMode`/`ScreenshotImageFormat` settings.
+  `LocalAchievementScreenshotService` is now a static helper class holding only
+  `ReplaceTokens`, `SanitizeFileName` and `BuildUniquePath`, which Memories
+  screenshot and clip naming still use. Do not restore the removed monitors.
+- The per-game "Refresh when game closes" hint points at
+  Santodan-Fork > Platforms > Local, where the global setting lives.
+- `ACHIEVEMENT_NOTIFICATIONS_GUIDE.md` and `LOCAL_PROVIDER_TROUBLESHOOTING.md`
+  describe the Santodan-Fork settings locations and current behavior.
+- Verification for this change: Release rebuild passed and the full MSTest
+  suite passed (6157 passed, 1 skipped). Live check still pending: unlock with
+  Memories screenshots and a nonzero delay, then with Memories off.
+- Bundle refreshed against v4.3.0 (`804cf50d`). Preflight and actual replay
+  passed in a clean baseline clone, and all 2774 captured files matched the
+  working tree (newline-normalized; localization compared by parsed value).
+  The export dropped 16 en_US recipes whose only difference from the baseline
+  was `&#10;` versus a literal line break; their parsed values are identical.
+
+## Native emulator, recompilation and PC-port sources - 2026-11-20
+
+- Preserve `Providers/Local/Santodan/NativeSources/`, the Local provider partials,
+  linked regression sources, native definition data, console PNG resources and
+  all bundled attribution/license files. `NATIVE_SOURCES_GUIDE.md` documents the
+  supported formats and limitations; this is not full AW Next format parity.
+- Keep these settings under Santodan-Fork > Platforms. Emulators has individual
+  KytyPS5, PS3 Recomp, PS4 Recomp and Xbox 360 Recomp / ReXGlue menus. Each port
+  and patch has a separate menu under PC ports & community patches; shared
+  native libraries and Quiver discovery are in Local > Native source folders.
+  Do not move or modify upstream emulator tabs to implement this navigation.
+- Preserve per-source install/save/definition folders, portable layouts, default
+  profiles, optional standard AppData/Documents lookup, bounded exact-identity
+  library discovery and Quiver 3/4 custom data folders. Missing configured save
+  roots must not silently select a stale default save or another game's file.
+- Kyty follows configured emulator folders and its sidecar/ProgramData Kyty.ini,
+  including launcher game directories and per-game users before global users.
+  Per-source user overrides and per-game overrides take precedence. Keep title
+  and service-label checks; never combine ambiguous accounts or trophy sets.
+- Local Overrides > Native Sources retains install/save/schema selectors, profile
+  and Kyty-user overrides, collection-game selection and read-only inspection.
+  Explicit file overrides stay authoritative. Failed or incomplete reads preserve
+  cached achievements. A successful profile/source/set switch must not carry
+  the previous selection's unlocks forward through cached-unlock protection.
+- Preserve MarkerPatch/MadnessPatch masks and resource definitions, native port
+  progress goals, PS3 JSON state (Unix `timestamp` or microsecond `tick`) plus TRP
+  schemas, PS3 saves found through `installer/launch.txt`, `gamedata/trophies`,
+  `user/trophies` or a nested `trophies` folder (NPWR-matched), Project Dream id lines
+  (bundled list of 46 with Exophase Apple icons and a `globalPercent` rarity snapshot;
+  an install `achievements-schema.json` replaces it), Kyty UCP extraction, PS4
+  snapshot/flag/log readers and shared-collection context filtering, and Xbox
+  TOML/TSV/JSON state with optional cached dbox.tools definitions. Console native sources
+  carry `MetadataHints.PlatformSlug` (ps3/ps4/ps5/xbox-360, `NativeSourceMetadata`) and "Local"
+  is added at Local provider type init to `ExophaseRarityProviders`/`ExophaseIconProviders`, so
+  the Exophase metadata source gives them console icons and rarity; a per-game choice still
+  wins and non-native Local games are untouched. Native sources
+  use existing Local refresh/notifications; unknown fingerprints force refresh
+  rather than skipping newly created saves. Missing historical dates stay unknown.
+- Deep search (`NativeDeepScan`, #93): when the standard paths have no unlock or
+  definition file, the install folder is walked (10 levels, 6000 folders, 4 s) for the
+  source's save/definition patterns. Xbox TOMLs must be `<TITLEID>.toml` or
+  `achievements.toml` (no `config.toml`/`Cargo.toml`). Hits persist in
+  `native_deep_scan.json` (plugin data) and are walked again when the file is gone. Misses
+  are retried after 10 minutes. Never used with an explicit file, configured save/definition
+  folders, or for Kyty/XLLN/MarkerPatch/MadnessPatch. Inspect with source Automatic may
+  deep-detect an Xbox 360/PS3 recomp; plain `Detect` only reads the cache. Several hits
+  still require an exact file choice. Verify against a real PinyonShift install.
+- Native menu icons use PlayStation/Xbox/EA and original Nintendo console icons
+  (Game Boy Color, GameCube, N64 and NES). Preserve scoped converter handling and
+  navigation icon resolvers. Each source has preview, Browse, Clear and borrowed
+  platform selection. Unique managed PNG imports and reference-only clearing must
+  keep saved icons intact on Cancel. Location resets do not reset icon selections;
+  icon changes must not invalidate achievement-source polling configuration.
+- Verify settings Save/Cancel, source toggles, moved folders, ambiguous profiles,
+  per-game override priority, shared collection logs and custom-icon persistence
+  in live Playnite when game files are available. Automated fixtures and a build
+  do not establish live-game compatibility. XEX extraction, Kyty .zar archives
+  and automatic patch installation remain outside the implemented scope.
+- AWN 3.13 additions (`NativeSourceReader.AwnPorts.cs`, recorded in `AWN_SYNC.md`):
+  sources `protoachievements`, `meritline` (bundled lists in
+  `NativePortDefinitions.json`), `evac`, `cogbox` and `recomplauncher` (detected
+  last, only when no other reader claims the install); XEXRecomp
+  `hdd\achievements.bin`, GOW3rehooked, Lantern Engine, Uncharted own dumps and
+  `(ucN)` log headers, PS3 sets beside the JSON or in `dev_hdd0`, the
+  xlive-steamworks bridge and the Forza Horizon ReImagined `reimagined` layout
+  (`NativeX360Ports.json` regenerated from AWN). Collection games are picked by the
+  collection-game field or the Playnite name. RUNE spelling twins never relock an
+  unlocked entry (`ApplyIniField`). Fixtures: `NativeSourceAwnPortsTests`.
+
+## Local refresh completion and automatic capstones - 2026-11-07
+
+- With automatic capstones enabled, clear a Local game's achievement data and
+  refresh it. Verify its capstone is present without toggling settings or pressing
+  the Editor's Auto Capstone button.
+- Verify normal Local refresh logs report the successfully written game's ID and
+  nonzero refreshed/with-achievements counts. Custom polling must still report
+  completed writes; failed writes must not count as refreshed.
+- Preserve one-time generation markers, intentional deletion behavior, existing
+  capstone edits, and the setting's disabled behavior. Live checks remain pending;
+  the Release rebuild passed with zero errors and two existing warnings.
+
+## Experimental Performance tab - 2026-11-07
+
+- Verify the Experimental badge and as-is notice. Scroll the options: the notice
+  and Restore defaults button must stay visible. Check narrow settings windows.
+- Change all Performance options, restore defaults, and Save/reopen: verify the
+  original defaults. Repeat with Cancel: saved choices must survive. Unrelated
+  notification styles, provider overrides and General Debug mode must be preserved.
+- Keep all 24 bindings covered by `ForkPerformanceDefaults`; new options need an
+  explicit reset assignment. No immediate disk write from the reset button.
+- Compare browser startup choices after restarting. Verify authenticated Steam
+  requests/direct token resolution and first WPF/SAN notification/preview use.
+- With overview on-demand enabled, background warm-up must skip both scheduling
+  and delayed completion; opening a consumer still builds fresh data. Compare
+  Steam-user menu preload off/on, allowing asynchronous discovery to complete.
+- With capture watching off, extension-created captures still update and viewer
+  reopening rescans externally changed files. Restart between watcher comparisons.
+- With gameplay scheduler deferral enabled, test multiple running games, last-game
+  exit, disabling the option while waiting and shutdown cancellation. Current-user
+  and friend jobs reassess staleness; live polling and manual refresh stay active.
+- Test static WPF GIF/WebP artwork, including grayscale and still-image fallback.
+  HTML templates can animate their own images independently. Compare 8/32/128 MB
+  animation cache budgets after restart; do not interpret this as a process RAM cap.
+- Manual previews must not auto-rebuild or loop, including previously queued timer
+  callbacks; explicit Preview/Test buttons must work. Leaving the page always stops
+  the inline loop timer. With release enabled, hidden edits must not recreate it.
+- Compare reduced effects off/on in WPF and generated SAN notifications, including
+  custom templates, notification timing, positioning, screenshots and recordings.
+  Saved template/effect choices must remain intact.
+- Compare sound cache 0/10/60 seconds after restart, including first/repeated sound,
+  preload, playback duration and helper relaunch. At zero, do not retain decoded
+  clips or decode them for preload; playback must still work. Package the new helper.
+- Follow the expanded Local troubleshooting guide. Preserve optional defaults and
+  avoid adding controls that disable required migrations or alter upstream tabs.
+- Automated validation: the targeted test runs and Release builds in the matching
+  maintenance README entry passed. New runtime UI/RAM comparisons remain pending.
+
+## Account-free SteamHunters definitions for Local - 2026-11-05
+
+- Without a Steam or SteamHunters login, refresh a Local game linked to Steam
+  app ID 71340 (Sonic Generations). Public definitions and metadata must load
+  without `ManualSourceAuthenticationException` from the SteamHunters path.
+- Select **Prefer SteamHunters first (no login required)**: try SteamHunters
+  before any Steam token resolution. A previously cached authenticated Steam
+  schema must not override this selection.
+- Select **Prefer Steam sources first, then SteamHunters**: keep Steam first;
+  when authentication or Steam is unavailable, use SteamHunters without login.
+- Preserve API names, hidden flags, icons, percentages and points. Read progress
+  and unlock times from the Local source, never a public user's profile.
+- SteamHunters schema matching must use public definitions, browser transport,
+  pacing and retries; do not restore authenticated Steam manual-schema calls.
+- With a non-English plugin language, do not label English public metadata as
+  localized. Retain Local's optional anonymous localization enrichment.
+- Preserve the schema parser/endpoint tests and existing category tests.
+  Implementation validation: 42 SteamHunters tests and Release rebuild passed;
+  live Playnite verification remains pending.
+
+## Debug mode and optional polling performance controls - 2026-11-04
+
+- Verify Debug mode is in Santodan-Fork > General, and all performance controls
+  are in Santodan-Fork > Performance. New switches default off and are disabled
+  until custom Local polling is enabled. Existing defaults are documented in
+  `docs/ForkPerformanceOptions.md`.
+- Save/cancel/reopen settings; verify all option values survive the intended flow.
+- Enable Local-only authentication checks: custom Local polls must not open a
+  Steam authentication browser, even without linked accounts. With Debug mode,
+  expect `authScope=local-only`. Manual/remote/upstream authentication must work.
+- Enable waiting-source fingerprints: inspect `waitingForAchievementFile`,
+  `fingerprintChecked`, `fingerprintAvailable`, and `refresh`. A known unchanged
+  source skips refresh; unavailable fingerprints still refresh. Add/remove/change
+  a source file and change a source override: the next configured poll must
+  detect changes. No artificial interval increase is permitted.
+- Enable per-poll folder reuse: identical searches are reused across refresh and
+  monitor configuration. Missing results must expire before the next poll;
+  separate games, settings, providers, nested scopes and concurrent tasks must
+  not share incompatible results. Achievement contents remain fresh.
+- Compare each switch independently with the game relaunched between recordings.
+  Record an idle section first, then unlock achievements at a noted timestamp.
+  Verify notifications are neither missed nor duplicated and retain their timing.
+- Test startup receipts, lightweight discovery, session directory invalidation,
+  metadata reuse, overview deferral, notification-score invalidation and fork-only
+  theme caching using the detailed performance document.
+- With custom polling disabled, preserve upstream behavior. With Debug mode off,
+  do not run the optional CPU sampler; debug CEF tracing must remain passive.
+- Validation: 111 targeted tests and Release rebuild passed. Developer runtime
+  test showed lightweight idle checks and refresh work after unlocks at 70 seconds.
+  Affected-user verification remains pending; retain the startup-peak limitation.
+
 ## Upstream template and General sections - 2026-10-25
 
 - In Santodan-Fork > Achievement Notifications > General, verify separate template,
@@ -205,6 +467,11 @@ at the repository root for remaining missing features and live-verification task
 - Santodan-Fork is the first settings tab, with General, Platforms, Achievement
   Notification, and Theme Migration inside it. Its General page hosts cached-unlock
   protection and log tools; upstream General/Maintenance retains upstream content.
+- Every Santodan-Fork sub-tab shows its content on first open, both when chosen
+  inside the fork tab and when the fork tab opens on an already selected sub-page.
+  `SettingsControl.TabControl_SelectionChanged` must admit `ForkSettingsTabControl`
+  events: upstream 4.3.2's top-strip-only guard left Platforms, Achievement
+  Notification and Theme Migration empty without a conflict or log entry.
 - General > Maintenance ends with Open logs, Copy Logs, and Delete Logs.
 - Each action lets the user select playnite.log, extensions.log, and/or
   playniteachievements.log. Copy then asks for a destination folder and confirms
@@ -293,16 +560,43 @@ Primary fork areas:
 - `source/Services/InGameAchievementPoller.cs`
 - `source/Services/UI/ToastNotificationService.cs`
 - `source/Services/UI/UnlockScreenshotService.cs`
+- `source/Services/UI/SantodanMemoriesCapturePolicy.cs`
 - `source/Services/Recording/UnlockRecordingService.cs`
 - `source/Services/ThemeIntegration/ThemeIntegrationService.cs`
 - `source/PlayniteAchievementsPlugin.cs`
 - `source/Services/Local/`
-- `source/Services/Exophase/`
 - `source/Views/LegacyNotificationSettingsControl.*`
 - `source/Resources/AdditionalSounds/`
 - `tools/notification-template-builder.html`
 
 ## Local provider and game overrides
+
+- Local > Offline Cache has a crossed-out Wi-Fi icon. `UseOfflineCachedSchemas`
+  and `SkipUnavailableSchemaNetwork` default to true and retain transactional
+  Save/Cancel behavior. Both settings participate in polling invalidation.
+- Valid enabled custom schemas take priority without online definition/category
+  lookups or automatic changes to per-game Manage settings. Otherwise, Local
+  automatically saves/reuses persistent definitions by Steam App ID, language and
+  source preference when offline or online lookup fails. Unlock ownership stays
+  with local progress files; cached definitions include locked rows, group data,
+  internal keys, progress bounds, percentages and other schema metadata.
+- Keep `local_schema_cache` snapshots isolated from per-game custom rows and icon
+  substitutions. Invalid/empty refreshes must not overwrite good snapshots.
+  Name-resolved manual/LumaPlay identities survive restarts and are invalidated by
+  game identity/name or Local App ID changes; explicit schema/App ID overrides win.
+- Offline selection uses available cached icon files and skips optional category
+  requests and missing-icon downloads. Disk/install schemas still work without a
+  prior online cache. The network check has a two-second request cancellation and
+  30-second result reuse. Refresh online once to prepare definitions/icons; live
+  disconnected game-session notification checks remain necessary.
+- Local Saves > Refresh from local files (offline) (`RefreshLocalGameOffline`) runs a
+  Local-only refresh with `PreferCachedDefinitions` (no metadata source asked, stored
+  icons/rarity kept) inside `LocalOfflineRefreshScope`, an AsyncLocal that makes
+  `CanUseLocalSchemaNetworkAsync` return false for that refresh only. Hidden while a
+  refresh runs. Every Local network path must go through that check.
+- The multiple Local save folders notification (`NotifyAmbiguousFolderSelection`)
+  opens Manage Achievements on `ManageAchievementsTab.LocalOverrides` (Local Saves &
+  Schema, where the folder override is), not the Editor.
 
 - Excluded folders accepts all nine path variables and environment variables, with
   cursor-insertion buttons matching Custom folders. Discovery and schema scanning
@@ -326,6 +620,13 @@ Primary fork areas:
 - Local folder discovery, extra/excluded paths, import, and refresh work.
 - Applying a local folder override retains the game's installation folder in the
   multiple-folder dropdown alongside shared save and Steam cache folders.
+- The folder dropdown also lists each folder's readable save files
+  (`GetLocalSaveFileChoices`) and shows when one folder holds several (OnlineFix
+  `Achievements.ini` + `Stats.ini`); choosing a file sets a file override. The file
+  browser filter lists every recognized save name, `Stats.ini` included, and opens in
+  the current save folder; the source path display includes the `Stats.ini` read.
+- A game without a resolvable App ID still fills that dropdown (and its Refresh) from
+  install and name-keyed save folders (e.g. `GSE Saves`), matching what refresh reads.
 - Nested steam_settings folders beneath the installation directory are detected,
   including their settings/stats subfolders; multiple matching locations appear in
   the dropdown. Excluded paths and directory links are skipped by the nested search.
@@ -472,6 +773,10 @@ Primary fork areas:
   stored as `Unknown`; their displayed provider/platform remains `Local`.
 - Solaris Limited migration adds `Local` to both its hardcoded Dynamic provider
   filter and Preset list, backed by the `LocalGames` compatibility collection.
+- Local preset list creation must not depend on a preceding comment: accept
+  Solaris's `List:` comment, older `List//` comments, or no comment. Otherwise
+  generated `LocalGames` setters reference a missing list and prevent XAML load.
+  The owner confirmed the repaired installed Solaris theme opens successfully.
 - Re-running Solaris migration updates an already-migrated theme without
   duplicating its `Local` button, preset, list, or visibility triggers.
 - Solaris migration preserves distinct theme-owned `SuccessStory` and
@@ -516,6 +821,16 @@ Primary fork areas:
   name, without rewriting the database or PS5Core.dll. Unmatched or ambiguous
   API names are left untouched. Reapply PS5Core's filter/sorting after changes,
   and notify `CanSelectUnlocked` and `CanSelectLocked` so the filter buttons update.
+- PS5Core 0.9.9 can fail its detail query on the removed `ad.CategoryType`
+  column. Recover an empty Local list from hydrated fork data, preserving
+  metadata, unlock dates, user filtering, and filter/sort refresh. Do not replace
+  nonempty lists or empty non-Local lists, add legacy DB columns, or patch the
+  theme assembly. Repeated synchronization must not duplicate recovered items.
+- Recognize PS5Core 0.9.9's `AchievementsViewModel.GameSlots` ItemsControl during
+  migration and mark it with `Uid="PlayAch.Ps5TrophyProgress"`. Correct progress
+  bindings for native `GameAchievementsItem` rows outside a ListBox. Migration
+  must remain idempotent and XAML must load without plugin assemblies. Reapply
+  migration and restart after updating the theme; live verification is pending.
 - With 11 unlocked achievements out of 100, All shows the correct states,
   Unlocked is enabled and lists the 11 earned achievements, and Locked lists
   the remaining 89. The user confirmed the fix on 2026-10-08. Cover changed
@@ -550,6 +865,10 @@ Primary fork areas:
   as fallback. Revealing a locked hidden achievement uses the extension
   language rather than English, the Windows locale, or the Playnite UI
   language, while already-localized visible achievement text remains intact.
+- Local Steam Community schema/icon fetches request `/achievements/{appId}?l=<lang>`
+  with the `Steam_Language` cookie; the old `/stats/` URL redirects and returns English.
+  The Local schema token falls back to upstream's client-token session when the store
+  token request is refused.
 - Per-game Steam-account overrides use the correct account.
 - Owned-game imports retain metadata-source and overwrite/skip controls.
   Family-sharing discovery requires the Original browser account; API-key
@@ -564,6 +883,11 @@ Primary fork areas:
 
 ## Release and manifest policy
 
+- Fork release monitoring is constructed after `NotificationPublisher` and called
+  in the background from `OnApplicationStarted`; retain its quiet settings
+  persistence callback. `ForkReleaseStartupTests` guards this integration (#91).
+  With notifications enabled, a newer fork manifest version produces a clickable
+  Playnite notification once per version. Upstream monitoring stays inactive.
 - Upstream and fork release monitoring still point at their intended
   repositories.
 - `source/extension.yaml` and `InstallerManifest.yaml` are edited manually and

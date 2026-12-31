@@ -1,10 +1,20 @@
-NativePortDefinitions.json contains the achievement definition data for sixteen
+NativePortDefinitions.json contains the achievement definition data for twenty
 ports, selected without changes to their entries from Achievement Watcher Next.
+Its "projectdream" entry (Sonic Dream Team) is not from AWN: the achievement ids,
+names and descriptions were extracted from the game's English strings (v1.10.1)
+and contributed in issue #93. Its icon ids and globalPercent values come from
+Exophase's sonic-dream-team-apple list (2026-11-30); icons load from
+m.exophase.com at runtime, as for the other Exophase-backed ports.
+Sonic Dream Team is a trademark of SEGA.
 The first six were taken at:
 https://github.com/Shirowwww/Achievement-Watcher-Next/blob/9069ff6a6b3ef59837f42ac13d0f79513918fef0/app/assets/recomp-ports.json
-The remaining ten (smas, rr64, gdiffuser, nectar, nectar2, fh2azimuth, sanctuary,
+The next ten (smas, rr64, gdiffuser, nectar, nectar2, fh2azimuth, sanctuary,
 issn, issnfl, deadnation) were taken at:
 https://github.com/Shirowwww/Achievement-Watcher-Next/blob/f9903eb404f0eedf152144c576f197dcd96e2950/app/assets/recomp-ports.json
+The last four (savagewind, supernova1, supernova2, nebula) were taken from the
+same file at commit 72ac84a2 (v3.13.3-nightly.75):
+https://github.com/Shirowwww/Achievement-Watcher-Next/blob/72ac84a2/app/assets/recomp-ports.json
+The SuperNova icons load from media.retroachievements.org at runtime.
 
 Achievement Watcher Next fork maintained by Shirowwww
 Copyright (c) 2026 Shirowwww and contributors.
@@ -24,6 +34,10 @@ Trinculo54/fh2-achievements: GPL-3.0
 CaduGimenes/SanctuaryPort: GPL-2.0
 Liondarkz/issn_pc (Second Son and First Light): GPL-2.0
 rcostanza/dead-nation-ps4-recomp: GPL-2.0
+Revivedx/SavageWindRecomp: MIT
+gminustwo/SuperNova1: MIT
+gminustwo/SuperNova2: MIT
+keepvaibin/nebula: GPL-3.0
 
 Copyright belongs to the respective project contributors. Definition data is
 provided without warranty. Source for the distributed data is the JSON file
@@ -31,10 +45,23 @@ in this repository and at the pinned URL above. GPL-3.0 is included alongside
 this notice. CC0: https://creativecommons.org/publicdomain/zero/1.0/legalcode
 GPL-2.0: https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
 
+Its "protoachievements" entry (Prototype, ProtoAchievements mod) is AWN's
+app/assets/protoachievements.json (the console trophies the mod copies, with
+Exophase icon ids), and its "meritline" entry (Grand Theft Auto VI, Meritline
+mod) is the English catalog of AWN's app/assets/meritline.json, itself taken from
+https://github.com/iamdopamine/Meritline/tree/60a3bb6b075bb1392059ceb80910058b892686c4
+(no license stated there); its icons load from that pinned commit at runtime. Both
+were taken at:
+https://github.com/Shirowwww/Achievement-Watcher-Next/tree/c189f7028bf8ffc6ea9c6a37ae6bc957342d0bd1/app/assets
+Prototype is a trademark of Activision; Grand Theft Auto is a trademark of
+Take-Two Interactive.
+
 NativeX360Ports.json is the Xbox 360 recompilation port table of Achievement
-Watcher Next's app/parser/x360Ports.js (Linux-only fields omitted), and
+Watcher Next's app/parser/x360Ports.js (Linux-only fields omitted), unchanged in
+content, taken at:
+https://github.com/Shirowwww/Achievement-Watcher-Next/tree/c189f7028bf8ffc6ea9c6a37ae6bc957342d0bd1/app
 AwnUplaySteam.json is its app/assets/uplay-steam.json Ubisoft-to-Steam pairing
-table, both unchanged in content, taken at:
+table, unchanged in content, taken at:
 https://github.com/Shirowwww/Achievement-Watcher-Next/tree/f9903eb404f0eedf152144c576f197dcd96e2950/app
 The re:Blue bonus achievement texts in NativeX360PortTable.cs come from
 zolaware/reblue src/engine/achievements/achievements.cpp (BSD-3-Clause,

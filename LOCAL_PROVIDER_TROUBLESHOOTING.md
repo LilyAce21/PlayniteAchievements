@@ -77,9 +77,9 @@ After getting the first achievement, I can see that the file now exists at `%app
 
 The **Automatic folders** table on the Local page shows the authoritative list. It includes Steam `userdata` and `appcache\stats`, common Steam installation roots on available drives, and common locations for OnlineFix, RUNE, CODEX, CPY, RLD!, RAZOR1911, DARKSiDERS, Goldberg/GSE, EMPRESS, SKIDROW, SmartSteamEmu, CreamAPI and other emulator saves.
 
-Recognized save files: `achievements.json`, `achievements.ini`, `user_stats.ini`, `tenoke.ini`, `SOVEREIGN.ini`, RLD! `achiev.ini` (hex values decoded), ALI213 `Achievements.Bin`, SKIDROW `achieve.dat`, 3DM `stats.ini` (`[State]`/`[Time]`), CreamAPI `stats\CreamAPI.Achievements.cfg`, SmartSteamEmu `stats.bin` (matched to the Steam schema by CRC32, so it needs a schema) and RAZOR1911 `achievement` (only under `%APPDATA%\.1911`). CODEX `CurProgress`/`MaxProgress` and TENOKE inline progress are shown as progress. When a game has no save file, GreenLuma's registry achievements are used.
+Recognized save files: `achievements.json`, `achievements.ini`, `user_stats.ini`, `tenoke.ini`, `SOVEREIGN.ini`, RLD! `achiev.ini` (hex values decoded), ALI213 `Achievements.Bin`, SKIDROW `achieve.dat`, 3DM `stats.ini` (`[State]`/`[Time]`), CreamAPI `stats\CreamAPI.Achievements.cfg`, SmartSteamEmu `stats.bin` (matched to the Steam schema by CRC32, so it needs a schema) and RAZOR1911 `achievement` (only under `%APPDATA%\.1911`). CODEX `CurProgress`/`MaxProgress` and TENOKE inline progress are shown as progress. Counters in a CODEX/RUNE `[UserStats]` or OnlineFix `[Stats]` `Stats.ini` (OnlineFix keeps it in `<appid>\Stats` and leaves `Achievements.ini` empty) set progress and unlock an achievement once its counter reaches the goal. Which counter drives which achievement comes from the Steam client's `appcache\stats` schema or the game's `steam_settingschievements.json`. Without either, it comes from links saved earlier, Nemirtingas' games-infos-datas, or Steam's counter goals matched to the stat names (for example `stat_12` to `ACHIEVEMENT_12`). These are cached in `local_schema_cache\stat_links`. Polling also watches `Stats.ini`, so its unlocks are notified while playing. When a game has no save file, GreenLuma's registry achievements are used.
 
-Portable saves are also followed from the install folder's emulator configs: `steam_emu.ini`/`cpy.ini` (portable `Steam\RUNE` trees and the "Game data is stored at" note), ALI213 `ALI213.ini`/`valve.ini`/`SteamConfig.ini`, Hoodlum/DARKSiDERS/SKIDROW `hlm.ini`/`ds.ini`/`steam_api.ini`, TENOKE `SteamData`, and Goldberg/GBE `local_save.txt` or `configs.user.ini` (`local_save_path`, `saves_folder_name`). The `GseSavePath` environment variable is scanned as a root.
+Portable saves are also followed from the install folder's emulator configs: `steam_emu.ini`/`cpy.ini` (portable `Steam\RUNE` trees and the "Game data is stored at" note), ALI213 `ALI213.ini`/`valve.ini`/`SteamConfig.ini`, Hoodlum/DARKSiDERS/SKIDROW `hlm.ini`/`ds.ini`/`steam_api.ini`, TENOKE `SteamData`, SteamFix (FreeTP.Org) `FreeTP\UserData\Achievements.ini`, and Goldberg/GBE `local_save.txt` or `configs.user.ini` (`local_save_path`, `saves_folder_name`). The `GseSavePath` environment variable is scanned as a root.
 
 Saves that are not named after a Steam App ID are read with the matching Steam schema: GOG emulators (Nemirtingas Galaxy, UniverseLAN) by GOG product id, mapped to Steam through gamesdb.gog.com (cached in `local_schema_cache\gog-steam.json`); Goldberg Uplay R1/R2 by Ubisoft product id, mapped through the bundled Ubisoft-to-Steam table (bare objective ids are matched to the Steam names that end in them); Goldberg SocialClub (Rockstar) folders by game name; FINAL FANTASY VII (2013) `Documents\FINAL FANTASY VII\achievement.dat`. Anything not in a table falls back to the Steam store search by game name. A forced Steam App ID still wins. The anadius LSX emulator's `achievement_watcher\<appid>` export is read like any other emulator save. Counters in a `Stats.ini` beside a CODEX/RUNE/OnlineFix `achievements.ini` become progress when the Steam appcache schema or the install's `steam_settings\achievements.json` links them to an achievement.
 
@@ -106,6 +106,8 @@ Work through these checks in order:
 10. Refresh only that game while testing.
 
 If multiple folders match and **Warn when multiple folders are detected for the same game** is enabled, a warning is shown. Select the correct folder under **Local Overrides > Local Saves & Schema > Local save folder override**; this also silences that game's warning.
+
+The same list also shows the save files Local can read in each folder. It appears too when a single folder holds more than one, such as OnlineFix's empty `Achievements.ini` beside its `Stats.ini`. Pick a file to make the override read only that file; an `achievements.ini` still reads the `Stats.ini` counters beside it. The file browse button lists every recognized save name, `Stats.ini` included, and opens in the current save folder.
 
 ## A game is detected as the wrong provider
 
@@ -135,6 +137,8 @@ Public metadata lookup needs an internet connection, but reading local unlock st
 
 Enabled custom schemas always take priority over cached schemas.
 
+**Playnite Achievements > Local Saves > Refresh from local files (offline)** refreshes one game from its save without any network request: the save is compared with the offline schema cache, the game's native definitions or custom schema, and no metadata source (Exophase, SteamHunters, PlayStation, Xbox) is asked, so the icons, rarity and other metadata from the last full refresh stay as they are. Use it without internet, or when a live unlock was missed. A game whose definitions were never loaded online (no cached schema, no custom schema) still needs one normal refresh first.
+
 ## Unlock state is wrong or belongs to another user
 
 - Select the correct **Steam appcache stats user** globally, or use **Playnite Achievements > Local Saves > Change Steam User** (also **Local Overrides > Steam > Local forced Steam user**) for one game.
@@ -146,7 +150,7 @@ Cached achievement data may remain visible when a metadata source is temporarily
 
 ## Newly unlocked achievements do not appear
 
-- Enable **Refresh achievements when a game closes**, or refresh the game manually. It can be overridden per game in **Local Overrides > Local Saves & Schema > Refresh when game closes**.
+- Enable **Refresh achievements when a game closes**, or refresh the game manually (without internet, use **Local Saves > Refresh from local files (offline)**). It can be overridden per game in **Local Overrides > Local Saves & Schema > Refresh when game closes**.
 - For live updates, enable **Use custom Achievement Notification for live unlocks** in **Santodan-Fork > Achievement Notification**. See [Achievement Notifications Guide](ACHIEVEMENT_NOTIFICATIONS_GUIDE.md).
 - Confirm notifications have not been disabled for that game in **Manage Achievements > Notifications**.
 - Check that the achievement file actually changed. With custom Local polling enabled, an unchanged source file is not reparsed.
@@ -159,6 +163,14 @@ The **Import** section scans the default Local roots and your additional folders
 The **SuccessStory** section imports unlock states from SuccessStory JSON files. Use **Scan SuccessStory categories**, choose the categories to include or exclude, choose the target source for new games, and decide whether to overwrite existing achievements.
 
 Importing creates or matches library entries; it does not fix a wrong folder or App ID for an already matched game.
+
+## Removing and re-adding a game
+
+A re-added game gets a new Playnite ID. When a game is removed, its Local overrides and unlocked achievements are kept in `local_removed_games.json` in the extension's data folder. A game added later with the same name (ignoring a bracketed year or tag) on the same platform or install folder gets the overrides back, and its unlocks on its first refresh. Unlocks are only restored while cached-unlock protection is enabled. Manual edits made in Manage Achievements (custom icons, order, categories) are not kept.
+
+## Exophase browser verification
+
+When Exophase answers with Cloudflare's check, a manual refresh of a single game offers **Verify on Exophase**, also when Exophase only supplies icons or rarity, and reads the game again afterwards. Bulk and automatic refreshes show one notification instead; click it, then refresh again. After three blocked pages in a row, automatic refreshes skip Exophase for 10 minutes; a manual refresh tries again at once.
 
 ## Collecting useful diagnostics
 

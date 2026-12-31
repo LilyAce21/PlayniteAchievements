@@ -11,6 +11,10 @@
     <Compile Include="..\..\source\Providers\Local\Santodan\LocalSettings.NativeSources.cs" Link="Source\Providers\Local\LocalSettings.NativeSources.cs" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceConfiguration.cs" Link="Source\Providers\Local\NativeSourceConfiguration.cs" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceReader.cs" Link="Source\Providers\Local\NativeSourceReader.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceReader.AwnPorts.cs" Link="Source\Providers\Local\NativeSourceReader.AwnPorts.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceReader.AwnRecompPorts.cs" Link="Source\Providers\Local\NativeSourceReader.AwnRecompPorts.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceMetadata.cs" Link="Source\Providers\Local\NativeSourceMetadata.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\LocalOfflineRefreshScope.cs" Link="Source\Providers\Local\LocalOfflineRefreshScope.cs" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeQuiverDiscovery.cs" Link="Source\Providers\Local\NativeQuiverDiscovery.cs" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceIdentity.cs" Link="Source\Providers\Local\NativeSourceIdentity.cs" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceIconSettings.cs" Link="Source\Providers\Local\NativeSourceIconSettings.cs" />
@@ -18,12 +22,14 @@
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeSourceLocations.cs" Link="Source\Providers\Local\NativeSourceLocations.cs" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeLocationDiscovery.cs" Link="Source\Providers\Local\NativeLocationDiscovery.cs" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeLocationFiles.cs" Link="Source\Providers\Local\NativeLocationFiles.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeDeepScan.cs" Link="Source\Providers\Local\NativeDeepScan.cs" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeKytySettings.cs" Link="Source\Providers\Local\NativeKytySettings.cs" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeTrophyReader.cs" Link="Source\Providers\Local\NativeTrophyReader.cs" />
     <EmbeddedResource Include="..\..\source\Providers\Local\Santodan\NativeSources\NativePortDefinitions.json" LogicalName="PlayniteAchievements.NativePortDefinitions.json" />
     <EmbeddedResource Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeX360Ports.json" LogicalName="PlayniteAchievements.NativeX360Ports.json" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeX360PortTable.cs" Link="Source\Providers\Local\NativeX360PortTable.cs" />
     <Compile Include="..\..\source\Providers\Local\Santodan\NativeSources\NativeXllnReader.cs" Link="Source\Providers\Local\NativeXllnReader.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\AwnStatLinkInference.cs" Link="Source\Providers\Local\AwnStatLinkInference.cs" />
     <Compile Include="..\..\source\Services\Logging\ForkLogger.cs" Link="Source\Services\Logging\ForkLogger.cs" />
     <Compile Include="..\..\source\Services\Logging\CefDebugTrace.cs" Link="Source\Services\Logging\CefDebugTrace.cs" />
     <Compile Include="..\..\source\Services\InGameMonitoring\SantodanStartupBaselineStore.cs" Link="Source\Services\InGameMonitoring\SantodanStartupBaselineStore.cs" />
@@ -529,6 +535,10 @@
     <Compile Include="..\..\source\Providers\Steam\SteamWebAuthSession.cs" Link="Source\Providers\Steam\SteamWebAuthSession.cs" />
     <Compile Include="..\..\source\Providers\Steam\SteamWebApiTokenResolver.cs" Link="Source\Providers\Steam\SteamWebApiTokenResolver.cs" />
     <Compile Include="..\..\source\Providers\Exophase\ExophaseApiClient.cs" Link="Source\Providers\Exophase\ExophaseApiClient.cs" />
+    <Compile Include="..\..\source\Providers\Exophase\ExophaseBlockBreaker.cs" Link="Source\Providers\Exophase\ExophaseBlockBreaker.cs" />
+    <Compile Include="..\..\source\Providers\Local\Santodan\LocalRemovedGameArchive.cs" Link="Source\Providers\Local\LocalRemovedGameArchive.cs" />
+    <Compile Include="..\..\source\Services\Images\GameJoltRevealedIcons.cs" Link="Source\Services\Images\GameJoltRevealedIcons.cs" />
+    <Compile Include="..\..\source\Providers\IInteractiveRefreshProvider.cs" Link="Source\Providers\IInteractiveRefreshProvider.cs" />
     <Compile Include="..\..\source\Providers\Exophase\ExophaseGamePageParser.cs" Link="Source\Providers\Exophase\ExophaseGamePageParser.cs" />
     <Compile Include="..\..\source\Providers\Metadata\Exophase\ExophaseMetadataBranch.cs" Link="Source\Providers\Metadata\Exophase\ExophaseMetadataBranch.cs" />
     <Compile Include="..\..\source\Providers\Metadata\TrueGaming\TrueGamingPageParser.cs" Link="Source\Providers\Metadata\TrueGaming\TrueGamingPageParser.cs" />
@@ -899,6 +909,7 @@
     <Compile Include="..\..\source\Services\Refresh\RefreshRequestPlanner.cs" Link="Source\Services\Refresh\RefreshRequestPlanner.cs" />
     <Compile Include="..\..\source\Services\Refresh\RefreshRuntime.cs" Link="Source\Services\Refresh\RefreshRuntime.cs" />
     <Compile Include="..\..\source\Services\Refresh\RefreshRuntime.SantodanPolling.cs" Link="Source\Services\Refresh\RefreshRuntime.SantodanPolling.cs" />
+    <Compile Include="..\..\source\Services\Refresh\RefreshRuntime.ExophaseVerification.cs" Link="Source\Services\Refresh\RefreshRuntime.ExophaseVerification.cs" />
     <Compile Include="..\..\source\Services\Refresh\FriendRefreshCoordinator.cs" Link="Source\Services\Refresh\FriendRefreshCoordinator.cs" />
     <Compile Include="..\..\source\Services\Refresh\FriendRefreshWorkPolicy.cs" Link="Source\Services\Refresh\FriendRefreshWorkPolicy.cs" />
     <Compile Include="..\..\source\Services\Refresh\SteamExophaseOwnershipSupplement.cs" Link="Source\Services\Refresh\SteamExophaseOwnershipSupplement.cs" />

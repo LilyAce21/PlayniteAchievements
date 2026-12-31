@@ -12,9 +12,7 @@ namespace PlayniteAchievements.Providers.Local
         internal static IEnumerable<string> Definitions(NativeSourceResult result, NativeSourceReadContext context)
         {
             var source = result.Source;
-            var patterns = source == "kytyps5" ? new[] { "trophy*.ucp" } : source == "ps3recomp" ? new[] { "TROPHY.TRP", "TROP.XML" } :
-                source == "ps4recomp" ? new[] { "trophy*.trp", "TROP.XML", "trophies.tsv" } :
-                source == "markerpatch" || source == "madnesspatch" ? new[] { "en.txt" } : source == "ladxhd" ? new[] { "achieve_eng.lng" } : new[] { "achievements-schema.json", "Achievements.json" };
+            var patterns = DefinitionPatterns(source);
             foreach (var root in NativeSourceLocations.Split(context.Locations.DefinitionFolders))
                 foreach (var pattern in patterns)
                     foreach (var file in NativeSourceReader.Files(root, pattern, 5))
@@ -32,12 +30,17 @@ namespace PlayniteAchievements.Providers.Local
                         if (NativeLocationDiscovery.IsSingleGameSource(result.Source) || Belongs(file, root, result, context)) candidates.Add(file);
             return candidates;
         }
-        private static string[] SavePatterns(string source)
+        internal static string[] DefinitionPatterns(string source) =>
+            source == "kytyps5" ? new[] { "trophy*.ucp" } : source == "ps3recomp" ? new[] { "TROPHY.TRP", "TROP.XML" } :
+            source == "ps4recomp" ? new[] { "trophy*.trp", "TROP.XML", "trophies.tsv" } :
+            source == "markerpatch" || source == "madnesspatch" ? new[] { "en.txt" } : source == "ladxhd" ? new[] { "achieve_eng.lng" } : new[] { "achievements-schema.json", "Achievements.json" };
+
+        internal static string[] SavePatterns(string source)
         {
             switch (source)
             {
-                case "ps3recomp": return new[] { "NPWR*.json" };
-                case "ps4recomp": return new[] { "trophies.log", "last_run.log", "unlocked.txt", "trophy*.txt", "progress_user*.txt", "trophies.json", "trophies.dat", "CUSA*-user*.bin" };
+                case "ps3recomp": return new[] { "NPWR*.json", "NPWR*.txt" };
+                case "ps4recomp": return new[] { "trophies.log", "last_run.log", "unlocked.txt", "trophy*.txt", "progress_user*.txt", "trophies.json", "trophies.dat", "CUSA*-user*.bin", "unlocks.txt" };
                 case "x360recomp": return new[] { "*.toml", "*.tsv", "Achievements.json" };
                 case "markerpatch": return new[] { "settings.txt" };
                 case "madnesspatch": return new[] { "Achievements.txt" };
@@ -57,7 +60,17 @@ namespace PlayniteAchievements.Providers.Local
                 case "issn": return new[] { "trophies-CUSA00004.txt", "trophies-CUSA00223.txt" };
                 case "issnfl": return new[] { "trophies-CUSA00575.txt", "trophies-CUSA00897.txt", "trophies-CUSA01064.txt" };
                 case "deadnation": return new[] { "trophies.dat" };
-                case "xlln": return new[] { "achievements.dat" };
+                case "projectdream": return new[] { "achievements.txt" };
+                case "protoachievements": return new[] { "ProtoAchievementsDisplay.ini" };
+                case "meritline": return new[] { "progress.txt" };
+                case "savagewind": return new[] { "achievements.txt" };
+                case "supernova1": return new[] { "achievements-smg1.txt" };
+                case "supernova2": return new[] { "achievements-smg2.txt" };
+                case "nebula": return new[] { "achievements.ini" };
+                case "recomplauncher": return new[] { "store.json" };
+                case "evac": return new[] { "unlocks.bin", "*.toml" };
+                case "cogbox": return new[] { "*.toml" };
+                case "xlln": return new[] { "achievements.dat", "achievements.bin" };
                 default: return new string[0];
             }
         }

@@ -1,6 +1,7 @@
 using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using System;
 using System.Collections.Generic;
+using PlayniteAchievements.Providers.Local;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
@@ -2028,6 +2029,12 @@ namespace PlayniteAchievements
                 {
                 }
 
+                // Santodan: overrides of games removed before they were archived on removal.
+                LocalSavesProvider.ArchiveOrphanedOverrides(
+                    new HashSet<Guid>(PlayniteApi.Database.Games.Select(game => game.Id)));
+                // Keep the fork release check off the startup UI thread (including proxy discovery).
+                _ = Task.Run(() => _forkReleaseMonitor?.CheckForForkReleaseAsync() ?? Task.CompletedTask);
+
                 // Launch and preload the sound host off the UI thread so the first unlock plays with
                 // no device-open or decode cost; a settings save re-applies the same step.
                 System.Threading.Tasks.Task.Run(() => OnSettingsSavedForUnlockSounds(this, EventArgs.Empty));
@@ -3484,9 +3491,22 @@ namespace PlayniteAchievements
                         _deferredNewGameRefreshIds.Remove(game.Id);
                     }
 
+                    // Read before the cleanup below deletes it, so a re-added game gets it back.
+                    LocalSavesProvider.ArchiveRemovedGame(game, () => _cacheManager.LoadGameData(game.Id.ToString()));
                     _ = TriggerRemovedGameCleanupAsync(game);
                 }
             }
+
+            // After the removals, so a game swapped for its replacement in one change is found.
+            foreach (var game in addedItems ?? new List<Game>())
+            {
+                LocalSavesProvider.RestoreRemovedGame(game);
+            }
+        }
+
+        internal void LogRemovedGameFailure(Exception ex, string name)
+        {
+            _logger.Error(ex, $"Failed to keep or restore the Local data of '{name}'.");
         }
 
         public override void OnLibraryUpdated(OnLibraryUpdatedEventArgs args)

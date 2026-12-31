@@ -113,6 +113,84 @@ The entries below are fork-side changes, grouped by date. When a date includes a
 
 ## Next release - TBD
 
+## 2026-12-30 - v4.3.4.3
+
+- Fixed `Exophase` Cloudflare challenge issue
+- Fixed Xbox 360 definition downloads failing silently on a slow dbox.tools (#93)
+- Fixed Local overrides and unlocks being lost when a game is removed and added again (#93)
+- Fixed Exophase pages being requested repeatedly while Cloudflare blocks them (#93)
+- Fixed GameJolt hidden trophies keeping their placeholder icon after unlocking (#93)
+- Fixed a disabled RecompLauncher source still being detected and read (#93)
+- Fixed manual Exophase refreshes not loading the page during the Cloudflare pause (#93)
+- Added `Local` native sources for Zelda: Breath of the Wild (Savage Wind), Super Mario Galaxy (SuperNova1 and Nebula) and Super Mario Galaxy 2 (SuperNova2) (#93)
+- Added `Local` support for God of War Collection PC, Killzone 2 (K2XPC) and The Order: 1886 PC ports (#93)
+- Added `Local` support for more Grand Theft Auto VI PC runtimes and achievement mods (#93)
+- Added `Local` support for SteamFix (FreeTP.Org) saves (#93)
+- Fixed older PS3 trophy packages failing to load in `Local` native sources (#93)
+
+## 2026-12-14 - v4.3.4.2
+
+- Fixed the multiple Local save folders notification opening the `Editor` tab in `Manage Achievements` instead of the `Local Saves & Schema`
+- Added a deep search for native sources: when the standard paths find no unlock or definition file, the install folder is searched recursively (e.g. Forza Horizon PinyonShift's `source\0.1.1\.local\preview\user\achievements\<TITLEID>.toml`), the found path is remembered and searched again if it moves, and **Inspect files** can detect an Xbox 360 or PS3 recomp this way [#93](https://github.com/Santodan/PlayniteAchievements/issues/93)
+- Fixed Local games storing 0 unlocked achievements in their progress row, even when their achievements show as unlocked
+- Fixed OnlineFix achievements in Stats.ini not unlocking without the Steam client, and not being notified while playing [#97](https://github.com/Santodan/PlayniteAchievements/issues/97)
+- Added the save files to the `Local save folder override` picker, so a single file can be chosen when a folder holds several, and made the file browser show every recognized save file
+- Fixed the `Local save folder override` picker and its refresh button staying empty for games without a Steam App ID, even when a save folder was found
+- Added native sources from Achievement Watcher Next 3.13: the Prototype ProtoAchievements mod, the Grand Theft Auto VI Meritline mod, the EVAC collection launcher (its PS4 and Xbox 360 games), the Gears of War COGBox collection, and RecompLauncher's own achievements for the ports it installs
+- Added XEXRecomp's `hdd\achievements.bin` (Saints Row), GOW3rehooked, Lantern Engine (Bloodborne) and the xlive-steamworks bridge to the Xbox 360, PS4 and Games for Windows - LIVE native sources
+- Fixed Forza Horizon ReImagined, the Uncharted ports that dump each game on its own, and PS3 recomp ports that keep their trophy set beside the unlocks or copy it to `dev_hdd0` not finding their achievements
+- Fixed a RUNE save that keeps an achievement under two spellings showing it as locked
+
+## 2026-12-04 - v4.3.4.1
+
+- v4.3.4 merge
+- Fixed PS3 Recomp unlock files not being found outside gamedata/trophies and tick unlock dates being ignored [#93](https://github.com/Santodan/PlayniteAchievements/issues/93)
+- Added Project Dream (Sonic Dream Team) as a Local native source, reading `PCSaveData/achievements.txt` [#93](https://github.com/Santodan/PlayniteAchievements/issues/93)
+- Bundled the full Project Dream achievement list (46) with Exophase icons and rarity, so no `achievements-schema.json` is needed [#93](https://github.com/Santodan/PlayniteAchievements/issues/93)
+- Native console sources (PS3/PS4/PS5 and Xbox 360 recomps and ports) now take icons and rarity from their Exophase console page by default, instead of every achievement showing as Common [#93](https://github.com/Santodan/PlayniteAchievements/issues/93)
+- Added **Local Saves > Refresh from local files (offline)**, which refreshes a Local game from its save and cached definitions without any network request [#93](https://github.com/Santodan/PlayniteAchievements/issues/93)
+
+## Old Changelogs
+<details>
+
+## 2026-11-26 - v4.3.3.1
+
+- v4.3.3 merge
+- Fixed Local achievement names and descriptions falling back to English from the Steam appcache schema [#96](https://github.com/Santodan/PlayniteAchievements/issues/96)
+
+## 2026-11-24 - v4.3.2.1
+
+- v4.3.2 merge
+- Added native emulator, recompilation and PC port achievement support [#93](https://github.com/Santodan/PlayniteAchievements/issues/93)
+- Fixed the `Capture delay (ms)` in `Memories` not being applied to the screenshots
+- Fixed the `Refresh when game closes` hint pointing to the wrong settings tab
+- Removed old unused notification monitors and screenshot code
+- Updated the `Achievement Notifications` and `Local Provider Troubleshooting` guides
+- Added `Local` support for more emulator save formats (RLD!, ALI213, 3DM, Hoodlum, RAZOR1911, SmartSteamEmu, SKIDROW, CreamAPI), GreenLuma, and GOG, Ubisoft, SocialClub and FINAL FANTASY VII (2013) saves
+- Added `Local` progress from `Stats.ini` counters and portable saves named by the game's emulator config files
+- Fixed the `SmartSteamEmu`, `SKIDROW` and `CreamAPI` folders being scanned but never read, and the shared `EMPRESS` folder path
+- Fixed `LumaPlay` achievements not combining registry unlocks with the full achievement list [#95](https://github.com/Santodan/PlayniteAchievements/issues/95)
+
+## 2026-11-17 - v4.2.1.2
+
+- Fixed Capstone not been generated automatically when the setting was enabled
+- Fixed the `Local` provider taking a different ID from the game's description
+- Fixed the compatibility with the new `PS5-Experience` v0.9.9
+- Fix delayed PS5-Experience achievement progress updates
+- Fixed the compatibility with the `Solaris` theme
+- Fixed empty theme achievement data caused by missing SQL join
+- Fixed missing update notification for new extension's version
+- Added a `Offline Cache` in the `Local` platform to use the achievements cache when offline
+
+## 2026-11-07 - v4.2.1.1
+
+- v4.2.1 merge
+- Fixed the `Memories` wildcards fetching the incorrect values
+- Fixed missing local achievement icons and hidden flags on new Steam Community pages
+- Added `Debug` mode in `Santodan-Fork` --> `General`
+- Added a `Performance Tab` as a better performance polling mechanism with settings
+- Fixed account-free SteamHunters fetching for Local achievements
+
 ## 2026-10-25 - v4.1.1.1
 
 - v4.1.1 merge

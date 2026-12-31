@@ -345,6 +345,14 @@ namespace PlayniteAchievements.Providers.Local
 
         public async Task<GameAchievementData> GetAchievementsAsync(Game game, RefreshRequest request)
         {
+            RestoreRemovedGame(game);
+            var data = await ReadGameAchievementsAsync(game, request).ConfigureAwait(false);
+            ApplyRemovedGameUnlocks(game, data);
+            return data;
+        }
+
+        private async Task<GameAchievementData> ReadGameAchievementsAsync(Game game, RefreshRequest request)
+        {
             using var pollingStage = PlayniteAchievements.Services.Logging.PollingDebugLog.Stage("local.fetch-and-correlate");
             var readClock = System.Diagnostics.Stopwatch.StartNew();
             long tResolved = -1, tSchema = -1, tSteamCaches = -1, tLoaded = -1;
@@ -682,14 +690,21 @@ namespace PlayniteAchievements.Providers.Local
                 Dictionary<string, LocalEntry> raw = null;
                 var rawSource = "local save data";
 
-                if (hasAchievementsFile)
+                // OnlineFix writes unlocks only as [Stats] counters and may leave Achievements.ini
+                // empty or absent (#97); CODEX/RUNE keep [UserStats] beside achievements.ini.
+                var awnStatsFiles = hasResolvedLocalFolder
+                    ? FindAwnStatsFiles(iniPaths, localFolderPath)
+                    : new List<string>();
+                if (hasAchievementsFile || awnStatsFiles.Count > 0)
                 {
                     // Keep JSON metadata/icons when present, but let INI override progress fields.
                     // This preserves custom local icon paths (for example img/*.png) even when
                     // achievements.ini exists.
-                    raw = await LoadLocalEntriesAsync(jsonPath, iniPaths).ConfigureAwait(false);
+                    raw = hasAchievementsFile
+                        ? await LoadLocalEntriesAsync(jsonPath, iniPaths).ConfigureAwait(false)
+                        : new Dictionary<string, LocalEntry>(StringComparer.OrdinalIgnoreCase);
                     tLoaded = readClock.ElapsedMilliseconds;
-                    raw = ApplyAwnStatProgress(raw, iniPaths, steamSchemaAppIdInt, game);
+                    raw = await ApplyAwnStatProgressAsync(raw, awnStatsFiles, steamSchemaAppIdInt, game, steamSchema).ConfigureAwait(false);
                 }
 
                 if ((raw == null || raw.Count == 0) && hasLumaRegistryEntries)
@@ -5143,14 +5158,15 @@ namespace PlayniteAchievements.Providers.Local
             isOverridden = false;
             isAmbiguous = false;
 
-            if (!TryResolveAppId(game, out var appId, out _))
-            {
-                return false;
-            }
+            // Without an App ID the refresh still finds install and name-keyed save folders
+            // (GSE Saves, ...), so the picker must resolve the same way instead of giving up.
+            var appIdText = TryResolveAppId(game, out var appId, out _)
+                ? appId.ToString(CultureInfo.InvariantCulture)
+                : null;
 
             var resolved = TryResolveLocalFolder(
                 game,
-                appId.ToString(CultureInfo.InvariantCulture),
+                appIdText,
                 out selectedFolderPath,
                 out candidateFolders,
                 out isOverridden,
@@ -5204,9 +5220,21 @@ namespace PlayniteAchievements.Providers.Local
 
         internal string GetLocalAchievementSourceDisplayPath(Game game, string folderOrFilePath)
         {
-            if (string.IsNullOrWhiteSpace(folderOrFilePath) || File.Exists(folderOrFilePath))
+            if (string.IsNullOrWhiteSpace(folderOrFilePath))
             {
-                return GetExistingPathDisplayCasing(folderOrFilePath) ?? string.Empty;
+                return string.Empty;
+            }
+
+            if (File.Exists(folderOrFilePath))
+            {
+                // An achievements.ini also reads the Stats.ini counters beside it (#97).
+                var filePaths = new List<string> { folderOrFilePath };
+                foreach (var statsPath in FindAwnStatsFiles(filePaths, null))
+                {
+                    AddExistingPath(filePaths, statsPath);
+                }
+
+                return string.Join(" | ", filePaths.Select(GetExistingPathDisplayCasing));
             }
 
             var sourcePaths = new List<string>();
@@ -5214,6 +5242,11 @@ namespace PlayniteAchievements.Providers.Local
             foreach (var iniFileName in LocalAchievementIniFileNames)
             {
                 AddExistingPath(sourcePaths, ResolveAchievementFilePath(folderOrFilePath, iniFileName));
+            }
+
+            foreach (var statsPath in FindAwnStatsFiles(sourcePaths, folderOrFilePath))
+            {
+                AddExistingPath(sourcePaths, statsPath);
             }
 
             if (TryResolveAppId(game, out var appId, out _) && appId > 0)
@@ -5238,7 +5271,7 @@ namespace PlayniteAchievements.Providers.Local
             }
 
             return sourcePaths.Count > 0
-                ? string.Join(" | ", sourcePaths.Select(GetExistingPathDisplayCasing))
+                ? string.Join(" | ", sourcePaths.Distinct(StringComparer.OrdinalIgnoreCase).Select(GetExistingPathDisplayCasing))
                 : GetExistingPathDisplayCasing(folderOrFilePath);
         }
 
@@ -8518,13 +8551,18 @@ namespace PlayniteAchievements.Providers.Local
             }
 
             entries.TryGetValue(achievementName, out var entry);
+            // A RUNE save keeps the locked entry under the Steam name beside the unlocked one in the
+            // game's spelling (AWN #226): a twin spelled differently never relocks an unlocked entry.
+            var lockedTwin = entry.earned && entries.Keys.Any(key =>
+                string.Equals(key, achievementName, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(key, achievementName, StringComparison.Ordinal));
 
             switch (fieldName)
             {
                 case "earned":
                 case "unlocked":
                 case "achieved":
-                    if (TryParseUnlockedValue(value, out var unlocked))
+                    if (TryParseUnlockedValue(value, out var unlocked) && !(lockedTwin && !unlocked))
                     {
                         entry.earned = unlocked;
                     }
@@ -8534,7 +8572,7 @@ namespace PlayniteAchievements.Providers.Local
                 case "unlocktime":
                 case "timestamp":
                 case "time":
-                    if (TryParseUnlockTimestamp(value, out var timestamp))
+                    if (TryParseUnlockTimestamp(value, out var timestamp) && !(lockedTwin && timestamp <= 0))
                     {
                         entry.earned_time = timestamp;
                         if (timestamp > 0)
@@ -9125,7 +9163,7 @@ namespace PlayniteAchievements.Providers.Local
                     NotificationType.Info,
                     () => PlayniteAchievementsPlugin.Instance?.OpenManageAchievementsView(
                         game.Id,
-                        ViewModels.ManageAchievements.ManageAchievementsTab.Editor)));
+                        ViewModels.ManageAchievements.ManageAchievementsTab.LocalOverrides)));
             }
             catch (Exception ex)
             {

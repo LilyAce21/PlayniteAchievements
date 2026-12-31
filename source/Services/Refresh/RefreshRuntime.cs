@@ -1,4 +1,4 @@
-using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
+﻿using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using PlayniteAchievements.Models;
 using PlayniteAchievements.Providers;
 using Playnite.SDK;
@@ -1022,7 +1022,8 @@ namespace PlayniteAchievements.Services.Refresh
             IReadOnlyList<IDataProvider> providerScope = null,
             bool? runProvidersInParallelOverride = null,
             TargetSelectionCache targetSelectionCache = null,
-            bool preferCachedDefinitions = false)
+            bool preferCachedDefinitions = false,
+            bool allowInteractiveRefresh = false)
         {
             var providers = providerScope == null
                 ? MaterializeProviderScope(await GetAuthenticatedProvidersAsync(cancel).ConfigureAwait(false))
@@ -1050,7 +1051,8 @@ namespace PlayniteAchievements.Services.Refresh
                 forceIconRefresh,
                 runProvidersInParallelOverride,
                 initializeProgress: true,
-                preferCachedDefinitions: preferCachedDefinitions).ConfigureAwait(false);
+                preferCachedDefinitions: preferCachedDefinitions,
+                allowInteractiveRefresh: allowInteractiveRefresh).ConfigureAwait(false);
         }
 
         private async Task<RebuildPayload> ExecuteCurrentProviderPlansAsync(
@@ -1063,7 +1065,8 @@ namespace PlayniteAchievements.Services.Refresh
             bool forceIconRefresh = false,
             bool? runProvidersInParallelOverride = null,
             bool initializeProgress = true,
-            bool preferCachedDefinitions = false)
+            bool preferCachedDefinitions = false,
+            bool allowInteractiveRefresh = false)
         {
             var plans = providerPlans?
                 .Where(plan => plan?.Provider != null && plan.Games?.Count > 0)
@@ -1101,7 +1104,7 @@ namespace PlayniteAchievements.Services.Refresh
                 providerResults = await ProviderRefreshExecutor.ExecuteProvidersAsync(
                     plans,
                     runProvidersInParallel,
-                    plan => ExecuteCurrentProviderPlanAsync(plan, progressScope, forceIconRefresh, metadataRun, cancel),
+                    plan => ExecuteCurrentProviderPlanAsync(plan, progressScope, forceIconRefresh, metadataRun, cancel, allowInteractiveRefresh),
                     cancel).ConfigureAwait(false);
             }
 
@@ -1120,7 +1123,8 @@ namespace PlayniteAchievements.Services.Refresh
             RefreshProgressScope progressScope,
             bool forceIconRefresh,
             Metadata.MetadataOverlayRun metadataRun,
-            CancellationToken cancel)
+            CancellationToken cancel,
+            bool allowInteractiveRefresh = false)
         {
             if (plan?.Provider == null || plan.Games == null || plan.Games.Count == 0)
             {
@@ -1142,6 +1146,12 @@ namespace PlayniteAchievements.Services.Refresh
                     cancel,
                     (provider, refreshedGame, refreshedData, scope, token) =>
                         OnGameRefreshed(provider, refreshedGame, refreshedData, scope, forceIconRefresh, metadataRun, token));
+                if (allowInteractiveRefresh && plan.Games.Count == 1 && plan.Provider is IInteractiveRefreshProvider interactiveProvider)
+                {
+                    return await interactiveProvider.RefreshInteractivelyAsync(plan.Games, onGameStarting, onGameCompleted, cancel)
+                        .ConfigureAwait(false);
+                }
+
                 return await plan.Provider.RefreshAsync(plan.Games, onGameStarting, onGameCompleted, cancel).ConfigureAwait(false);
             }
             finally
@@ -1364,6 +1374,7 @@ namespace PlayniteAchievements.Services.Refresh
             var friendOptions = resolved.FriendOptions;
             var forceIconRefresh = resolved.Options?.ForceIconRefresh == true;
             var preferCachedDefinitions = resolved.Options?.PreferCachedDefinitions == true;
+            var allowInteractiveRefresh = resolved.SurfaceUserNotices;
 
             if (currentOptions == null)
             {
@@ -1387,7 +1398,8 @@ namespace PlayniteAchievements.Services.Refresh
                     resolved.CurrentProviderScope,
                     resolved.RunProvidersInParallelOverride,
                     targetSelectionCache,
-                    preferCachedDefinitions).ConfigureAwait(false);
+                    preferCachedDefinitions,
+                    allowInteractiveRefresh).ConfigureAwait(false);
             }
 
             var currentProviders = MaterializeProviderScope(resolved.CurrentProviderScope);
@@ -1425,7 +1437,8 @@ namespace PlayniteAchievements.Services.Refresh
                     resolved.CurrentProviderScope,
                     resolved.RunProvidersInParallelOverride,
                     targetSelectionCache,
-                    preferCachedDefinitions).ConfigureAwait(false);
+                    preferCachedDefinitions,
+                    allowInteractiveRefresh).ConfigureAwait(false);
             }
 
             if (!hasCurrentWork)
@@ -1521,7 +1534,8 @@ namespace PlayniteAchievements.Services.Refresh
                                     progressScope,
                                     forceIconRefresh,
                                     metadataRun,
-                                    cancel).ConfigureAwait(false);
+                                    cancel,
+                                    allowInteractiveRefresh).ConfigureAwait(false);
                                 FriendRefreshCoordinator.Merge(providerPayload, currentPayload);
                                 FriendRefreshCoordinator.MarkAuthFailure(providerPayload, provider.ProviderKey, currentPayload?.AuthRequired == true);
                             }
@@ -1716,6 +1730,20 @@ namespace PlayniteAchievements.Services.Refresh
             {
                 forceRefreshExistingTargets = true;
                 _logger?.Info($"Provider source for '{game?.Name}' changed from '{previous.ProviderGameKey ?? "(none)"}' to '{data.ProviderGameKey}'; overwriting cached achievement icons.");
+            }
+
+            var dataPath = data.ProviderKey == "GameJolt" ? PlayniteAchievementsPlugin.Instance?.GetPluginUserDataPath() : null;
+            if (!string.IsNullOrWhiteSpace(dataPath))
+            {
+                try
+                {
+                    _achievementIconService.DiscardCachedIcons(
+                        data, new GameJoltRevealedIcons(dataPath).Update(data.PlayniteGameId.Value, data.Achievements));
+                }
+                catch (Exception ex)
+                {
+                    _logger?.Debug(ex, $"Failed to check for revealed icons of '{game?.Name}'.");
+                }
             }
 
             // The platform's own icons are saved first, so its layer holds files whatever a metadata
@@ -2195,10 +2223,20 @@ namespace PlayniteAchievements.Services.Refresh
             }
 
             resolved.ProviderScope ??= effectiveAuthenticatedProviders;
-            await StartManagedResolvedRequestAsync(
-                    resolved,
-                    effectiveAuthContext,
-                    targetSelectionCache,
+            Task Run() => StartManagedResolvedRequestAsync(
+                resolved,
+                effectiveAuthContext,
+                targetSelectionCache,
+                externalToken);
+            if (resolved.SurfaceUserNotices)
+            {
+                PlayniteAchievements.Providers.Exophase.ExophaseApiClient.BeginUserRefresh();
+            }
+
+            await Run().ConfigureAwait(false);
+            await OfferExophaseVerificationAsync(
+                    resolved.SurfaceUserNotices && resolved.SingleGameId.HasValue,
+                    Run,
                     externalToken)
                 .ConfigureAwait(false);
             var linkedChanged = await RunLinkedFilePassAsync(request, resolved, externalToken).ConfigureAwait(false);

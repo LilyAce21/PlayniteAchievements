@@ -39,6 +39,122 @@ namespace PlayniteAchievements.Tests.Providers
         [TestMethod] public void SmsUsesRecordedUnixDate() { var r = State("sms", "achievements.txt", "2 1792512020\n", "2"); Assert.IsTrue(r.Achievements[0].Unlocked); Assert.AreEqual(DateTimeKind.Utc, r.Achievements[0].Time.Value.Kind); }
         [TestMethod] public void SmsTornLineFails() => Assert.ThrowsException<InvalidDataException>(() => State("sms", "achievements.txt", "2 1792512020\n3 x", "2", "3"));
         [TestMethod] public void Ps3RecompUsesJsonRatherThanRpcs3Binary() { var r = State("ps3recomp", "NPWR00001.json", "{\"trophies\":[{\"id\":2,\"timestamp\":1792512020}]}", "1", "2"); Assert.IsFalse(r.Achievements[0].Unlocked); Assert.IsTrue(r.Achievements[1].Unlocked); }
+        [TestMethod] public void Ps3RecompReadsMicrosecondTickWithoutTimestamp()
+        {
+            var r = State("ps3recomp", "NPWR02376_00.json", "{\"trophies\":[{\"id\":11,\"tick\":63931414818518958}]}", "11");
+            Assert.IsTrue(r.Achievements[0].Unlocked);
+            Assert.AreEqual(new DateTime(63931414818518958L * 10, DateTimeKind.Utc), r.Achievements[0].Time);
+            Assert.AreEqual(2026, r.Achievements[0].Time.Value.Year);
+        }
+        [TestMethod] public void Ps3RecompFindsUserTrophiesAndDetectsTheRanPort()
+        {
+            var save = Write("Vajra/user/trophies/NPWR02376_00.json", "{\"trophies\":[]}");
+            Assert.AreEqual("ps3recomp", NativeSourceReader.Detect(Path.Combine(_root, "Vajra")));
+            CollectionAssert.AreEqual(new[] { save }, NativeSourceReader.Ps3Saves(Path.Combine(_root, "Vajra")).ToArray());
+        }
+        [TestMethod] public void Ps3RecompUsesTheLaunchContractsGamedataRoot()
+        {
+            Write("Port/installer/launch.txt", "# PS3Recomp\ncwd=bin\nenv=PS3_GAMEDATA_ROOT=data\n");
+            var save = Write("Port/bin/data/trophies/NPWR00001.json", "{\"trophies\":[]}");
+            Write("Port/gamedata/trophies/NPWR00002.json", "{\"trophies\":[]}");
+            var saves = NativeSourceReader.Ps3Saves(Path.Combine(_root, "Port")).ToList();
+            Assert.AreEqual(save, saves[0]);
+            Assert.AreEqual("ps3recomp", NativeSourceReader.Detect(Path.Combine(_root, "Port")));
+        }
+        [TestMethod] public void Ps3RecompSearchesNestedTrophiesFolders()
+        {
+            var save = Write("Deep/runtime/user/trophies/NPWR00003_00.json", "{\"trophies\":[]}");
+            Write("Deep/runtime/other/NPWR00004.json", "{}");
+            CollectionAssert.AreEqual(new[] { save }, NativeSourceReader.Ps3Saves(Path.Combine(_root, "Deep")).ToArray());
+        }
+        [TestMethod] public void ProjectDreamReadsUnlockedIdLinesWithAndWithoutGroupPrefix()
+        {
+            var r = State("projectdream", "achievements.txt", "arcadeFTUX.Day_Dreamer2\r\nDeflated_Ego\nHigh_Flyer", "Day_Dreamer2", "Deflated_Ego", "High_Flyer", "Locked_One");
+            Assert.IsTrue(r.Achievements[0].Unlocked); Assert.IsTrue(r.Achievements[1].Unlocked); Assert.IsTrue(r.Achievements[2].Unlocked);
+            Assert.IsFalse(r.Achievements[3].Unlocked); Assert.IsNull(r.Achievements[1].Time);
+        }
+        [TestMethod] public void ProjectDreamMatchesPrefixedDefinitionIds()
+        {
+            var r = State("projectdream", "achievements.txt", "Day_Dreamer2\n", "arcadeFTUX.Day_Dreamer2");
+            Assert.IsTrue(r.Achievements[0].Unlocked);
+        }
+        [TestMethod] public void ProjectDreamTornLineFails() => Assert.ThrowsException<InvalidDataException>(() => State("projectdream", "achievements.txt", "Deflated_Ego\nHigh Fl", "Deflated_Ego"));
+        [TestMethod] public void ProjectDreamUsesTheBundledListOfFortySix()
+        {
+            var game = Path.Combine(_root, "Dream");
+            Write("Dream/ProjectDream.exe", "");
+            Write("Dream/PCSaveData/achievements.txt", "arcadeFTUX.Day_Dreamer2\nDeflated_Ego\n");
+            Assert.AreEqual("projectdream", NativeSourceReader.Detect(game));
+            var r = NativeSourceReader.Read(game, new NativeSourceConfiguration { Source = "auto" }, null);
+            Assert.IsTrue(r.Success, r.Message);
+            Assert.AreEqual(46, r.Achievements.Count);
+            Assert.AreEqual(2, r.Achievements.Count(a => a.Unlocked));
+            Assert.AreEqual("Day Dreamer", r.Achievements.Single(a => a.Id == "Day_Dreamer2").Name);
+            Assert.AreEqual("Queued Up", r.Achievements.Single(a => a.Id == "Collect_All_Musical_Notes").Name);
+            Assert.IsTrue(r.Achievements.Single(a => a.Id == "Deflated_Ego").Unlocked);
+            Assert.IsTrue(r.Achievements.All(a => a.Icon != null && a.Icon.StartsWith("https://m.exophase.com/apple/awards/m/", StringComparison.Ordinal) && a.Icon.EndsWith(".png", StringComparison.Ordinal)));
+            Assert.AreEqual(46, r.Achievements.Select(a => a.Icon).Distinct().Count());
+            Assert.AreEqual("https://m.exophase.com/apple/awards/m/gj1758b1.png", r.Achievements.Single(a => a.Id == "Deflated_Ego").Icon);
+            Assert.AreEqual(35.98, r.Achievements.Single(a => a.Id == "Deflated_Ego").Percent);
+            Assert.IsTrue(r.Achievements.All(a => a.Percent.HasValue));
+        }
+        [TestMethod] public void NativeSourcesNameTheirExophaseConsole()
+        {
+            Assert.AreEqual("ps3", NativeSourceMetadata.ExophasePlatform("ps3recomp"));
+            foreach (var ps4 in new[] { "ps4recomp", "sanctuary", "issn", "issnfl", "deadnation" }) Assert.AreEqual("ps4", NativeSourceMetadata.ExophasePlatform(ps4), ps4);
+            Assert.AreEqual("ps5", NativeSourceMetadata.ExophasePlatform("kytyps5"));
+            Assert.AreEqual("xbox-360", NativeSourceMetadata.ExophasePlatform("x360recomp"));
+            Assert.AreEqual("xbox-360", NativeSourceMetadata.Hints("fh2azimuth").PlatformSlug);
+            foreach (var none in new[] { "projectdream", "xlln", "markerpatch", "sms", "ladxhd", null }) Assert.IsNull(NativeSourceMetadata.Hints(none), none);
+        }
+        [TestMethod] public void LocalTakesExophaseRarityAndIconsOnceRegistered()
+        {
+            Assert.IsTrue(NativeSourceMetadata.RegisterLocalAsExophasePlatform());
+            Assert.IsTrue(NativeSourceMetadata.RegisterLocalAsExophasePlatform());
+            var settings = new PlayniteAchievements.Models.Settings.PersistedSettings();
+            var local = settings.ResolveMetadataChoices("Local");
+            Assert.AreEqual(PlayniteAchievements.Models.Settings.MetadataChoices.Exophase, local.Rarity);
+            Assert.AreEqual(PlayniteAchievements.Models.Settings.MetadataChoices.Exophase, local.Icons);
+            // A game's own choice still wins over Local's default.
+            var game = settings.ResolveMetadataChoices("Local", new PlayniteAchievements.Models.Settings.MetadataChoices { Icons = "PlayStation" });
+            Assert.AreEqual("PlayStation", game.Icons);
+            Assert.AreEqual(string.Empty, settings.ResolveMetadataChoices("Steam").Icons);
+        }
+        [TestMethod] public void OfflineRefreshScopeFlowsIntoWorkStartedInsideIt()
+        {
+            System.Threading.Tasks.Task<bool> inside, outside;
+            Assert.IsFalse(LocalOfflineRefreshScope.IsActive);
+            using (LocalOfflineRefreshScope.Enter())
+            {
+                inside = System.Threading.Tasks.Task.Run(async () => { await System.Threading.Tasks.Task.Delay(50); return LocalOfflineRefreshScope.IsActive; });
+            }
+            Assert.IsFalse(LocalOfflineRefreshScope.IsActive);
+            outside = System.Threading.Tasks.Task.Run(() => LocalOfflineRefreshScope.IsActive);
+            Assert.IsTrue(inside.Result, "work started inside the scope stays offline after it closes");
+            Assert.IsFalse(outside.Result, "work started elsewhere is unaffected");
+        }
+        [TestMethod] public void DefinitionPercentAcceptsNumbersAndPercentText()
+        {
+            Assert.AreEqual(12.5, NativeSourceReader.JsonPercent(new JValue(12.5)));
+            Assert.AreEqual(40d, NativeSourceReader.JsonPercent(new JValue(40)));
+            Assert.AreEqual(12.5, NativeSourceReader.JsonPercent(new JValue("12.5%")));
+            Assert.AreEqual(12.5, NativeSourceReader.JsonPercent(new JValue("12,5")));
+            Assert.IsNull(NativeSourceReader.JsonPercent(new JValue("rare")));
+            Assert.IsNull(NativeSourceReader.JsonPercent(new JValue(150)));
+            Assert.IsNull(NativeSourceReader.JsonPercent(null));
+        }
+        [TestMethod] public void ProjectDreamInstallDefinitionsReplaceTheBundledList()
+        {
+            var game = Path.Combine(_root, "Dream");
+            Write("Dream/ProjectDream.exe", "");
+            Write("Dream/PCSaveData/achievements.txt", "Deflated_Ego\n");
+            Write("Dream/achievements-schema.json", "{\"achievements\":[{\"name\":\"Deflated_Ego\",\"displayName\":\"Deflated Ego\"},{\"name\":\"High_Flyer\",\"displayName\":\"High Flyer\"}]}");
+            var r = NativeSourceReader.Read(game, new NativeSourceConfiguration { Source = "auto" }, null);
+            Assert.IsTrue(r.Success, r.Message);
+            Assert.AreEqual(2, r.Achievements.Count);
+            Assert.IsTrue(r.Achievements.Single(a => a.Id == "Deflated_Ego").Unlocked);
+            Assert.IsFalse(r.Achievements.Single(a => a.Id == "High_Flyer").Unlocked);
+        }
         [TestMethod] public void KytyConvertsMicrosecondRtcTick()
         {
             var time = new DateTime(2026, 10, 20, 0, 0, 0, DateTimeKind.Utc);
