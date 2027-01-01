@@ -1806,6 +1806,8 @@ namespace PlayniteAchievements.Services
                     // A Steam achievement set completion. Not detected yet, so it stays off.
                     ["isSet"] = false
                 };
+                tbhbData["unlockedCount"] = context?.UnlockedCount ?? 0;
+                tbhbData["totalCount"] = context?.TotalCount ?? 0;
                 if (aether)
                 {
                     var kinds = PlayniteAchievements.Services.Achievements.CategoryKindHelper.Parse(context?.CategoryKind);
@@ -2159,6 +2161,7 @@ namespace PlayniteAchievements.Services
                     }
 
                     closeTimer.Start();
+                    DispatcherTimer heldSlotTimer = null;
 
                     // The screen slot frees as soon as the notification has played and animated out,
                     // not when its (invisible) window is finally closed, so a queued capstone or
@@ -2175,6 +2178,24 @@ namespace PlayniteAchievements.Services
                             try { onSlotReleased(); } catch { }
                         };
                         slotTimer.Start();
+                        heldSlotTimer = slotTimer;
+                    }
+
+                    if (settings.OfficialSanPs5Expand &&
+                        string.Equals(theme.Preset, "tbhb-ps5", StringComparison.OrdinalIgnoreCase))
+                    {
+                        WatchSanExpand(window, webView, position.ToString(), () =>
+                        {
+                            // 15 more seconds to read it; queued cards wait, and restacking leaves it alone.
+                            heldSlotTimer?.Stop();
+                            closeTimer.Stop();
+                            closeTimer.Interval += TimeSpan.FromSeconds(15);
+                            closeTimer.Start();
+                            if (overlayState != null)
+                            {
+                                overlayState.IsClosing = true;
+                            }
+                        });
                     }
 
                     PlayOfficialSanSound(soundFile, soundVolume);

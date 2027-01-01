@@ -537,6 +537,7 @@ namespace PlayniteAchievements.Providers.Local
         private bool _officialSanAetherUpdateTag;
         private string _officialSanAetherProgress = "Theme";
         private string _officialSanAetherPercentStyle = "PA";
+        private bool _officialSanPs5Expand = true;
         private bool _officialSanExperimentalWebFeatures;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
@@ -688,6 +689,9 @@ namespace PlayniteAchievements.Providers.Local
 
         /// <summary>Aether rarity percentage: "PA" (the fork's tag under the icon) or "Theme" (the theme's own badge).</summary>
         public string OfficialSanAetherPercentStyle { get => _officialSanAetherPercentStyle; set => SetValue(ref _officialSanAetherPercentStyle, value == "Theme" ? "Theme" : "PA"); }
+
+        /// <summary>PS5 theme: Shift+Tab or Guide+B opens the expanded card.</summary>
+        public bool OfficialSanPs5Expand { get => _officialSanPs5Expand; set => SetValue(ref _officialSanPs5Expand, value); }
 
         /// <summary>Aether SAN theme: use PA's trophy for the floating trophy and the inline one (off keeps the theme's own trophy art).</summary>
         public bool OfficialSanAetherPaTrophy { get => _officialSanAetherPaTrophy; set => SetValue(ref _officialSanAetherPaTrophy, value); }

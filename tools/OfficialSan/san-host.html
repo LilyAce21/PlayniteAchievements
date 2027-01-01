@@ -677,6 +677,70 @@
         bg.appendChild(badge);
       }
 
+      /* The PS5 theme's expanded card, as SAN's expand.js builds it; the plugin watches the keys and
+         resizes the window, using the banner rectangle returned here. */
+      window.paPs5Expand = function (fromController) {
+        const banner = document.querySelector(".wrapper#achcont");
+        const outer = document.querySelector(".wrapper#outerwrapper");
+        if (!banner || !outer || document.getElementById("ps5card")) return null;
+        const r = banner.getBoundingClientRect();
+        const data = window.__paPs5Data || {};
+
+        const make = (parent, tag, id, text) => {
+          const el = document.createElement(tag);
+          if (id) el.id = id;
+          if (text !== undefined) el.textContent = text;
+          parent.appendChild(el);
+          return el;
+        };
+        const card = make(outer, "div", "ps5card");
+        const hero = make(card, "div", "ps5card_hero_row");
+        const icon = make(make(hero, "div", "ps5card_icon_wrapper"), "img", "ps5card_icon");
+        icon.src = document.getElementById("achicon")?.src || "";
+        const titleColumn = make(hero, "div", "ps5card_title_col");
+        const trophy = make(titleColumn, "div", "ps5card_trophy_icon");
+        const decoration = getComputedStyle(document.documentElement).getPropertyValue("--decoration").trim();
+        if (decoration && decoration !== "none") trophy.style.setProperty("background-image", decoration, "important");
+        else trophy.style.setProperty("display", "none", "important");
+        const title = make(titleColumn, "div", "ps5card_title", data.title || "");
+        const desc = make(card, "div", "ps5card_desc", data.desc || "");
+        [[title, "title"], [desc, "desc"]].forEach(([el, id]) => {
+          const source = document.getElementById(id);
+          if (!source) return;
+          const style = getComputedStyle(source);
+          ["font-size", "font-weight", "font-family", "line-height"].forEach((name) =>
+            el.style.setProperty(name, style.getPropertyValue(name), "important"));
+        });
+
+        const progress = make(card, "div", "ps5card_progress_section");
+        make(progress, "div", "ps5card_progress_label", "Total trophy progress");
+        const row = make(progress, "div", "ps5card_progress_row");
+        const game = make(row, "div", "ps5card_game_box");
+        if (data.gameIcon) {
+          game.style.setProperty("background-image", `url("${data.gameIcon}")`, "important");
+          ["size:contain", "position:center", "repeat:no-repeat"].forEach((pair) => {
+            const [name, value] = pair.split(":");
+            game.style.setProperty("background-" + name, value, "important");
+          });
+        }
+        make(row, "div", "ps5card_percent_text", data.total > 0 ? Math.round((data.unlocked / data.total) * 100) + "%" : "");
+
+        const button = make(card, "button", "ps5card_action_btn");
+        (fromController ? ["GUIDE", "B"] : ["SHIFT", "TAB"]).forEach((key, i) => {
+          if (i) make(button, "span", "", "+").className = "ps5card_key_sep";
+          make(button, "span", "", key).className = "ps5card_key ps5card_key--keyboard";
+        });
+
+        document.body.setAttribute("expanded", "");
+        // Hold back the card's own exit while it is being read.
+        document.getAnimations().forEach((a) => {
+          if (a.animationName !== "animend" || !a.effect) return;
+          const duration = a.effect.getTiming().duration;
+          if (duration > 0) a.effect.updateTiming({ duration: duration + 15000 });
+        });
+        return { x: r.left, y: r.top, w: r.width, h: r.height };
+      };
+
       function applyCustomFont(customisation) {
         if (!customisation.customfont) return;
         const style = document.createElement("style");
@@ -2164,6 +2228,13 @@
           applyCustomFont(customisation);
           applySanVariables(payload, customisation);
           try { paAetherBadges(payload, customisation); } catch (e) {}
+          window.__paPs5Data = {
+            title: payload?.displayName || "",
+            desc: payload?.description || "",
+            gameIcon: payload?.gameIconPath ? fileUrl(payload.gameIconPath) : "",
+            unlocked: Number(payload?.paAether?.unlockedCount) || 0,
+            total: Number(payload?.paAether?.totalCount) || 0,
+          };
           try { applyUpstreamElements(payload.upstream); } catch (e) {}
           try { paSetupPill(payload); } catch (e) {}
           try { paApplyStyle(payload); } catch (e) {}

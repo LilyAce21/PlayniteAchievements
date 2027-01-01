@@ -5357,6 +5357,9 @@
                                             <ComboBoxItem Content="Steam library logo (original)" Tag="{x:Static local:OfficialSanAetherLogo.SteamLogo}"/>
                                         </ComboBox>
                                     </DockPanel>
+                                    <CheckBox Content="PS5 theme: expand with Shift+Tab or Guide+B" Margin="0,0,0,6"
+                                              ToolTip="Opens the card with the description and trophy progress; press again to close it. Steam's overlay also uses Shift+Tab."
+                                              IsChecked="{Binding OfficialSanPs5Expand, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                     <DockPanel Margin="0,0,0,6" LastChildFill="False">
                                         <TextBlock Text="Aether rarity percentage:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
                                         <ComboBox SelectedValue="{Binding OfficialSanAetherPercentStyle, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="220"
