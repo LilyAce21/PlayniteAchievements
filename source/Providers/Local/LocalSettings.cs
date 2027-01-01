@@ -542,6 +542,8 @@ namespace PlayniteAchievements.Providers.Local
         private string _officialSanProgressPosition = "BottomRight";
         private int _officialSanProgressSize = 100;
         private int _officialSanProgressSeconds = 6;
+        private bool _officialSanProgressHideNames;
+        private bool _officialSanProgressHiddenIconForAll;
         private bool _officialSanExperimentalWebFeatures;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
@@ -702,6 +704,12 @@ namespace PlayniteAchievements.Providers.Local
         public int OfficialSanProgressSize { get => _officialSanProgressSize; set => SetValue(ref _officialSanProgressSize, Math.Max(60, Math.Min(250, value))); }
 
         public int OfficialSanProgressSeconds { get => _officialSanProgressSeconds; set => SetValue(ref _officialSanProgressSeconds, Math.Max(2, Math.Min(20, value))); }
+
+        /// <summary>Progress cards name the game instead of the achievement.</summary>
+        public bool OfficialSanProgressHideNames { get => _officialSanProgressHideNames; set => SetValue(ref _officialSanProgressHideNames, value); }
+
+        /// <summary>Progress cards use the hidden cover for every achievement, not only hidden ones.</summary>
+        public bool OfficialSanProgressHiddenIconForAll { get => _officialSanProgressHiddenIconForAll; set => SetValue(ref _officialSanProgressHiddenIconForAll, value); }
 
         /// <summary>PS5 theme: Shift+Tab or Guide+B opens the expanded card.</summary>
         public bool OfficialSanPs5Expand { get => _officialSanPs5Expand; set => SetValue(ref _officialSanPs5Expand, value); }

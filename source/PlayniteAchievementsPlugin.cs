@@ -753,20 +753,19 @@ namespace PlayniteAchievements
 
                 var visibility = _settingsViewModel?.Settings?.Persisted;
                 var masked = args.IsHidden && visibility?.ShowHiddenTitle != true;
-                var hideIcon = args.IsHidden && visibility?.ShowHiddenIcon != true;
-                var lockedIcon = args.LockedIconPath;
-                var ownLockedArt = !string.IsNullOrWhiteSpace(lockedIcon) &&
-                    !string.Equals(lockedIcon, args.IconPath, StringComparison.OrdinalIgnoreCase);
+                var useCover = local.OfficialSanProgressHiddenIconForAll ||
+                    (args.IsHidden && visibility?.ShowHiddenIcon != true);
                 return _notifications?.ShowOfficialSanProgress(
                     local,
                     PlayniteApi?.Database?.Games?.Get(args.PlayniteGameId),
                     new SanProgressInfo
                     {
-                        Title = masked
+                        Title = local.OfficialSanProgressHideNames
+                            ? args.GameName
+                            : masked
                             ? ResourceProvider.GetString("LOCPlayAch_Achievements_HiddenTitle")
                             : args.DisplayName ?? args.ApiName,
-                        IconPath = hideIcon ? string.Empty : ownLockedArt ? lockedIcon : args.IconPath,
-                        Grayscale = !ownLockedArt,
+                        IconPath = _notifications?.SanProgressIcon(useCover, args.LockedIconPath, args.IconPath),
                         Previous = args.PreviousProgressNum ?? 0,
                         Current = args.ProgressNum ?? 0,
                         Total = args.ProgressDenom ?? 0

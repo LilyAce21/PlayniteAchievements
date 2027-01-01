@@ -17,7 +17,6 @@ namespace PlayniteAchievements.Services
     {
         public string Title { get; set; }
         public string IconPath { get; set; }
-        public bool Grayscale { get; set; }
         public int Previous { get; set; }
         public int Current { get; set; }
         public int Total { get; set; }
@@ -50,6 +49,28 @@ namespace PlayniteAchievements.Services
             return true;
         }
 
+        /// <summary>
+        /// The art a progress card may show: the achievement's own locked art, else the hidden cover.
+        /// The unlocked art is never shown, not even grayed, since it can give things away.
+        /// </summary>
+        public string SanProgressIcon(bool useCover, string lockedIcon, string unlockedIcon)
+        {
+            var ownLockedArt = !string.IsNullOrWhiteSpace(lockedIcon) &&
+                !lockedIcon.StartsWith("pack:", StringComparison.OrdinalIgnoreCase) &&
+                !lockedIcon.StartsWith("gray:", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(lockedIcon, unlockedIcon, StringComparison.OrdinalIgnoreCase);
+            if (!useCover && ownLockedArt)
+            {
+                return lockedIcon;
+            }
+
+            // The user's own hidden cover from Playnite Achievements, else the built-in one.
+            var custom = Models.Achievements.AchievementIconResolver.HiddenFallbackPathAccessor?.Invoke();
+            return !string.IsNullOrWhiteSpace(custom) && File.Exists(custom)
+                ? custom
+                : Path.Combine(GetPluginAssemblyDirectory(), "Resources", "Tools", "OfficialSan", "runtime", "img", "pa_hidden.png");
+        }
+
         private static void NextSanProgress()
         {
             if (_sanProgressShowing || _sanProgressQueue.Count == 0)
@@ -75,7 +96,6 @@ namespace PlayniteAchievements.Services
                 {
                     ["title"] = info.Title ?? string.Empty,
                     ["icon"] = info.IconPath ?? string.Empty,
-                    ["grayscale"] = info.Grayscale,
                     ["previous"] = info.Previous,
                     ["current"] = info.Current,
                     ["total"] = info.Total,

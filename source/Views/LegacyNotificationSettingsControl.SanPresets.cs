@@ -277,15 +277,18 @@ namespace PlayniteAchievements.Views
 
             var game = GetSelectedNotificationPreviewGame();
             var achievement = GetSelectedNotificationPreviewAchievement();
-            new NotificationPublisher(_plugin?.PlayniteApi, _settingsViewModel?.Settings, _logger).ShowOfficialSanProgress(
+            var publisher = new NotificationPublisher(_plugin?.PlayniteApi, _settingsViewModel?.Settings, _logger);
+            var useCover = local.OfficialSanProgressHiddenIconForAll ||
+                (achievement?.Hidden == true && _settingsViewModel?.Settings?.Persisted?.ShowHiddenIcon != true);
+            publisher.ShowOfficialSanProgress(
                 local,
                 game,
                 new SanProgressInfo
                 {
-                    Title = achievement?.DisplayName ?? "Test Achievement",
-                    IconPath = achievement?.UnlockedIconPath ??
-                        (string.IsNullOrWhiteSpace(game?.Icon) ? null : _plugin?.PlayniteApi?.Database?.GetFullFilePath(game.Icon)),
-                    Grayscale = true,
+                    Title = local.OfficialSanProgressHideNames
+                        ? game?.Name ?? "Current Game"
+                        : achievement?.DisplayName ?? "Test Achievement",
+                    IconPath = publisher.SanProgressIcon(useCover, achievement?.LockedIconPath, achievement?.UnlockedIconPath),
                     Previous = 25,
                     Current = 50,
                     Total = 100

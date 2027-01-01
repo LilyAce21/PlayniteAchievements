@@ -5261,6 +5261,11 @@
                                         <TextBlock Text="Seconds on screen:" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
                                         <TextBox Text="{Binding OfficialSanProgressSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="70"/>
                                     </DockPanel>
+                                    <CheckBox Content="Hide achievement names (show the game's name instead)" Margin="0,0,0,6"
+                                              IsChecked="{Binding OfficialSanProgressHideNames, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <CheckBox Content="Use the hidden icon for all achievements (off: only hidden ones)" Margin="0,0,0,8"
+                                              ToolTip="Off: an achievement shows its own locked icon when it has one, and the hidden icon when it does not or when it is a hidden achievement."
+                                              IsChecked="{Binding OfficialSanProgressHiddenIconForAll, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                     <Button Content="Test progress" Click="SanProgressTest_Click" HorizontalAlignment="Left" Padding="14,4"/>
                                     </StackPanel>
                                     </Border>
