@@ -30,6 +30,10 @@ body[bottomcenter] {
     border-radius: 0;
 }
 
+body[topcenter] .wrapper#outerwrapper {
+    top: -5px;
+}
+
 .wrapper#achcont {
     --translate: var(--notifywidth) 0;
     --br: var(--roundness) 0 0 var(--roundness);
@@ -120,15 +124,24 @@ body[bottomcenter] .wrapper#achcont {
     margin-inline: 0;
     place-self: center;
     grid-column-start: var(--achiconstart);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    border-radius: 50%;
-    overflow: hidden;
+    display: grid;
+    place-items: center;
+    overflow: visible;
+}
+
+body[topleft] .wrapper#achiconwrapper,
+body[bottomleft] .wrapper#achiconwrapper,
+body[topcenter] .wrapper#achiconwrapper,
+body[bottomcenter] .wrapper#achiconwrapper {
+    translate: calc(1px * var(--scale)) 0;
 }
 
 .wrapper#achiconwrapper img {
     scale: var(--iconzoom, 1);
+}
+
+body:not([plat]):not([set]) .wrapper#achiconwrapper img#achicon {
+    border-radius: 50%;
 }
 
 @keyframes fadein {
@@ -146,25 +159,35 @@ body[bottomcenter] .wrapper#achcont {
 }
 
 .wrapper#logo {
-    display: grid;
-    place-items: center;
-    grid-column-start: var(--logostart);
-    margin-inline: 0;
+    scale: 1;
     width: var(--notch-media-size);
     height: var(--notch-media-size);
+    margin-inline: 0;
     place-self: center;
-    isolation: isolate;
+    grid-column-start: var(--logostart);
+    display: flex;
+    justify-content: center;
+    align-items: center;
     border-radius: 50%;
     overflow: hidden;
+    isolation: isolate;
     background: transparent;
     border: none;
     box-sizing: border-box;
+    transform: scale(var(--iconscale));
+}
+
+body[topleft] .wrapper#logo,
+body[bottomleft] .wrapper#logo,
+body[topcenter] .wrapper#logo,
+body[bottomcenter] .wrapper#logo {
+    translate: calc(-1px * var(--scale)) 0;
 }
 
 .wrapper#logo::before {
     content: "";
-    width: var(--notch-logo-w, 72%);
-    height: var(--notch-logo-h, 72%);
+    width: var(--notch-logo-w, 85%);
+    height: var(--notch-logo-h, 85%);
     background: var(--gamelogo) center / contain no-repeat;
     transform: scale(var(--logoscale));
 }
@@ -227,7 +250,6 @@ body:not([alldetails]) #desc {
     place-self: center;
 }
 
-/* [USER_MOD:NOTCH_DESC_CLAMP2] */
 html body .wrapper#achcontent#achcontent > span#title#title {
     display: -webkit-box !important;
     -webkit-box-orient: vertical !important;
@@ -247,8 +269,20 @@ html body .wrapper#achcontent#achcontent > span#title#title .scroller {
     animation: none !important;
     translate: none !important;
 }
-/* [USER_MOD:NOTCH_DESC_TUNE] */
+
 html body .wrapper#achcontent#achcontent > span#desc#desc {
     opacity: 0.85 !important;
     font-weight: 300 !important;
+}
+
+body[ss] .wrapper#logo {
+    display: flex !important;
+    opacity: 1 !important;
+}
+
+body[plat]:not([set]) #achicon {
+    filter: drop-shadow(0 0 calc(2.5px * var(--scale)) rgba(0, 0, 0, 0.55)) !important;
+}
+body[set] #achicon {
+    filter: drop-shadow(0 0 calc(2.5px * var(--scale)) rgba(0, 0, 0, 0.55)) !important;
 }

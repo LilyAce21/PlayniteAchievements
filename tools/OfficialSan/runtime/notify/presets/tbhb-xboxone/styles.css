@@ -24,7 +24,6 @@
     src: url("../../../fonts/NotoSans-Regular.ttf");
 }
 
-
 .wrapper#achcont {
     --start: var(--notifyheight);
     --finish: shrink calc(var(--transition) * 2) calc(var(--displaytime) - (var(--transition) * 5)) cubic-bezier(0.75,0,1,1) forwards;
@@ -282,8 +281,6 @@ body[plat]:not([ss]) #laurel {
 body[fastanim] #laurel.show {
     animation: fadeout calc(var(--transition) * 2) calc(var(--displaytime) - (var(--transition) * 5)) forwards;
 }
-
-
 
 .wrapper#achcontent > span {
     font-family: "customfont", "Noto Sans", "Roboto";

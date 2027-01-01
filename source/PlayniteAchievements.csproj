@@ -306,6 +306,10 @@
       <Link>Resources\Tools\OfficialSan\runtime\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="..\tools\OfficialSan\themes\pool\*.*">
+      <Link>Resources\Tools\OfficialSan\themes\pool\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="..\tools\OfficialSan\themes\*.san">
       <Link>Resources\Tools\OfficialSan\themes\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

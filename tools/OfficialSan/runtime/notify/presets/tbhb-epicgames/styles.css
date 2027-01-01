@@ -322,7 +322,6 @@ body[alldetails] .wrapper#xpwrapper {
     font-weight: 500 !important;
 }
 
-/* [USER_MOD:DEFAULT_TITLE_DESC] */
 #title {
     font-weight: 600 !important;
 }
@@ -412,4 +411,3 @@ body:not([ss])[ssdisplay] .wrapper#bg {
 @keyframes ssbrout {
     to { border-radius: var(--addroundness); }
 }
-

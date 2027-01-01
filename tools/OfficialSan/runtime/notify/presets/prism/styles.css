@@ -253,6 +253,12 @@ body[prism-achicon-alpha] #achicon {
     box-shadow: none !important;
 }
 
+body[xqjan-achicon-alpha] #achicon,
+body[prism-achicon-alpha] #achicon,
+body[ripplemode="rarity"] #achicon {
+    border: none !important;
+    box-shadow: none !important;
+}
 
 .wrapper#achcontent {
     column-gap: 0;
@@ -302,7 +308,6 @@ body[ss] .wrapper#achcontent > #title {
     grid-row-start: 1;
 }
 
-/* [USER_MOD:DEFAULT_TITLE_DESC] */
 #title {
     filter: opacity(0.9);
 }
@@ -368,8 +373,25 @@ body[ss] .wrapper#achcontent > #title {
 
 body[ss] .wrapper#logo,
 body[ss] #bgelems,
-body[ss] #unlockmsg {
+body[ss] #unlockmsg:empty {
     display: none;
+}
+
+body[ss] .wrapper#achcontent > #unlockmsg:not(:empty) {
+    display: -webkit-box !important;
+    opacity: 1 !important;
+    grid-row-start: 1 !important;
+}
+
+body[ss] .wrapper#achcontent:has(#unlockmsg:not(:empty)) > #title {
+    grid-row-start: 2 !important;
+    font-family: "customfont", "Titillium Web Regular", "Roboto" !important;
+}
+
+body[ss] .wrapper#achcontent:has(#unlockmsg:empty) > #desc:not(:empty) {
+    display: -webkit-box !important;
+    opacity: 1 !important;
+    grid-row-start: 2 !important;
 }
 
 .wrapper#ssdisplay {
@@ -425,4 +447,21 @@ body:not([alldetails]) #title {
 
 body:not([alldetails]) .wrapper#achcontent > #desc {
     display: none;
+}
+body[ss] .wrapper#bg {
+    border-radius: var(--addroundness) !important;
+}
+
+body[ss][bgimg] .wrapper#bg::after,
+body[ss][gameart] .wrapper#bg::after {
+    animation: none !important;
+    width: 100% !important;
+    height: 100% !important;
+}
+
+body[plat]:not([set]) #achicon {
+    filter: drop-shadow(0 0 calc(2.5px * var(--scale)) rgba(0, 0, 0, 0.55)) !important;
+}
+body[set] #achicon {
+    filter: drop-shadow(0 0 calc(2.5px * var(--scale)) rgba(0, 0, 0, 0.55)) !important;
 }

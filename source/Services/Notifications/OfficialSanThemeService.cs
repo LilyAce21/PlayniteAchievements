@@ -143,6 +143,7 @@ namespace PlayniteAchievements.Services.Notifications
         /// </summary>
         public static OfficialSanTheme Load(string sanPath, string runtimeRoot, string cacheRoot)
         {
+            SanThemeLibrary.RefreshBuiltInCopy(sanPath);
             if (string.IsNullOrWhiteSpace(sanPath) || !File.Exists(sanPath))
             {
                 throw new FileNotFoundException("The .san theme file was not found.", sanPath);
@@ -254,7 +255,8 @@ namespace PlayniteAchievements.Services.Notifications
                 var w = double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
                 var h = double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
                 var o = match.Groups[3].Success ? double.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture) : 20;
-                return Tuple.Create(w > 0 ? w : 300, h > 0 ? h : 50, o > 0 ? o : 20);
+                // offset="0" is meant: the Notch preset sits flush against the screen edge.
+                return Tuple.Create(w > 0 ? w : 300, h > 0 ? h : 50, o >= 0 ? o : 20);
             }
 
             var fallback = FallbackDimensions.TryGetValue(preset, out var dims) ? dims : FallbackDimensions["default"];
@@ -319,12 +321,43 @@ namespace PlayniteAchievements.Services.Notifications
                 }
             }
 
+            RestorePooledAssets(cacheDir);
+
             if (!File.Exists(Path.Combine(cacheDir, "usertheme.json")))
             {
                 throw new InvalidDataException("The .san archive is missing usertheme.json.");
             }
 
             File.WriteAllText(marker, stamp);
+        }
+
+        /// <summary>
+        /// The packaged themes hold only their settings: pool.json lists where each asset lives under the
+        /// extension's OfficialSan folder, so files shared by several themes are shipped once.
+        /// </summary>
+        private static void RestorePooledAssets(string cacheDir)
+        {
+            var manifest = Path.Combine(cacheDir, "pool.json");
+            if (!File.Exists(manifest))
+            {
+                return;
+            }
+
+            var themes = SanThemeLibrary.BuiltInDirectory();
+            var officialSan = Path.GetFullPath(Path.Combine(themes, ".."));
+            var assets = Path.Combine(cacheDir, "assets");
+            Directory.CreateDirectory(assets);
+            foreach (var pair in JObject.Parse(File.ReadAllText(manifest)))
+            {
+                // Only ever copy from inside the extension, into this theme's assets folder.
+                var source = Path.GetFullPath(Path.Combine(themes, (string)pair.Value ?? string.Empty));
+                var name = Path.GetFileName(pair.Key);
+                if (name.Length > 0 && source.StartsWith(officialSan + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(source))
+                {
+                    File.Copy(source, Path.Combine(assets, name), true);
+                }
+            }
         }
 
         private static string NormalizePresetKey(string preset)

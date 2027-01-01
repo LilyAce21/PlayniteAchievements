@@ -5,7 +5,6 @@
     --split: max(calc(var(--transition) * 7.5), calc(var(--displaytime) * 0.33));
 }
 
-
 .wrapper#achcont {
     grid-column-start: 1;
     grid-row-start: 1;
@@ -90,7 +89,6 @@
     filter: none !important;
 }
 
-
 body[rare]:not([noiconanim]) .wrapper#achiconwrapper:has(#logo),
 body[plat]:not([noiconanim]) .wrapper#achiconwrapper:has(#logo) {
     filter: var(--iconshadow);
@@ -125,7 +123,6 @@ body[solid] .wrapper#achcont:has(.wrapper#achcontent > #desc) > #bg {
     padding: 0;
     opacity: 0;
 }
-
 
 .wrapper#achcont:has(.wrapper#achcontent > #unlockmsg) > .wrapper#achcontent {
     grid-template-columns: calc(var(--notifyheight) - (10px * var(--scale))) auto auto calc(var(--notifyheight) - (10px * var(--scale)));
@@ -283,15 +280,21 @@ body[scrollmode] .wrapper#achcont:has(> .wrapper#achcontent > #desc) #achcontent
 body[scrollmode] .wrapper#achcont:has(> .wrapper#achcontent > #desc) #achcontent:has(#decoration) {
     grid-template-columns: calc(10px * var(--scale)) calc(var(--fontsize) * 0.6rem) auto calc(var(--notifyheight) - (10px * var(--scale)));
 }
-/* TBHB_DEFAULT_HIDE_SLIDE1_TEXT */
+
 .wrapper#achcont:has(.wrapper#achcontent > #unlockmsg) > .wrapper#achcontent {
     display: none !important;
 }
 
-/* [USER_MOD:DEFAULT_TITLE_DESC] */
 #title {
     font-weight: 600 !important;
 }
 #desc {
     opacity: 0.90 !important;
+}
+
+body[plat]:not([set]) #achicon {
+    filter: drop-shadow(0 0 calc(2.5px * var(--scale)) rgba(0, 0, 0, 0.55)) !important;
+}
+body[set] #achicon {
+    filter: drop-shadow(0 0 calc(2.5px * var(--scale)) rgba(0, 0, 0, 0.55)) !important;
 }

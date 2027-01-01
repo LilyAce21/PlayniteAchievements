@@ -81,12 +81,47 @@ namespace PlayniteAchievements.Services.Notifications
             var target = System.IO.Path.Combine(UserDirectory(pluginUserDataPath), "Built-in");
             Directory.CreateDirectory(target);
             var copy = System.IO.Path.Combine(target, System.IO.Path.GetFileName(theme.Path));
-            if (!File.Exists(copy) || new FileInfo(copy).Length != new FileInfo(theme.Path).Length)
-            {
-                File.Copy(theme.Path, copy, true);
-            }
-
+            CopyIfChanged(theme.Path, copy);
             return copy;
+        }
+
+        /// <summary>
+        /// Brings a slot's copy of a packaged theme up to date with the installed one, so theme updates
+        /// reach slots without picking the theme again. Any other path is left alone.
+        /// </summary>
+        public static void RefreshBuiltInCopy(string path)
+        {
+            try
+            {
+                var folder = System.IO.Path.GetDirectoryName(path ?? string.Empty);
+                if (!string.Equals(System.IO.Path.GetFileName(folder), "Built-in", StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(folder)), "SanThemes", StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                var packaged = System.IO.Path.Combine(BuiltInDirectory(), System.IO.Path.GetFileName(path));
+                if (File.Exists(packaged))
+                {
+                    CopyIfChanged(packaged, path);
+                }
+            }
+            catch (IOException)
+            {
+                // The old copy stays usable; the next notification tries again.
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        private static void CopyIfChanged(string source, string target)
+        {
+            if (!File.Exists(target) || new FileInfo(target).Length != new FileInfo(source).Length ||
+                !File.ReadAllBytes(target).SequenceEqual(File.ReadAllBytes(source)))
+            {
+                File.Copy(source, target, true);
+            }
         }
 
         /// <summary>Copies a .san the user picked into the library and returns the copy.</summary>

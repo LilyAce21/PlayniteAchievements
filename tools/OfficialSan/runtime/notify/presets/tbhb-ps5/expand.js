@@ -128,7 +128,11 @@
         try { fs = require("fs"); } catch (_) { return ""; }
         var root = customFilesRoot();
         if (!fs || !root || !appid) return "";
-        var dir = root + "\\img\\achicon\\" + appid;
+        var dir = require("path").join(require("path").dirname(root), "tbhb_cache", "achicon", String(appid));
+        if (!fs.existsSync(dir)) {
+            var legacyDir = root + "\\img\\achicon\\" + appid;
+            if (fs.existsSync(legacyDir)) dir = legacyDir;
+        }
         var file = "";
         if (isPlat) {
             try {
@@ -246,7 +250,9 @@
         if (cardIcon) {
             cardIcon.onerror = function () { this.style.visibility = "hidden"; };
             cardIcon.onload = function () { this.style.visibility = ""; };
-            var src = achIconEl ? String(achIconEl.src || "") : "";
+            var isPlatCard = !document.body.hasAttribute("set") && (document.body.hasAttribute("plat") || info.type === "plat");
+            var src = isPlatCard ? psnIconUrl(info.appid, info.title, true) : "";
+            if (!src) src = achIconEl ? String(achIconEl.src || "") : "";
             if (!src) src = String(info.icon || "");
             if (src) {
                 cardIcon.src = src;
