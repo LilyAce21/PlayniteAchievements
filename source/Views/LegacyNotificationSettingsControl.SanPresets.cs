@@ -287,7 +287,9 @@ namespace PlayniteAchievements.Views
                 {
                     Title = local.OfficialSanProgressHideNames
                         ? game?.Name ?? "Current Game"
-                        : achievement?.DisplayName ?? "Test Achievement",
+                        : achievement?.Hidden == true && _settingsViewModel?.Settings?.Persisted?.ShowHiddenTitle != true
+                            ? Playnite.SDK.ResourceProvider.GetString("LOCPlayAch_Achievements_HiddenTitle")
+                            : achievement?.DisplayName ?? "Test Achievement",
                     IconPath = publisher.SanProgressIcon(useCover, achievement?.LockedIconPath, achievement?.UnlockedIconPath),
                     Previous = 25,
                     Current = 50,
