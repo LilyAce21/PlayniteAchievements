@@ -5223,6 +5223,48 @@
                                     <CheckBox Content="Apply the upstream notification element settings (shown lines, text sizes, font, rarity-coloured name, rarity glow) on top of the theme"
                                               IsChecked="{Binding OfficialSanApplyUpstreamElements, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
                                     <Border Style="{StaticResource SettingGroupCardStyle}" Margin="0,10,0,0">
+                                    <StackPanel>
+                                    <TextBlock Text="Progress notifications" Style="{StaticResource SubSectionHeaderStyle}" Margin="0,0,0,8"/>
+                                    <CheckBox Content="Use the SAN-style progress card (off: Playnite Achievements' own popup)" Margin="0,0,0,8"
+                                              IsChecked="{Binding OfficialSanProgressCard, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <StackPanel x:Name="SanProgressThresholds" Loaded="SanProgressThresholds_Loaded">
+                                        <CheckBox Content="Show progress notifications" Margin="0,0,0,6" IsChecked="{Binding EnableProgressToasts}"/>
+                                        <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                            <TextBlock Text="Notify every (%):" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                            <ComboBox IsEditable="True" Width="90" Text="{Binding ProgressToastIntervalPercent, UpdateSourceTrigger=PropertyChanged}"
+                                                      ToolTip="Per achievement: 25 notifies at 25, 50 and 75% of its own counter. 0 notifies on every change. The same setting as under Behavior.">
+                                                <ComboBoxItem Content="0"/>
+                                                <ComboBoxItem Content="5"/>
+                                                <ComboBoxItem Content="10"/>
+                                                <ComboBoxItem Content="20"/>
+                                                <ComboBoxItem Content="25"/>
+                                                <ComboBoxItem Content="50"/>
+                                            </ComboBox>
+                                        </DockPanel>
+                                    </StackPanel>
+                                    <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                        <TextBlock Text="Position:" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        <ComboBox SelectedValue="{Binding OfficialSanProgressPosition, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="150">
+                                            <ComboBoxItem Content="Top left" Tag="TopLeft"/>
+                                            <ComboBoxItem Content="Top center" Tag="TopCenter"/>
+                                            <ComboBoxItem Content="Top right" Tag="TopRight"/>
+                                            <ComboBoxItem Content="Bottom left" Tag="BottomLeft"/>
+                                            <ComboBoxItem Content="Bottom center" Tag="BottomCenter"/>
+                                            <ComboBoxItem Content="Bottom right" Tag="BottomRight"/>
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                        <TextBlock Text="Size (%):" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        <TextBox Text="{Binding OfficialSanProgressSize, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="70"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                                        <TextBlock Text="Seconds on screen:" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        <TextBox Text="{Binding OfficialSanProgressSeconds, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Width="70"/>
+                                    </DockPanel>
+                                    <Button Content="Test progress" Click="SanProgressTest_Click" HorizontalAlignment="Left" Padding="14,4"/>
+                                    </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource SettingGroupCardStyle}" Margin="0,10,0,0">
                                         <StackPanel>
                                             <TextBlock Text="HDR probe (experimental)" Style="{StaticResource SubSectionHeaderStyle}" Margin="0,0,0,8"/>
                                             <TextBlock Text="Shows a test card that reports what the notification window can do with HDR and draws patches that are only brighter than white when HDR output really works. Turn HDR on in Windows first. The report goes to the log and the clipboard."

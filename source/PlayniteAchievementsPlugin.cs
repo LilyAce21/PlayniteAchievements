@@ -737,9 +737,56 @@ namespace PlayniteAchievements
             return tap != null ? new Services.UI.SanCaptureHost(tap) : null;
         }
 
+        /// <summary>
+        /// A progress alert is about a still-locked achievement, so it never goes to the unlock card.
+        /// Returns true when the SAN progress card took it.
+        /// </summary>
+        private bool ShowSanProgress(AchievementUnlockedEventArgs args)
+        {
+            try
+            {
+                var local = ProviderRegistry.Settings<Providers.Local.LocalSettings>();
+                if (local?.OfficialSanProgressCard != true || !UsesCustomAchievementNotification(args))
+                {
+                    return false;
+                }
+
+                var visibility = _settingsViewModel?.Settings?.Persisted;
+                var masked = args.IsHidden && visibility?.ShowHiddenTitle != true;
+                var hideIcon = args.IsHidden && visibility?.ShowHiddenIcon != true;
+                var lockedIcon = args.LockedIconPath;
+                var ownLockedArt = !string.IsNullOrWhiteSpace(lockedIcon) &&
+                    !string.Equals(lockedIcon, args.IconPath, StringComparison.OrdinalIgnoreCase);
+                return _notifications?.ShowOfficialSanProgress(
+                    local,
+                    PlayniteApi?.Database?.Games?.Get(args.PlayniteGameId),
+                    new SanProgressInfo
+                    {
+                        Title = masked
+                            ? ResourceProvider.GetString("LOCPlayAch_Achievements_HiddenTitle")
+                            : args.DisplayName ?? args.ApiName,
+                        IconPath = hideIcon ? string.Empty : ownLockedArt ? lockedIcon : args.IconPath,
+                        Grayscale = !ownLockedArt,
+                        Previous = args.PreviousProgressNum ?? 0,
+                        Current = args.ProgressNum ?? 0,
+                        Total = args.ProgressDenom ?? 0
+                    }) == true;
+            }
+            catch (Exception ex)
+            {
+                ForkLog.Wrap(_logger)?.Warn(ex, "[AchievementNotification] SAN progress card failed.");
+                return false;
+            }
+        }
+
         private void HandlePolledAchievementUnlocked(AchievementUnlockedEventArgs args)
         {
-            if (UsesCustomAchievementNotification(args))
+            if (args?.IsProgressUpdate == true)
+            {
+                // Otherwise it falls through to the plugin's own progress popup below.
+                args.SuppressStandardToast = ShowSanProgress(args);
+            }
+            else if (UsesCustomAchievementNotification(args))
             {
                 try
                 {

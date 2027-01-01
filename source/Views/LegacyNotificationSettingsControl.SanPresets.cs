@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using PlayniteAchievements.Models.Settings;
+using PlayniteAchievements.Services;
 using PlayniteAchievements.Services.Notifications;
 
 namespace PlayniteAchievements.Views
@@ -262,6 +263,35 @@ namespace PlayniteAchievements.Views
         }
 
         /// <summary>Experimental: shows the HDR probe card (see NotificationPublisher.ShowHdrProbe).</summary>
+        // These two are the plugin's own progress settings, not part of the Local provider's.
+        private void SanProgressThresholds_Loaded(object sender, RoutedEventArgs e) =>
+            ((FrameworkElement)sender).DataContext = _settingsViewModel?.Settings?.Persisted;
+
+        private void SanProgressTest_Click(object sender, RoutedEventArgs e)
+        {
+            var local = _providerRegistry?.GetSettingsForEdit("Local") as Providers.Local.LocalSettings;
+            if (local == null)
+            {
+                return;
+            }
+
+            var game = GetSelectedNotificationPreviewGame();
+            var achievement = GetSelectedNotificationPreviewAchievement();
+            new NotificationPublisher(_plugin?.PlayniteApi, _settingsViewModel?.Settings, _logger).ShowOfficialSanProgress(
+                local,
+                game,
+                new SanProgressInfo
+                {
+                    Title = achievement?.DisplayName ?? "Test Achievement",
+                    IconPath = achievement?.UnlockedIconPath ??
+                        (string.IsNullOrWhiteSpace(game?.Icon) ? null : _plugin?.PlayniteApi?.Database?.GetFullFilePath(game.Icon)),
+                    Grayscale = true,
+                    Previous = 25,
+                    Current = 50,
+                    Total = 100
+                });
+        }
+
         private void SanHdrProbe_Click(object sender, RoutedEventArgs e)
         {
             var localSettings = SanLocalSettings;

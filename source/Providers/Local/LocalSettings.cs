@@ -538,6 +538,10 @@ namespace PlayniteAchievements.Providers.Local
         private string _officialSanAetherProgress = "Theme";
         private string _officialSanAetherPercentStyle = "PA";
         private bool _officialSanPs5Expand = true;
+        private bool _officialSanProgressCard = true;
+        private string _officialSanProgressPosition = "BottomRight";
+        private int _officialSanProgressSize = 100;
+        private int _officialSanProgressSeconds = 6;
         private bool _officialSanExperimentalWebFeatures;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
@@ -689,6 +693,15 @@ namespace PlayniteAchievements.Providers.Local
 
         /// <summary>Aether rarity percentage: "PA" (the fork's tag under the icon) or "Theme" (the theme's own badge).</summary>
         public string OfficialSanAetherPercentStyle { get => _officialSanAetherPercentStyle; set => SetValue(ref _officialSanAetherPercentStyle, value == "Theme" ? "Theme" : "PA"); }
+
+        /// <summary>Progress alerts use the SAN-style card; off leaves them to the plugin's own popup.</summary>
+        public bool OfficialSanProgressCard { get => _officialSanProgressCard; set => SetValue(ref _officialSanProgressCard, value); }
+
+        public string OfficialSanProgressPosition { get => _officialSanProgressPosition; set => SetValue(ref _officialSanProgressPosition, string.IsNullOrWhiteSpace(value) ? "BottomRight" : value); }
+
+        public int OfficialSanProgressSize { get => _officialSanProgressSize; set => SetValue(ref _officialSanProgressSize, Math.Max(60, Math.Min(250, value))); }
+
+        public int OfficialSanProgressSeconds { get => _officialSanProgressSeconds; set => SetValue(ref _officialSanProgressSeconds, Math.Max(2, Math.Min(20, value))); }
 
         /// <summary>PS5 theme: Shift+Tab or Guide+B opens the expanded card.</summary>
         public bool OfficialSanPs5Expand { get => _officialSanPs5Expand; set => SetValue(ref _officialSanPs5Expand, value); }
