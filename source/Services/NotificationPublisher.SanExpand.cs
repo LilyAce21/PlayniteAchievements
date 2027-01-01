@@ -8,7 +8,7 @@ using System.Windows.Threading;
 using Microsoft.Web.WebView2.Wpf;
 using Newtonsoft.Json.Linq;
 using PlayniteAchievements.Models.Settings;
-using PlayniteAchievements.Services.Logging;
+using ForkLog = PlayniteAchievements.Services.Logging.ForkLogger;
 using PlayniteAchievements.Services.UI.Controller;
 
 namespace PlayniteAchievements.Services
