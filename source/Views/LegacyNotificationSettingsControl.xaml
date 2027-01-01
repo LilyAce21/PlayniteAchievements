@@ -5378,6 +5378,32 @@
                                                 Value="{Binding OfficialSanAetherPillBorder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         <TextBlock Text="{Binding OfficialSanAetherPillBorder}" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
                                     </DockPanel>
+                                    <DockPanel Margin="0,6,0,4" LastChildFill="False">
+                                        <TextBlock Text="Aether DLC tag:" Width="168" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        <ComboBox SelectedValue="{Binding OfficialSanAetherDlcTag, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="220"
+                                                  ToolTip="Shown on achievements whose category in Playnite Achievements is of the DLC kind. Not shown on capstone or 100% cards.">
+                                            <ComboBoxItem Content="Theme's own style" Tag="Theme"/>
+                                            <ComboBoxItem Content="Notch" Tag="inset-notch"/>
+                                            <ComboBoxItem Content="Flared tab (shows the DLC name)" Tag="flared-tab"/>
+                                            <ComboBoxItem Content="Corner ribbon" Tag="corner-ribbon"/>
+                                            <ComboBoxItem Content="Icon ribbon" Tag="icon-ribbon"/>
+                                            <ComboBoxItem Content="Side bar" Tag="side-bar"/>
+                                            <ComboBoxItem Content="Off" Tag="Off"/>
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <CheckBox Content="Also tag achievements from Update categories" Margin="0,0,0,4"
+                                              IsChecked="{Binding OfficialSanAetherUpdateTag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <DockPanel Margin="0,6,0,4" LastChildFill="False">
+                                        <TextBlock Text="Aether progress badge:" Width="168" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        <ComboBox SelectedValue="{Binding OfficialSanAetherProgress, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="220"
+                                                  ToolTip="The unlocked/total count in the card's bottom-right corner.">
+                                            <ComboBoxItem Content="Theme's own setting" Tag="Theme"/>
+                                            <ComboBoxItem Content="Game total" Tag="total"/>
+                                            <ComboBoxItem Content="Game total, DLC count on the Flared tab" Tag="ondlc"/>
+                                            <ComboBoxItem Content="DLC count on DLC unlocks" Tag="replacetotal"/>
+                                            <ComboBoxItem Content="Off" Tag="Off"/>
+                                        </ComboBox>
+                                    </DockPanel>
                                     <CheckBox Content="Use PA's trophy for the floating trophy and the inline trophy"
                                               IsChecked="{Binding OfficialSanAetherPaTrophy, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"
                                               ToolTip="On: both come from the achievement's trophy data in PA (native PlayStation, Exophase or the estimated grades), and a capstone shows the Capstone Platinum trophy. Off: the trophy art inside the .san theme."/>

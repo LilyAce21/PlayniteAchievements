@@ -610,6 +610,67 @@
         }
       }
 
+      /* Aether's DLC tag and progress badge. SAN reads these from Steam's achievement sets and the store;
+         here they come from the category and counts Playnite Achievements holds for the unlock. */
+      function paAetherBadges(payload, customisation) {
+        const body = document.body;
+        const root = document.documentElement.style;
+        root.removeProperty("--dlc-label");
+        root.removeProperty("--dlc-tag");
+        document.getElementById("aether-progress-badge")?.remove();
+        const ae = payload?.paAether;
+        if (!ae || customisation.preset !== "aether") return;
+        // Like the original's plat and set cards, the capstone and 100% cards carry neither.
+        if (["plat", "set", "capstone"].some((a) => body.hasAttribute(a))) return;
+
+        const styles = { reticle: "icon-ribbon", corner: "corner-ribbon", concave: "inset-notch", rim: "side-bar", toptab: "flared-tab" };
+        let style = ae.dlcTag === "Theme" || !ae.dlcTag
+          ? (customisation.dlcbadge === false ? "" : customisation.aetherribbon || "inset-notch")
+          : ae.dlcTag === "Off" ? "" : ae.dlcTag;
+        style = styles[style] || style;
+        const update = ae.isUpdate === true && ae.isDlc !== true && ae.updateTag === true;
+        const tagged = !!style && (ae.isDlc === true || update);
+
+        const progressOn = ae.progress !== "Off" &&
+          !((ae.progress === "Theme" || !ae.progress) && customisation.progressbadge === false);
+        const mode = ae.progress === "Theme" || !ae.progress ? customisation.setprogress || "ondlc" : ae.progress;
+        const categoryCount = Number(ae.categoryTotal) > 0 ? `${ae.categoryUnlocked}/${ae.categoryTotal}` : "";
+
+        if (tagged) {
+          body.dataset.aetherRibbon = style;
+          body.setAttribute("dlc", "");
+          if (update) root.setProperty("--dlc-tag", '"UPDATE"');
+          // The flared tab names the category (without the game's own name in front of it).
+          let label = String(ae.categoryLabel || "");
+          const game = String(ae.gameName || "").trim();
+          if (game && label.toLowerCase().startsWith(game.toLowerCase())) {
+            label = label.slice(game.length).replace(/^[\s:\-\u2013\u2014\u00B7]+/, "");
+          }
+          label = label.trim() || (update ? "Update" : "DLC");
+          if (progressOn && mode === "ondlc" && categoryCount) label += ` \u00B7 ${categoryCount}`;
+          root.setProperty("--dlc-label", JSON.stringify(label));
+        }
+
+        const bg = document.querySelector(".wrapper#bg");
+        const total = Number(ae.total) > 0 ? `${ae.unlocked}/${ae.total}` : "";
+        const showCategory = mode === "replacetotal" && ae.isDlc === true && !!categoryCount;
+        const text = showCategory ? categoryCount : total;
+        if (!bg || !progressOn || !text) return;
+        const badge = document.createElement("div");
+        badge.id = "aether-progress-badge";
+        if (mode === "replacetotal") {
+          const symbol = document.createElement("span");
+          symbol.className = "aether-prog-sym";
+          symbol.dataset.kind = badge.dataset.kind = showCategory ? "set" : "base";
+          const count = document.createElement("span");
+          count.textContent = text;
+          badge.append(symbol, count);
+        } else {
+          badge.textContent = text;
+        }
+        bg.appendChild(badge);
+      }
+
       function applyCustomFont(customisation) {
         if (!customisation.customfont) return;
         const style = document.createElement("style");
@@ -2090,6 +2151,7 @@
           setTimeout(() => document.body.removeAttribute("paused"), 2500);
           applyCustomFont(customisation);
           applySanVariables(payload, customisation);
+          try { paAetherBadges(payload, customisation); } catch (e) {}
           try { applyUpstreamElements(payload.upstream); } catch (e) {}
           try { paSetupPill(payload); } catch (e) {}
           try { paApplyStyle(payload); } catch (e) {}

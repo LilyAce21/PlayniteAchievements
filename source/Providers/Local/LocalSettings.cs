@@ -533,6 +533,9 @@ namespace PlayniteAchievements.Providers.Local
         private int _officialSanAetherPillSize = 100;
         private int _officialSanAetherPillOpacity = 55;
         private int _officialSanAetherPillBorder = 12;
+        private string _officialSanAetherDlcTag = "Theme";
+        private bool _officialSanAetherUpdateTag;
+        private string _officialSanAetherProgress = "Theme";
         private bool _officialSanExperimentalWebFeatures;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
@@ -672,6 +675,15 @@ namespace PlayniteAchievements.Providers.Local
 
         /// <summary>Aether percent tag: how visible the bubble's edge is, 0 (none) to 100.</summary>
         public int OfficialSanAetherPillBorder { get => _officialSanAetherPillBorder; set => SetValue(ref _officialSanAetherPillBorder, Math.Max(0, Math.Min(100, value))); }
+
+        /// <summary>Aether DLC tag: "Theme" (the .san's style), "Off", or a ribbon style name.</summary>
+        public string OfficialSanAetherDlcTag { get => _officialSanAetherDlcTag; set => SetValue(ref _officialSanAetherDlcTag, string.IsNullOrWhiteSpace(value) ? "Theme" : value); }
+
+        /// <summary>Aether: also tag achievements from an Update category.</summary>
+        public bool OfficialSanAetherUpdateTag { get => _officialSanAetherUpdateTag; set => SetValue(ref _officialSanAetherUpdateTag, value); }
+
+        /// <summary>Aether progress badge: "Theme", "total", "ondlc", "replacetotal" or "Off".</summary>
+        public string OfficialSanAetherProgress { get => _officialSanAetherProgress; set => SetValue(ref _officialSanAetherProgress, string.IsNullOrWhiteSpace(value) ? "Theme" : value); }
 
         /// <summary>Aether SAN theme: use PA's trophy for the floating trophy and the inline one (off keeps the theme's own trophy art).</summary>
         public bool OfficialSanAetherPaTrophy { get => _officialSanAetherPaTrophy; set => SetValue(ref _officialSanAetherPaTrophy, value); }

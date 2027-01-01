@@ -2539,6 +2539,12 @@ namespace PlayniteAchievements.Services
         {
             var reportedUtc = achievement?.UnlockTimeUtc;
             var videoAnchor = InGameUnlockAnchorSelector.Select(anchorPolicy, reportedUtc, observedUtc, anchorBias);
+            var category = achievement?.Category?.Trim();
+            var inCategory = string.IsNullOrEmpty(category) || data?.Achievements == null
+                ? new List<AchievementDetail>()
+                : data.Achievements
+                    .Where(a => string.Equals(a?.Category?.Trim(), category, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
             return new AchievementUnlockedEventArgs
             {
                 PlayniteGameId = game?.Id ?? data?.PlayniteGameId ?? Guid.Empty,
@@ -2565,6 +2571,9 @@ namespace PlayniteAchievements.Services
                 VideoAnchorSource = videoAnchor.Source,
                 UnlockedCount = data?.UnlockedCount ?? 0,
                 TotalCount = data?.AchievementCount ?? 0,
+                CategoryKind = achievement?.CategoryKind,
+                CategoryUnlockedCount = inCategory.Count(a => a.Unlocked),
+                CategoryTotalCount = inCategory.Count,
                 AchievementNumber = achievementNumber,
                 IsCompletionAchievement = isCompletionAchievement,
                 ProgressNum = achievement?.ProgressNum,

@@ -3,15 +3,16 @@
     inherits: false;
     initial-value: 0deg;
 }
+
 @font-face {
-    font-family: "Inter";
+    font-family: "customfont", "Inter";
     src: url("../../../fonts/aether_Inter.ttf") format("truetype");
     font-weight: 100 900;
     font-style: normal;
 }
 
 @font-face {
-    font-family: "JetBrains Mono";
+    font-family: "customfont", "JetBrains Mono";
     src: url("../../../fonts/JetBrainsMono-Light.ttf") format("truetype");
     font-weight: 300;
     font-style: normal;
@@ -30,6 +31,12 @@
     --aether-enter-dur: clamp(0.56s, calc(var(--transition) * 2.8), 1.05s);
     --aether-exit-dur: clamp(0.54s, calc(var(--transition) * 2.6), 0.98s);
     --aether-exit-delay: calc(var(--displaytime) - var(--aether-exit-dur));
+    --dlc-safe-inset: calc(var(--aether-pad-x) + var(--aether-radius));
+}
+
+body:is([plat], [set]) {
+    --aether-swap: clamp(2s, calc(var(--displaytime) * 0.34), 2.5s);
+    --aether-morph: 0.8s;
 }
 
 /* platlook: the platinum colours on a normal card (the achievement icon stays), for a
@@ -52,6 +59,7 @@ body[set] {
 }
 
 .wrapper#outerwrapper {
+    height: round(var(--notifyheight), 1px);
     overflow: visible;
 }
 
@@ -66,6 +74,7 @@ body[set] {
     --aether-chassis-in: aether-chassis-in calc(var(--aether-enter-dur) * 0.78) cubic-bezier(0.16, 1, 0.3, 1) forwards;
     --aether-chassis-out: aether-chassis-out calc(var(--aether-exit-dur) * 0.86) var(--aether-exit-delay) cubic-bezier(0.32, 0, 0.2, 1) forwards;
     position: relative;
+    height: round(var(--notifyheight), 1px);
     grid-template-columns: auto 1fr auto;
     gap: 0;
     padding-inline: var(--aether-pad-x);
@@ -90,8 +99,7 @@ body[set] {
         aether-out var(--aether-exit-dur) var(--aether-exit-delay) cubic-bezier(0.32, 0, 0.2, 1) forwards;
 }
 
-body[topleft] .wrapper#achcont,
-body[bottomleft] .wrapper#achcont {
+body:is([topleft], [bottomleft]) .wrapper#achcont {
     --enter-x: calc(-28px * var(--scale));
     --enter-y: 0px;
     --origin-x: left;
@@ -198,16 +206,14 @@ body[gradient] .wrapper#bg {
     background-image: linear-gradient(var(--gradientangle), var(--primarycolor), var(--secondarycolor));
 }
 
-body[bgimg] .wrapper#bg::after,
-body[gameart] .wrapper#bg::after {
+body:is([bgimg], [gameart]) .wrapper#bg::after {
     grid-area: 1 / 1;
     width: 100%;
     height: 100%;
     transform: scale(1.06);
 }
 
-body[bgimg] .wrapper#bg::before,
-body[gameart] .wrapper#bg::before {
+body:is([bgimg], [gameart]) .wrapper#bg::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -328,12 +334,8 @@ body[gameart] .wrapper#bg::before {
 }
 
 @keyframes aether-orbit-spin {
-    from {
-        --aether-orbit: 0deg;
-    }
-    to {
-        --aether-orbit: 360deg;
-    }
+    from { --aether-orbit: 0deg; }
+    to { --aether-orbit: 360deg; }
 }
 
 .aether-scan {
@@ -371,9 +373,7 @@ body[gameart] .wrapper#bg::before {
         transform: translateX(95%);
         opacity: 0;
     }
-    30% {
-        opacity: 0.85;
-    }
+    30% { opacity: 0.85; }
     100% {
         transform: translateX(-95%);
         opacity: 0;
@@ -402,6 +402,7 @@ body[gameart] .wrapper#bg::before {
 }
 
 .aether-reticle > span {
+    --reticle-w: max(1.5px, calc(1.75px * var(--scale)));
     position: absolute;
     width: calc(7px * var(--scale));
     height: calc(7px * var(--scale));
@@ -411,10 +412,6 @@ body[gameart] .wrapper#bg::before {
     opacity: 0;
     scale: 1.25;
     filter: drop-shadow(0 0 calc(3px * var(--scale)) var(--aether-accent));
-    animation: aether-reticle-in calc(var(--transition) * 2.6) calc(var(--transition) * 0.6) cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-body:not([plat]):not([set]) .aether-reticle > span {
     animation:
         aether-reticle-in calc(var(--transition) * 2.6) calc(var(--transition) * 0.6) cubic-bezier(0.16, 1, 0.3, 1) forwards,
         aether-reticle-relock var(--aether-morph) var(--aether-swap) cubic-bezier(0.22, 1, 0.36, 1) forwards;
@@ -423,29 +420,29 @@ body:not([plat]):not([set]) .aether-reticle > span {
 .aether-reticle > span:nth-child(1) {
     top: 0;
     left: 0;
-    border-top-width: max(1.5px, calc(1.75px * var(--scale)));
-    border-left-width: max(1.5px, calc(1.75px * var(--scale)));
+    border-top-width: var(--reticle-w);
+    border-left-width: var(--reticle-w);
 }
 
 .aether-reticle > span:nth-child(2) {
     top: 0;
     right: 0;
-    border-top-width: max(1.5px, calc(1.75px * var(--scale)));
-    border-right-width: max(1.5px, calc(1.75px * var(--scale)));
+    border-top-width: var(--reticle-w);
+    border-right-width: var(--reticle-w);
 }
 
 .aether-reticle > span:nth-child(3) {
     bottom: 0;
     left: 0;
-    border-bottom-width: max(1.5px, calc(1.75px * var(--scale)));
-    border-left-width: max(1.5px, calc(1.75px * var(--scale)));
+    border-bottom-width: var(--reticle-w);
+    border-left-width: var(--reticle-w);
 }
 
 .aether-reticle > span:nth-child(4) {
     bottom: 0;
     right: 0;
-    border-bottom-width: max(1.5px, calc(1.75px * var(--scale)));
-    border-right-width: max(1.5px, calc(1.75px * var(--scale)));
+    border-bottom-width: var(--reticle-w);
+    border-right-width: var(--reticle-w);
 }
 
 @keyframes aether-reticle-in {
@@ -460,7 +457,7 @@ body:not([plat]):not([set]) .aether-reticle > span {
 }
 
 @keyframes aether-reticle-relock {
-    0% {
+    0%, 100% {
         scale: 1;
         border-color: var(--aether-accent);
         filter: drop-shadow(0 0 calc(3px * var(--scale)) var(--aether-accent));
@@ -469,11 +466,6 @@ body:not([plat]):not([set]) .aether-reticle > span {
         scale: 1.18;
         border-color: color-mix(in srgb, var(--aether-tip) 65%, white);
         filter: drop-shadow(0 0 calc(8px * var(--scale)) var(--aether-tip));
-    }
-    100% {
-        scale: 1;
-        border-color: var(--aether-accent);
-        filter: drop-shadow(0 0 calc(3px * var(--scale)) var(--aether-accent));
     }
 }
 
@@ -613,12 +605,8 @@ body:not([plat]):not([set]) .aether-reticle > span {
         opacity: 0;
         transform: translateX(-140%) skewX(-16deg);
     }
-    25% {
-        opacity: 0.95;
-    }
-    75% {
-        opacity: 0.85;
-    }
+    25% { opacity: 0.95; }
+    75% { opacity: 0.85; }
     100% {
         opacity: 0;
         transform: translateX(260%) skewX(-16deg);
@@ -636,18 +624,18 @@ body:not([plat]):not([set]) .aether-reticle > span {
     animation: aether-icon-phasein calc(var(--aether-morph) * 0.82) calc(var(--aether-swap) + (var(--aether-morph) * 0.28)) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-body[plat] #achicon,
-body[plat] .aether-icon-scan::before {
+body[plat]:not([platmeta]) #achicon,
+body[plat]:not([platmeta]) .aether-icon-scan::before {
     display: none;
 }
 
-body[plat] .aether-trophy {
+body[plat]:not([platmeta]) .aether-trophy {
     animation:
         aether-trophy-in calc(var(--transition) * 2.5) calc(var(--transition) * 0.45) cubic-bezier(0.16, 1, 0.3, 1) forwards,
         aether-trophy-float 1.4s calc(var(--transition) * 2.6) ease-in-out infinite alternate;
 }
 
-body[plat] .aether-trophy-aura {
+body[plat]:not([platmeta]) .aether-trophy-aura {
     animation: aether-aura-in calc(var(--transition) * 2.8) calc(var(--transition) * 0.4) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -670,7 +658,7 @@ body[plat] .aether-trophy-aura {
 }
 
 #badge {
-    font-family: "JetBrains Mono", "Inter", sans-serif;
+    font-family: "customfont", "JetBrains Mono", "Inter", sans-serif;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.02em;
@@ -679,6 +667,23 @@ body[plat] .aether-trophy-aura {
     box-shadow: 0 calc(2px * var(--scale)) calc(6px * var(--scale)) rgba(0, 0, 0, 0.5);
     opacity: 0;
     animation: aether-badge-in calc(var(--transition) * 1.6) calc(var(--aether-swap) + (var(--aether-morph) * 0.6)) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+#badge:not([badgeimg]) {
+    background: linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--aether-badge-tint, var(--raritycolor, var(--badgecolor))) 26%, transparent),
+        color-mix(in srgb, var(--aether-badge-tint, var(--raritycolor, var(--badgecolor))) 12%, rgba(10, 14, 22, 0.16))
+    ) !important;
+    backdrop-filter: blur(calc(8px * var(--scale))) saturate(1.55) !important;
+    -webkit-backdrop-filter: blur(calc(8px * var(--scale))) saturate(1.55) !important;
+    border: 1px solid color-mix(in srgb, var(--aether-badge-tint, var(--raritycolor, var(--badgecolor))) 55%, rgba(255, 255, 255, 0.25)) !important;
+    color: color-mix(in srgb, var(--aether-badge-tint, var(--raritycolor, #ffffff)) 18%, #ffffff) !important;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7) !important;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.32),
+        0 calc(2px * var(--scale)) calc(8px * var(--scale)) rgba(0, 0, 0, 0.35),
+        0 0 calc(8px * var(--scale)) color-mix(in srgb, var(--aether-badge-tint, var(--raritycolor, var(--badgecolor))) 26%, transparent) !important;
 }
 
 @keyframes aether-badge-in {
@@ -746,9 +751,7 @@ body[plat] .aether-trophy-aura {
         translate: calc(-10px * var(--scale)) 0;
         filter: blur(calc(2px * var(--scale))) drop-shadow(0 0 calc(8px * var(--scale)) var(--aether-tip));
     }
-    55% {
-        opacity: 1;
-    }
+    55% { opacity: 1; }
     100% {
         width: calc(0.95rem * var(--fontsize));
         margin-right: calc(6px * var(--scale));
@@ -759,9 +762,12 @@ body[plat] .aether-trophy-aura {
     }
 }
 
-body[plat] .wrapper#achcontent::before,
+body[plat]:not([set]):not([platmeta]) .wrapper#achcontent::before {
+    background: url("../../../img/aether_crown_plat.svg") center / contain no-repeat;
+}
+
 body[set] .wrapper#achcontent::before {
-    display: none;
+    background: url("../../../img/aether_crown_set.svg") center / contain no-repeat;
 }
 
 body[nodecoration] .wrapper#achcontent::before,
@@ -835,10 +841,6 @@ body:not([alldetails]) .wrapper#achcontent > #title {
     animation: aether-desc-in calc(var(--transition) * 2.2) calc(var(--transition) * 1.3) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-body:not([alldetails]) #desc {
-    -webkit-line-clamp: 2;
-}
-
 @keyframes aether-text-in {
     from {
         opacity: 0;
@@ -874,8 +876,7 @@ body:not([alldetails]) #desc {
     place-self: center;
     width: calc(68px * var(--scale));
     height: calc(var(--notifyheight) - (24px * var(--scale)));
-    padding-left: calc(10px * var(--scale));
-    padding-right: calc(10px * var(--scale));
+    padding-inline: calc(10px * var(--scale));
     margin-left: 0;
     margin-right: calc(3px * var(--scale));
     z-index: 3;
@@ -991,8 +992,7 @@ body[ss] .wrapper#achcont {
     transform: none !important;
 }
 
-body[ss] .wrapper#bg,
-body[ss] .aether-clip {
+body[ss] :is(.wrapper#bg, .aether-clip, .wrapper#achiconwrapper, .wrapper#achcontent) {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
@@ -1008,17 +1008,24 @@ body[ss] .aether-frame::before {
     opacity: 1 !important;
 }
 
-body[ss] .wrapper#achiconwrapper,
-body[ss] .wrapper#achcontent {
-    animation: none !important;
-    opacity: 1 !important;
-    transform: none !important;
+body[ss] :is(.aether-scan, .aether-trophy-stage, .aether-icon-scan) {
+    display: none !important;
 }
 
-body[ss] .aether-scan,
-body[ss] .aether-trophy-stage,
-body[ss] .aether-icon-scan {
-    display: none !important;
+body[ss][plat]:not([platmeta]) .aether-trophy-stage {
+    display: grid !important;
+}
+
+body[ss][plat]:not([platmeta]) .aether-trophy {
+    animation: none !important;
+    opacity: 1 !important;
+    filter: drop-shadow(0 calc(2px * var(--scale)) calc(8px * var(--scale)) rgba(0, 0, 0, 0.55)) !important;
+}
+
+body[ss][plat]:not([platmeta]) .aether-trophy-aura {
+    animation: none !important;
+    opacity: 0.95 !important;
+    scale: 1.04 !important;
 }
 
 body[ss] .aether-reticle > span {
@@ -1027,8 +1034,7 @@ body[ss] .aether-reticle > span {
     scale: 1 !important;
 }
 
-body[ss] #achicon,
-body[ss] #badge {
+body[ss] :is(#achicon, #badge) {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
@@ -1045,7 +1051,7 @@ body[ss] .wrapper#achcontent::before {
     width: calc(0.95rem * var(--fontsize)) !important;
     margin-right: calc(6px * var(--scale)) !important;
     opacity: 1 !important;
-    translate: 0 0 !important;
+    translate: 0 calc(-1.5px * var(--scale)) !important;
 }
 
 body[ss] .wrapper#achcontent > #unlockmsg,
@@ -1075,32 +1081,15 @@ body[ss]:not([nogamelogo]) .wrapper#logo {
         ssslideout calc(var(--transition) * 2) calc(var(--displaytime) - calc(var(--transition) * 4)) forwards;
 }
 
-body:not([ss])[ssdisplay][bottomleft] .wrapper#achcont,
-body:not([ss])[ssdisplay][bottomleft] .wrapper#bg,
-body:not([ss])[ssdisplay][bottomleft] .aether-clip,
-body:not([ss])[ssdisplay][bottomcenter] .wrapper#achcont,
-body:not([ss])[ssdisplay][bottomcenter] .wrapper#bg,
-body:not([ss])[ssdisplay][bottomcenter] .aether-clip,
-body:not([ss])[ssdisplay][bottomright] .wrapper#achcont,
-body:not([ss])[ssdisplay][bottomright] .wrapper#bg,
-body:not([ss])[ssdisplay][bottomright] .aether-clip {
+body:not([ss])[ssdisplay]:is([bottomleft], [bottomcenter], [bottomright]) :is(.wrapper#achcont, .wrapper#bg, .aether-clip) {
     --ssbr: 0 0 var(--aether-radius) var(--aether-radius);
 }
 
-body:not([ss])[ssdisplay][topleft] .wrapper#achcont,
-body:not([ss])[ssdisplay][topleft] .wrapper#bg,
-body:not([ss])[ssdisplay][topleft] .aether-clip,
-body:not([ss])[ssdisplay][topcenter] .wrapper#achcont,
-body:not([ss])[ssdisplay][topcenter] .wrapper#bg,
-body:not([ss])[ssdisplay][topcenter] .aether-clip,
-body:not([ss])[ssdisplay][topright] .wrapper#achcont,
-body:not([ss])[ssdisplay][topright] .wrapper#bg,
-body:not([ss])[ssdisplay][topright] .aether-clip {
+body:not([ss])[ssdisplay]:is([topleft], [topcenter], [topright]) :is(.wrapper#achcont, .wrapper#bg, .aether-clip) {
     --ssbr: var(--aether-radius) var(--aether-radius) 0 0;
 }
 
-body:not([ss])[ssdisplay] .wrapper#bg,
-body:not([ss])[ssdisplay] .aether-clip {
+body:not([ss])[ssdisplay] :is(.wrapper#bg, .aether-clip) {
     --ssbrin: ssbrin var(--transition) calc(var(--transition) * 2.2) forwards;
     --ssbrout: ssbrout calc(var(--transition) * 2) calc(var(--displaytime) - calc(var(--transition) * 3.5)) forwards;
     animation:
@@ -1114,8 +1103,10 @@ body:not([ss])[ssdisplay] .aether-clip {
     to { border-radius: var(--aether-radius); }
 }
 
-body[aether-achicon-alpha] #achicon { border: none !important; box-shadow: none !important; }
-
+body[aether-achicon-alpha] #achicon {
+    border: none !important;
+    box-shadow: none !important;
+}
 
 body {
     --glowcolor: var(--aether-accent) !important;
@@ -1151,4 +1142,591 @@ body[capstone] .wrapper#achcontent::before {
 @keyframes aether-plat-frames {
     from { background-position: 0% 50%; }
     to { background-position: 100% 50%; }
+}
+
+body[data-aether-ribbon] {
+    --dlc-font: "JetBrains Mono", "Inter", sans-serif;
+    --dlc-in-timing: var(--aether-morph) var(--aether-swap) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    --dlc-out-timing: calc(var(--aether-exit-dur) * 0.65) var(--aether-exit-delay) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes aether-dlc-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes aether-dlc-fade-out {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+
+@keyframes aether-dlc-deploy {
+    from {
+        opacity: 0;
+        transform: var(--dlc-tx, translateX(0)) scaleY(0.25) translateY(var(--dlc-ty, calc(4px * var(--scale))));
+    }
+    to {
+        opacity: 1;
+        transform: var(--dlc-tx, translateX(0)) scaleY(1) translateY(0);
+    }
+}
+
+@keyframes aether-dlc-retract {
+    from {
+        opacity: 1;
+        transform: var(--dlc-tx, translateX(0)) scaleY(1) translateY(0);
+    }
+    to {
+        opacity: 0;
+        transform: var(--dlc-tx, translateX(0)) scaleY(0.25) translateY(var(--dlc-ty, calc(4px * var(--scale))));
+    }
+}
+
+@keyframes aether-dlc-rim-open {
+    from { padding-right: var(--aether-pad-x); }
+    to { padding-right: calc(20px * var(--scale)); }
+}
+
+@keyframes aether-dlc-rim-close {
+    from { padding-right: calc(20px * var(--scale)); }
+    to { padding-right: var(--aether-pad-x); }
+}
+
+@keyframes aether-dlc-rim-text-in {
+    from {
+        opacity: 0;
+        transform: translateX(calc(6px * var(--scale)));
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes aether-dlc-rim-text-out {
+    from {
+        opacity: 1;
+        transform: translateX(0);
+    }
+    to {
+        opacity: 0;
+        transform: translateX(calc(6px * var(--scale)));
+    }
+}
+
+body[data-aether-ribbon="icon-ribbon"][dlc]:not([plat], [set]) .aether-reticle::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0;
+    background:
+        url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 70 70'><defs><linearGradient id='st' x1='35' y1='6.8' x2='43' y2='4.2' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='rgb(0,0,0)' stop-opacity='0.78'/><stop offset='0.55' stop-color='rgb(0,0,0)' stop-opacity='0.25'/><stop offset='1' stop-color='rgb(255,255,255)' stop-opacity='0.14'/></linearGradient><linearGradient id='sl' x1='6.8' y1='35' x2='4.2' y2='43' gradientUnits='userSpaceOnUse'><stop offset='0' stop-color='rgb(0,0,0)' stop-opacity='0.78'/><stop offset='0.55' stop-color='rgb(0,0,0)' stop-opacity='0.25'/><stop offset='1' stop-color='rgb(255,255,255)' stop-opacity='0.14'/></linearGradient></defs><path d='M39.89 2.34 L44.39 6.84 L35.39 6.84 Z' fill='url(%23st)'/><path d='M2.34 39.89 L6.84 44.39 L6.84 35.39 Z' fill='url(%23sl)'/><line x1='39.89' y1='2.34' x2='44.39' y2='6.84' stroke='rgba(255,255,255,0.65)' stroke-width='1.5'/><line x1='2.34' y1='39.89' x2='6.84' y2='44.39' stroke='rgba(255,255,255,0.65)' stroke-width='1.5'/></svg>") 0 0 / 100% 100% no-repeat,
+        color-mix(in srgb, var(--aether-accent) 44%, rgba(28, 36, 54, 0.92));
+    -webkit-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 70 70'><path d='M39.89 2.34 L44.39 6.84 L35.39 6.84 Z' fill='white'/><path d='M2.34 39.89 L6.84 44.39 L6.84 35.39 Z' fill='white'/></svg>") 0 0 / 100% 100% no-repeat;
+    mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 70 70'><path d='M39.89 2.34 L44.39 6.84 L35.39 6.84 Z' fill='white'/><path d='M2.34 39.89 L6.84 44.39 L6.84 35.39 Z' fill='white'/></svg>") 0 0 / 100% 100% no-repeat;
+    will-change: opacity;
+    animation:
+        aether-dlc-fade-in var(--dlc-in-timing),
+        aether-dlc-fade-out var(--dlc-out-timing);
+}
+
+body[data-aether-ribbon="icon-ribbon"][dlc]:not([plat], [set]) .aether-reticle::after {
+    --dlc-w: calc(53.1px * var(--scale));
+    --dlc-h: calc(13px * var(--scale));
+    content: var(--dlc-tag, "DLC");
+    position: absolute;
+    top: calc(10.02px * var(--scale));
+    left: calc(-10.03px * var(--scale));
+    width: var(--dlc-w);
+    height: var(--dlc-h);
+    box-sizing: border-box;
+    z-index: 2;
+    pointer-events: none;
+    opacity: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    padding-left: calc(1px * var(--scale));
+    font-family: var(--dlc-font);
+    font-size: calc(7.5px * var(--scale));
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.94);
+    text-shadow:
+        0 1px 2px rgba(0, 0, 0, 0.8),
+        0 0 6px rgba(0, 0, 0, 0.45);
+    background:
+        linear-gradient(
+            90deg,
+            rgba(0, 0, 0, 0.42) 0%,
+            rgba(255, 255, 255, 0.45) 14%,
+            rgba(255, 255, 255, 0.05) 26%,
+            rgba(255, 255, 255, 0.28) 49%,
+            rgba(255, 255, 255, 0.04) 57%,
+            rgba(255, 255, 255, 0.05) 74%,
+            rgba(255, 255, 255, 0.45) 86%,
+            rgba(0, 0, 0, 0.42) 100%
+        ),
+        linear-gradient(
+            180deg,
+            rgba(255, 255, 255, 0.46) 0%,
+            color-mix(in srgb, var(--aether-accent) 30%, rgba(255, 255, 255, 0.24)) 52%,
+            rgba(255, 255, 255, 0.15) 100%
+        );
+    -webkit-backdrop-filter: blur(calc(6px * var(--scale))) brightness(1.25) saturate(1.4);
+    backdrop-filter: blur(calc(6px * var(--scale))) brightness(1.25) saturate(1.4);
+    border-top: 1px solid rgba(255, 255, 255, 0.82);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.4);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.48),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.28);
+    clip-path: polygon(var(--dlc-h) 0%, calc(100% - var(--dlc-h)) 0%, 100% 100%, 0% 100%);
+    transform: rotate(-45deg);
+    will-change: opacity;
+    animation:
+        aether-dlc-fade-in var(--dlc-in-timing),
+        aether-dlc-fade-out var(--dlc-out-timing);
+}
+
+body[data-aether-ribbon="corner-ribbon"][dlc]:not([plat], [set]) .wrapper#achcont::before {
+    content: "";
+    position: absolute;
+    top: calc(-4px * var(--scale));
+    left: calc(-4px * var(--scale));
+    width: calc(54px * var(--scale));
+    height: calc(54px * var(--scale));
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0;
+    background-repeat: no-repeat;
+    background-image:
+        linear-gradient(
+            225deg,
+            transparent 46%,
+            rgba(255, 255, 255, 0.26) 49%,
+            rgba(10, 14, 24, 0.88) 54%,
+            rgba(4, 6, 12, 0.96) 100%
+        ),
+        linear-gradient(
+            45deg,
+            transparent 46%,
+            rgba(255, 255, 255, 0.26) 49%,
+            rgba(10, 14, 24, 0.88) 54%,
+            rgba(4, 6, 12, 0.96) 100%
+        );
+    background-size:
+        calc(5px * var(--scale)) calc(4.6px * var(--scale)),
+        calc(4.6px * var(--scale)) calc(5px * var(--scale));
+    background-position:
+        calc(47.4px * var(--scale)) 0,
+        0 calc(47.4px * var(--scale));
+    will-change: opacity;
+    animation:
+        aether-dlc-fade-in var(--dlc-in-timing),
+        aether-dlc-fade-out var(--dlc-out-timing);
+}
+
+body[data-aether-ribbon="corner-ribbon"][dlc]:not([plat], [set]) .wrapper#achcont::after {
+    --dlc-w: calc(68px * var(--scale));
+    --dlc-h: calc(16px * var(--scale));
+    content: var(--dlc-tag, "DLC");
+    position: absolute;
+    top: calc(6.38px * var(--scale));
+    left: calc(-19.62px * var(--scale));
+    width: var(--dlc-w);
+    height: var(--dlc-h);
+    box-sizing: border-box;
+    z-index: 10;
+    pointer-events: none;
+    opacity: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-top: calc(1px * var(--scale));
+    font-family: var(--dlc-font);
+    font-size: calc(7.5px * var(--scale));
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.94);
+    text-shadow:
+        0 1px 2px rgba(0, 0, 0, 0.8),
+        0 0 6px rgba(0, 0, 0, 0.45);
+    background:
+        linear-gradient(
+            90deg,
+            rgba(0, 0, 0, 0.38) 0%,
+            rgba(255, 255, 255, 0.28) 12%,
+            rgba(255, 255, 255, 0.03) 26%,
+            rgba(255, 255, 255, 0.03) 74%,
+            rgba(255, 255, 255, 0.28) 88%,
+            rgba(0, 0, 0, 0.38) 100%
+        ),
+        linear-gradient(
+            180deg,
+            rgba(255, 255, 255, 0.3) 0%,
+            color-mix(in srgb, var(--aether-accent) 24%, rgba(255, 255, 255, 0.12)) 48%,
+            rgba(8, 12, 24, 0.44) 100%
+        );
+    -webkit-backdrop-filter: blur(calc(8px * var(--scale))) saturate(1.35);
+    backdrop-filter: blur(calc(8px * var(--scale))) saturate(1.35);
+    border-top: 1px solid rgba(255, 255, 255, 0.5);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.26);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.32),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.38);
+    clip-path: polygon(var(--dlc-h) 0%, calc(100% - var(--dlc-h)) 0%, 100% 100%, 0% 100%);
+    transform: rotate(-45deg);
+    will-change: opacity;
+    animation:
+        aether-dlc-fade-in var(--dlc-in-timing),
+        aether-dlc-fade-out var(--dlc-out-timing);
+}
+
+body[data-aether-ribbon="inset-notch"][dlc]:not([plat], [set]) {
+    --aether-dlc-w: calc(78px * var(--scale));
+    --aether-dlc-h: calc(16px * var(--scale));
+    --aether-dlc-right: calc(49px * var(--scale));
+}
+
+body[data-aether-ribbon="inset-notch"][dlc]:not([plat], [set]) .aether-clip::after {
+    content: var(--dlc-tag, "DLC");
+    --dlc-tx: translateX(50%);
+    --dlc-ty: calc(-4px * var(--scale));
+    position: absolute;
+    top: 0;
+    right: var(--aether-dlc-right);
+    width: var(--aether-dlc-w);
+    height: var(--aether-dlc-h);
+    z-index: 4;
+    display: grid;
+    place-items: center;
+    padding-bottom: calc(1px * var(--scale));
+    font-family: var(--dlc-font);
+    font-size: calc(8px * var(--scale));
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    line-height: 1;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.84);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+
+    background:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 84 18' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='white' stop-opacity='0.22'/%3E%3Cstop offset='55%25' stop-color='white' stop-opacity='0.08'/%3E%3Cstop offset='100%25' stop-color='white' stop-opacity='0.14'/%3E%3C/linearGradient%3E%3ClinearGradient id='s' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='white' stop-opacity='0.16'/%3E%3Cstop offset='25%25' stop-color='white' stop-opacity='0.52'/%3E%3Cstop offset='50%25' stop-color='white' stop-opacity='0.32'/%3E%3Cstop offset='75%25' stop-color='white' stop-opacity='0.52'/%3E%3Cstop offset='100%25' stop-color='white' stop-opacity='0.16'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 0C6 0 9.5 4.5 11 9C12.5 13.5 15 17.2 20 17.2L64 17.2C69 17.2 71.5 13.5 73 9C74.5 4.5 78 0 84 0Z' fill='url(%23g)'/%3E%3Cpath d='M0 0.5C6 0.5 9.5 4.5 11 9C12.5 13.5 15 17.2 20 17.2L64 17.2C69 17.2 71.5 13.5 73 9C74.5 4.5 78 0.5 84 0.5' fill='none' stroke='url(%23s)' stroke-width='1.1'/%3E%3C/svg%3E") center / 100% 100% no-repeat,
+        color-mix(in srgb, var(--aether-accent) 12%, rgba(15, 22, 38, 0.42));
+    -webkit-backdrop-filter: blur(calc(8px * var(--scale))) saturate(1.25);
+    backdrop-filter: blur(calc(8px * var(--scale))) saturate(1.25);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 84 18' preserveAspectRatio='none'%3E%3Cpath d='M0 0C6 0 9.5 4.5 11 9C12.5 13.5 15 17.2 20 17.2L64 17.2C69 17.2 71.5 13.5 73 9C74.5 4.5 78 0 84 0Z' fill='white'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 84 18' preserveAspectRatio='none'%3E%3Cpath d='M0 0C6 0 9.5 4.5 11 9C12.5 13.5 15 17.2 20 17.2L64 17.2C69 17.2 71.5 13.5 73 9C74.5 4.5 78 0 84 0Z' fill='white'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+
+    opacity: 0;
+    transform-origin: center top;
+    transform: var(--dlc-tx) scaleY(0.25) translateY(var(--dlc-ty));
+    will-change: transform, opacity;
+    animation:
+        aether-dlc-deploy var(--dlc-in-timing),
+        aether-dlc-retract var(--dlc-out-timing);
+}
+
+body[data-aether-ribbon="side-bar"][dlc]:not([plat], [set]) .wrapper#achcont {
+    padding-right: var(--aether-pad-x);
+    animation:
+        aether-in var(--aether-enter-dur) cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        aether-out var(--aether-exit-dur) var(--aether-exit-delay) cubic-bezier(0.32, 0, 0.2, 1) forwards,
+        aether-dlc-rim-open var(--dlc-in-timing),
+        aether-dlc-rim-close var(--dlc-out-timing);
+}
+
+body[data-aether-ribbon="side-bar"][dlc]:not([plat], [set]) .aether-clip::after {
+    content: var(--dlc-tag, "DLC");
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: calc(20px * var(--scale));
+    padding-right: calc(2px * var(--scale));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    font-family: var(--dlc-font);
+    font-weight: 700;
+    font-size: calc(12px * var(--scale));
+    letter-spacing: 0.25em;
+    text-indent: 0.25em;
+    text-transform: uppercase;
+    line-height: 1;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    color: color-mix(in srgb, var(--aether-accent) 48%, rgba(255, 255, 255, 0.60));
+    text-shadow:
+        0 0 calc(5px * var(--scale)) color-mix(in srgb, var(--aether-accent) 32%, transparent),
+        0 -1px 1px rgba(0, 0, 0, 0.4);
+    z-index: 2;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateX(calc(6px * var(--scale)));
+    will-change: transform, opacity;
+    animation:
+        aether-dlc-rim-text-in var(--dlc-in-timing),
+        aether-dlc-rim-text-out var(--dlc-out-timing);
+}
+
+body[data-aether-ribbon="flared-tab"][dlc]:not([plat], [set]) {
+    --aether-dlc-w: calc(78px * var(--scale));
+    --aether-top-h: calc(18px * var(--scale));
+    --aether-top-wing: calc(22px * var(--scale));
+    --aether-top-pad: calc(6px * var(--scale));
+    --aether-top-bg-alpha: 0.42;
+    --aether-top-inset: calc(15px * var(--scale));
+}
+
+body[data-aether-ribbon="flared-tab"][dlc]:not([plat], [set]) .wrapper#achcont::before {
+    content: var(--dlc-label, "DLC");
+    --dlc-ty: calc(4px * var(--scale));
+    position: absolute;
+    bottom: calc(100% - 0.5px);
+    right: var(--aether-top-inset);
+    left: auto;
+    z-index: 4;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: auto;
+    min-width: var(--aether-dlc-w);
+    max-width: calc(100% - (var(--aether-top-inset) * 2));
+    height: var(--aether-top-h);
+    padding-inline: calc(var(--aether-top-wing) + var(--aether-top-pad));
+    padding-top: calc(1px * var(--scale));
+    padding-bottom: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--dlc-font);
+    font-size: calc(8px * var(--scale));
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    line-height: 1;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.84);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+
+    background-color: color-mix(in srgb, var(--aether-accent) 20%, rgba(15, 22, 38, var(--aether-top-bg-alpha)));
+    background-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='sl' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='white' stop-opacity='0.16'/%3E%3Cstop offset='70%25' stop-color='white' stop-opacity='0.52'/%3E%3Cstop offset='100%25' stop-color='white' stop-opacity='0.42'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 17.45 C7.5 17.45 11 13.3 12.8 9 C14.6 4.7 17.5 0.55 24 0.55' fill='none' stroke='url(%23sl)' stroke-width='1.1'/%3E%3C/svg%3E"),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='sr' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='white' stop-opacity='0.42'/%3E%3Cstop offset='30%25' stop-color='white' stop-opacity='0.52'/%3E%3Cstop offset='100%25' stop-color='white' stop-opacity='0.16'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 0.55 C6.5 0.55 9.4 4.7 11.2 9 C13 13.3 16.5 17.45 24 17.45' fill='none' stroke='url(%23sr)' stroke-width='1.1'/%3E%3C/svg%3E"),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.30) 50%, rgba(255, 255, 255, 0.42) 100%),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.08) 55%, rgba(255, 255, 255, 0.14) 100%);
+    background-position:
+        left top,
+        right top,
+        var(--aether-top-wing) 0,
+        0 0;
+    background-size:
+        var(--aether-top-wing) 100%,
+        var(--aether-top-wing) 100%,
+        calc(100% - (var(--aether-top-wing) * 2)) max(1px, calc(1.1px * var(--scale))),
+        100% 100%;
+    background-repeat: no-repeat;
+    -webkit-backdrop-filter: blur(calc(8px * var(--scale))) saturate(1.25);
+    backdrop-filter: blur(calc(8px * var(--scale))) saturate(1.25);
+
+    -webkit-mask-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cpath d='M0 18 C7.5 18 11 13.5 12.8 9 C14.6 4.5 17.5 0 24 0 L24 18 Z' fill='white'/%3E%3C/svg%3E"),
+        linear-gradient(#fff, #fff),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cpath d='M0 0 C6.5 0 9.4 4.5 11.2 9 C13 13.5 16.5 18 24 18 L0 18 Z' fill='white'/%3E%3C/svg%3E");
+    -webkit-mask-position: left top, calc(var(--aether-top-wing) - 1px) top, right top;
+    -webkit-mask-size: var(--aether-top-wing) 100%, calc(100% - (var(--aether-top-wing) * 2) + 2px) 100%, var(--aether-top-wing) 100%;
+    -webkit-mask-repeat: no-repeat;
+    -webkit-mask-composite: source-over;
+    mask-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cpath d='M0 18 C7.5 18 11 13.5 12.8 9 C14.6 4.5 17.5 0 24 0 L24 18 Z' fill='white'/%3E%3C/svg%3E"),
+        linear-gradient(#fff, #fff),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cpath d='M0 0 C6.5 0 9.4 4.5 11.2 9 C13 13.5 16.5 18 24 18 L0 18 Z' fill='white'/%3E%3C/svg%3E");
+    mask-position: left top, calc(var(--aether-top-wing) - 1px) top, right top;
+    mask-size: var(--aether-top-wing) 100%, calc(100% - (var(--aether-top-wing) * 2) + 2px) 100%, var(--aether-top-wing) 100%;
+    mask-repeat: no-repeat;
+    mask-composite: add;
+
+    opacity: 0;
+    transform-origin: center bottom;
+    transform: scaleY(0.25) translateY(var(--dlc-ty));
+    will-change: transform, opacity;
+    animation:
+        aether-dlc-deploy var(--dlc-in-timing),
+        aether-dlc-retract var(--dlc-out-timing);
+}
+
+body[data-aether-ribbon="flared-tab"][dlc]:not([plat], [set]):is([topleft], [topcenter], [topright]) .wrapper#achcont::before {
+    --dlc-ty: calc(-4px * var(--scale));
+    bottom: auto;
+    top: calc(100% - 0.5px);
+    transform-origin: center top;
+    padding-top: calc(1.5px * var(--scale));
+    padding-bottom: 0;
+
+    background-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='sl' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='white' stop-opacity='0.16'/%3E%3Cstop offset='70%25' stop-color='white' stop-opacity='0.52'/%3E%3Cstop offset='100%25' stop-color='white' stop-opacity='0.42'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 0.55 C7.5 0.55 11 4.7 12.8 9 C14.6 13.3 17.5 17.45 24 17.45' fill='none' stroke='url(%23sl)' stroke-width='1.1'/%3E%3C/svg%3E"),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='sr' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0%25' stop-color='white' stop-opacity='0.42'/%3E%3Cstop offset='30%25' stop-color='white' stop-opacity='0.52'/%3E%3Cstop offset='100%25' stop-color='white' stop-opacity='0.16'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 17.45 C6.5 17.45 9.4 13.3 11.2 9 C13 4.7 16.5 0.55 24 0.55' fill='none' stroke='url(%23sr)' stroke-width='1.1'/%3E%3C/svg%3E"),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.30) 50%, rgba(255, 255, 255, 0.42) 100%),
+        linear-gradient(0deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.08) 55%, rgba(255, 255, 255, 0.14) 100%);
+    background-position:
+        left bottom,
+        right bottom,
+        var(--aether-top-wing) 100%,
+        0 0;
+
+    -webkit-mask-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cpath d='M0 0 C7.5 0 11 4.5 12.8 9 C14.6 13.5 17.5 18 24 18 L24 0 Z' fill='white'/%3E%3C/svg%3E"),
+        linear-gradient(#fff, #fff),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cpath d='M0 18 C6.5 18 9.4 13.5 11.2 9 C13 4.5 16.5 0 24 0 L0 0 Z' fill='white'/%3E%3C/svg%3E");
+    mask-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cpath d='M0 0 C7.5 0 11 4.5 12.8 9 C14.6 13.5 17.5 18 24 18 L24 0 Z' fill='white'/%3E%3C/svg%3E"),
+        linear-gradient(#fff, #fff),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 18' preserveAspectRatio='none'%3E%3Cpath d='M0 18 C6.5 18 9.4 13.5 11.2 9 C13 4.5 16.5 0 24 0 L0 0 Z' fill='white'/%3E%3C/svg%3E");
+}
+
+body[paused][data-aether-ribbon="icon-ribbon"] .aether-reticle::before,
+body[paused][data-aether-ribbon="icon-ribbon"] .aether-reticle::after,
+body[paused][data-aether-ribbon="corner-ribbon"] .wrapper#achcont::before,
+body[paused][data-aether-ribbon="corner-ribbon"] .wrapper#achcont::after,
+body[paused]:is([data-aether-ribbon="inset-notch"], [data-aether-ribbon="side-bar"]) .aether-clip::after {
+    animation-play-state: paused !important;
+}
+
+body[ss][dlc]:not([plat], [set])[data-aether-ribbon="icon-ribbon"] .aether-reticle::before,
+body[ss][dlc]:not([plat], [set])[data-aether-ribbon="icon-ribbon"] .aether-reticle::after,
+body[ss][dlc]:not([plat], [set])[data-aether-ribbon="corner-ribbon"] .wrapper#achcont::before,
+body[ss][dlc]:not([plat], [set])[data-aether-ribbon="corner-ribbon"] .wrapper#achcont::after {
+    animation: none !important;
+    opacity: 1 !important;
+}
+
+body[ss][dlc]:not([plat], [set]):is([data-aether-ribbon="inset-notch"], [data-aether-ribbon="side-bar"]) .aether-clip::after {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: var(--dlc-tx, none) !important;
+}
+
+body[ss][dlc]:not([plat], [set])[data-aether-ribbon="side-bar"] .wrapper#achcont {
+    padding-right: calc(20px * var(--scale)) !important;
+}
+
+body:not([plat]):not([set]) .wrapper#bg > #aether-progress-badge {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    z-index: 6;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: calc(3.5px * var(--scale));
+    padding: calc(2.2px * var(--scale)) calc(12px * var(--scale)) calc(1.8px * var(--scale)) calc(8px * var(--scale));
+    font-family: "customfont", "JetBrains Mono", "Inter", sans-serif;
+    font-size: calc(9px * var(--scale));
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.03em;
+    line-height: 1.05;
+    color: color-mix(in srgb, var(--aether-accent, #38bdf8) 18%, #ffffff);
+    border-top-left-radius: calc(6px * var(--scale));
+    border-top: 1px solid color-mix(in srgb, var(--aether-accent, #38bdf8) 58%, rgba(255, 255, 255, 0.24));
+    border-left: 1px solid color-mix(in srgb, var(--aether-accent, #38bdf8) 58%, rgba(255, 255, 255, 0.24));
+    background: linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--aether-accent, #38bdf8) 28%, rgba(255, 255, 255, 0.05)),
+        color-mix(in srgb, var(--aether-accent, #38bdf8) 14%, rgba(8, 12, 20, 0.26))
+    );
+    backdrop-filter: blur(calc(8px * var(--scale))) saturate(1.55);
+    -webkit-backdrop-filter: blur(calc(8px * var(--scale))) saturate(1.55);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.16),
+        calc(-2px * var(--scale)) calc(-2px * var(--scale)) calc(10px * var(--scale)) color-mix(in srgb, var(--aether-accent, #38bdf8) 24%, transparent);
+}
+body:is([plat], [set]) .wrapper#bg > #aether-progress-badge {
+    display: none !important;
+}
+
+#aether-progress-badge > span:last-child {
+    display: inline-flex;
+    align-items: center;
+    line-height: 1;
+    text-shadow: none;
+    filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.7));
+}
+
+#aether-progress-badge .aether-prog-sym {
+    display: inline-block;
+    width: 0.89em;
+    height: 0.89em;
+    flex: 0 0 auto;
+    transform: translateY(-0.05em);
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: contain;
+}
+#aether-progress-badge .aether-prog-sym[data-kind="base"] {
+    background-image: url("../../../img/aether_trophy_plat.svg");
+    filter: brightness(1.15) contrast(1.18) drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.7));
+}
+#aether-progress-badge .aether-prog-sym[data-kind="set"] {
+    background-image: url("../../../img/aether_trophy_set.svg");
+    filter: brightness(1.18) contrast(1.2) drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.7));
+}
+
+html[style*="scale: 0.75"] .wrapper#outerwrapper {
+    zoom: 0.7413;
+}
+
+@keyframes aether-spine-impact {
+    0%, 100% {
+        transform: scaleY(1);
+        box-shadow: 0 0 calc(8px * var(--scale)) var(--aether-accent);
+        filter: brightness(1);
+    }
+    36% {
+        transform: scaleY(1.06);
+        box-shadow:
+            0 0 calc(16px * var(--scale)) var(--aether-tip),
+            0 0 calc(6px * var(--scale)) #ffffff;
+        filter: brightness(1.55);
+    }
+}
+
+.aether-frame::before {
+    animation:
+        aether-spine-in calc(var(--aether-enter-dur) * 0.95) calc(var(--aether-enter-dur) * 0.1) cubic-bezier(0.16, 1, 0.3, 1) forwards,
+        aether-spine-impact var(--aether-morph) var(--aether-swap) cubic-bezier(0.22, 1, 0.36, 1),
+        aether-spine-out calc(var(--aether-exit-dur) * 0.75) var(--aether-exit-delay) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+body:is([plat], [set]) .aether-frame::after {
+    background: conic-gradient(
+        from var(--aether-orbit),
+        transparent 0deg, transparent 85deg,
+        color-mix(in srgb, var(--aether-accent2) 65%, transparent) 122deg,
+        var(--aether-accent) 152deg, var(--aether-orbit-tip) 168deg, var(--aether-orbit-tip) 174deg, transparent 180deg,
+        transparent 265deg,
+        color-mix(in srgb, var(--aether-accent2) 65%, transparent) 302deg,
+        var(--aether-accent) 332deg, var(--aether-orbit-tip) 348deg, var(--aether-orbit-tip) 354deg, transparent 360deg
+    );
+    animation: aether-orbit-spin calc(var(--transition) * 16) linear infinite;
+}
+
+.aether-grain {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0.040;
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
 }

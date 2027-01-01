@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="92 0 72 58" fill="none">
+  <defs>
+    <linearGradient id="plt_crown_l" x1="104" y1="10" x2="128" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#7AD2FF" />
+    </linearGradient>
+    <linearGradient id="plt_crown_r" x1="128" y1="10" x2="152" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1AA3FF" />
+      <stop offset="100%" stop-color="#0B60B8" />
+    </linearGradient>
+  </defs>
+  <polygon points="128,6 158,31 128,52 98,31" fill="#FFFFFF" />
+  <polygon points="128,12 128,46 105,31" fill="url(#plt_crown_l)" />
+  <polygon points="128,12 151,31 128,46" fill="url(#plt_crown_r)" />
+</svg>

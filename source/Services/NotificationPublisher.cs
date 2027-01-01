@@ -1298,6 +1298,19 @@ namespace PlayniteAchievements.Services
 
         public bool IsCompletion { get; set; }
 
+        // Category and progress details for the Aether DLC tag and progress badge.
+        public string CategoryLabel { get; set; }
+
+        public string CategoryKind { get; set; }
+
+        public int CategoryUnlockedCount { get; set; }
+
+        public int CategoryTotalCount { get; set; }
+
+        public int UnlockedCount { get; set; }
+
+        public int TotalCount { get; set; }
+
         /// <summary>The achievement's api name, so the card can look its merged trophy grade up when the event carried none.</summary>
         public string ApiName { get; set; }
 

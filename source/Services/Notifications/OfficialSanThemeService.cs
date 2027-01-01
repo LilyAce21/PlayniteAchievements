@@ -394,7 +394,10 @@ namespace PlayniteAchievements.Services.Notifications
                     }
 
                     var resolved = ResolveAssetPath(cacheDir, text);
-                    return new JValue(resolved.Length > 0 ? resolved : text);
+                    // SAN 2.0 names shared files "pool:...", which only exist inside SAN itself: leave the
+                    // setting empty so the preset's own font or art is used.
+                    return new JValue(resolved.Length > 0 ? resolved
+                        : text.StartsWith("pool:", StringComparison.OrdinalIgnoreCase) ? string.Empty : text);
                 default:
                     return token.DeepClone();
             }

@@ -88,6 +88,11 @@ namespace PlayniteAchievements.Models
         public int UnlockedCount { get; set; }
         public int TotalCount { get; set; }
 
+        /// <summary>The effective kind of the achievement's category (Base, DLC, Update...), and the counts within it.</summary>
+        public string CategoryKind { get; set; }
+        public int CategoryUnlockedCount { get; set; }
+        public int CategoryTotalCount { get; set; }
+
         /// <summary>
         /// True for an incremental-progress notification: a still-locked achievement whose
         /// provider-reported progress (e.g. 3/10 kills) advanced without unlocking. Silent and

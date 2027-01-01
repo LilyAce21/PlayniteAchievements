@@ -520,6 +520,13 @@ namespace PlayniteAchievements.Services
             {
                 IsCapstone = key == "capstone",
                 IsCompletion = key == "completion",
+                // Sample category data, so a test card shows the Aether DLC tag and progress badge.
+                CategoryLabel = "Sample DLC",
+                CategoryKind = "DLC",
+                CategoryUnlockedCount = 3,
+                CategoryTotalCount = 10,
+                UnlockedCount = 27,
+                TotalCount = 40,
                 RarityTier = key == "ultrarare" ? "UltraRare" : key == "rare" || key == "gold" ? "Rare" : key == "uncommon" || key == "silver" ? "Uncommon" : "Common",
                 GlobalPercent = key == "ultrarare" ? 1.8 : key == "rare" || key == "gold" ? 9.5 : key == "uncommon" || key == "silver" ? 27.0 : key == "common" || key == "bronze" ? 64.0 : 3.0
             };
@@ -1799,6 +1806,21 @@ namespace PlayniteAchievements.Services
                     // A Steam achievement set completion. Not detected yet, so it stays off.
                     ["isSet"] = false
                 };
+                if (aether)
+                {
+                    var kinds = PlayniteAchievements.Services.Achievements.CategoryKindHelper.Parse(context?.CategoryKind);
+                    tbhbData["isDlc"] = kinds.Contains(PlayniteAchievements.Services.Achievements.CategoryKindHelper.Dlc);
+                    tbhbData["isUpdate"] = kinds.Contains(PlayniteAchievements.Services.Achievements.CategoryKindHelper.Update);
+                    tbhbData["categoryLabel"] = context?.CategoryLabel ?? string.Empty;
+                    tbhbData["categoryUnlocked"] = context?.CategoryUnlockedCount ?? 0;
+                    tbhbData["categoryTotal"] = context?.CategoryTotalCount ?? 0;
+                    tbhbData["unlocked"] = context?.UnlockedCount ?? 0;
+                    tbhbData["total"] = context?.TotalCount ?? 0;
+                    tbhbData["gameName"] = gameName ?? string.Empty;
+                    tbhbData["dlcTag"] = settings.OfficialSanAetherDlcTag;
+                    tbhbData["updateTag"] = settings.OfficialSanAetherUpdateTag;
+                    tbhbData["progress"] = settings.OfficialSanAetherProgress;
+                }
                 var payload = new JObject
                 {
                     ["paPill"] = new JObject
