@@ -86,6 +86,9 @@ namespace PlayniteAchievements.Services.UI.Controller
             ReadWinmm(output, now);
         }
 
+        /// <summary>XInput pads only, skipping the joystick and HID scans, for callers that need nothing else.</summary>
+        public void ReadXInputOnly(List<ControllerDeviceState> output) => ReadXInput(output, DateTime.UtcNow);
+
         private void ReadXInput(List<ControllerDeviceState> output, DateTime now)
         {
             var getState = ResolveXInput();

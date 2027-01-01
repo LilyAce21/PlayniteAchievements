@@ -19,6 +19,7 @@ namespace PlayniteAchievements.Services
         private static extern short SanExpandKeyState(int key);
 
         private DispatcherTimer _sanExpandWatch;
+        private ControllerStateReader _sanExpandReader;
 
         /// <summary>
         /// The PS5 theme's expanded card: Shift+Tab, or Guide+B on a controller, opens it while the
@@ -29,7 +30,8 @@ namespace PlayniteAchievements.Services
         {
             _sanExpandWatch?.Stop();
 
-            var reader = new ControllerStateReader(_logger);
+            // One reader for the session: it remembers which controller slots are empty.
+            var reader = _sanExpandReader ?? (_sanExpandReader = new ControllerStateReader(_logger));
             var pads = new List<ControllerDeviceState>();
             var wasDown = true; // a chord already held when the card appears does not count
             var expanded = false;
@@ -44,7 +46,7 @@ namespace PlayniteAchievements.Services
                     // VK_SHIFT and VK_TAB.
                     var keyboard = (SanExpandKeyState(0x10) & 0x8000) != 0 && (SanExpandKeyState(0x09) & 0x8000) != 0;
                     pads.Clear();
-                    reader.Read(pads);
+                    reader.ReadXInputOnly(pads);
                     var chord = ControllerHotkeyGesture.XInputGuide | ControllerHotkeyGesture.XInputB;
                     var controller = pads.Any(p => p.Source == ControllerHotkeySource.XInput && (p.Buttons & chord) == chord);
 
