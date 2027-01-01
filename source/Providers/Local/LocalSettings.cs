@@ -536,6 +536,7 @@ namespace PlayniteAchievements.Providers.Local
         private string _officialSanAetherDlcTag = "Theme";
         private bool _officialSanAetherUpdateTag;
         private string _officialSanAetherProgress = "Theme";
+        private string _officialSanAetherPercentStyle = "PA";
         private bool _officialSanExperimentalWebFeatures;
         private bool _officialSanTrophyMode;
         private bool _officialSanCapstoneGlowFromCompletion;
@@ -684,6 +685,9 @@ namespace PlayniteAchievements.Providers.Local
 
         /// <summary>Aether progress badge: "Theme", "total", "ondlc", "replacetotal" or "Off".</summary>
         public string OfficialSanAetherProgress { get => _officialSanAetherProgress; set => SetValue(ref _officialSanAetherProgress, string.IsNullOrWhiteSpace(value) ? "Theme" : value); }
+
+        /// <summary>Aether rarity percentage: "PA" (the fork's tag under the icon) or "Theme" (the theme's own badge).</summary>
+        public string OfficialSanAetherPercentStyle { get => _officialSanAetherPercentStyle; set => SetValue(ref _officialSanAetherPercentStyle, value == "Theme" ? "Theme" : "PA"); }
 
         /// <summary>Aether SAN theme: use PA's trophy for the floating trophy and the inline one (off keeps the theme's own trophy art).</summary>
         public bool OfficialSanAetherPaTrophy { get => _officialSanAetherPaTrophy; set => SetValue(ref _officialSanAetherPaTrophy, value); }

@@ -617,11 +617,17 @@
         const root = document.documentElement.style;
         root.removeProperty("--dlc-label");
         root.removeProperty("--dlc-tag");
+        root.removeProperty("--aether-badge-tint");
         document.getElementById("aether-progress-badge")?.remove();
         const ae = payload?.paAether;
         if (!ae || customisation.preset !== "aether") return;
         // Like the original's plat and set cards, the capstone and 100% cards carry neither.
         if (["plat", "set", "capstone"].some((a) => body.hasAttribute(a))) return;
+
+        const badgeColor = String(customisation.percentbadgecolor || "").trim().toLowerCase();
+        root.setProperty("--aether-badge-tint",
+          !badgeColor || ["#203e7a", "#663399", "#4e75c9", "#5f259f"].includes(badgeColor)
+            ? "var(--achiconcolor, var(--raritycolor1, #ffd700))" : badgeColor);
 
         const styles = { reticle: "icon-ribbon", corner: "corner-ribbon", concave: "inset-notch", rim: "side-bar", toptab: "flared-tab" };
         let style = ae.dlcTag === "Theme" || !ae.dlcTag
@@ -719,7 +725,8 @@
           ? 0
           : getSanPercentPosition(payload, customisation);
         // Xbox-style themes write the percentage the way SAN does: "Rare Achievement unlocked - 19%".
-        const percentText = shouldShowSanPercent(payload, customisation) && textPercentPosition > 0
+        const percentText = payload?.paPill?.themeBadge !== true &&
+          shouldShowSanPercent(payload, customisation) && textPercentPosition > 0
           ? (payload?.paXbox?.emblem === true
               ? ` - ${Number(percent.value.toFixed(1))}%`
               : ` (${percent.value.toFixed(1)}%)`)
@@ -1216,7 +1223,7 @@
       function paSetupPill(payload) {
         const cfg = payload && payload.paPill;
         document.getElementById("pa-rarity-pill")?.remove();
-        if (!cfg || !cfg.show || !Number.isFinite(Number(cfg.percent))) return;
+        if (!cfg || cfg.themeBadge || !cfg.show || !Number.isFinite(Number(cfg.percent))) return;
         const icon = document.querySelector("body[rightachicon] #rightachicon img") || document.getElementById("achicon");
         if (!icon) return;
         const pill = document.createElement("div");
@@ -2104,13 +2111,18 @@
         // The pill replaces whatever percentage the theme would draw itself.
         // (Unless the Xbox-theme option keeps the theme's own percentage and drops the pill.)
         if (payload && payload.paPill && !(payload.paXbox && payload.paXbox.keepThemePercent)) {
-          payload.showRarityPercentage = false;
+          payload.showRarityPercentage = payload.paPill.themeBadge === true && payload.paPill.show === true;
         }
         const theme = payload?.sanTheme || {};
         const customisation = {
           ...(theme.customisation || {}),
         };
         customisation.preset = String(customisation.preset || theme.preset || "default").toLowerCase();
+        // The theme's own rarity badge replaces the tag, also on themes saved with it switched off.
+        if (payload?.paPill?.themeBadge === true) {
+          customisation.percentbadge = payload.paPill.show === true;
+          customisation.sspercentbadge = customisation.sspercentbadge && payload.paPill.show === true;
+        }
         // Mythic Xbox themes enlarge the animated emblem, which then completely covers the laurel
         // behind it. The Achievements app draws that laurel in front of the emblem, so do the same.
         if (basePreset(customisation) === "xboxone" && customisation.showiconborder &&

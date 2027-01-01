@@ -1826,6 +1826,8 @@ namespace PlayniteAchievements.Services
                     ["paPill"] = new JObject
                     {
                         ["show"] = pillShow,
+                        // Aether can draw its own rarity badge instead of the tag.
+                        ["themeBadge"] = aether && settings.OfficialSanAetherPercentStyle == "Theme",
                         ["percent"] = hasPercent ? (JToken)new JValue(percent) : JValue.CreateNull(),
                         ["tier"] = pillTier,
                         // Aether's percent tag: the small diamond, or the achievement's rarity icon.

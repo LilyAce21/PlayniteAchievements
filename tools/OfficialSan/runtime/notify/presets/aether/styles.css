@@ -1682,10 +1682,6 @@ body:is([plat], [set]) .wrapper#bg > #aether-progress-badge {
     filter: brightness(1.18) contrast(1.2) drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.7));
 }
 
-html[style*="scale: 0.75"] .wrapper#outerwrapper {
-    zoom: 0.7413;
-}
-
 @keyframes aether-spine-impact {
     0%, 100% {
         transform: scaleY(1);
