@@ -100,6 +100,9 @@ namespace PlayniteAchievements.Services
                     ["current"] = info.Current,
                     ["total"] = info.Total,
                     ["seconds"] = seconds,
+                    ["tagSize"] = settings.OfficialSanAetherPillSize,
+                    ["tagOpacity"] = settings.OfficialSanAetherPillOpacity,
+                    ["tagBorder"] = settings.OfficialSanAetherPillBorder,
                     ["background"] = background ?? string.Empty,
                     ["accent"] = SanProgressAccent(background)
                 };
