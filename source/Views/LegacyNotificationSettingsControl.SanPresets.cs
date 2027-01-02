@@ -291,6 +291,7 @@ namespace PlayniteAchievements.Views
                             ? Playnite.SDK.ResourceProvider.GetString("LOCPlayAch_Achievements_HiddenTitle")
                             : achievement?.DisplayName ?? "Test Achievement",
                     IconPath = publisher.SanProgressIcon(useCover, achievement?.LockedIconPath, achievement?.UnlockedIconPath),
+                    ColorIconPath = achievement?.UnlockedIconPath,
                     Previous = 25,
                     Current = 50,
                     Total = 100

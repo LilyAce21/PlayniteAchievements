@@ -766,6 +766,7 @@ namespace PlayniteAchievements
                             ? ResourceProvider.GetString("LOCPlayAch_Achievements_HiddenTitle")
                             : args.DisplayName ?? args.ApiName,
                         IconPath = _notifications?.SanProgressIcon(useCover, args.LockedIconPath, args.IconPath),
+                        ColorIconPath = args.IconPath,
                         Previous = args.PreviousProgressNum ?? 0,
                         Current = args.ProgressNum ?? 0,
                         Total = args.ProgressDenom ?? 0

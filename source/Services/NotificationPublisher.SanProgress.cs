@@ -17,6 +17,8 @@ namespace PlayniteAchievements.Services
     {
         public string Title { get; set; }
         public string IconPath { get; set; }
+        /// <summary>The unlocked art, read for its colour only and never shown.</summary>
+        public string ColorIconPath { get; set; }
         public int Previous { get; set; }
         public int Current { get; set; }
         public int Total { get; set; }
@@ -71,6 +73,25 @@ namespace PlayniteAchievements.Services
                 : Path.Combine(GetPluginAssemblyDirectory(), "Resources", "Tools", "OfficialSan", "runtime", "img", "pa_hidden.png");
         }
 
+        // A local file goes in as data, so the page may read its pixels.
+        private static string SanProgressColorSource(string path)
+        {
+            try
+            {
+                return !string.IsNullOrWhiteSpace(path) && File.Exists(path)
+                    ? "data:image/png;base64," + Convert.ToBase64String(File.ReadAllBytes(path))
+                    : path ?? string.Empty;
+            }
+            catch (IOException)
+            {
+                return string.Empty;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return string.Empty;
+            }
+        }
+
         private static void NextSanProgress()
         {
             if (_sanProgressShowing || _sanProgressQueue.Count == 0)
@@ -100,9 +121,7 @@ namespace PlayniteAchievements.Services
                     ["current"] = info.Current,
                     ["total"] = info.Total,
                     ["seconds"] = seconds,
-                    ["tagSize"] = settings.OfficialSanAetherPillSize,
-                    ["tagOpacity"] = settings.OfficialSanAetherPillOpacity,
-                    ["tagBorder"] = settings.OfficialSanAetherPillBorder,
+                    ["colorIcon"] = SanProgressColorSource(info.ColorIconPath),
                     ["background"] = background ?? string.Empty,
                     ["accent"] = SanProgressAccent(background)
                 };
