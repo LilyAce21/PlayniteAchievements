@@ -1719,6 +1719,23 @@ namespace PlayniteAchievements.Models.ThemeIntegration
             set => SetValue(ref _collectorRank, value ?? "Bronze5");
         }
 
+        private ThemeScores _themeGameScores = ThemeScores.Empty;
+        private ThemeScores _themeLibraryScores = ThemeScores.Empty;
+
+        [DontSerialize]
+        public ThemeScores ThemeGameScores
+        {
+            get => _themeGameScores;
+            set => SetValue(ref _themeGameScores, value ?? ThemeScores.Empty);
+        }
+
+        [DontSerialize]
+        public ThemeScores ThemeLibraryScores
+        {
+            get => _themeLibraryScores;
+            set => SetValue(ref _themeLibraryScores, value ?? ThemeScores.Empty);
+        }
+
         [DontSerialize]
         public int PrestigeScore
         {

@@ -370,6 +370,14 @@ namespace PlayniteAchievements.Models.Achievements
         [IgnoreDataMember]
         public double RaritySortValue => AchievementRarityResolver.GetSortValue(GlobalPercentUnlocked, Rarity);
 
+        /// <summary>Points as Gamerscore for themes; 0 when there are none.</summary>
+        [IgnoreDataMember]
+        public int ThemeGamerscore =>
+            ThemeIntegration.ThemeScores.CountsAsGamerscore(ProviderKey) ? Math.Max(0, Points ?? 0) : 0;
+
+        [IgnoreDataMember]
+        public bool HasThemeGamerscore => ThemeGamerscore > 0;
+
         [IgnoreDataMember]
         public int CollectionScore => AchievementScoreCalculator.GetCollectionValue(Rarity);
 

@@ -237,6 +237,9 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         /// </summary>
         public DateTime LatestUnlocked => LastUnlockDate;
 
+        /// <summary>Trophy grades and scores from trophy data, unlike the rarity-based GoldCount.</summary>
+        public ThemeScores Scores { get; set; } = ThemeScores.Empty;
+
         #endregion
 
         public GameAchievementSummary(

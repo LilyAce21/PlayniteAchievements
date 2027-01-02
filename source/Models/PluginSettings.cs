@@ -2190,6 +2190,12 @@ namespace PlayniteAchievements.Models
         }
 
         [DontSerialize]
+        public Models.ThemeIntegration.ThemeScores ThemeGameScores => ModernTheme.ThemeGameScores;
+
+        [DontSerialize]
+        public Models.ThemeIntegration.ThemeScores ThemeLibraryScores => ModernTheme.ThemeLibraryScores;
+
+        [DontSerialize]
         public int CollectorScore
         {
             get => ModernTheme.CollectorScore;

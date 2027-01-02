@@ -1994,6 +1994,7 @@ namespace PlayniteAchievements.Services.ThemeIntegration
             _settings.ModernTheme.TotalRareAndUltraRare = library.TotalRareAndUltraRare;
             _settings.ModernTheme.TotalOverall = library.TotalOverall;
             _settings.ModernTheme.TotalTagStats = library.TotalTagStats;
+            _settings.ModernTheme.ThemeLibraryScores = library.ThemeLibraryScores;
             _settings.ModernTheme.CollectorScore = library.CollectorScore;
             _settings.ModernTheme.CollectorLevel = library.CollectorLevel;
             _settings.ModernTheme.CollectorLevelProgress = library.CollectorLevelProgress;
@@ -2240,6 +2241,7 @@ namespace PlayniteAchievements.Services.ThemeIntegration
             _settings.ModernTheme.TagStats = state.TagStats;
             _settings.ModernTheme.SelectedGameSummary = state.SelectedGameSummary;
             _settings.ModernTheme.AchievementDefaultOrder = state.AchievementDefaultOrder;
+            _settings.ModernTheme.ThemeGameScores = ThemeScores.FromAchievements(state.AllAchievements);
             _settings.ModernTheme.AllAchievements = state.AllAchievements;
             _settings.ModernTheme.AchievementsNewestFirst = state.AchievementsNewestFirst;
             _settings.ModernTheme.AchievementsOldestFirst = state.AchievementsOldestFirst;
@@ -2286,6 +2288,7 @@ namespace PlayniteAchievements.Services.ThemeIntegration
 
             _settings.ModernTheme.AchievementDefaultOrder = EmptyAchievementList;
             _settings.ModernTheme.AllAchievements = EmptyAchievementList;
+            _settings.ModernTheme.ThemeGameScores = null;
             _settings.ModernTheme.AchievementsNewestFirst = EmptyAchievementList;
             _settings.ModernTheme.AchievementsOldestFirst = EmptyAchievementList;
             _settings.ModernTheme.AchievementsRarityAsc = EmptyAchievementList;
@@ -2408,7 +2411,10 @@ namespace PlayniteAchievements.Services.ThemeIntegration
                 item.UnlockedCount,
                 item.AchievementCount,
                 openManageAchievementsWindow: GetOpenManageAchievementsCommand(item.GameId),
-                sortingName: item.SortingName);
+                sortingName: item.SortingName)
+            {
+                Scores = item.Scores
+            };
         }
 
         private ObservableCollection<FriendGameAchievementSummary> ProjectFriendGameSummaries(

@@ -69,6 +69,7 @@ namespace PlayniteAchievements.Services.ThemeIntegration
                     .Where(recent => recent?.PlayniteGameId.HasValue == true)
                     .Select(recent => recent.PlayniteGameId.Value));
             var presentationByGameId = BuildGamePresentationCache(api, referencedGameIds);
+            var libraryScores = new ThemeScores();
             var allGames = new List<GameAchievementSummary>();
             var collectorScore = 0;
             var prestigeScore = 0;
@@ -108,6 +109,32 @@ namespace PlayniteAchievements.Services.ThemeIntegration
                 var providerName = ProviderRegistry.GetLocalizedName(providerKey);
                 var platform = ResolveSummaryPlatform(presentation.Platform, providerKey, providerName);
 
+                var gamerscore = ThemeScores.CountsAsGamerscore(providerKey);
+                var scores = new ThemeScores
+                {
+                    HasTrophyData = game.TrophyPlatinumTotal + game.TrophyGoldTotal +
+                        game.TrophySilverTotal + game.TrophyBronzeTotal > 0,
+                    Platinum = game.TrophyPlatinumCount,
+                    Gold = game.TrophyGoldCount,
+                    Silver = game.TrophySilverCount,
+                    Bronze = game.TrophyBronzeCount,
+                    HasGamerscore = gamerscore && game.PlatformScorePointsTotal > 0,
+                    Gamerscore = gamerscore ? game.PlatformScorePoints : 0,
+                    GamerscoreTotal = gamerscore ? game.PlatformScorePointsTotal : 0,
+                    CollectionScore = game.CollectionScore,
+                    PrestigeScore = game.PrestigeScore
+                };
+                libraryScores.HasTrophyData |= scores.HasTrophyData;
+                libraryScores.HasGamerscore |= scores.HasGamerscore;
+                libraryScores.Platinum += scores.Platinum;
+                libraryScores.Gold += scores.Gold;
+                libraryScores.Silver += scores.Silver;
+                libraryScores.Bronze += scores.Bronze;
+                libraryScores.Gamerscore = AddScore(libraryScores.Gamerscore, scores.Gamerscore);
+                libraryScores.GamerscoreTotal = AddScore(libraryScores.GamerscoreTotal, scores.GamerscoreTotal);
+                libraryScores.CollectionScore = AddScore(libraryScores.CollectionScore, scores.CollectionScore);
+                libraryScores.PrestigeScore = AddScore(libraryScores.PrestigeScore, scores.PrestigeScore);
+
                 allGames.Add(new GameAchievementSummary(
                     gameId,
                     presentation.Game?.Name ?? game.GameName ?? string.Empty,
@@ -133,13 +160,14 @@ namespace PlayniteAchievements.Services.ThemeIntegration
                     presentation.LastPlayed,
                     game.UnlockedAchievements,
                     game.TotalAchievements,
-                    sortingName: presentation.SortingName ?? presentation.Game?.Name ?? game.GameName ?? string.Empty));
+                    sortingName: presentation.SortingName ?? presentation.Game?.Name ?? game.GameName ?? string.Empty) { Scores = scores });
 
                 collectorScore = AddScore(collectorScore, game.CollectionScore);
                 prestigeScore = AddScore(prestigeScore, game.PrestigeScore);
                 platformScores.Add(providerKey, game.PlatformScorePoints, game.PlatformScorePointsTotal);
             }
 
+            state.ThemeLibraryScores = libraryScores;
             ApplySummaryListsAndTotals(state, allGames);
             state.TotalTagStats = AchievementTagStatsBuilder.Build(tags.Build(), null);
             PopulateProviderLists(state, allGames);

@@ -52,6 +52,7 @@ namespace PlayniteAchievements.Models.ThemeIntegration
         public int Level { get; set; }
         public double LevelProgress { get; set; }
         public string Rank { get; set; } = "Bronze5";
+        public ThemeScores ThemeLibraryScores { get; set; } = ThemeScores.Empty;
         public int CollectorScore { get; set; }
         public int CollectorLevel { get; set; }
         public double CollectorLevelProgress { get; set; }

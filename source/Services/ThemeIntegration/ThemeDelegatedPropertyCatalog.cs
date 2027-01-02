@@ -41,6 +41,7 @@ namespace PlayniteAchievements.Services.ThemeIntegration
             nameof(PlayniteAchievementsSettings.TotalRareAndUltraRare),
             nameof(PlayniteAchievementsSettings.TotalOverall),
             nameof(PlayniteAchievementsSettings.TotalTagStats),
+            nameof(PlayniteAchievementsSettings.ThemeLibraryScores),
             nameof(PlayniteAchievementsSettings.CollectorScore),
             nameof(PlayniteAchievementsSettings.CollectorLevel),
             nameof(PlayniteAchievementsSettings.CollectorLevelProgress),
@@ -283,6 +284,7 @@ namespace PlayniteAchievements.Services.ThemeIntegration
         public static readonly string[] SingleGameLegacy =
         {
             nameof(PlayniteAchievementsSettings.HasDataLegacy),
+            nameof(PlayniteAchievementsSettings.ThemeGameScores),
             nameof(PlayniteAchievementsSettings.Total),
             nameof(PlayniteAchievementsSettings.Unlocked),
             nameof(PlayniteAchievementsSettings.Percent),
