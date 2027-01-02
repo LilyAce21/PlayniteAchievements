@@ -124,6 +124,12 @@ namespace PlayniteAchievements.Services.ThemeIntegration
                     CollectionScore = game.CollectionScore,
                     PrestigeScore = game.PrestigeScore
                 };
+                scores.GoldOrRarity = scores.HasTrophyData ? scores.Gold : game.RareCount + game.UltraRareCount;
+                scores.SilverOrRarity = scores.HasTrophyData ? scores.Silver : game.UncommonCount;
+                scores.BronzeOrRarity = scores.HasTrophyData ? scores.Bronze : game.CommonCount;
+                libraryScores.GoldOrRarity += scores.GoldOrRarity;
+                libraryScores.SilverOrRarity += scores.SilverOrRarity;
+                libraryScores.BronzeOrRarity += scores.BronzeOrRarity;
                 libraryScores.HasTrophyData |= scores.HasTrophyData;
                 libraryScores.HasGamerscore |= scores.HasGamerscore;
                 libraryScores.Platinum += scores.Platinum;
