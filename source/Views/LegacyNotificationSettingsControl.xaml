@@ -5266,6 +5266,14 @@
                                     <CheckBox Content="Use the hidden icon for all achievements (off: only hidden ones)" Margin="0,0,0,8"
                                               ToolTip="Off: an achievement shows its own locked icon when it has one, and the hidden icon when it does not or when it is a hidden achievement."
                                               IsChecked="{Binding OfficialSanProgressHiddenIconForAll, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <DockPanel Margin="0,0,0,8" LastChildFill="False">
+                                        <TextBlock Text="Background art:" Width="150" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                        <ComboBox SelectedValue="{Binding OfficialSanProgressBackgroundSource, Mode=TwoWay}" SelectedValuePath="Tag" MinWidth="200"
+                                                  ToolTip="Steam: the game's library hero from your local Steam install (Playnite's background for games without one). Playnite: the game's Playnite background.">
+                                            <ComboBoxItem Content="Steam library art" Tag="{x:Static local:OfficialSanAetherBackground.Steam}"/>
+                                            <ComboBoxItem Content="Playnite background" Tag="{x:Static local:OfficialSanAetherBackground.Playnite}"/>
+                                        </ComboBox>
+                                    </DockPanel>
                                     <Button Content="Test progress" Click="SanProgressTest_Click" HorizontalAlignment="Left" Padding="14,4"/>
                                     </StackPanel>
                                     </Border>

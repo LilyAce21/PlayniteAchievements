@@ -1182,9 +1182,9 @@ namespace PlayniteAchievements.Services
         /// read from the local Steam install), or the Playnite background when that option is chosen or the
         /// game has no Steam art. <paramref name="playniteHeader"/> is the Playnite background already resolved.
         /// </summary>
-        private string ResolveAetherHeader(LocalSettings settings, Game game, string playniteHeader)
+        private string ResolveAetherHeader(OfficialSanAetherBackground source, Game game, string playniteHeader)
         {
-            if (settings.OfficialSanAetherBackgroundSource != OfficialSanAetherBackground.Steam)
+            if (source != OfficialSanAetherBackground.Steam)
             {
                 return playniteHeader;
             }
@@ -1631,7 +1631,7 @@ namespace PlayniteAchievements.Services
                 var tbhbStyle = IsTbhbStyleTheme(theme);
                 if (tbhbStyle)
                 {
-                    header = ResolveAetherHeader(settings, game, header);
+                    header = ResolveAetherHeader(settings.OfficialSanAetherBackgroundSource, game, header);
                 }
 
                 bool? showPercent = null;

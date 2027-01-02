@@ -543,6 +543,7 @@ namespace PlayniteAchievements.Providers.Local
         private int _officialSanProgressSize = 100;
         private int _officialSanProgressSeconds = 6;
         private bool _officialSanProgressHideNames;
+        private OfficialSanAetherBackground _officialSanProgressBackground = OfficialSanAetherBackground.Steam;
         private bool _officialSanProgressHiddenIconForAll;
         private bool _officialSanExperimentalWebFeatures;
         private bool _officialSanTrophyMode;
@@ -704,6 +705,9 @@ namespace PlayniteAchievements.Providers.Local
         public int OfficialSanProgressSize { get => _officialSanProgressSize; set => SetValue(ref _officialSanProgressSize, Math.Max(60, Math.Min(250, value))); }
 
         public int OfficialSanProgressSeconds { get => _officialSanProgressSeconds; set => SetValue(ref _officialSanProgressSeconds, Math.Max(2, Math.Min(20, value))); }
+
+        /// <summary>The progress card's background art, with the same two choices as Aether's.</summary>
+        public OfficialSanAetherBackground OfficialSanProgressBackgroundSource { get => _officialSanProgressBackground; set => SetValue(ref _officialSanProgressBackground, value); }
 
         /// <summary>Progress cards name the game instead of the achievement.</summary>
         public bool OfficialSanProgressHideNames { get => _officialSanProgressHideNames; set => SetValue(ref _officialSanProgressHideNames, value); }

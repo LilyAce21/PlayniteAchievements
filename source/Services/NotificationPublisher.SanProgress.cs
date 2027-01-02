@@ -112,7 +112,8 @@ namespace PlayniteAchievements.Services
                 var width = Math.Round(380 * scale);
                 var height = Math.Round(width * 0.27);
                 var seconds = settings.OfficialSanProgressSeconds;
-                var background = ResolveGameImagePath(game?.BackgroundImage ?? game?.CoverImage);
+                var background = ResolveAetherHeader(settings.OfficialSanProgressBackgroundSource, game,
+                    ResolveGameImagePath(game?.BackgroundImage ?? game?.CoverImage));
                 var data = new JObject
                 {
                     ["title"] = info.Title ?? string.Empty,
